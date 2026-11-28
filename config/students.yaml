@@ -18,10 +18,16 @@ students:
     offerings:
       - investing-basics-2026-05
       - roth-ira-webinar-2026-04
+      # Content helpers: test course (with the Bunny test video) and test webinar.
+      - test-course-2027-01
+      - test-webinar-2027-02
   
   - email: natalya.fominykh@gmail.com
     offerings:
       - investing-basics-2026-05
+      # Content helpers: test course (with the Bunny test video) and test webinar.
+      - test-course-2027-01
+      - test-webinar-2027-02
 
   # QA test account for development (password sign-in; password kept outside the repo).
   - email: claude-test+clerk_test1@example.com
