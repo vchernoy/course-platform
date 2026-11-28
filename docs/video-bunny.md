@@ -6,11 +6,12 @@ Lesson recordings (Zoom, 200–400 MB, 2–4 h) are hosted on [Bunny Stream](htt
 
 1. **Create a video library** in the Bunny dashboard: Stream → Add Video Library. Pick the main region your students are in. One library per customer is a good default.
 2. **Encoding** (library → Encoding): limit output resolutions to **720p and lower**. Zoom screen recordings don't benefit from 1080p, and the cap keeps the bandwidth bill low.
-3. **Security** (library → Security):
+3. **Security** (library → Security). **Enable direct play: off** (it lets anyone with the video id watch on Bunny's play page).
    - **Embed view token authentication: on.** Without a valid `token` + `expires`, the player shows 403.
    - **CDN token authentication: on.** This protects the stream files themselves (HLS playlists and segments), so a stream URL copied from the browser can't be shared.
    - **Allowed domains:** `course-platform.vchernoy.xyz` (plus `localhost` while testing locally).
-   - **Direct play / MP4 fallback: off**, so there's no downloadable MP4 URL.
+   - **Block direct url file access: on**, so files only load when referred from an allowed domain.
+   - In **Encoding**, turn **MP4 fallback** and **Serve MP4 fallback files** off, so there's no downloadable MP4. Keep **Early-Play** and **Serve original files** off: both expose the original upload.
 4. **Copy the token key.** In the same Security page, "Token authentication key": add it in Vercel (Project → Settings → Environment Variables, Production + Preview, *Sensitive*) as:
    - `BUNNY_STREAM_TOKEN_KEY`: used for every library, **or**
    - `BUNNY_STREAM_TOKEN_KEY_<libraryId>`: a key for one library. This variant wins, so each customer can have their own library and key.
@@ -56,7 +57,7 @@ Lesson recordings (Zoom, 200–400 MB, 2–4 h) are hosted on [Bunny Stream](htt
 
 - **Lesson access:** the lesson route renders only for an enrolled student (Clerk sign-in + `students.yaml`). `VideoPlayer` is a server component, so the signing happens on the server after that check, and the key never reaches the browser.
 - **Customer scope:** the player is told which customer the lesson's offering belongs to, by server code (MDX props can't set it). It signs only for libraries in that customer's `bunnyLibraries`. This also covers admin preview, which renders submitted MDX.
-- **Embed link:** `https://iframe.mediadelivery.net/embed/{libraryId}/{videoId}?token=…&expires=…`, where `token = SHA256_HEX(key + videoId + expires)` ([Bunny docs](https://docs.bunny.net/stream/token-authentication)). After `expires`, the link stops working, so a link copied out of the page is only useful for a few hours.
+- **Embed link:** `https://player.mediadelivery.net/embed/{libraryId}/{videoId}?token=…&expires=…`, where `token = SHA256_HEX(key + videoId + expires)` ([Bunny docs](https://docs.bunny.net/stream/token-authentication)). After `expires`, the link stops working, so a link copied out of the page is only useful for a few hours.
 - **Stream files:** CDN token authentication covers the HLS files the player loads ([Bunny docs](https://docs.bunny.net/cdn/security/token-authentication/advanced)).
 - **Validation:** library and video ids are validated (numeric library id, GUID video id), so content can't point the player anywhere else.
 - **Not signed:** a library outside the lesson's customer logs `bunny_library_not_in_scope`. With a missing key, the player still renders an unsigned link and logs `bunny_unsigned_embed`. That only plays while the library has token authentication **off**, which means the video is effectively public. Keep token auth on for paid courses.
