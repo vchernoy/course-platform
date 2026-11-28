@@ -61,7 +61,7 @@ describe("bunnyEmbedUrl", () => {
     const env = { BUNNY_STREAM_TOKEN_KEY: "secret-key", BUNNY_STREAM_TOKEN_TTL_SECONDS: "3600" };
     const e = bunnyEmbedUrl(LIB, VID, { env, nowMs: NOW_MS });
     const u = new URL(e.src);
-    assert.equal(u.origin, "https://iframe.mediadelivery.net");
+    assert.equal(u.origin, "https://player.mediadelivery.net");
     assert.equal(u.pathname, `/embed/${LIB}/${VID}`);
     assert.equal(e.signed, true);
     assert.equal(e.expires, NOW_S + 3600);

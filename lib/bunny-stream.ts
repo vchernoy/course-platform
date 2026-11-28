@@ -5,7 +5,7 @@ import { createHash } from "crypto";
  * from a client component, because it reads the signing key).
  *
  * Token = SHA256_HEX(token_security_key + video_id + expires), expires in Unix seconds, sent as
- * `?token=…&expires=…` on https://iframe.mediadelivery.net/embed/{libraryId}/{videoId}.
+ * `?token=…&expires=…` on https://player.mediadelivery.net/embed/{libraryId}/{videoId}.
  * Docs: https://docs.bunny.net/stream/token-authentication — setup and checks: docs/video-bunny.md.
  *
  * Keys come from server environment variables (Vercel), never from YAML or the repo:
@@ -14,7 +14,12 @@ import { createHash } from "crypto";
  *   BUNNY_STREAM_TOKEN_TTL_SECONDS       link lifetime, default 21600 (6 h; recordings run up to 4 h)
  */
 
-export const BUNNY_EMBED_HOST = "https://iframe.mediadelivery.net";
+/**
+ * Bunny's current player host (what the dashboard's embed code uses). The legacy
+ * iframe.mediadelivery.net host only shows a "Processing video" placeholder for current libraries,
+ * even with a valid token, so it must not be used.
+ */
+export const BUNNY_EMBED_HOST = "https://player.mediadelivery.net";
 
 /** Library ids are numeric in Bunny. */
 export const BUNNY_LIBRARY_ID_RE = /^\d{1,12}$/;
