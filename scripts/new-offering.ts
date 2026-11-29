@@ -55,8 +55,9 @@ try {
   const yamlPath = path.join(target, "offering.yaml");
   let text = fs.readFileSync(yamlPath, "utf8");
   const escape = (s: string) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-  text = text.replace("__TITLE__", escape(title));
-  text = description ? text.replace("__DESCRIPTION__", escape(description)) : text.replace(/^description: .*\n/m, "");
+  // Callbacks, so "$&" or "$$" in user text is inserted literally.
+  text = text.replace("__TITLE__", () => escape(title));
+  text = description ? text.replace("__DESCRIPTION__", () => escape(description)) : text.replace(/^description: .*\n/m, "");
   lessonCount = (text.match(/__DATE_\d+__/g) ?? []).length;
   if (start) {
     for (let n = 1; n <= lessonCount; n++) text = text.replace(`__DATE_${n}__`, addDays(start, 7 * weeksApart * (n - 1)));

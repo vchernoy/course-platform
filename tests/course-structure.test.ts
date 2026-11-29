@@ -55,12 +55,12 @@ describe("npm run new-offering", () => {
   it("creates a 9-lesson course with weekly session dates in another content repo", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "new-offering-"));
     try {
-      const r = run(["spring-2027", "--title", 'Investing "foundations"', "--start", "2027-03-01", "--description", "Nine live lessons", "--to", root]);
+      const r = run(["spring-2027", "--title", 'Investing "foundations" $& $$', "--start", "2027-03-01", "--description", "Nine live lessons $1 $'", "--to", root]);
       assert.equal(r.status, 0, r.stderr);
       const dir = path.join(root, "content/offerings/spring-2027");
       const o = validateOfferingContent(yaml.parse(fs.readFileSync(path.join(dir, "offering.yaml"), "utf8")));
-      assert.equal(o.title, 'Investing "foundations"');
-      assert.equal(o.description, "Nine live lessons");
+      assert.equal(o.title, 'Investing "foundations" $& $$');
+      assert.equal(o.description, "Nine live lessons $1 $'");
       assert.equal(o.modules.length, 9);
       assert.equal(o.startDate, "2027-03-01");
       assert.equal(o.endDate, "2027-04-26");
