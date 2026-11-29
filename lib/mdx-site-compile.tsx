@@ -5,6 +5,7 @@ import rehypeAutolinkHeadings from "rehype-autolink-headings";
 import rehypeKatex from "rehype-katex";
 import rehypeSlug from "rehype-slug";
 import remarkDirective from "remark-directive";
+import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { Anchor } from "@/components/mdx/Anchor";
 import { createInlineActiveDocument, createSiteActiveDocument } from "@/components/mdx/ActiveDocument";
@@ -14,6 +15,7 @@ import { Details } from "@/components/mdx/Details";
 import { SiteImage } from "@/components/mdx/SiteImage";
 import { remarkCalloutDirectives } from "@/lib/mdx-callouts";
 import { remarkRuNotes } from "@/lib/mdx-ru-notes";
+import { rehypeScrollableTables } from "@/lib/mdx-tables";
 import { remarkActiveBlocks } from "@/lib/mdx-active-blocks";
 import { rewriteSiteAssetUrls } from "@/lib/site-assets";
 
@@ -39,8 +41,9 @@ function siteMdxOptions(): NonNullable<MDXRemoteProps["options"]> {
   return {
     mdxOptions: {
       // Fenced ```active-md blocks become ActiveDocumentInline before MDX parses their braces.
-      remarkPlugins: [remarkActiveBlocks, remarkDirective, remarkRuNotes, remarkCalloutDirectives, remarkMath],
+      remarkPlugins: [[remarkGfm, { singleTilde: false }], remarkActiveBlocks, remarkDirective, remarkRuNotes, remarkCalloutDirectives, remarkMath],
       rehypePlugins: [
+        rehypeScrollableTables,
         rehypeKatex,
         rehypeSlug,
         [
