@@ -18,6 +18,7 @@ import {
 } from "@/lib/offerings";
 import { stripDuplicateTitleHeading } from "@/lib/mdx-lesson-title";
 import { isSafeSlug } from "@/lib/slug";
+import { mayViewOffering, requireOfferingAccess } from "@/lib/authz";
 
 type Props = {
   params: Promise<{ offeringSlug: string; lessonSlug: string }>;
@@ -28,6 +29,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (!isSafeSlug(offeringSlug) || !isSafeSlug(lessonSlug)) {
     return { title: "Not found" };
   }
+  if (!(await mayViewOffering(offeringSlug))) return { title: "Course" };
   try {
     const offering = loadOffering(offeringSlug);
     const hit = findLessonMeta(offering, lessonSlug);
@@ -44,6 +46,7 @@ export default async function LessonPage({ params }: Props) {
   if (!isSafeSlug(offeringSlug) || !isSafeSlug(lessonSlug)) {
     notFound();
   }
+  await requireOfferingAccess(offeringSlug);
 
   let offering;
   try {

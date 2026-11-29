@@ -5,6 +5,7 @@ import { PortalBreadcrumbs } from "@/components/portal/PortalBreadcrumbs";
 import { searchOfferingLessons } from "@/lib/offering-search";
 import { loadOffering } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
+import { mayViewOffering, requireOfferingAccess } from "@/lib/authz";
 
 type Props = {
   params: Promise<{ offeringSlug: string }>;
@@ -23,6 +24,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   if (!isSafeSlug(offeringSlug)) {
     return { title: "Not found" };
   }
+  if (!(await mayViewOffering(offeringSlug))) return { title: "Course" };
   try {
     const offering = loadOffering(offeringSlug);
     const suffix = q ? ` · "${q}"` : "";
@@ -40,6 +42,7 @@ export default async function OfferingSearchPage({ params, searchParams }: Props
   if (!isSafeSlug(offeringSlug)) {
     notFound();
   }
+  await requireOfferingAccess(offeringSlug);
 
   let offering;
   try {
