@@ -1,6 +1,8 @@
 students:
   - email: vchernoy@gmail.com
     offerings:
+      # Next course draft (private): owner, content helpers and QA review it as students.
+      - investing-basics-next
       - investing-basics-2026-05
       - roth-ira-webinar-2026-04
 
@@ -16,6 +18,8 @@ students:
 
   - email: alenatravel@gmail.com
     offerings:
+      # Next course draft (private): owner, content helpers and QA review it as students.
+      - investing-basics-next
       - investing-basics-2026-05
       - roth-ira-webinar-2026-04
       # Content helpers: test course (with the Bunny test video) and test webinar.
@@ -24,6 +28,8 @@ students:
   
   - email: natalya.fominykh@gmail.com
     offerings:
+      # Next course draft (private): owner, content helpers and QA review it as students.
+      - investing-basics-next
       - investing-basics-2026-05
       # Content helpers: test course (with the Bunny test video) and test webinar.
       - test-course-2027-01
@@ -32,6 +38,8 @@ students:
   # QA test account for development (password sign-in; password kept outside the repo).
   - email: claude-test+clerk_test1@example.com
     offerings:
+      # Next course draft (private): owner, content helpers and QA review it as students.
+      - investing-basics-next
       - investing-basics-2026-05
       - roth-ira-webinar-2026-04
 
