@@ -121,6 +121,7 @@
 .active-document input[type="range"] { max-width: 100%; vertical-align: middle; }
 .active-document .active-math-scroll { max-width: 100%; overflow-x: auto; }
 .active-document output { font-variant-numeric: tabular-nums; }
+.active-document table { margin-block: 0 1rem; }
 
 /* Optional Russian explanations (lib/ru-notes.ts): hidden unless the reader switched them on.
    Colors derive from the surrounding text (currentColor), so every style (Chalkboard, Notebook, …)
