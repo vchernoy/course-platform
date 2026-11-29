@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import yaml from "yaml";
 import { listCollectionSlugs, offeringDir, readContentFile } from "@/lib/content-roots";
+import { isIsoCalendarDate } from "./dates";
 import { assertSafeSlug, isSafeSlug } from "@/lib/slug";
 
 export type LessonMeta = { slug: string; title: string };
@@ -177,8 +178,8 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
     if (m.date !== undefined) {
       // YAML parses unquoted 2027-01-10 as a Date; accept both forms.
       const date = m.date instanceof Date ? m.date.toISOString().slice(0, 10) : typeof m.date === "string" ? m.date.trim() : "";
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-        throw new Error(prefix(`modules[${mi}].date must be YYYY-MM-DD`));
+      if (!isIsoCalendarDate(date)) {
+        throw new Error(prefix(`modules[${mi}].date must be a real date, YYYY-MM-DD`));
       }
       moduleMeta.date = date;
     }

@@ -24,7 +24,8 @@ describe("live-lesson module fields", () => {
 
   it("rejects bad module fields", () => {
     const mod = (extra: object) => base([{ slug: "l1", title: "L", lessons: [page("a")], ...extra }]);
-    assert.throws(() => validateOfferingContent(mod({ date: "Jan 10" })), /date must be YYYY-MM-DD/);
+    assert.throws(() => validateOfferingContent(mod({ date: "Jan 10" })), /date must be a real date/);
+    assert.throws(() => validateOfferingContent(mod({ date: "2027-02-30" })), /date must be a real date/);
     assert.throws(() => validateOfferingContent(mod({ video: "Bad Id!" })), /video must be an asset id/);
     assert.throws(() => validateOfferingContent(mod({ description: "" })), /description must be a non-empty string/);
   });
@@ -90,6 +91,14 @@ describe("npm run new-offering", () => {
       assert.notEqual(run(["Bad Slug", "--title", "x", "--to", root]).status, 0);
       assert.notEqual(run(["ok-slug", "--to", root]).status, 0);
       assert.notEqual(run(["ok-slug", "--title", "x", "--start", "March", "--to", root]).status, 0);
+      // Impossible calendar dates are refused up front and leave nothing behind (Codex P2 on #33).
+      for (const bad of ["2027-02-29", "2027-13-01", "2027-04-31"]) {
+        const r = run(["ok-slug", "--title", "x", "--start", bad, "--to", root]);
+        assert.notEqual(r.status, 0, bad);
+        assert.match(r.stderr, /real date/);
+      }
+      assert.ok(!fs.existsSync(path.join(root, "content/offerings/ok-slug")));
+      assert.equal(run(["ok-slug", "--title", "x", "--start", "2028-02-29", "--to", root]).status, 0);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
