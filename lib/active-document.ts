@@ -1,30 +1,33 @@
 import fs from "node:fs";
 import path from "node:path";
 import { assertSafeAssetSegments, assertSafeSlug } from "./slug";
-import { containedFileRealPath, offeringDir } from "./content-roots";
+import { containedFileRealPath, offeringDir, siteDir } from "./content-roots";
 
 const MAX_BYTES = 64 * 1024;
 
-/** Server-only local source; the caller must already authorize the lesson/preview. */
-export function readActiveDocument(offeringSlug: string, source: string): string {
-  assertSafeSlug("offering", offeringSlug);
+/**
+ * Read `../assets/<file>.md` from an offering's or site's own assets folder. Server-only; the
+ * caller must already have authorized the page. No symlinks inside assets/ (nor assets/ itself),
+ * the real path must stay in that folder and its content source, and files are capped at 64 KiB.
+ */
+function readFromItemAssets(itemDir: string | null, kind: "offering" | "site", source: string): string {
   if (typeof source !== "string" || !source.startsWith("../assets/") || !source.endsWith(".md")) {
     throw new Error("ActiveDocument source must be ../assets/<file>.md");
   }
   const segments = source.slice("../assets/".length).split("/");
   assertSafeAssetSegments(segments);
-  const dir = offeringDir(offeringSlug);
-  if (!dir) throw new Error("ActiveDocument offering is not registered");
-  const assets = path.join(dir, "assets");
-  // Keep the no-symlink contract, including the offering/assets directory itself.
-  if (fs.realpathSync(assets) !== path.resolve(assets)) throw new Error("ActiveDocument symlinks are not allowed");
+  if (!itemDir) throw new Error(`ActiveDocument ${kind} is not registered`);
+  const assets = path.join(itemDir, "assets");
+  // No symlinks from assets/ down. (Symlinked folders *above* the source root, e.g. a dir: source
+  // or /tmp on macOS, are fine: containedFileRealPath still pins the file to this source.)
+  if (fs.lstatSync(assets).isSymbolicLink()) throw new Error("ActiveDocument symlinks are not allowed");
   let current = assets;
   for (const segment of segments) {
     current = path.join(current, segment);
     if (fs.lstatSync(current).isSymbolicLink()) throw new Error("ActiveDocument symlinks are not allowed");
   }
   const file = containedFileRealPath(current, assets);
-  if (!file) throw new Error("ActiveDocument source is outside its offering assets");
+  if (!file) throw new Error(`ActiveDocument source is outside its ${kind} assets`);
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
   try {
     const stat = fs.fstatSync(fd);
@@ -36,4 +39,16 @@ export function readActiveDocument(offeringSlug: string, source: string): string
   } finally {
     fs.closeSync(fd);
   }
+}
+
+/** `../assets/<file>.md` of an offering (lessons). */
+export function readActiveDocument(offeringSlug: string, source: string): string {
+  assertSafeSlug("offering", offeringSlug);
+  return readFromItemAssets(offeringDir(offeringSlug), "offering", source);
+}
+
+/** `../assets/<file>.md` of a site (public/promo pages). */
+export function readSiteActiveDocument(siteSlug: string, source: string): string {
+  assertSafeSlug("site", siteSlug);
+  return readFromItemAssets(siteDir(siteSlug), "site", source);
 }

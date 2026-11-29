@@ -13,6 +13,7 @@ Lesson MDX syntax, components, and compile pipeline. Related: [Content layout](.
 - Rendered at **`/s/<siteSlug>`** and **`/s/<siteSlug>/<pageSlug>`** only when visibility is **public** or **unlisted** (private → **404** on those routes).
 - **Assets:** put files in **`content/sites/<siteSlug>/assets/`**. In MDX, reference **`![alt](../assets/file.png)`** or **`[label](../assets/file.pdf)`** — the compiler rewrites **`](../assets/`** to **`/api/site-assets/<siteSlug>/...`** ([`prepareSiteMdxSource`](../lib/mdx-site-compile.tsx)).
 - **`SiteImage`** / markdown **`img`** resolve relative paths through [`SiteImage`](../components/mdx/SiteImage.tsx) (same spirit as **`CourseImage`** for offerings). **`http(s)`** and absolute **`/`** URLs pass through unchanged.
+- **ActiveMD calculators** work on site pages too (promo pages, blog posts): fenced ```` ```active-md ```` blocks, or `<ActiveDocument source="../assets/<file>.md" />`, which reads from **this site's** `assets/` folder. Same rules as in lessons; see [ActiveMD](#optional-activemd-document-0131).
 - **No** `lesson:` / `offering:` link resolver, **`Quiz`**, **`VideoPlayer`**, **`ResourceLink`**, or **`CourseImage`** on site pages.
 
 ### Site asset URLs vs visibility
@@ -229,19 +230,20 @@ Escape literal dollar signs when needed (e.g. `\$100`) to avoid accidental math 
 - [Auth and visibility](./auth-and-visibility.md)
 - [Content layout](./content-layout.md)
 
-## Optional ActiveMD document (0.11.0)
+## Optional ActiveMD document (0.13.1)
 
-Inside an authorized lesson, use a **literal string** attribute:
+In a lesson or on a site page, use a **literal string** attribute:
 
 ```mdx
 <ActiveDocument source="../assets/compound-interest.md" />
 ```
 
-The source is a UTF-8 Markdown file in that offering's `assets/` directory,
+The source is a UTF-8 Markdown file in that offering's (or, on site pages, that site's) `assets/` directory,
 limited to 64 KiB. Nested safe filenames work; URLs, absolute paths, traversal,
 symlinks and `.mdx` files are rejected. No browser endpoint fetches the source.
-The component inherits the enclosing learner/admin route's authorization; it is
-not registered on public site pages. Do not place secrets in document content.
+The component inherits the enclosing page's authorization: lessons need an
+enrolled learner or admin; site pages follow the site's visibility (public sites
+are public, so their calculator files are too). Do not place secrets in document content.
 
 The server uses the published sanitized `renderActive` pipeline and displays
 positioned author diagnostics. Numeric controls and math become live after
