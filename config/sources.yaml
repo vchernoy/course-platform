@@ -30,9 +30,13 @@ customers:
       # Users for all of this customer's classes (PRIVATE: real students' emails). Read-only token.
       # Its imports/ folder (exports from the previous platform) is dropped right after cloning:
       # only config/ and content/ of a source ever reach the build.
+      # Paid enrollments (Stripe webhook) are written here with a separate write token; until that
+      # token is set in Vercel, course pages show "Enrollment opens soon" instead of a pay button.
       - repo: vchernoy/investing-users
         id: users
         tokenEnv: GITHUB_TOKEN_VCHERNOY_USERS
+        enrollments:
+          tokenEnv: GITHUB_TOKEN_ENROLLMENTS_VCHERNOY
 
       # Course content (PRIVATE: paid course material). Same read-only token, which also covers this
       # repo. Its reference/ folder (exports from the previous platform) is dropped after cloning.
