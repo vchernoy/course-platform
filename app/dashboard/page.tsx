@@ -10,7 +10,7 @@ import {
   listOfferingSlugs,
   loadOffering,
 } from "@/lib/offerings";
-import { emailHasOfferingAccess } from "@/lib/students";
+import { emailAccessUntil, emailHasOfferingAccess } from "@/lib/students";
 
 type GroupKey = "courses" | "webinars" | "workshops";
 
@@ -34,7 +34,7 @@ function formatBadgeLabel(format: OfferingFormat): string {
   return "Workshop";
 }
 
-function OfferingCard({ slug, offering }: { slug: string; offering: OfferingMeta }) {
+function OfferingCard({ slug, offering, accessUntil }: { slug: string; offering: OfferingMeta; accessUntil: string | null }) {
   const href = `/offerings/${slug}`;
 
   const dateLine = [offering.startDate, offering.endDate].filter(Boolean).join(" → ");
@@ -68,6 +68,12 @@ function OfferingCard({ slug, offering }: { slug: string; offering: OfferingMeta
               <span className="font-medium text-zinc-700">Lessons </span>
               {describeOfferingSize(offering)}
             </p>
+            {accessUntil ? (
+              <p className="mt-2 text-sm text-zinc-600">
+                <span className="font-medium text-zinc-700">Access until </span>
+                {accessUntil}
+              </p>
+            ) : null}
           </div>
         </div>
         <Link
@@ -150,7 +156,7 @@ export default async function DashboardPage() {
                   <ul className="mt-4 space-y-4">
                     {items.map(({ slug, offering }) => (
                       <li key={slug}>
-                        <OfferingCard slug={slug} offering={offering} />
+                        <OfferingCard slug={slug} offering={offering} accessUntil={email ? emailAccessUntil(email, slug) : null} />
                       </li>
                     ))}
                   </ul>

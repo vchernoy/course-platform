@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
+import { EnrollmentSection } from "@/components/offering/EnrollmentSection";
 import {
   type OfferingFormat,
   effectiveOfferingVisibility,
@@ -99,6 +99,8 @@ export default async function PublicOfferingLandingPage({ params }: Props) {
           {offering.modules.map((mod) => (
             <li key={mod.slug}>
               <p className="font-semibold text-zinc-900">{mod.title}</p>
+              {mod.date ? <p className="mt-1 text-sm text-zinc-500">Live session {mod.date}</p> : null}
+              {mod.description ? <p className="mt-1 text-sm text-zinc-600">{mod.description}</p> : null}
               <ul className="mt-3 space-y-2 border-l border-zinc-200 pl-4">
                 {mod.lessons.map((les) => (
                   <li key={les.slug} className="text-sm text-zinc-700">
@@ -111,29 +113,7 @@ export default async function PublicOfferingLandingPage({ params }: Props) {
         </ol>
       </section>
 
-      <section
-        className="mt-12 space-y-4 border-t border-zinc-200 pt-10"
-        aria-labelledby="public-offering-cta-heading"
-      >
-        <h2 id="public-offering-cta-heading" className="sr-only">
-          Enrollment
-        </h2>
-        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-          <button
-            type="button"
-            disabled
-            className="inline-flex cursor-not-allowed justify-center rounded-lg bg-zinc-200 px-5 py-2.5 text-sm font-medium text-zinc-500 ring-1 ring-zinc-300/80"
-          >
-            Enrollment opens soon
-          </button>
-          <Link
-            href="/sign-in"
-            className="inline-flex justify-center text-sm font-medium text-zinc-700 underline-offset-2 hover:text-zinc-900 hover:underline sm:ml-1"
-          >
-            Already enrolled? Sign in
-          </Link>
-        </div>
-      </section>
+      <EnrollmentSection offeringSlug={offeringSlug} enrollment={offering.enrollment} />
     </main>
   );
 }

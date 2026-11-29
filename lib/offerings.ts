@@ -23,6 +23,22 @@ export type ModuleMeta = {
 };
 
 export type OfferingFormat = "course" | "webinar" | "workshop" | "mini-course";
+
+/**
+ * Semi-manual paid enrollment shown on the public page (/p/<slug>): a Stripe Payment Link (or any
+ * https checkout); after payment the owner adds the buyer's email to students.yaml.
+ */
+export type OfferingEnrollment = {
+  status: "open" | "closed" | "waitlist";
+  /** Display text, e.g. "$299" or "Free". */
+  price?: string;
+  /** https checkout link; required when status is open. */
+  paymentUrl?: string;
+  /** https link (form, mailto: is not allowed) for status waitlist. */
+  waitlistUrl?: string;
+  /** Extra line under the button, e.g. "Includes recordings for 3 months". */
+  note?: string;
+};
 export type OfferingVisibility = "private" | "public" | "unlisted";
 
 /** Loaded from `offering.yaml`. Same shape used by sidebar / lesson pages (formerly “course”). */
@@ -39,6 +55,8 @@ export type OfferingMeta = {
   visibility?: OfferingVisibility;
   /** Path under the offering folder for a cover/thumbnail; validated only (e.g. dashboard cards later). */
   coverImage?: string;
+  /** Paid enrollment for the public page; omitted means no enrollment button. */
+  enrollment?: OfferingEnrollment;
 };
 
 /** Alias kept so existing components can import `CourseMeta` without renaming files. */
@@ -51,6 +69,44 @@ function prefix(msg: string) {
 
 const FORMATS = new Set<OfferingFormat>(["course", "webinar", "workshop", "mini-course"]);
 const VISIBILITIES = new Set<OfferingVisibility>(["private", "public", "unlisted"]);
+
+function httpsUrl(raw: unknown, where: string): string {
+  if (typeof raw !== "string") throw new Error(prefix(`${where} must be an https URL`));
+  let u: URL;
+  try {
+    u = new URL(raw.trim());
+  } catch {
+    throw new Error(prefix(`${where} must be an https URL`));
+  }
+  if (u.protocol !== "https:") throw new Error(prefix(`${where} must be an https URL`));
+  return u.toString();
+}
+
+function parseEnrollment(raw: unknown): OfferingEnrollment {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(prefix("enrollment must be a mapping"));
+  }
+  const e = raw as Record<string, unknown>;
+  const status = e.status;
+  if (status !== "open" && status !== "closed" && status !== "waitlist") {
+    throw new Error(prefix('enrollment.status must be "open", "closed" or "waitlist"'));
+  }
+  const out: OfferingEnrollment = { status };
+  for (const key of ["price", "note"] as const) {
+    if (e[key] !== undefined) {
+      if (typeof e[key] !== "string" || !(e[key] as string).trim()) {
+        throw new Error(prefix(`enrollment.${key} must be a non-empty string`));
+      }
+      out[key] = (e[key] as string).trim();
+    }
+  }
+  if (e.paymentUrl !== undefined) out.paymentUrl = httpsUrl(e.paymentUrl, "enrollment.paymentUrl");
+  if (e.waitlistUrl !== undefined) out.waitlistUrl = httpsUrl(e.waitlistUrl, "enrollment.waitlistUrl");
+  if (status === "open" && !out.paymentUrl) {
+    throw new Error(prefix("enrollment.paymentUrl is required when enrollment.status is open"));
+  }
+  return out;
+}
 
 /** Validates parsed YAML from `offering.yaml`. */
 export function validateOfferingContent(raw: unknown): OfferingMeta {
@@ -222,6 +278,10 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
   }
   if (typeof o.coverImage === "string" && o.coverImage.trim()) {
     out.coverImage = o.coverImage.trim();
+  }
+
+  if (o.enrollment !== undefined) {
+    out.enrollment = parseEnrollment(o.enrollment);
   }
 
   return out;
