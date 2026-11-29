@@ -1,5 +1,5 @@
 import { renderActive } from "@vchernoy/remark-active";
-import { readActiveDocument } from "@/lib/active-document";
+import { readActiveDocument, readSiteActiveDocument } from "@/lib/active-document";
 import { ActiveDocumentClient } from "./ActiveDocumentClient";
 
 function renderDocument(source: string, preview: boolean) {
@@ -29,6 +29,19 @@ export function createActiveDocument(offeringSlug: string, preview = false) {
       text = readActiveDocument(offeringSlug, source);
     } catch {
       return <aside role="alert">ActiveDocument could not load. Use an existing .md file under this offering’s ../assets/ directory (maximum 64 KiB, no symlinks).</aside>;
+    }
+    return renderDocument(text, preview);
+  };
+}
+
+/** `<ActiveDocument source="../assets/x.md" />` on site pages: reads the site's own assets. */
+export function createSiteActiveDocument(siteSlug: string, preview = false) {
+  return function ActiveDocument({ source }: { source: string }) {
+    let text: string;
+    try {
+      text = readSiteActiveDocument(siteSlug, source);
+    } catch {
+      return <aside role="alert">ActiveDocument could not load. Use an existing .md file under this site’s ../assets/ directory (maximum 64 KiB, no symlinks).</aside>;
     }
     return renderDocument(text, preview);
   };
