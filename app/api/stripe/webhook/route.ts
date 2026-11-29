@@ -1,0 +1,43 @@
+import type Stripe from "stripe";
+import { handleStripeEvent } from "@/lib/checkout";
+import { customerOfOffering } from "@/lib/content-roots";
+import { writeEnrollmentRecord } from "@/lib/enrollment-writer";
+import { loadOffering } from "@/lib/offerings";
+import { stripeClient, stripeWebhookSecret } from "@/lib/stripe";
+
+export const runtime = "nodejs";
+
+/**
+ * Stripe webhook (#21). Verifies the signature, then records paid checkouts created by this platform
+ * as enrollment files in the customer's users repository. Answers 500 when a paid checkout of ours
+ * could not be recorded, so Stripe retries (for up to 3 days) and the failure shows in the dashboard.
+ */
+export async function POST(request: Request) {
+  const stripe = stripeClient();
+  const secret = stripeWebhookSecret();
+  if (!stripe || !secret) return new Response("Payments are not configured", { status: 503 });
+
+  const signature = request.headers.get("stripe-signature");
+  if (!signature) return new Response("Missing signature", { status: 400 });
+  const payload = await request.text();
+  let event: Stripe.Event;
+  try {
+    event = stripe.webhooks.constructEvent(payload, signature, secret);
+  } catch {
+    return new Response("Bad signature", { status: 400 });
+  }
+
+  try {
+    const outcome = await handleStripeEvent(event, {
+      loadOffering,
+      customerOfOffering,
+      writeRecord: (customer, record) => writeEnrollmentRecord(customer, record),
+    });
+    // No PII in logs: event, outcome, offering and checkout ids only.
+    console.info(`[stripe] ${event.id} ${event.type}: ${outcome.result}${"session" in outcome ? ` ${outcome.offering} ${outcome.session}` : ` (${outcome.reason})`}`);
+    return Response.json({ received: true, result: outcome.result });
+  } catch (e) {
+    console.error(`[stripe] ${event.id} ${event.type} failed: ${e instanceof Error ? e.message : String(e)}`);
+    return new Response("Could not record the enrollment", { status: 500 });
+  }
+}

@@ -1,0 +1,124 @@
+import fs from "fs";
+import path from "path";
+import yaml from "yaml";
+import { contentRoots, readContentFile } from "@/lib/content-roots";
+import { isIsoCalendarDate } from "./dates";
+import { isSafeSlug } from "@/lib/slug";
+
+/**
+ * Paid enrollments recorded by the Stripe webhook (#21): one YAML file per checkout, under
+ * `config/enrollments/<yyyy-mm>/<checkout session id>.yaml` in the customer's users source. Files are
+ * never edited by the platform after they are written; to revoke access, delete the file (or give an
+ * earlier `until`), to extend it, add a row in students.yaml (the most generous access wins).
+ */
+export type EnrollmentRecord = {
+  email: string;
+  offering: string;
+  /** Last day with access (inclusive, UTC); omitted means no end date. */
+  until?: string;
+  userId?: string;
+  name?: string;
+  /** ISO timestamp of the payment. */
+  paidAt: string;
+  /** Amount in minor units (48000 = $480.00) and currency, as charged. */
+  amount?: number;
+  currency?: string;
+  promoCode?: string;
+  stripeSession: string;
+  source: "stripe";
+};
+
+export const ENROLLMENTS_DIR = path.join("config", "enrollments");
+
+const SESSION_RE = /^cs_(test|live)_[A-Za-z0-9]{10,200}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Repository-relative path of a record: config/enrollments/2027-03/cs_live_….yaml */
+export function enrollmentRecordPath(record: Pick<EnrollmentRecord, "paidAt" | "stripeSession">): string {
+  if (!SESSION_RE.test(record.stripeSession)) throw new Error(`unexpected checkout session id ${JSON.stringify(record.stripeSession)}`);
+  const month = record.paidAt.slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(month)) throw new Error(`unexpected paidAt ${JSON.stringify(record.paidAt)}`);
+  return `config/enrollments/${month}/${record.stripeSession}.yaml`;
+}
+
+export function serializeEnrollmentRecord(record: EnrollmentRecord): string {
+  const header = "# Written by the course platform after a Stripe payment. Delete this file to revoke access.\n";
+  return header + yaml.stringify(record, { lineWidth: 0 });
+}
+
+/** Validates a parsed record; throws with a message naming the problem. */
+export function validateEnrollmentRecord(raw: unknown): EnrollmentRecord {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw new Error("record must be a mapping");
+  const r = raw as Record<string, unknown>;
+  const str = (key: string, required: boolean): string | undefined => {
+    const v = r[key];
+    if (v === undefined || v === null) {
+      if (required) throw new Error(`${key} is required`);
+      return undefined;
+    }
+    if (typeof v !== "string" || !v.trim()) throw new Error(`${key} must be a non-empty string`);
+    return v.trim();
+  };
+  const email = str("email", true)!;
+  if (!EMAIL_RE.test(email)) throw new Error("email is not an email address");
+  const offering = str("offering", true)!;
+  if (!isSafeSlug(offering)) throw new Error("offering must be an offering slug");
+  // YAML may turn an unquoted date into a Date.
+  const untilRaw = r.until instanceof Date ? r.until.toISOString().slice(0, 10) : str("until", false);
+  if (untilRaw !== undefined && !isIsoCalendarDate(untilRaw)) throw new Error("until must be YYYY-MM-DD");
+  const paidAt = r.paidAt instanceof Date ? r.paidAt.toISOString() : str("paidAt", true)!;
+  if (Number.isNaN(Date.parse(paidAt))) throw new Error("paidAt must be a timestamp");
+  const stripeSession = str("stripeSession", true)!;
+  if (!SESSION_RE.test(stripeSession)) throw new Error("stripeSession must be a Stripe checkout session id");
+  if (r.source !== "stripe") throw new Error('source must be "stripe"');
+  if (r.amount !== undefined && (typeof r.amount !== "number" || !Number.isInteger(r.amount) || r.amount < 0)) {
+    throw new Error("amount must be a whole number of minor units");
+  }
+  const out: EnrollmentRecord = { email, offering, paidAt, stripeSession, source: "stripe" };
+  if (untilRaw) out.until = untilRaw;
+  for (const key of ["userId", "name", "currency", "promoCode"] as const) {
+    const v = str(key, false);
+    if (v) out[key] = v;
+  }
+  if (typeof r.amount === "number") out.amount = r.amount;
+  return out;
+}
+
+const MAX_DEPTH = 3;
+
+function listYamlFiles(dir: string, depth = 0): string[] {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(/*turbopackIgnore: true*/ dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const out: string[] = [];
+  for (const e of entries) {
+    const p = path.join(/*turbopackIgnore: true*/ dir, e.name);
+    if (e.isDirectory() && depth < MAX_DEPTH) out.push(...listYamlFiles(p, depth + 1));
+    else if (e.isFile() && /\.ya?ml$/.test(e.name)) out.push(p);
+  }
+  return out.sort();
+}
+
+/**
+ * Every valid enrollment record in the customer's sources. A file that does not parse is logged and
+ * skipped, so one bad file never locks other students out; records are written by the platform and
+ * validated before writing, so this should not happen in practice.
+ */
+export function loadEnrollmentRecords(customer: string): EnrollmentRecord[] {
+  const records: EnrollmentRecord[] = [];
+  for (const root of contentRoots()) {
+    if (root.customer !== customer) continue;
+    for (const file of listYamlFiles(path.join(/*turbopackIgnore: true*/ root.dir, ENROLLMENTS_DIR))) {
+      try {
+        records.push(validateEnrollmentRecord(yaml.parse(readContentFile(file))));
+      } catch (e) {
+        // No PII: a repository-relative path (checkout id) and the validation message.
+        console.error(`[enrollments] skipped ${path.relative(root.dir, file)}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+  }
+  return records;
+}

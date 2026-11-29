@@ -1,4 +1,8 @@
-import { currentUser } from "@clerk/nextjs/server";
+import { auth, currentUser } from "@clerk/nextjs/server";
+import { cookies } from "next/headers";
+import { grantCookieName, verifyGrant } from "@/lib/paid-access-grant";
+import { isSafeSlug } from "@/lib/slug";
+import { stripeWebhookSecret } from "@/lib/stripe";
 import { emailHasOfferingAccess, normalizeEmail } from "@/lib/students";
 
 /**
@@ -26,6 +30,25 @@ export function canAccessOffering(
 ): boolean {
   if (!email) return false;
   return emailHasOfferingAccess(email, offeringSlug);
+}
+
+/**
+ * True when the signed-in user holds a valid post-payment grant for this offering (set by
+ * /p/<slug>/checkout/return after Stripe confirmed the payment; bridges the wait for the deploy that
+ * publishes their enrollment record).
+ */
+export async function hasPaidAccessGrant(offeringSlug: string): Promise<boolean> {
+  const secret = stripeWebhookSecret();
+  if (!secret || !isSafeSlug(offeringSlug)) return false;
+  const { userId } = await auth();
+  if (!userId) return false;
+  const value = (await cookies()).get(grantCookieName(offeringSlug))?.value;
+  return verifyGrant(secret, offeringSlug, userId, value, Math.floor(Date.now() / 1000));
+}
+
+/** Enrolled (students.yaml or a paid record), or paid moments ago (grant cookie). */
+export async function canAccessOfferingNow(email: string | undefined, offeringSlug: string): Promise<boolean> {
+  return canAccessOffering(email, offeringSlug) || (await hasPaidAccessGrant(offeringSlug));
 }
 
 /** @deprecated use canAccessOffering — same behavior */

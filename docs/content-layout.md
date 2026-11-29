@@ -14,7 +14,7 @@ Optional fields:
 - **`visibility`** — `private` \| `public` \| `unlisted` (omitted → private for `/p` routing; see [Auth and visibility](./auth-and-visibility.md))
 - **`published`** — boolean; metadata only, no runtime gate today
 - **`coverImage`** — path string under the offering folder; validated, not rendered in UI yet
-- **`enrollment`** — the call to action on the public page `/p/<slug>` (needs `visibility: public` or `unlisted`). See [Selling a course](./selling-a-course.md).
+- **`enrollment`** — the call to action on the public page `/p/<slug>` (needs `visibility: public` or `unlisted`): `amount` for platform checkout, or `paymentUrl` for a payment link. **`access.course`** (e.g. `3 months`) sets how long paid access lasts. See [Selling a course](./selling-a-course.md).
 
   ```yaml
   enrollment:
