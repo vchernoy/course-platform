@@ -10,19 +10,21 @@ type Props = {
 export function PortalHeader({ email, activeNav }: Props) {
   return (
     <header className="border-b border-zinc-200 bg-white shadow-sm">
-      <div className="mx-auto flex max-w-5xl flex-col gap-4 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-        <div className="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-baseline sm:gap-3">
+      {/* One row on phones: the email and the Style label are hidden there (the email is in the course
+          sidebar menu). If it still does not fit, the nav wraps to a second row instead of overflowing. */}
+      <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3 sm:px-6 sm:py-4">
+        <div className="flex min-w-0 items-baseline gap-3">
           <Link
             href="/"
-            className="text-lg font-semibold tracking-tight text-zinc-900 hover:text-zinc-700"
+            className="whitespace-nowrap text-base font-semibold sm:text-lg tracking-tight text-zinc-900 hover:text-zinc-700"
           >
             Course Platform
           </Link>
-          <span className="truncate text-sm text-zinc-600" title={email ?? undefined}>
+          <span className="hidden truncate text-sm text-zinc-600 sm:inline" title={email ?? undefined}>
             {email ?? "—"}
           </span>
         </div>
-        <nav className="flex flex-wrap items-center gap-3 sm:justify-end">
+        <nav className="ml-auto flex flex-wrap items-center justify-end gap-2 sm:gap-3">
           {activeNav === "offering" ? (
             <Link
               href="/dashboard"
@@ -31,7 +33,7 @@ export function PortalHeader({ email, activeNav }: Props) {
               Dashboard
             </Link>
           ) : (
-            <span className="text-sm font-medium text-zinc-500">Dashboard</span>
+            <span className="hidden text-sm font-medium text-zinc-500 sm:inline">Dashboard</span>
           )}
           <StylePicker />
           <DashboardSignOutButton />

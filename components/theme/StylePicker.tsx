@@ -35,12 +35,13 @@ export function StylePicker({ className }: Props) {
 
   return (
     <label htmlFor={id} className={`inline-flex items-center gap-2 text-sm text-zinc-600 ${className ?? ""}`}>
-      Style
+      {/* Visible from sm up; on phones the select alone keeps the header on one row. */}
+      <span className="sr-only sm:not-sr-only">Style</span>
       <select
         id={id}
         value={style}
         onChange={(event) => choose(styleChoice(event.target.value))}
-        className="rounded-lg border border-zinc-300 bg-white px-2 py-1 text-sm text-zinc-800"
+        className="max-w-[6rem] rounded-lg border border-zinc-300 bg-white px-2 py-1 text-sm text-zinc-800 sm:max-w-none"
       >
         {STYLES.map((option) => (
           <option key={option.id} value={option.id}>
