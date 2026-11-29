@@ -6,6 +6,8 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import yaml from "yaml";
 import { describeOfferingSize, findLessonModule, validateOfferingContent } from "../lib/offerings";
+import { validateVideosContent } from "../lib/offering-videos";
+import { validateResourcesContent } from "../lib/offering-resources";
 
 const base = (modules: unknown[]) => ({ title: "T", format: "course", modules });
 const page = (slug: string) => ({ slug, title: slug });
@@ -64,7 +66,9 @@ describe("npm run new-offering", () => {
       assert.deepEqual(o.modules.slice(0, 2).map((m) => m.date), ["2027-03-01", "2027-03-08"]);
       assert.equal(o.modules[8]!.video, "lesson-09-recording");
       for (const m of o.modules) for (const l of m.lessons) assert.ok(fs.existsSync(path.join(dir, m.slug, `${l.slug}.mdx`)), `${m.slug}/${l.slug}.mdx`);
-      assert.ok(fs.existsSync(path.join(dir, "videos.yaml")));
+      // The lesson page loads videos.yaml for every page; a fresh course must parse (Codex P1 on #33).
+      assert.deepEqual(validateVideosContent(yaml.parse(fs.readFileSync(path.join(dir, "videos.yaml"), "utf8"))), {});
+      assert.deepEqual(validateResourcesContent(yaml.parse(fs.readFileSync(path.join(dir, "resources.yaml"), "utf8"))), {});
       assert.ok(!fs.existsSync(path.join(dir, "README.md")));
       assert.equal(describeOfferingSize(o), "9 lessons");
 

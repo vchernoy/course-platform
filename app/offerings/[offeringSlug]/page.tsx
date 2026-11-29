@@ -7,6 +7,7 @@ import {
   getOrderedLessons,
   loadOffering,
 } from "@/lib/offerings";
+import { loadOfferingVideos, type OfferingVideoMap } from "@/lib/offering-videos";
 import { isSafeSlug } from "@/lib/slug";
 
 type Props = {
@@ -44,6 +45,14 @@ export default async function OfferingOverviewPage({ params }: Props) {
     offering = loadOffering(offeringSlug);
   } catch {
     notFound();
+  }
+
+  // Recordings named in offering.yaml only count once videos.yaml has them.
+  let videos: OfferingVideoMap = {};
+  try {
+    videos = loadOfferingVideos(offeringSlug);
+  } catch {
+    videos = {};
   }
 
   const lessons = getOrderedLessons(offering);
@@ -97,9 +106,9 @@ export default async function OfferingOverviewPage({ params }: Props) {
           {offering.modules.map((mod) => (
             <li key={mod.slug}>
               <p className="font-semibold text-zinc-900">{mod.title}</p>
-              {mod.date || mod.video ? (
+              {mod.date || (mod.video && videos[mod.video]) ? (
                 <p className="mt-1 text-sm text-zinc-500">
-                  {[mod.date ? `Live session ${mod.date}` : null, mod.video ? "Recording available" : null]
+                  {[mod.date ? `Live session ${mod.date}` : null, mod.video && videos[mod.video] ? "Recording available" : null]
                     .filter(Boolean)
                     .join(" · ")}
                 </p>
