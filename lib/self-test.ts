@@ -141,8 +141,11 @@ export function isCorrect(q: SelfTestQuestion, r: SelfTestResponse): boolean {
     }
     case "number": {
       const n = typeof r === "string" ? parseNumberAnswer(r) : null;
-      // A tiny epsilon so 0.1 + 0.2-style answers with tolerance 0 still count.
-      return n !== null && Math.abs(n - q.answer) <= q.tolerance + 1e-9 * Math.max(1, Math.abs(q.answer));
+      if (n === null) return false;
+      // Only floating-point rounding slack (a few ulps of the larger value), so "0.1 + 0.2" matches 0.3
+      // with tolerance 0 but a real difference never counts, however large or small the numbers are.
+      const rounding = 4 * Number.EPSILON * Math.max(Math.abs(n), Math.abs(q.answer));
+      return Math.abs(n - q.answer) <= q.tolerance + rounding;
     }
   }
 }

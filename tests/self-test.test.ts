@@ -80,6 +80,16 @@ describe("grading", () => {
     const exact = parseSelfTest("- question: Q\n  answer: 0.3\n").questions[0]!;
     assert.equal(isCorrect(exact, String(0.1 + 0.2)), true);
     assert.equal(isCorrect(exact, "0.31"), false);
+    // Rounding slack never widens the author's tolerance, for large or tiny answers.
+    const big = parseSelfTest("- question: Q\n  answer: 1000000000\n").questions[0]!;
+    assert.equal(isCorrect(big, "1000000000"), true);
+    assert.equal(isCorrect(big, "1000000001"), false);
+    const tiny = parseSelfTest("- question: Q\n  answer: 1e-10\n").questions[0]!;
+    assert.equal(isCorrect(tiny, "0.0000000001"), true);
+    assert.equal(isCorrect(tiny, "0"), false);
+    const ranged = parseSelfTest("- question: Q\n  answer: 100\n  tolerance: 0.5\n").questions[0]!;
+    assert.equal(isCorrect(ranged, "100.5"), true);
+    assert.equal(isCorrect(ranged, "100.51"), false);
   });
   it("rejects malformed component data", () => {
     assert.equal(isSelfTestData({ questions: [{ type: "single", question: "Q", choices: ["a", "b"], answer: 5 }] }), false);
