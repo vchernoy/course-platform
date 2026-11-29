@@ -1,6 +1,7 @@
 import fs from "fs";
 import yaml from "yaml";
 import { customerConfigFiles, customerOfOffering, readContentFile } from "@/lib/content-roots";
+import { isIsoCalendarDate } from "./dates";
 import { isSafeSlug } from "@/lib/slug";
 
 /**
@@ -18,12 +19,10 @@ export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
 /** YAML turns unquoted 2027-06-30 into a Date; accept both. */
 function asIsoDate(raw: unknown): string | null {
   if (raw instanceof Date && !Number.isNaN(raw.getTime())) return raw.toISOString().slice(0, 10);
-  if (typeof raw === "string" && DATE_RE.test(raw.trim())) return raw.trim();
+  if (typeof raw === "string" && isIsoCalendarDate(raw.trim())) return raw.trim();
   return null;
 }
 

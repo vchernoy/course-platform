@@ -48,6 +48,7 @@ describe("students.yaml access end dates", () => {
 
   it("rejects malformed entries", () => {
     assert.throws(() => students("students:\n  - email: x@example.com\n    offerings: [{ offering: c, until: soon }]\n"), /until must be YYYY-MM-DD/);
+    assert.throws(() => students('students:\n  - email: x@example.com\n    offerings: [{ offering: c, until: "2027-02-30" }]\n'), /until must be YYYY-MM-DD/);
     assert.throws(() => students("students:\n  - email: x@example.com\n    offerings: [{ until: 2027-01-01 }]\n"), /offering must be a non-empty string/);
     assert.throws(() => students("students:\n  - email: x@example.com\n    offerings: [{ offering: Bad Slug }]\n"), /invalid offering slug/);
   });
