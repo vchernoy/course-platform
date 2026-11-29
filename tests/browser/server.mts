@@ -4,10 +4,37 @@ import { build } from "esbuild";
 import { renderActive } from "@vchernoy/remark-active";
 import { createRequire } from "node:module";
 const { readActiveDocument } = createRequire(import.meta.url)("../../lib/active-document.ts");
+const { parseSelfTest } = createRequire(import.meta.url)("../../lib/self-test.ts");
+const selfTest = JSON.stringify(parseSelfTest(`
+title: Check yourself
+questions:
+  - question: What does compounding mean?
+    choices: [Returns earn further returns, Only the principal grows]
+    answer: Returns earn further returns
+    explanation: Reinvested returns grow too.
+  - question: Which accounts are tax-advantaged?
+    choices: [Roth IRA, Taxable brokerage, HSA]
+    answer: [Roth IRA, HSA]
+  - question: Bonds never lose value.
+    answer: false
+  - question: $1,000 at 10% for 2 years grows to?
+    answer: 1210
+    tolerance: 0.5
+    unit: dollars
+`));
 const html = renderActive(readActiveDocument("investing-basics-2026-05", "../assets/compound-interest.md"), { locale: "en-US" }).html;
 async function start() {
 const bundle = await build({ entryPoints: ["tests/browser/entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
+const selfTestBundle = await build({ entryPoints: ["tests/browser/self-test-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
 createServer((req, res) => {
+  // Some browser builds ask for a favicon; answer it so their console stays free of 404s.
+  if (req.url === "/favicon.ico") { res.writeHead(204); res.end(); return; }
+  if (req.url === "/self-test.js") { res.setHeader("Content-Type", "text/javascript"); res.end(selfTestBundle.outputFiles[0].text); return; }
+  if (req.url === "/selftest") {
+    res.setHeader("Content-Type", "text/html");
+    res.end('<!doctype html><meta name="viewport" content="width=device-width"><div id="root"></div><script type="application/json" id="selftest-payload">' + selfTest.replace(/</g, "\\u003c") + '</script><script type="module" src="/self-test.js"></script>');
+    return;
+  }
   if (req.url === "/bundle.js") { res.setHeader("Content-Type", "text/javascript"); res.end(bundle.outputFiles[0].text); return; }
   if (req.url !== "/") { res.writeHead(404); res.end(); return; }
   res.setHeader("Content-Type", "text/html");
