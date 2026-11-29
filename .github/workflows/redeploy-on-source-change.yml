@@ -1,0 +1,97 @@
+name: Redeploy when content sources change
+
+# Content, students and paid enrollments live in other repositories (config/sources.yaml). Vercel
+# only builds on pushes to this repository, so this job compares the sources' current commits with
+# the ones the live site was built from (/build-info.json) and calls the Vercel deploy hook when they
+# differ. Most runs end in seconds with "up to date". See docs/content-sources.md.
+#
+# Setup (repository Settings → Secrets and variables → Actions):
+#   VERCEL_DEPLOY_HOOK  secret: a Vercel deploy hook for branch main (it can only start a build)
+#   SOURCES_READ_TOKEN  secret: a read-only fine-grained token for the private source repositories
+#   SITE_URL            variable (optional): defaults to https://course-platform.vchernoy.xyz
+
+on:
+  schedule:
+    - cron: "*/15 * * * *" # GitHub may start scheduled runs a few minutes late
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only report; never call the deploy hook"
+        type: boolean
+        default: false
+      force:
+        description: "Deploy even if nothing changed"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: redeploy-on-source-change
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SITE_URL: ${{ vars.SITE_URL || 'https://course-platform.vchernoy.xyz' }}
+      SOURCES_READ_TOKEN: ${{ secrets.SOURCES_READ_TOKEN }}
+      HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+      DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+      FORCE: ${{ inputs.force && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+
+      - name: Compare the sources with the live build
+        id: compare
+        run: |
+          set -euo pipefail
+          current=$(npx tsx scripts/sources-fingerprint.ts)
+          deployed=$(curl -fsS --max-time 20 "$SITE_URL/build-info.json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).sources||"")}catch{console.log("")}})' || true)
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          if [ "$FORCE" = "true" ]; then
+            echo "Forced deploy requested."; echo "changed=true" >> "$GITHUB_OUTPUT"
+          elif [ "$current" = "$deployed" ]; then
+            echo "Live site is up to date."; echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Sources changed since the live build (live: ${deployed:-unknown})."; echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Skip if this exact state already triggered a deploy in the last 20 minutes (the build is
+      # probably still running); after that, retry, e.g. when a deploy failed.
+      - name: Recent trigger for this state?
+        if: steps.compare.outputs.changed == 'true' && env.FORCE != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .last-trigger
+          key: deploy-trigger-${{ steps.compare.outputs.current }}-${{ github.run_id }}
+          restore-keys: deploy-trigger-${{ steps.compare.outputs.current }}-
+
+      - name: Call the Vercel deploy hook
+        id: deploy
+        if: steps.compare.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          if [ "$FORCE" != "true" ] && [ -f .last-trigger ] && [ $(( $(date +%s) - $(cat .last-trigger) )) -lt 1200 ]; then
+            echo "A deploy for this state was triggered less than 20 minutes ago; waiting for it."; exit 0
+          fi
+          if [ "$DRY_RUN" = "true" ]; then echo "Dry run: would call the deploy hook."; exit 0; fi
+          if [ -z "$HOOK" ]; then echo "::warning::VERCEL_DEPLOY_HOOK is not set; cannot deploy."; exit 0; fi
+          curl -fsS --max-time 30 -X POST "$HOOK" > /dev/null
+          date +%s > .last-trigger
+          echo "triggered=true" >> "$GITHUB_OUTPUT"
+          echo "Deploy triggered."
+
+      - name: Remember the trigger
+        if: steps.deploy.outputs.triggered == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .last-trigger
+          key: deploy-trigger-${{ steps.compare.outputs.current }}-${{ github.run_id }}

@@ -44,3 +44,6 @@ yarn-error.log*
 
 # GitHub content sources cloned at build time (config/sources.yaml) — see docs/content-sources.md
 /external-content/
+
+# written by scripts/sync-sources.ts at build time
+/public/build-info.json
