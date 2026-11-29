@@ -20,9 +20,17 @@ function signature(secret: string, offeringSlug: string, userId: string, expires
     .digest("base64url");
 }
 
-export function signGrant(secret: string, offeringSlug: string, userId: string, nowSeconds: number): string {
-  const expires = nowSeconds + GRANT_TTL_SECONDS;
-  return `${userId}.${expires}.${signature(secret, offeringSlug, userId, expires)}`;
+/**
+ * When a grant for a checkout created at `checkoutCreatedSeconds` stops working: a fixed window from
+ * the checkout, so revisiting the saved return URL later can't extend access (e.g. after the paid
+ * access ended or was revoked by deleting the record).
+ */
+export function grantExpiresAt(checkoutCreatedSeconds: number): number {
+  return checkoutCreatedSeconds + GRANT_TTL_SECONDS;
+}
+
+export function signGrant(secret: string, offeringSlug: string, userId: string, expiresSeconds: number): string {
+  return `${userId}.${expiresSeconds}.${signature(secret, offeringSlug, userId, expiresSeconds)}`;
 }
 
 export function verifyGrant(

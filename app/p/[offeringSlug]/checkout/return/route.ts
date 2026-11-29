@@ -1,7 +1,7 @@
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse, type NextRequest } from "next/server";
 import { platformCheckoutMetadata } from "@/lib/checkout";
-import { GRANT_TTL_SECONDS, grantCookieName, signGrant } from "@/lib/paid-access-grant";
+import { grantCookieName, grantExpiresAt, signGrant } from "@/lib/paid-access-grant";
 import { isSafeSlug } from "@/lib/slug";
 import { stripeClient, stripeWebhookSecret } from "@/lib/stripe";
 
@@ -42,13 +42,18 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   }
   if (session.payment_status !== "paid") return thanks("processing");
 
+  // The grant window is fixed from the checkout's creation, not from this visit: reopening a saved
+  // return URL later never grants (or extends) access. By then the enrollment record is live.
+  const now = Math.floor(Date.now() / 1000);
+  const expires = grantExpiresAt(session.created);
   const response = thanks("enrolled");
-  response.cookies.set(grantCookieName(offeringSlug), signGrant(secret, offeringSlug, userId, Math.floor(Date.now() / 1000)), {
+  if (expires <= now) return response;
+  response.cookies.set(grantCookieName(offeringSlug), signGrant(secret, offeringSlug, userId, expires), {
     httpOnly: true,
     secure: origin.startsWith("https:"),
     sameSite: "lax",
     path: "/",
-    maxAge: GRANT_TTL_SECONDS,
+    maxAge: expires - now,
   });
   return response;
 }

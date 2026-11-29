@@ -24,7 +24,7 @@ import {
 import { writeEnrollmentRecord } from "../lib/enrollment-writer";
 import { customerOfOffering } from "../lib/content-roots";
 import { loadOffering, validateOfferingContent } from "../lib/offerings";
-import { GRANT_TTL_SECONDS, signGrant, verifyGrant } from "../lib/paid-access-grant";
+import { GRANT_TTL_SECONDS, grantExpiresAt, signGrant, verifyGrant } from "../lib/paid-access-grant";
 import { enrollmentsSource, validateSourcesContent } from "../lib/sources";
 import { emailAccessUntil, emailHasOfferingAccess, studentAllowsOffering } from "../lib/students";
 
@@ -243,7 +243,7 @@ describe("checkout session and webhook", () => {
 describe("post-payment grant cookie", () => {
   const secret = "whsec_test";
   const now = 1_800_000_000;
-  const value = signGrant(secret, "spring-2027", "user_123", now);
+  const value = signGrant(secret, "spring-2027", "user_123", grantExpiresAt(now));
   it("is valid only for the same offering, user and secret, until it expires", () => {
     assert.equal(verifyGrant(secret, "spring-2027", "user_123", value, now + 60), true);
     assert.equal(verifyGrant(secret, "spring-2027", "user_999", value, now), false);
@@ -257,8 +257,18 @@ describe("post-payment grant cookie", () => {
     assert.equal(verifyGrant(secret, "spring-2027", "user_123", `${who}.${Number(exp) + 3600}.${sig}`, now), false);
     assert.equal(verifyGrant(secret, "spring-2027", "user_123", `${who}.${exp}.${sig!.slice(0, -2)}xx`, now), false);
     // A validly signed grant that claims to last longer than the TTL is refused too.
-    const far = signGrant(secret, "spring-2027", "user_123", now + 10 * GRANT_TTL_SECONDS);
+    const far = signGrant(secret, "spring-2027", "user_123", grantExpiresAt(now + 10 * GRANT_TTL_SECONDS));
     assert.equal(verifyGrant(secret, "spring-2027", "user_123", far, now), false);
+  });
+  it("is bounded by the checkout's creation time, however late the return URL is reopened", () => {
+    const checkoutCreated = now - 2 * 60 * 60;
+    assert.equal(grantExpiresAt(checkoutCreated), checkoutCreated + GRANT_TTL_SECONDS);
+    // Reopened 2 hours after the checkout: the grant lasts 4 more hours, not 6.
+    const late = signGrant(secret, "spring-2027", "user_123", grantExpiresAt(checkoutCreated));
+    assert.equal(verifyGrant(secret, "spring-2027", "user_123", late, now + 4 * 60 * 60 - 1), true);
+    assert.equal(verifyGrant(secret, "spring-2027", "user_123", late, now + 4 * 60 * 60), false);
+    // A checkout older than the window yields an already-expired grant.
+    assert.ok(grantExpiresAt(now - GRANT_TTL_SECONDS - 1) <= now);
   });
 });
 
