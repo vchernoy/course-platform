@@ -25,6 +25,7 @@ If someone obtains a **direct** `/api/site-assets/...` URL: for **public/unliste
 Configured in [`app/offerings/[offeringSlug]/[lessonSlug]/page.tsx`](../app/offerings/%5BofferingSlug%5D/%5BlessonSlug%5D/page.tsx):
 
 - **`next-mdx-remote/rsc`** — `compileMDX`, default **`blockJS: true`**
+- **remark-gfm** — tables, strikethrough (`~~x~~`; a single `~` stays text, e.g. `~5%`), autolinked URLs, footnotes. Tables are wrapped in a focusable scroll region ([`lib/mdx-tables.ts`](../lib/mdx-tables.ts)), see [Tables](#tables)
 - **remark-directive** + custom remark step for callouts/details ([`lib/mdx-callouts.ts`](../lib/mdx-callouts.ts))
 - **remark-math** / **rehype-katex** for LaTeX
 - **rehype-slug** — assigns heading ids (see [Heading anchors](#heading-anchors))
@@ -228,6 +229,21 @@ Unknown ids or missing files (local) render an amber notice in the lesson.
 - Component: [`SiteImage`](../components/mdx/SiteImage.tsx) is wired as the default **`img`** mapper for site MDX; **`src`** is relative to **`content/sites/<siteSlug>/assets/`** unless **`http(s)`** or absolute **`/`**.
 
 See **Site pages (`/s/*`)** above and [Auth and visibility — Site asset API](./auth-and-visibility.md#site-asset-api).
+
+## Tables
+
+Write GitHub-style Markdown tables; alignment colons (`---:`) are respected. Inline Markdown works in cells.
+
+```md
+| Account | Taxed going in? | Taxed coming out? |
+| --- | --- | --- |
+| Traditional IRA | No | Yes |
+| **Roth IRA** | Yes | No |
+```
+
+- Each table sits in a `div.table-scroll` region (`role="region"`, `aria-label="Table"`, `tabindex="0"`): a wide table scrolls inside its own box on phones and can be scrolled by keyboard, instead of widening the page.
+- Borders and the header tint come from the text color, so tables stay readable in every style.
+- Tables inside ```` ````active-md ```` blocks are rendered by ActiveMD itself and can hold `:value[…]` and `:edit[…]` controls.
 
 ## Callouts (directives)
 
