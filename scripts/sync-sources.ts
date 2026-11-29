@@ -4,6 +4,9 @@
  * Runs as the npm `prebuild` script (and `npm run sync:sources`). Private repos name an environment
  * variable that holds a read-only GitHub token (`tokenEnv:`); public repos need none.
  *
+ * Only `config/` and `content/` of each clone are kept (under the source's `path:` if set); every
+ * other file is deleted right after cloning, so it is never part of a build.
+ *
  * Strict mode (on Vercel, or SOURCES_STRICT=1): any source that cannot be fetched fails the build,
  * so a deploy never silently drops a customer's students or courses.
  * Otherwise (local dev, CI): such sources are skipped with a warning.
@@ -14,6 +17,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { loadEnvConfig } from "@next/env";
+import { keepOnlyPlatformFolders } from "../lib/source-prune";
 import { EXTERNAL_CONTENT_DIR, githubCloneDir, loadSourcesConfig, sourceRootDir } from "../lib/sources";
 
 const projectRoot = process.cwd();
@@ -106,6 +110,8 @@ for (const customer of config.customers) {
         const target = githubCloneDir(projectRoot, customer.id, source.id);
         fs.mkdirSync(path.dirname(target), { recursive: true });
         clone(source.repo, source.ref, token, target);
+        // Only config/ and content/ are used; drop the rest (e.g. raw exports with personal data).
+        keepOnlyPlatformFolders(target, source.path);
       }
       const root = sourceRootDir(projectRoot, customer.id, source);
       if (!fs.existsSync(root)) {
