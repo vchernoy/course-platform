@@ -33,6 +33,16 @@ Restart `npm run dev` after changing `.env.local`.
 > Every source of a customer may have its own `config/students.yaml` (and `config/admins.yaml`); they are combined, and only grant access to that customer's offerings and sites. See [Content sources](./content-sources.md).
 
 - Each row: **`email`** and **`offerings`** — array of folder slugs under `content/offerings/`.
+- An item can also be `{ offering: <slug>, until: YYYY-MM-DD }`: access ends after that day (UTC, inclusive). Extend by changing the date. The dashboard shows "Access until …". When several files list the same enrollment, the most generous wins (no date beats a date; otherwise the later date).
+
+  ```yaml
+  students:
+    - email: ann@example.com
+      offerings:
+        - roth-ira-webinar-2026-04            # no end date
+        - offering: spring-2027
+          until: 2027-07-31                   # recordings until end of July
+  ```
 - Legacy **`courses`** array is accepted and normalized to **`offerings`**.
 - Emails are trimmed and compared case-insensitively.
 - [`getCurrentUserEmail`](../lib/authz.ts) prefers Clerk primary email, else first verified email.

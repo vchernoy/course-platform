@@ -3,7 +3,11 @@ import yaml from "yaml";
 import { customerConfigFiles, customerOfOffering, readContentFile } from "@/lib/content-roots";
 import { isSafeSlug } from "@/lib/slug";
 
-export type StudentEntry = { email: string; offerings: string[] };
+/**
+ * One student row. `until` holds optional per-offering access end dates (YYYY-MM-DD, inclusive,
+ * UTC); an offering without an entry there has no end date.
+ */
+export type StudentEntry = { email: string; offerings: string[]; until?: Record<string, string> };
 export type StudentsConfig = { students: StudentEntry[] };
 
 function prefix(msg: string) {
@@ -14,11 +18,24 @@ export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** YAML turns unquoted 2027-06-30 into a Date; accept both. */
+function asIsoDate(raw: unknown): string | null {
+  if (raw instanceof Date && !Number.isNaN(raw.getTime())) return raw.toISOString().slice(0, 10);
+  if (typeof raw === "string" && DATE_RE.test(raw.trim())) return raw.trim();
+  return null;
+}
+
+/**
+ * Each item is a slug, or `{ offering: <slug>, until: YYYY-MM-DD }` for access that ends
+ * (e.g. recordings available until 3 months after the course; extend by changing the date).
+ */
 function normalizeOfferingSlugs(
   raw: unknown,
   studentIndex: string,
   arrayLabel: string
-): string[] {
+): { slugs: string[]; until: Record<string, string> } {
   if (!Array.isArray(raw)) {
     throw new Error(prefix(`${studentIndex}.${arrayLabel} must be an array`));
   }
@@ -26,24 +43,34 @@ function normalizeOfferingSlugs(
     throw new Error(prefix(`${studentIndex}.${arrayLabel} must contain at least one slug`));
   }
   const slugs: string[] = [];
+  const until: Record<string, string> = {};
   for (let ci = 0; ci < raw.length; ci++) {
     const c = raw[ci];
-    if (typeof c !== "string" || !c.trim()) {
-      throw new Error(
-        prefix(`${studentIndex}.${arrayLabel}[${ci}] must be a non-empty string`)
-      );
+    const where = `${studentIndex}.${arrayLabel}[${ci}]`;
+    let slug: string;
+    if (typeof c === "string" && c.trim()) {
+      slug = c.trim();
+    } else if (c !== null && typeof c === "object" && !Array.isArray(c)) {
+      const o = c as Record<string, unknown>;
+      const name = o.offering ?? o.slug;
+      if (typeof name !== "string" || !name.trim()) {
+        throw new Error(prefix(`${where}.offering must be a non-empty string`));
+      }
+      slug = name.trim();
+      if (o.until !== undefined) {
+        const date = asIsoDate(o.until);
+        if (!date) throw new Error(prefix(`${where}.until must be YYYY-MM-DD`));
+        until[slug] = date;
+      }
+    } else {
+      throw new Error(prefix(`${where} must be an offering slug or { offering, until }`));
     }
-    const slug = c.trim();
     if (!isSafeSlug(slug)) {
-      throw new Error(
-        prefix(
-          `${studentIndex}.${arrayLabel}[${ci}] invalid offering slug: ${JSON.stringify(slug)}`
-        )
-      );
+      throw new Error(prefix(`${where} invalid offering slug: ${JSON.stringify(slug)}`));
     }
     slugs.push(slug);
   }
-  return slugs;
+  return { slugs, until };
 }
 
 /** Validates parsed YAML; throws with a clear message if shape is invalid. */
@@ -74,59 +101,92 @@ export function validateStudentsContent(raw: unknown): StudentsConfig {
       throw new Error(prefix(`students[${i}].email must be a non-empty string`));
     }
 
-    let offerings: string[];
+    let parsed: { slugs: string[]; until: Record<string, string> };
     if ("offerings" in s && s.offerings !== undefined) {
-      offerings = normalizeOfferingSlugs(s.offerings, `students[${i}]`, "offerings");
+      parsed = normalizeOfferingSlugs(s.offerings, `students[${i}]`, "offerings");
     } else if ("courses" in s && s.courses !== undefined) {
-      offerings = normalizeOfferingSlugs(s.courses, `students[${i}]`, "courses");
+      parsed = normalizeOfferingSlugs(s.courses, `students[${i}]`, "courses");
     } else {
       throw new Error(
         prefix(`students[${i}] must include "offerings" (or legacy "courses")`)
       );
     }
 
-    students.push({ email: s.email.trim(), offerings });
+    const entry: StudentEntry = { email: s.email.trim(), offerings: parsed.slugs };
+    if (Object.keys(parsed.until).length) entry.until = parsed.until;
+    students.push(entry);
   }
 
   return { students };
 }
 
 
-/** Pure allowlist check (used by tests and `emailHasOfferingAccess`). */
+/** Today's date in UTC, YYYY-MM-DD (access end dates are inclusive UTC days). */
+export function todayUtc(now: Date = new Date()): string {
+  return now.toISOString().slice(0, 10);
+}
+
+/**
+ * Pure allowlist check (used by tests and `emailHasOfferingAccess`): enrolled, and the access end
+ * date (if any) is today or later.
+ */
 export function studentAllowsOffering(
   config: StudentsConfig,
   email: string,
-  offeringSlug: string
+  offeringSlug: string,
+  today: string = todayUtc()
 ): boolean {
   const e = normalizeEmail(email);
   const slug = offeringSlug.trim();
   for (const s of config.students) {
     if (normalizeEmail(s.email) !== e) continue;
-    return s.offerings.some((x) => x === slug);
+    if (!s.offerings.includes(slug)) return false;
+    const until = s.until?.[slug];
+    return until === undefined || until >= today;
   }
   return false;
+}
+
+/** The access end date for this enrollment, or null when it has none (or no enrollment). */
+export function studentAccessUntil(config: StudentsConfig, email: string, offeringSlug: string): string | null {
+  const e = normalizeEmail(email);
+  const row = config.students.find((s) => normalizeEmail(s.email) === e);
+  return row?.offerings.includes(offeringSlug) ? row.until?.[offeringSlug] ?? null : null;
 }
 
 /** @deprecated use studentAllowsOffering */
 export const studentAllowsCourse = studentAllowsOffering;
 
-/** Merge several students files: one row per email, offerings unioned (first-seen order). */
+/**
+ * Merge several students files: one row per email, offerings unioned (first-seen order). When the
+ * same offering appears more than once, the most generous access wins: no end date beats any date,
+ * otherwise the latest date (so an extension in any file takes effect).
+ */
 export function mergeStudentsConfigs(configs: readonly StudentsConfig[]): StudentsConfig {
-  const byEmail = new Map<string, StudentEntry>();
+  const byEmail = new Map<string, { email: string; offerings: string[]; until: Map<string, string | null> }>();
   for (const config of configs) {
     for (const row of config.students) {
       const key = normalizeEmail(row.email);
-      const prev = byEmail.get(key);
-      if (!prev) {
-        byEmail.set(key, { email: row.email, offerings: [...row.offerings] });
-      } else {
-        for (const slug of row.offerings) {
-          if (!prev.offerings.includes(slug)) prev.offerings.push(slug);
-        }
+      let acc = byEmail.get(key);
+      if (!acc) {
+        acc = { email: row.email, offerings: [], until: new Map() };
+        byEmail.set(key, acc);
+      }
+      for (const slug of row.offerings) {
+        if (!acc.offerings.includes(slug)) acc.offerings.push(slug);
+        const date = row.until?.[slug] ?? null;
+        const prev = acc.until.get(slug);
+        if (prev === undefined) acc.until.set(slug, date);
+        else if (prev !== null) acc.until.set(slug, date === null ? null : date > prev ? date : prev);
       }
     }
   }
-  return { students: [...byEmail.values()] };
+  return {
+    students: [...byEmail.values()].map(({ email, offerings, until }) => {
+      const dated = Object.fromEntries([...until].filter((e): e is [string, string] => e[1] !== null));
+      return Object.keys(dated).length ? { email, offerings, until: dated } : { email, offerings };
+    }),
+  };
 }
 
 function readStudentsFile(file: string): StudentsConfig {
@@ -167,3 +227,11 @@ export function emailHasOfferingAccess(email: string, offeringSlug: string): boo
 
 /** @deprecated use emailHasOfferingAccess */
 export const emailHasCourseAccess = emailHasOfferingAccess;
+
+/** Access end date for the signed-in student's enrollment, or null (none / not enrolled). */
+export function emailAccessUntil(email: string, offeringSlug: string): string | null {
+  if (!isSafeSlug(offeringSlug)) return null;
+  const customer = customerOfOffering(offeringSlug);
+  if (!customer) return null;
+  return studentAccessUntil(loadStudentsForCustomer(customer), email, offeringSlug);
+}

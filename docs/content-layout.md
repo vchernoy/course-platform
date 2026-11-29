@@ -14,6 +14,16 @@ Optional fields:
 - **`visibility`** — `private` \| `public` \| `unlisted` (omitted → private for `/p` routing; see [Auth and visibility](./auth-and-visibility.md))
 - **`published`** — boolean; metadata only, no runtime gate today
 - **`coverImage`** — path string under the offering folder; validated, not rendered in UI yet
+- **`enrollment`** — the call to action on the public page `/p/<slug>` (needs `visibility: public` or `unlisted`). See [Selling a course](./selling-a-course.md).
+
+  ```yaml
+  enrollment:
+    status: open            # open | closed | waitlist
+    price: "$299"           # display text
+    paymentUrl: https://buy.stripe.com/...   # required when open; https only
+    waitlistUrl: https://forms.gle/...       # optional, for status: waitlist
+    note: "Includes recordings for 3 months after the last lesson."
+  ```
 
 ### Live lessons (modules)
 
