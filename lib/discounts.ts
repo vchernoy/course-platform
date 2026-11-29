@@ -120,7 +120,8 @@ function positiveInt(raw: unknown, where: string): number | undefined {
 
 function money(raw: unknown, where: string): number | undefined {
   if (raw === undefined) return undefined;
-  if (typeof raw !== "number" || !(raw > 0) || Math.round(raw * 100) !== raw * 100) {
+  // Compare with a tolerance: 19.99 * 100 is 1998.9999999999998 in floating point.
+  if (typeof raw !== "number" || !(raw > 0) || Math.abs(Math.round(raw * 100) - raw * 100) > 1e-6) {
     throw new Error(prefix(where, " must be a positive amount with at most 2 decimals, e.g. 20 or 19.99"));
   }
   return Math.round(raw * 100);
@@ -138,7 +139,7 @@ export function validateDiscountsContent(raw: unknown): DiscountsConfig {
   if (!isObj(raw)) throw new Error(prefix("", "root must be a mapping"));
 
   const groups: Record<string, GroupSpec> = {};
-  if (raw.groups !== undefined) {
+  if (raw.groups != null) {  // null: the key is present but empty
     if (!isObj(raw.groups)) throw new Error(prefix("groups", " must be a mapping of group name to members"));
     for (const [name, spec] of Object.entries(raw.groups)) {
       if (!ID_RE.test(name)) throw new Error(prefix(`groups.${name}`, " name must be lowercase letters, digits and hyphens"));
@@ -153,7 +154,7 @@ export function validateDiscountsContent(raw: unknown): DiscountsConfig {
   }
 
   const limits: DiscountLimits = {};
-  if (raw.limits !== undefined) {
+  if (raw.limits != null) {  // null: the key is present but empty
     if (!isObj(raw.limits)) throw new Error(prefix("limits", " must be a mapping"));
     limits.maxPercent = percentValue(raw.limits.maxPercent, "limits.maxPercent");
     limits.maxAmountMinor = money(raw.limits.maxAmount, "limits.maxAmount");
@@ -167,7 +168,7 @@ export function validateDiscountsContent(raw: unknown): DiscountsConfig {
   const discounts: DiscountRule[] = [];
   const seenIds = new Set<string>();
   const seenCodes = new Set<string>();
-  if (raw.discounts !== undefined) {
+  if (raw.discounts != null) {  // null: the key is present but empty
     if (!Array.isArray(raw.discounts)) throw new Error(prefix("discounts", " must be a list"));
     raw.discounts.forEach((d, i) => {
       const w = `discounts[${i}]`;

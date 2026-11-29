@@ -97,6 +97,14 @@ describe("discounts.yaml validation", () => {
     assert.throws(bad("limits:\n  minPrice: 0.1\n"), /0.50/);
     assert.throws(bad("groups:\n  g:\n    file: ../../secrets.yaml\n"), /not a valid name/);
     assert.deepEqual(validateDiscountsContent(null), { groups: {}, limits: {}, discounts: [] });
+    // Keys present but empty (only comments under them) mean "none".
+    assert.deepEqual(validateDiscountsContent(yaml.parse("groups:\nlimits:\ndiscounts:\n")), { groups: {}, limits: {}, discounts: [] });
+  });
+
+  it("accepts amounts with cents despite floating point (19.99 * 100 = 1998.9999999999998)", () => {
+    const c = validateDiscountsContent(yaml.parse("limits:\n  maxAmount: 10.2\ndiscounts:\n  - id: a\n    amount: 19.99\n  - id: b\n    amount: 0.29\n"));
+    assert.deepEqual(c.discounts.map((d) => d.amountMinor), [1999, 29]);
+    assert.equal(c.limits.maxAmountMinor, 1020);
   });
 
   it("merges files: groups combine, rules must be unique, strictest limits win", () => {
