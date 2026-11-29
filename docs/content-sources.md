@@ -67,6 +67,8 @@ Without `config/sources.yaml`, this repository is the only source (customer `def
    [content-sources] vchernoy/vchernoy-investing-users (vchernoy/investing-users): students
    ```
 
+   Right after cloning, everything except `config/` and `content/` (under the source's `path:`, if set) is deleted, along with `.git`. Other files in a source repository, such as a README, scripts or raw exports with personal data under `imports/`, never reach the build. They can't be bundled or served.
+
 2. `next.config.ts` bundles `content/`, `config/` and `external-content/` into the server functions.
 3. At request time, [`lib/content-roots.ts`](../lib/content-roots.ts) combines all sources. [`lib/students.ts`](../lib/students.ts) and [`lib/admin-auth.ts`](../lib/admin-auth.ts) check access against the customer that owns the offering or site.
 
