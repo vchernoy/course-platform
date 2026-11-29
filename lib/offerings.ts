@@ -2,13 +2,24 @@ import fs from "fs";
 import path from "path";
 import yaml from "yaml";
 import { listCollectionSlugs, offeringDir, readContentFile } from "@/lib/content-roots";
+import { isIsoCalendarDate } from "./dates";
 import { assertSafeSlug, isSafeSlug } from "@/lib/slug";
 
 export type LessonMeta = { slug: string; title: string };
+/**
+ * A module is one live lesson (e.g. one Zoom session); its `lessons` are the topic pages.
+ * Optional fields describe the live session itself.
+ */
 export type ModuleMeta = {
   slug: string;
   title: string;
   lessons: LessonMeta[];
+  /** Session date, YYYY-MM-DD. */
+  date?: string;
+  /** One or two sentences shown on the course overview. */
+  description?: string;
+  /** Asset id in videos.yaml: the session recording, shown at the top of the module's first page. */
+  video?: string;
 };
 
 export type OfferingFormat = "course" | "webinar" | "workshop" | "mini-course";
@@ -163,11 +174,29 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
       lessons.push({ slug: lessonSlug, title: l.title.trim() });
     }
 
-    modules.push({
-      slug: moduleSlug,
-      title: m.title.trim(),
-      lessons,
-    });
+    const moduleMeta: ModuleMeta = { slug: moduleSlug, title: m.title.trim(), lessons };
+    if (m.date !== undefined) {
+      // YAML parses unquoted 2027-01-10 as a Date; accept both forms.
+      const date = m.date instanceof Date ? m.date.toISOString().slice(0, 10) : typeof m.date === "string" ? m.date.trim() : "";
+      if (!isIsoCalendarDate(date)) {
+        throw new Error(prefix(`modules[${mi}].date must be a real date, YYYY-MM-DD`));
+      }
+      moduleMeta.date = date;
+    }
+    if (m.description !== undefined) {
+      if (typeof m.description !== "string" || !m.description.trim()) {
+        throw new Error(prefix(`modules[${mi}].description must be a non-empty string`));
+      }
+      moduleMeta.description = m.description.trim();
+    }
+    if (m.video !== undefined) {
+      const video = typeof m.video === "string" ? m.video.trim() : "";
+      if (!isSafeSlug(video)) {
+        throw new Error(prefix(`modules[${mi}].video must be an asset id from videos.yaml`));
+      }
+      moduleMeta.video = video;
+    }
+    modules.push(moduleMeta);
   }
 
   const out: OfferingMeta = {
@@ -293,4 +322,25 @@ export function loadLessonSource(
     throw new Error(`Lesson file missing: ${filePath}`);
   }
   return readContentFile(filePath);
+}
+
+/** The module (live lesson) a page belongs to, and whether the page is that module's first. */
+export function findLessonModule(
+  offering: OfferingMeta,
+  lessonSlug: string
+): { module: ModuleMeta; index: number; isFirstPage: boolean } | null {
+  for (let index = 0; index < offering.modules.length; index++) {
+    const mod = offering.modules[index]!;
+    const at = mod.lessons.findIndex((l) => l.slug === lessonSlug);
+    if (at >= 0) return { module: mod, index, isFirstPage: at === 0 };
+  }
+  return null;
+}
+
+/** "3 lessons · 8 pages" (pages only when there are more pages than lessons). */
+export function describeOfferingSize(offering: OfferingMeta): string {
+  const lessons = offering.modules.length;
+  const pages = offering.modules.reduce((n, m) => n + m.lessons.length, 0);
+  const lessonPart = lessons === 1 ? "1 lesson" : `${lessons} lessons`;
+  return pages > lessons ? `${lessonPart} · ${pages} pages` : lessonPart;
 }
