@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import yaml from "yaml";
 import type Stripe from "stripe";
-import { buildCheckoutSessionParams, handleStripeEvent, platformCheckoutMetadata } from "../lib/checkout";
+import { buildCheckoutSessionParams, handleStripeEvent, metadataList, platformCheckoutMetadata } from "../lib/checkout";
 import {
+  addDurationMs,
   mergeDiscountsConfigs,
   parseCodesInput,
   priceWith,
@@ -229,5 +230,26 @@ describe("checkout and webhook with discounts", () => {
     const plain = buildCheckoutSessionParams({ offeringSlug: "spring-2027", offering, customer: "acme", userId: "u", email: BOB, origin: "https://x.example" });
     assert.equal(plain.line_items?.[0]?.price_data?.unit_amount, 48000);
     assert.equal(plain.metadata?.discounts, undefined);
+  });
+});
+
+describe("discount bookkeeping edge cases", () => {
+  it("validFor in months clamps to the target month's last day and keeps the time", () => {
+    const at = (iso: string) => Date.parse(iso);
+    assert.equal(new Date(addDurationMs(at("2027-01-31T10:00:00Z"), { count: 1, unit: "month" })).toISOString(), "2027-02-28T10:00:00.000Z");
+    assert.equal(new Date(addDurationMs(at("2028-02-29T00:00:00Z"), { count: 1, unit: "year" })).toISOString(), "2029-02-28T00:00:00.000Z");
+    assert.equal(new Date(addDurationMs(at("2027-03-15T08:30:00Z"), { count: 2, unit: "month" })).toISOString(), "2027-05-15T08:30:00.000Z");
+  });
+
+  it("records every discount id in Stripe metadata, split under 500 characters, and reads them back", () => {
+    const ids = Array.from({ length: 12 }, (_, i) => `${"x".repeat(60)}-${String(i).padStart(2, "0")}`);
+    const meta = metadataList("discounts", ids);
+    assert.ok(Object.keys(meta).length > 1);
+    for (const v of Object.values(meta)) assert.ok(v.length <= 500);
+    const parsed = platformCheckoutMetadata({
+      metadata: { source: "course-platform", offering: "o", customer: "c", user_id: "u", email: "a@x.com", ...meta },
+    } as unknown as Stripe.Checkout.Session);
+    assert.deepEqual(parsed?.discounts, ids);
+    assert.throws(() => metadataList("discounts", Array.from({ length: 200 }, () => "y".repeat(63))), /too many/);
   });
 });

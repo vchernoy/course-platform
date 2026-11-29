@@ -87,9 +87,15 @@ function asTimeMs(v: unknown, endOfDay: boolean): number | null {
 
 export function addDurationMs(startMs: number, d: Duration): number {
   if (d.unit === "day" || d.unit === "week") return startMs + d.count * (d.unit === "week" ? 7 : 1) * 24 * 3600 * 1000;
+  // Calendar months, clamped to the target month's last day (Jan 31 + 1 month = Feb 28), keeping the
+  // time of day, like lib/dates.ts addDuration.
   const t = new Date(startMs);
   const months = d.unit === "year" ? d.count * 12 : d.count;
+  const day = t.getUTCDate();
+  t.setUTCDate(1);
   t.setUTCMonth(t.getUTCMonth() + months);
+  const lastDay = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate();
+  t.setUTCDate(Math.min(day, lastDay));
   return t.getTime();
 }
 

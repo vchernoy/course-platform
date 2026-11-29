@@ -11,6 +11,34 @@ export const CHECKOUT_EXPIRES_SECONDS = 60 * 60;
 if (CHECKOUT_EXPIRES_SECONDS * 2 > GRANT_TTL_SECONDS) throw new Error("checkout lifetime must be well inside the grant window");
 
 /** Everything Stripe needs to sell one offering to one signed-in user. Pure: no Stripe calls. */
+/** Stripe limits each metadata value to 500 characters (and a session to 50 keys). */
+const METADATA_VALUE_MAX = 500;
+const METADATA_LIST_KEYS_MAX = 10;
+
+/**
+ * A list of ids as metadata without losing any: comma-joined, split across `key`, `key_1`, `key_2`…
+ * at item boundaries. Throws rather than truncating, since a partial list would undercount uses.
+ */
+export function metadataList(key: string, items: readonly string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  let n = 0;
+  let cur = "";
+  const flush = () => {
+    if (!cur) return;
+    if (n >= METADATA_LIST_KEYS_MAX) throw new Error(`checkout: too many ${key} to record in Stripe metadata`);
+    out[n === 0 ? key : `${key}_${n}`] = cur;
+    n++;
+    cur = "";
+  };
+  for (const item of items) {
+    if (item.length > METADATA_VALUE_MAX) throw new Error(`checkout: ${key} item too long for Stripe metadata`);
+    if (cur && cur.length + 1 + item.length > METADATA_VALUE_MAX) flush();
+    cur = cur ? `${cur},${item}` : item;
+  }
+  flush();
+  return out;
+}
+
 export function buildCheckoutSessionParams(input: {
   offeringSlug: string;
   offering: OfferingMeta;
@@ -43,8 +71,8 @@ export function buildCheckoutSessionParams(input: {
     ...(quote && quote.applied.length
       ? {
           list_amount: String(quote.listMinor),
-          discounts: quote.applied.map((a) => a.id).join(",").slice(0, 500),
-          codes: quote.applied.flatMap((a) => (a.code ? [a.code] : [])).join(",").slice(0, 500),
+          ...metadataList("discounts", quote.applied.map((a) => a.id)),
+          ...metadataList("codes", quote.applied.flatMap((a) => (a.code ? [a.code] : []))),
         }
       : {}),
   };
@@ -89,7 +117,12 @@ export function platformCheckoutMetadata(session: Pick<Stripe.Checkout.Session, 
 } | null {
   const m = session.metadata ?? {};
   if (m.source !== CHECKOUT_SOURCE || !m.offering || !m.customer || !m.user_id || !m.email) return null;
-  const list = (v?: string) => (v ? v.split(",").filter((x) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(x)) : []);
+  const list = (key: string) =>
+    Object.keys(m)
+      .filter((k) => k === key || new RegExp(`^${key}_\\d{1,2}$`).test(k))
+      .sort((a, b) => (a === key ? -1 : b === key ? 1 : Number(a.slice(key.length + 1)) - Number(b.slice(key.length + 1))))
+      .flatMap((k) => (m[k] ?? "").split(","))
+      .filter((x) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(x));
   const listAmount = m.list_amount && /^\d{1,12}$/.test(m.list_amount) ? Number(m.list_amount) : undefined;
   return {
     offering: m.offering,
@@ -98,8 +131,8 @@ export function platformCheckoutMetadata(session: Pick<Stripe.Checkout.Session, 
     email: m.email,
     accessCourse: m.access_course,
     ...(listAmount !== undefined ? { listAmount } : {}),
-    ...(list(m.discounts).length ? { discounts: list(m.discounts) } : {}),
-    ...(list(m.codes).length ? { codes: list(m.codes) } : {}),
+    ...(list("discounts").length ? { discounts: list("discounts") } : {}),
+    ...(list("codes").length ? { codes: list("codes") } : {}),
   };
 }
 
