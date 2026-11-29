@@ -20,7 +20,9 @@ import { stripDuplicateTitleHeading } from "@/lib/mdx-lesson-title";
 import { isSafeSlug } from "@/lib/slug";
 import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
 import { hasRuNotes } from "@/lib/ru-notes";
-import { mayViewOffering, requireOfferingAccess } from "@/lib/authz";
+import { loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
+import type { ViewerLesson } from "@/lib/offering-release";
+import { releaseLabel } from "@/components/course/ReleaseBadge";
 
 type Props = {
   params: Promise<{ offeringSlug: string; lessonSlug: string }>;
@@ -33,7 +35,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   }
   if (!(await mayViewOffering(offeringSlug))) return { title: "Course" };
   try {
-    const offering = loadOffering(offeringSlug);
+    const { offering } = await loadOfferingForViewer(offeringSlug);
     const hit = findLessonMeta(offering, lessonSlug);
     if (!hit) return { title: "Lesson not found" };
     return { title: `${hit.title} · ${offering.title}` };
@@ -52,12 +54,13 @@ export default async function LessonPage({ params }: Props) {
 
   let offering;
   try {
-    offering = loadOffering(offeringSlug);
+    // Students get only released pages, so a draft or scheduled page is "not found" for them (#48).
+    ({ offering } = await loadOfferingForViewer(offeringSlug));
   } catch {
     notFound();
   }
 
-  const hit = findLessonMeta(offering, lessonSlug);
+  const hit = findLessonMeta(offering, lessonSlug) as (ViewerLesson & { moduleSlug: string }) | null;
   if (!hit) notFound();
 
   if (!isSafeSlug(hit.moduleSlug)) {
@@ -126,6 +129,12 @@ export default async function LessonPage({ params }: Props) {
           <h1 className="mt-1 text-3xl font-bold tracking-tight text-zinc-900">
             {hit.title}
           </h1>
+          {hit.release ? (
+            <p role="note" className="mt-3 rounded-md border border-dashed border-current px-3 py-2 text-sm opacity-80" data-release={hit.release.state}>
+              {releaseLabel(hit.release)}: only owners and editors can see this page.
+              {hit.release.state === "draft" ? " Remove draft: true in offering.yaml to publish it." : " Students can open it from that moment."}
+            </p>
+          ) : null}
           {hasRuNotes(source) ? <RuNotesToggle className="mt-3" /> : null}
           {recording ? (
             <section aria-label="Session recording" className="mt-6" data-session-recording={recordingId}>

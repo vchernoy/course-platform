@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useMemo, useState } from "react";
-import type { CourseMeta } from "@/lib/offerings";
+import type { ViewerOffering } from "@/lib/offering-release";
+import { ReleaseBadge } from "@/components/course/ReleaseBadge";
 import { CourseUserMenu } from "@/components/course/CourseUserMenu";
 
 type Props = {
-  course: CourseMeta;
+  course: ViewerOffering;
   courseSlug: string;
 };
 
@@ -130,6 +131,7 @@ export function CourseSidebar({ course, courseSlug }: Props) {
                     }
                   >
                     {les.title}
+                    <ReleaseBadge release={les.release} />
                   </Link>
                 </li>
               );

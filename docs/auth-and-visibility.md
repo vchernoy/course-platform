@@ -86,6 +86,10 @@ Require a signed-in Clerk user; authorization uses **[`config/admins.yaml`](../c
 
 See [Admin authoring](./admin-authoring.md) for validation rules and helpers.
 
+## Owners and editors on course pages
+
+Owners and editors of an offering (`config/admins.yaml`) can open `/offerings/<slug>/…` without a `students.yaml` row, and they also see draft and scheduled pages ([Draft and scheduled pages](./content-layout.md#draft-and-scheduled-pages)). Viewers and students see only released pages. Checks: `canViewOffering` and `loadOfferingForViewer` in [`lib/authz.ts`](../lib/authz.ts).
+
 ## Visibility semantics (`offering.yaml`)
 
 **`visibility`** controls **`/p/[offeringSlug]` only.** `/offerings/...` remains allowlist-gated regardless.

@@ -14,6 +14,7 @@ import { customerOfOffering } from "@/lib/content-roots";
 import type { OfferingEnrollment } from "@/lib/offerings";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { stripeCheckoutConfigured } from "@/lib/stripe";
+import { modulesForLanding } from "@/lib/offering-release";
 
 /** Who is looking at the page, for the enrollment button (only computed for platform checkout). */
 async function enrollmentViewer(offeringSlug: string, enrollment: OfferingEnrollment | undefined) {
@@ -115,7 +116,7 @@ export default async function PublicOfferingLandingPage({ params, searchParams }
           Outline only — full lessons are available to enrolled students after sign-in.
         </p>
         <ol className="mt-6 space-y-8">
-          {offering.modules.map((mod) => (
+          {modulesForLanding(offering).map((mod) => (
             <li key={mod.slug}>
               <p className="font-semibold text-zinc-900">{mod.title}</p>
               {mod.date ? <p className="mt-1 text-sm text-zinc-500">Live session {mod.date}</p> : null}
