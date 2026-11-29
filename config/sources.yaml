@@ -34,6 +34,12 @@ customers:
         id: users
         tokenEnv: GITHUB_TOKEN_VCHERNOY_USERS
 
+      # Course content (PRIVATE: paid course material). Same read-only token, which also covers this
+      # repo. Its reference/ folder (exports from the previous platform) is dropped after cloning.
+      - repo: vchernoy/investing-courses
+        id: courses
+        tokenEnv: GITHUB_TOKEN_VCHERNOY_USERS
+
       # Examples: uncomment and adjust after creating the repos.
       #
       # One private repo per paid course (content, and optionally its own students.yaml):
