@@ -1,5 +1,5 @@
 import type Stripe from "stripe";
-import { addDuration } from "./dates";
+import { addDuration, parseDuration } from "./dates";
 import type { EnrollmentRecord } from "@/lib/enrollment-records";
 import type { OfferingMeta } from "@/lib/offerings";
 import { CHECKOUT_SOURCE } from "@/lib/stripe";
@@ -18,8 +18,18 @@ export function buildCheckoutSessionParams(input: {
   if (offering.enrollment?.status !== "open" || amount === undefined) {
     throw new Error(`offering ${offeringSlug} is not open for platform checkout`);
   }
-  // Set server-side, so the buyer can't change which offering or account the payment is for.
-  const metadata = { source: CHECKOUT_SOURCE, offering: offeringSlug, customer, user_id: userId, email };
+  // Set server-side, so the buyer can't change which offering or account the payment is for. The
+  // access length is snapshotted too: the terms of this purchase, even if offering.yaml changes
+  // before the webhook (or a retry of it) records the payment.
+  const course = offering.access?.course;
+  const metadata = {
+    source: CHECKOUT_SOURCE,
+    offering: offeringSlug,
+    customer,
+    user_id: userId,
+    email,
+    access_course: course ? `${course.count} ${course.unit}` : "unlimited",
+  };
   return {
     mode: "payment",
     line_items: [
@@ -48,10 +58,12 @@ export function platformCheckoutMetadata(session: Pick<Stripe.Checkout.Session, 
   customer: string;
   userId: string;
   email: string;
+  /** "3 month" or "unlimited" as sold; undefined only for sessions created before the snapshot. */
+  accessCourse?: string;
 } | null {
   const m = session.metadata ?? {};
   if (m.source !== CHECKOUT_SOURCE || !m.offering || !m.customer || !m.user_id || !m.email) return null;
-  return { offering: m.offering, customer: m.customer, userId: m.user_id, email: m.email };
+  return { offering: m.offering, customer: m.customer, userId: m.user_id, email: m.email, accessCourse: m.access_course };
 }
 
 export type WebhookDeps = {
@@ -92,7 +104,11 @@ export async function handleStripeEvent(event: Stripe.Event, deps: WebhookDeps):
     source: "stripe",
     userId: meta.userId,
   };
-  if (offering.access?.course) record.until = addDuration(paidAt.slice(0, 10), offering.access.course);
+  // The access length sold with this checkout (metadata snapshot); the current offering.yaml only for
+  // sessions created before snapshots existed.
+  const sold = meta.accessCourse === undefined ? offering.access?.course : meta.accessCourse === "unlimited" ? undefined : parseDuration(meta.accessCourse);
+  if (sold === null) throw new Error(`checkout ${session.id}: unreadable access length ${JSON.stringify(meta.accessCourse)}`);
+  if (sold) record.until = addDuration(paidAt.slice(0, 10), sold);
   if (session.customer_details?.name) record.name = session.customer_details.name;
   if (typeof session.amount_total === "number") record.amount = session.amount_total;
   if (session.currency) record.currency = session.currency;

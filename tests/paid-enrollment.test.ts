@@ -151,6 +151,7 @@ describe("checkout session and webhook", () => {
       customer: "acme",
       user_id: "user_123",
       email: "buyer@example.com",
+      access_course: "3 month",
     });
     assert.deepEqual(params.payment_intent_data?.metadata, params.metadata);
     assert.equal(params.success_url, "https://course-platform.example/p/spring-2027/checkout/return?session_id={CHECKOUT_SESSION_ID}");
@@ -219,6 +220,21 @@ describe("checkout session and webhook", () => {
     });
     // A Stripe retry is harmless; the async-payment success is recorded the same way.
     assert.equal((await handleStripeEvent(event("checkout.session.async_payment_succeeded", {}), d)).result, "already-recorded");
+  });
+
+  it("uses the access length sold with the checkout, even if offering.yaml changed since", async () => {
+    const changed = { ...offering, access: { course: { count: 1, unit: "month" as const } } };
+    const d = { ...deps(), loadOffering: () => changed };
+    await handleStripeEvent(event("checkout.session.completed", {}), d);
+    assert.equal(d.written[0]!.record.until, "2027-06-01");
+    // Sold without an end date: stays unlimited even if a length was added later.
+    const d2 = { ...deps(), loadOffering: () => changed };
+    await handleStripeEvent(event("checkout.session.completed", { metadata: { ...params.metadata, access_course: "unlimited" } }), d2);
+    assert.equal(d2.written[0]!.record.until, undefined);
+    await assert.rejects(
+      handleStripeEvent(event("checkout.session.completed", { metadata: { ...params.metadata, access_course: "forever" } }), deps()),
+      /unreadable access length/
+    );
   });
 
   it("ignores other events, other integrations' checkouts and unpaid sessions", async () => {
