@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import type { ImgHTMLAttributes } from "react";
 import { notFound } from "next/navigation";
 import { LessonPager } from "@/components/course/LessonPager";
+import { createLessonVideoPlayer } from "@/components/mdx/VideoPlayer";
 import { LessonTableOfContents } from "@/components/course/LessonTableOfContents";
 import { PortalBreadcrumbs } from "@/components/portal/PortalBreadcrumbs";
 import { extractLessonTocItems, type LessonTocItem } from "@/lib/mdx-lesson-toc";
@@ -10,6 +11,7 @@ import { loadOfferingResources } from "@/lib/offering-resources";
 import { loadOfferingVideos } from "@/lib/offering-videos";
 import {
   findLessonMeta,
+  findLessonModule,
   getLessonNeighbors,
   loadLessonSource,
   loadOffering,
@@ -95,6 +97,14 @@ export default async function LessonPage({ params }: Props) {
 
   const { prev, next } = getLessonNeighbors(offering, lessonSlug);
 
+  // The live lesson's recording (offering.yaml `modules[].video`) leads its first page. Same signed,
+  // customer-scoped player as <VideoPlayer> in MDX; this route already checked enrollment.
+  const where = findLessonModule(offering, lessonSlug);
+  // Nothing is shown until videos.yaml has the entry (e.g. before the session is recorded).
+  const recordingId = where?.isFirstPage && where.module.video && videos[where.module.video] ? where.module.video : undefined;
+  // createLessonVideoPlayer returns a hook-free render function; call it for an element.
+  const recording = recordingId ? createLessonVideoPlayer(videos, offeringSlug)({ assetId: recordingId }) : null;
+
   return (
     <div className="mx-auto max-w-7xl px-6 py-8 lg:py-12">
       <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_220px] lg:gap-10 xl:grid-cols-[minmax(0,1fr)_260px]">
@@ -109,6 +119,11 @@ export default async function LessonPage({ params }: Props) {
           <h1 className="mt-1 text-3xl font-bold tracking-tight text-zinc-900">
             {hit.title}
           </h1>
+          {recording ? (
+            <section aria-label="Session recording" className="mt-6" data-session-recording={recordingId}>
+              {recording}
+            </section>
+          ) : null}
           <article className="lesson-mdx mt-10">{content}</article>
           <LessonPager courseSlug={offeringSlug} prev={prev} next={next} />
         </main>

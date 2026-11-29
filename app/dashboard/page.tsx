@@ -6,7 +6,7 @@ import { getCurrentUserEmail } from "@/lib/authz";
 import {
   type OfferingFormat,
   type OfferingMeta,
-  getOrderedLessons,
+  describeOfferingSize,
   listOfferingSlugs,
   loadOffering,
 } from "@/lib/offerings";
@@ -35,8 +35,6 @@ function formatBadgeLabel(format: OfferingFormat): string {
 }
 
 function OfferingCard({ slug, offering }: { slug: string; offering: OfferingMeta }) {
-  const lessons = getOrderedLessons(offering);
-  const lessonCount = lessons.length;
   const href = `/offerings/${slug}`;
 
   const dateLine = [offering.startDate, offering.endDate].filter(Boolean).join(" → ");
@@ -68,7 +66,7 @@ function OfferingCard({ slug, offering }: { slug: string; offering: OfferingMeta
             ) : null}
             <p className="mt-2 text-sm text-zinc-600">
               <span className="font-medium text-zinc-700">Lessons </span>
-              {lessonCount === 1 ? "1 lesson" : `${lessonCount} lessons`}
+              {describeOfferingSize(offering)}
             </p>
           </div>
         </div>

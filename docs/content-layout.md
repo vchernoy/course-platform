@@ -15,6 +15,27 @@ Optional fields:
 - **`published`** — boolean; metadata only, no runtime gate today
 - **`coverImage`** — path string under the offering folder; validated, not rendered in UI yet
 
+### Live lessons (modules)
+
+For a live course, **each module is one live session** (e.g. one 2–3 hour Zoom lesson) and its `lessons` are that session's **topic pages**. The dashboard shows the size as "9 lessons" (or "3 lessons · 8 pages" when sessions have several pages). Optional module fields:
+
+| Field | Example | Effect |
+|-------|---------|--------|
+| `date` | `"2027-03-01"` | "Live session 2027-03-01" on the course overview |
+| `description` | `"Roth IRA, 401(k), HSA"` | Short summary under the lesson on the course overview |
+| `video` | `lesson-01-recording` | The session recording (an id in `videos.yaml`) is shown at the top of the module's **first page**, with the same signed, customer-scoped player as `<VideoPlayer>`; nothing is shown until the `videos.yaml` entry exists |
+
+```yaml
+modules:
+  - slug: lesson-01
+    title: "Lesson 1 · Retirement accounts"
+    date: "2027-03-01"
+    video: lesson-01-recording
+    lessons:
+      - { slug: roth-ira, title: Roth IRA }
+      - { slug: traditional-401k, title: "401(k)" }
+```
+
 ## `videos.yaml`
 
 Path: `content/offerings/<offeringSlug>/videos.yaml`
@@ -70,6 +91,19 @@ Site MDX uses [`lib/mdx-site-compile.tsx`](../lib/mdx-site-compile.tsx) — **`S
 - Lesson compilation: [`app/offerings/[offeringSlug]/[lessonSlug]/page.tsx`](../app/offerings/%5BofferingSlug%5D/%5BlessonSlug%5D/page.tsx)
 
 Relative images from a lesson typically use `../assets/...`; the loader rewrites those URLs for the authenticated asset route.
+
+## Creating a course from the template
+
+`templates/live-course/` is a 9-lesson live course (one session per week, one topic page and one recording slot per lesson). Create a course from it:
+
+```bash
+# into this repository's content/offerings/
+npm run new-offering -- spring-2027 --title "Investing foundations — Mar 2027" --start 2027-03-01
+# or into a (private) content repository checked out next to this one
+npm run new-offering -- spring-2027 --title "..." --start 2027-03-01 --to ../my-course-content
+```
+
+It fills the title, start/end dates and one session date per lesson (`--weeks-apart 2` for every other week; omit `--start` for no dates), validates `offering.yaml`, and never overwrites an existing folder. Then rename lessons, add topic pages, add each recording to `videos.yaml` after the session ([Bunny Stream](./video-bunny.md)), and enroll students.
 
 ## Copying an offering for a new run
 

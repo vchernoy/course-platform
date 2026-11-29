@@ -1,0 +1,49 @@
+# One recording per live lesson. Upload the Zoom MP4 to Bunny Stream, then fill in its video id
+# (docs/video-bunny.md). The library must be listed under bunnyLibraries for this customer.
+# Until an entry exists, the lesson page simply shows no recording.
+videos:
+  # lesson-01-recording:
+  #   provider: bunny
+  #   libraryId: "LIBRARY_ID"
+  #   videoId: "VIDEO_GUID"
+  #   title: "Lesson 1 recording"
+  # lesson-02-recording:
+  #   provider: bunny
+  #   libraryId: "LIBRARY_ID"
+  #   videoId: "VIDEO_GUID"
+  #   title: "Lesson 2 recording"
+  # lesson-03-recording:
+  #   provider: bunny
+  #   libraryId: "LIBRARY_ID"
+  #   videoId: "VIDEO_GUID"
+  #   title: "Lesson 3 recording"
+  # lesson-04-recording:
+  #   provider: bunny
+  #   libraryId: "LIBRARY_ID"
+  #   videoId: "VIDEO_GUID"
+  #   title: "Lesson 4 recording"
+  # lesson-05-recording:
+  #   provider: bunny
+  #   libraryId: "LIBRARY_ID"
+  #   videoId: "VIDEO_GUID"
+  #   title: "Lesson 5 recording"
+  # lesson-06-recording:
+  #   provider: bunny
+  #   libraryId: "LIBRARY_ID"
+  #   videoId: "VIDEO_GUID"
+  #   title: "Lesson 6 recording"
+  # lesson-07-recording:
+  #   provider: bunny
+  #   libraryId: "LIBRARY_ID"
+  #   videoId: "VIDEO_GUID"
+  #   title: "Lesson 7 recording"
+  # lesson-08-recording:
+  #   provider: bunny
+  #   libraryId: "LIBRARY_ID"
+  #   videoId: "VIDEO_GUID"
+  #   title: "Lesson 8 recording"
+  # lesson-09-recording:
+  #   provider: bunny
+  #   libraryId: "LIBRARY_ID"
+  #   videoId: "VIDEO_GUID"
+  #   title: "Lesson 9 recording"

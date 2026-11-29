@@ -7,6 +7,7 @@
     "prebuild": "tsx scripts/sync-sources.ts",
     "build": "next build",
     "sync:sources": "tsx scripts/sync-sources.ts",
+    "new-offering": "tsx scripts/new-offering.ts",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",

@@ -1,0 +1,73 @@
+# Created from templates/live-course (npm run new-offering). Edit freely.
+# Each module is one live session; its "lessons" are the topic pages of that session.
+title: "__TITLE__"
+format: course
+description: "__DESCRIPTION__"
+startDate: "__START__"
+endDate: "__END__"
+published: false
+visibility: private
+modules:
+  - slug: lesson-01
+    title: "Lesson 1 · __LESSON_1_TITLE__"
+    date: "__DATE_1__"
+    video: lesson-01-recording
+    lessons:
+      - slug: lesson-01-overview
+        title: Overview
+  - slug: lesson-02
+    title: "Lesson 2 · __LESSON_2_TITLE__"
+    date: "__DATE_2__"
+    video: lesson-02-recording
+    lessons:
+      - slug: lesson-02-overview
+        title: Overview
+  - slug: lesson-03
+    title: "Lesson 3 · __LESSON_3_TITLE__"
+    date: "__DATE_3__"
+    video: lesson-03-recording
+    lessons:
+      - slug: lesson-03-overview
+        title: Overview
+  - slug: lesson-04
+    title: "Lesson 4 · __LESSON_4_TITLE__"
+    date: "__DATE_4__"
+    video: lesson-04-recording
+    lessons:
+      - slug: lesson-04-overview
+        title: Overview
+  - slug: lesson-05
+    title: "Lesson 5 · __LESSON_5_TITLE__"
+    date: "__DATE_5__"
+    video: lesson-05-recording
+    lessons:
+      - slug: lesson-05-overview
+        title: Overview
+  - slug: lesson-06
+    title: "Lesson 6 · __LESSON_6_TITLE__"
+    date: "__DATE_6__"
+    video: lesson-06-recording
+    lessons:
+      - slug: lesson-06-overview
+        title: Overview
+  - slug: lesson-07
+    title: "Lesson 7 · __LESSON_7_TITLE__"
+    date: "__DATE_7__"
+    video: lesson-07-recording
+    lessons:
+      - slug: lesson-07-overview
+        title: Overview
+  - slug: lesson-08
+    title: "Lesson 8 · __LESSON_8_TITLE__"
+    date: "__DATE_8__"
+    video: lesson-08-recording
+    lessons:
+      - slug: lesson-08-overview
+        title: Overview
+  - slug: lesson-09
+    title: "Lesson 9 · __LESSON_9_TITLE__"
+    date: "__DATE_9__"
+    video: lesson-09-recording
+    lessons:
+      - slug: lesson-09-overview
+        title: Overview
