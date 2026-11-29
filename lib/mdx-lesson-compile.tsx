@@ -5,6 +5,7 @@ import rehypeAutolinkHeadings from "rehype-autolink-headings";
 import rehypeKatex from "rehype-katex";
 import rehypeSlug from "rehype-slug";
 import remarkDirective from "remark-directive";
+import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { Anchor } from "@/components/mdx/Anchor";
 import { createActiveDocument, createInlineActiveDocument } from "@/components/mdx/ActiveDocument";
@@ -22,6 +23,7 @@ import { createLessonVideoPlayer } from "@/components/mdx/VideoPlayer";
 import { rewriteLessonAssetUrls } from "@/lib/offering-assets";
 import { remarkCalloutDirectives } from "@/lib/mdx-callouts";
 import { remarkRuNotes } from "@/lib/mdx-ru-notes";
+import { rehypeScrollableTables } from "@/lib/mdx-tables";
 import { remarkActiveBlocks } from "@/lib/mdx-active-blocks";
 import { remarkSelfTestBlocks } from "@/lib/mdx-self-test-blocks";
 import type { OfferingResourceMap } from "@/lib/offering-resources";
@@ -67,8 +69,9 @@ export type CompileLessonMdxParams = {
 function lessonMdxOptions(): NonNullable<MDXRemoteProps["options"]> {
   return {
     mdxOptions: {
-      remarkPlugins: [remarkActiveBlocks, remarkSelfTestBlocks, remarkDirective, remarkRuNotes, remarkCalloutDirectives, remarkMath],
+      remarkPlugins: [[remarkGfm, { singleTilde: false }], remarkActiveBlocks, remarkSelfTestBlocks, remarkDirective, remarkRuNotes, remarkCalloutDirectives, remarkMath],
       rehypePlugins: [
+        rehypeScrollableTables,
         rehypeKatex,
         rehypeSlug,
         [

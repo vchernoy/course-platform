@@ -76,6 +76,38 @@
     @apply font-semibold text-zinc-900;
   }
 
+  /* GFM tables (remark-gfm), wrapped in .table-scroll by lib/mdx-tables.ts. Borders derive from the
+     text color so every style keeps them visible. */
+  .lesson-mdx .table-scroll {
+    @apply mb-4 max-w-full overflow-x-auto;
+  }
+
+  .lesson-mdx .table-scroll:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+
+  .lesson-mdx table {
+    border-collapse: collapse;
+    font-size: 0.95em;
+  }
+
+  .lesson-mdx th,
+  .lesson-mdx td {
+    border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+    padding: 0.35rem 0.6rem;
+    vertical-align: top;
+  }
+
+  .lesson-mdx th:not([align]) {
+    text-align: start;
+  }
+
+  .lesson-mdx th {
+    font-weight: 600;
+    background: color-mix(in srgb, currentColor 6%, transparent);
+  }
+
   .lesson-mdx .katex-display {
     overflow-x: auto;
     overflow-y: hidden;
