@@ -2,7 +2,7 @@ import { auth } from "@clerk/nextjs/server";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { PortalHeader } from "@/components/portal/PortalHeader";
-import { getCurrentUserEmail } from "@/lib/authz";
+import { getCurrentUserEmail, hasPaidAccessGrant } from "@/lib/authz";
 import {
   type OfferingFormat,
   type OfferingMeta,
@@ -95,9 +95,10 @@ export default async function DashboardPage() {
 
   const email = await getCurrentUserEmail();
   const allSlugs = listOfferingSlugs();
-  const accessible = email
-    ? allSlugs.filter((slug) => emailHasOfferingAccess(email, slug))
-    : [];
+  const accessible: string[] = [];
+  for (const slug of allSlugs) {
+    if ((email && emailHasOfferingAccess(email, slug)) || (await hasPaidAccessGrant(slug))) accessible.push(slug);
+  }
 
   const grouped: Record<GroupKey, { slug: string; offering: OfferingMeta }[]> = {
     courses: [],

@@ -1,0 +1,401 @@
+/**
+ * #21: platform Stripe checkout, webhook → enrollment records → access. No network: Stripe and
+ * GitHub are replaced by plain objects and a fake fetch.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type Stripe from "stripe";
+import yaml from "yaml";
+import { EnrollmentSection } from "../components/offering/EnrollmentSection";
+import { buildCheckoutSessionParams, handleStripeEvent, platformCheckoutMetadata } from "../lib/checkout";
+import { addDuration, parseDuration } from "../lib/dates";
+import {
+  enrollmentRecordPath,
+  loadEnrollmentRecords,
+  serializeEnrollmentRecord,
+  validateEnrollmentRecord,
+  type EnrollmentRecord,
+} from "../lib/enrollment-records";
+import { writeEnrollmentRecord } from "../lib/enrollment-writer";
+import { customerOfOffering } from "../lib/content-roots";
+import { loadOffering, validateOfferingContent } from "../lib/offerings";
+import { GRANT_TTL_SECONDS, signGrant, verifyGrant } from "../lib/paid-access-grant";
+import { enrollmentsSource, validateSourcesContent } from "../lib/sources";
+import { emailAccessUntil, emailHasOfferingAccess, studentAllowsOffering } from "../lib/students";
+
+const SESSION = "cs_test_a1B2c3D4e5F6g7H8i9J0";
+const modules = "modules:\n  - slug: m\n    title: M\n    lessons:\n      - slug: l\n        title: L\n";
+const offeringYaml = (extra = "") => `title: Spring 2027\nformat: course\nvisibility: public\n${modules}${extra}`;
+
+function write(file: string, body: string) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body, "utf8");
+}
+
+describe("durations", () => {
+  it("parses lengths and adds them to dates", () => {
+    assert.deepEqual(parseDuration("3 months"), { count: 3, unit: "month" });
+    assert.deepEqual(parseDuration(" 1 Year "), { count: 1, unit: "year" });
+    assert.equal(parseDuration("0 days"), null);
+    assert.equal(parseDuration("three months"), null);
+    assert.equal(addDuration("2027-03-01", parseDuration("3 months")!), "2027-06-01");
+    assert.equal(addDuration("2027-01-31", parseDuration("1 month")!), "2027-02-28");
+    assert.equal(addDuration("2028-01-31", parseDuration("1 month")!), "2028-02-29");
+    assert.equal(addDuration("2027-12-30", parseDuration("2 weeks")!), "2028-01-13");
+    assert.equal(addDuration("2028-02-29", parseDuration("1 year")!), "2029-02-28");
+  });
+});
+
+describe("offering.yaml enrollment.amount and access", () => {
+  const parse = (extra: string) => validateOfferingContent(yaml.parse(offeringYaml(extra)));
+  it("accepts a platform-checkout price and an access length", () => {
+    const o = parse("enrollment:\n  status: open\n  amount: 480\naccess:\n  course: 3 months\n");
+    assert.equal(o.enrollment?.amount, 480);
+    assert.equal(o.enrollment?.price, "$480");
+    assert.deepEqual(o.access, { course: { count: 3, unit: "month" } });
+    assert.equal(parse("enrollment:\n  status: open\n  amount: 99.5\n").enrollment?.price, "$99.50");
+    assert.equal(parse('enrollment:\n  status: open\n  amount: 480\n  price: "$480 (early bird)"\n').enrollment?.price, "$480 (early bird)");
+  });
+  it("rejects bad prices, both checkout kinds at once, and bad lengths", () => {
+    for (const [extra, re] of [
+      ["enrollment:\n  status: open\n  amount: 0\n", /more than 0/],
+      ["enrollment:\n  status: open\n  amount: 10.555\n", /2 decimals/],
+      ["enrollment:\n  status: open\n  amount: 10\n  currency: jpy\n", /currency must be one of/],
+      ["enrollment:\n  status: open\n  amount: 10\n  paymentUrl: https://buy.stripe.com/x\n", /not both/],
+      ["enrollment:\n  status: open\n", /amount or enrollment.paymentUrl is required/],
+      ["access:\n  course: soon\n", /access.course/],
+    ] as const) {
+      assert.throws(() => parse(extra), re, extra);
+    }
+  });
+});
+
+describe("sources.yaml enrollments target", () => {
+  const cfg = (sources: string) => validateSourcesContent(yaml.parse(`customers:\n  - id: acme\n    sources:\n${sources}`));
+  it("accepts one target per customer, with a write token name for GitHub", () => {
+    const c = cfg("      - repo: acme/users\n        tokenEnv: GITHUB_TOKEN_ACME\n        enrollments:\n          tokenEnv: GITHUB_TOKEN_ENROLLMENTS_ACME\n");
+    assert.deepEqual(c.customers[0]!.sources[0], {
+      id: "acme-users",
+      type: "github",
+      repo: "acme/users",
+      tokenEnv: "GITHUB_TOKEN_ACME",
+      enrollments: { tokenEnv: "GITHUB_TOKEN_ENROLLMENTS_ACME" },
+    });
+    assert.deepEqual(cfg("      - dir: fixtures/users\n        enrollments: true\n").customers[0]!.sources[0], {
+      id: "users",
+      type: "dir",
+      dir: "fixtures/users",
+      enrollments: {},
+    });
+  });
+  it("rejects this repository, two targets, and a GitHub target without a token name", () => {
+    assert.throws(() => cfg("      - self: true\n        enrollments: true\n"), /not to this repository/);
+    assert.throws(() => cfg("      - dir: a\n        enrollments: true\n      - dir: b\n        enrollments: true\n"), /only one source/);
+    assert.throws(() => cfg("      - repo: acme/users\n        enrollments: true\n"), /tokenEnv/);
+    assert.throws(() => cfg("      - repo: acme/users\n        enrollments:\n          tokenEnv: ghp_abc\n"), /variable NAME/);
+  });
+});
+
+describe("enrollment records", () => {
+  const record: EnrollmentRecord = {
+    email: "buyer@example.com",
+    offering: "spring-2027",
+    until: "2027-06-01",
+    userId: "user_123",
+    paidAt: "2027-03-01T10:00:00.000Z",
+    amount: 48000,
+    currency: "usd",
+    stripeSession: SESSION,
+    source: "stripe",
+  };
+  it("round-trips through YAML and lives under config/enrollments/<month>/<session>.yaml", () => {
+    assert.equal(enrollmentRecordPath(record), `config/enrollments/2027-03/${SESSION}.yaml`);
+    assert.deepEqual(validateEnrollmentRecord(yaml.parse(serializeEnrollmentRecord(record))), record);
+  });
+  it("rejects malformed records and unsafe session ids", () => {
+    assert.throws(() => validateEnrollmentRecord({ ...record, email: "nope" }), /email/);
+    assert.throws(() => validateEnrollmentRecord({ ...record, offering: "../x" }), /offering/);
+    assert.throws(() => validateEnrollmentRecord({ ...record, until: "2027-02-30" }), /until/);
+    assert.throws(() => validateEnrollmentRecord({ ...record, source: "manual" }), /source/);
+    assert.throws(() => enrollmentRecordPath({ ...record, stripeSession: "cs_test_../../x" }), /session id/);
+  });
+});
+
+describe("checkout session and webhook", () => {
+  const offering = validateOfferingContent(
+    yaml.parse(offeringYaml("enrollment:\n  status: open\n  amount: 480\naccess:\n  course: 3 months\n"))
+  );
+  const params = buildCheckoutSessionParams({
+    offeringSlug: "spring-2027",
+    offering,
+    customer: "acme",
+    userId: "user_123",
+    email: "buyer@example.com",
+    origin: "https://course-platform.example",
+  });
+
+  it("sells the offering to the signed-in user, with server-side metadata", () => {
+    assert.equal(params.mode, "payment");
+    assert.equal(params.line_items?.[0]?.price_data?.unit_amount, 48000);
+    assert.equal(params.line_items?.[0]?.price_data?.currency, "usd");
+    assert.equal(params.customer_email, "buyer@example.com");
+    assert.equal(params.client_reference_id, "user_123");
+    assert.deepEqual(params.metadata, {
+      source: "course-platform",
+      offering: "spring-2027",
+      customer: "acme",
+      user_id: "user_123",
+      email: "buyer@example.com",
+    });
+    assert.deepEqual(params.payment_intent_data?.metadata, params.metadata);
+    assert.equal(params.success_url, "https://course-platform.example/p/spring-2027/checkout/return?session_id={CHECKOUT_SESSION_ID}");
+    assert.throws(() =>
+      buildCheckoutSessionParams({
+        offeringSlug: "x",
+        offering: { ...offering, enrollment: { status: "closed" } },
+        customer: "acme",
+        userId: "u",
+        email: "e@example.com",
+        origin: "https://x",
+      })
+    );
+  });
+
+  const event = (type: string, session: Partial<Stripe.Checkout.Session>): Stripe.Event =>
+    ({
+      id: "evt_1",
+      type,
+      created: Date.parse("2027-03-01T10:00:00Z") / 1000,
+      data: {
+        object: {
+          id: SESSION,
+          payment_status: "paid",
+          metadata: params.metadata,
+          amount_total: 48000,
+          currency: "usd",
+          customer_details: { name: "Pat Buyer" },
+          ...session,
+        },
+      },
+    }) as unknown as Stripe.Event;
+
+  function deps(owner: string | null = "acme") {
+    const written: { customer: string; record: EnrollmentRecord }[] = [];
+    return {
+      written,
+      loadOffering: () => offering,
+      customerOfOffering: () => owner,
+      writeRecord: async (customer: string, record: EnrollmentRecord) => {
+        const dup = written.some((w) => w.record.stripeSession === record.stripeSession);
+        written.push({ customer, record });
+        return dup ? ("exists" as const) : ("created" as const);
+      },
+    };
+  }
+
+  it("records a paid checkout with the login email and the access end date", async () => {
+    const d = deps();
+    const out = await handleStripeEvent(event("checkout.session.completed", {}), d);
+    assert.equal(out.result, "recorded");
+    assert.deepEqual(d.written[0], {
+      customer: "acme",
+      record: {
+        email: "buyer@example.com",
+        offering: "spring-2027",
+        paidAt: "2027-03-01T10:00:00.000Z",
+        stripeSession: SESSION,
+        source: "stripe",
+        userId: "user_123",
+        until: "2027-06-01",
+        name: "Pat Buyer",
+        amount: 48000,
+        currency: "usd",
+      },
+    });
+    // A Stripe retry is harmless; the async-payment success is recorded the same way.
+    assert.equal((await handleStripeEvent(event("checkout.session.async_payment_succeeded", {}), d)).result, "already-recorded");
+  });
+
+  it("ignores other events, other integrations' checkouts and unpaid sessions", async () => {
+    const d = deps();
+    assert.equal((await handleStripeEvent(event("payment_intent.succeeded", {}), d)).result, "ignored");
+    assert.equal((await handleStripeEvent(event("checkout.session.completed", { metadata: {} }), d)).result, "ignored");
+    assert.equal(
+      (await handleStripeEvent(event("checkout.session.completed", { metadata: { ...params.metadata, source: "xl" } }), d)).result,
+      "ignored"
+    );
+    assert.equal((await handleStripeEvent(event("checkout.session.completed", { payment_status: "unpaid" }), d)).result, "ignored");
+    assert.equal(d.written.length, 0);
+    assert.equal(platformCheckoutMetadata({ metadata: { source: "course-platform" } }), null);
+  });
+
+  it("fails loudly (so Stripe retries) when the offering's customer does not match", async () => {
+    await assert.rejects(handleStripeEvent(event("checkout.session.completed", {}), deps("other")), /belongs to other/);
+    await assert.rejects(handleStripeEvent(event("checkout.session.completed", {}), deps(null)), /no customer/);
+  });
+});
+
+describe("post-payment grant cookie", () => {
+  const secret = "whsec_test";
+  const now = 1_800_000_000;
+  const value = signGrant(secret, "spring-2027", "user_123", now);
+  it("is valid only for the same offering, user and secret, until it expires", () => {
+    assert.equal(verifyGrant(secret, "spring-2027", "user_123", value, now + 60), true);
+    assert.equal(verifyGrant(secret, "spring-2027", "user_999", value, now), false);
+    assert.equal(verifyGrant(secret, "other-2027", "user_123", value, now), false);
+    assert.equal(verifyGrant("whsec_other", "spring-2027", "user_123", value, now), false);
+    assert.equal(verifyGrant(secret, "spring-2027", "user_123", value, now + GRANT_TTL_SECONDS), false);
+    assert.equal(verifyGrant(secret, "spring-2027", "user_123", undefined, now), false);
+  });
+  it("rejects tampering, including a pushed-out expiry", () => {
+    const [who, exp, sig] = value.split(".");
+    assert.equal(verifyGrant(secret, "spring-2027", "user_123", `${who}.${Number(exp) + 3600}.${sig}`, now), false);
+    assert.equal(verifyGrant(secret, "spring-2027", "user_123", `${who}.${exp}.${sig!.slice(0, -2)}xx`, now), false);
+    // A validly signed grant that claims to last longer than the TTL is refused too.
+    const far = signGrant(secret, "spring-2027", "user_123", now + 10 * GRANT_TTL_SECONDS);
+    assert.equal(verifyGrant(secret, "spring-2027", "user_123", far, now), false);
+  });
+});
+
+describe("enrollment records give access (folder sources)", () => {
+  let tmp: string;
+  const origCwd = process.cwd();
+  const origFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "paid-")));
+    process.chdir(tmp);
+    write(
+      path.join(tmp, "config/sources.yaml"),
+      "customers:\n  - id: acme\n    sources:\n      - dir: acme-content\n      - dir: acme-users\n        enrollments: true\n  - id: other\n    sources:\n      - dir: other-users\n"
+    );
+    write(path.join(tmp, "acme-content/content/offerings/spring-2027/offering.yaml"), offeringYaml("enrollment:\n  status: open\n  amount: 480\naccess:\n  course: 3 months\n"));
+    write(path.join(tmp, "acme-content/content/offerings/spring-2027/m/l.mdx"), "Hi\n");
+    write(path.join(tmp, "acme-users/config/students.yaml"), "students:\n  - email: helper@example.com\n    offerings: [spring-2027]\n");
+    write(path.join(tmp, "other-users/config/students.yaml"), "students:\n  - email: someone@example.com\n    offerings: [spring-2027]\n");
+  });
+  afterEach(() => {
+    process.chdir(origCwd);
+    globalThis.fetch = origFetch;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  const record = (over: Partial<EnrollmentRecord> = {}): EnrollmentRecord => ({
+    email: "Buyer@Example.com",
+    offering: "spring-2027",
+    until: "2027-06-01",
+    paidAt: "2027-03-01T10:00:00.000Z",
+    stripeSession: SESSION,
+    source: "stripe",
+    ...over,
+  });
+
+  it("writes once, then the buyer has access until the end date", async () => {
+    assert.equal(enrollmentsSource("acme")?.id, "acme-users");
+    assert.equal(emailHasOfferingAccess("buyer@example.com", "spring-2027"), false);
+    assert.equal(await writeEnrollmentRecord("acme", record()), "created");
+    assert.equal(await writeEnrollmentRecord("acme", record({ until: "2099-01-01" })), "exists");
+    assert.ok(fs.existsSync(path.join(tmp, `acme-users/config/enrollments/2027-03/${SESSION}.yaml`)));
+    assert.equal(emailHasOfferingAccess("buyer@example.com", "spring-2027"), true);
+    assert.equal(emailAccessUntil("buyer@example.com", "spring-2027"), "2027-06-01");
+    assert.equal(emailHasOfferingAccess("helper@example.com", "spring-2027"), true);
+    // Another customer's students never get access to acme's offering.
+    assert.equal(emailHasOfferingAccess("someone@example.com", "spring-2027"), false);
+  });
+
+  it("an extension in students.yaml beats the paid end date; a bad record file is skipped", async () => {
+    await writeEnrollmentRecord("acme", record());
+    write(
+      path.join(tmp, "acme-users/config/students.yaml"),
+      "students:\n  - email: buyer@example.com\n    offerings:\n      - offering: spring-2027\n        until: 2027-09-01\n"
+    );
+    write(path.join(tmp, "acme-users/config/enrollments/2027-03/broken.yaml"), "email: [oops\n");
+    assert.equal(emailAccessUntil("buyer@example.com", "spring-2027"), "2027-09-01");
+    assert.equal(loadEnrollmentRecords("acme").length, 1);
+  });
+
+  it("expired paid access ends access", async () => {
+    await writeEnrollmentRecord("acme", record({ until: "2000-01-01" }));
+    assert.equal(emailHasOfferingAccess("buyer@example.com", "spring-2027"), false);
+    assert.equal(studentAllowsOffering({ students: [{ email: "b@example.com", offerings: ["x"], until: { x: "2000-01-01" } }] }, "b@example.com", "x"), false);
+    assert.equal(customerOfOffering("spring-2027"), "acme");
+    assert.equal(loadOffering("spring-2027").enrollment?.amount, 480);
+  });
+});
+
+describe("GitHub enrollment writer", () => {
+  let tmp: string;
+  const origCwd = process.cwd();
+  beforeEach(() => {
+    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "paid-gh-")));
+    process.chdir(tmp);
+    write(
+      path.join(tmp, "config/sources.yaml"),
+      "customers:\n  - id: acme\n    sources:\n      - repo: acme/users\n        ref: main\n        path: data\n        tokenEnv: GITHUB_TOKEN_ACME\n        enrollments:\n          tokenEnv: GITHUB_TOKEN_ENROLLMENTS_ACME\n"
+    );
+  });
+  afterEach(() => {
+    process.chdir(origCwd);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+  const record: EnrollmentRecord = {
+    email: "buyer@example.com",
+    offering: "spring-2027",
+    paidAt: "2027-03-01T10:00:00.000Z",
+    stripeSession: SESSION,
+    source: "stripe",
+  };
+  const env = { GITHUB_TOKEN_ENROLLMENTS_ACME: "ghp_writer" };
+
+  it("creates the file with the write token, on the configured branch and folder, without PII in the message", async () => {
+    const calls: { url: string; init?: RequestInit }[] = [];
+    const fake = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, init });
+      return new Response("{}", { status: 201 });
+    }) as typeof fetch;
+    assert.equal(await writeEnrollmentRecord("acme", record, { fetch: fake, env }), "created");
+    assert.equal(calls[0]!.url, `https://api.github.com/repos/acme/users/contents/data/config/enrollments/2027-03/${SESSION}.yaml`);
+    assert.equal((calls[0]!.init!.headers as Record<string, string>).authorization, "Bearer ghp_writer");
+    const body = JSON.parse(String(calls[0]!.init!.body));
+    assert.equal(body.branch, "main");
+    assert.equal(body.message, `Enroll in spring-2027 (Stripe ${SESSION})`);
+    assert.ok(!body.message.includes("@"));
+    assert.deepEqual(validateEnrollmentRecord(yaml.parse(Buffer.from(body.content, "base64").toString("utf8"))), record);
+  });
+
+  it("treats an existing file as already recorded, and reports other failures", async () => {
+    const existing = (async (_url: string, init?: RequestInit) =>
+      new Response("{}", { status: init?.method === "PUT" ? 422 : 200 })) as typeof fetch;
+    assert.equal(await writeEnrollmentRecord("acme", record, { fetch: existing, env }), "exists");
+    const refused = (async () => new Response("{}", { status: 403 })) as typeof fetch;
+    await assert.rejects(writeEnrollmentRecord("acme", record, { fetch: refused, env }), /HTTP 403/);
+    await assert.rejects(writeEnrollmentRecord("acme", record, { fetch: refused, env: {} }), /GITHUB_TOKEN_ENROLLMENTS_ACME is not set/);
+  });
+});
+
+describe("EnrollmentSection with platform checkout", () => {
+  const enrollment = { status: "open" as const, amount: 480, price: "$480" };
+  const html = (viewer?: { signedIn: boolean; enrolled: boolean; paymentsReady: boolean }, checkoutProblem?: string) =>
+    renderToStaticMarkup(createElement(EnrollmentSection, { offeringSlug: "spring-2027", enrollment, viewer, checkoutProblem }));
+  it("asks signed-out visitors to sign in first", () => {
+    const out = html({ signedIn: false, enrolled: false, paymentsReady: true });
+    assert.match(out, /Sign in to enroll · \$480/);
+    assert.match(out, /redirect_url=%2Fp%2Fspring-2027/);
+    assert.doesNotMatch(out, /<form/);
+  });
+  it("posts signed-in buyers to the checkout route", () => {
+    const out = html({ signedIn: true, enrolled: false, paymentsReady: true });
+    assert.match(out, /<form action="\/p\/spring-2027\/checkout" method="post">/);
+    assert.match(out, /Pay &amp; enroll · \$480/);
+  });
+  it("links enrolled students to the class, and hides payment when it isn't configured", () => {
+    assert.match(html({ signedIn: true, enrolled: true, paymentsReady: true }), /Open the class/);
+    assert.match(html({ signedIn: true, enrolled: false, paymentsReady: false }), /Enrollment opens soon/);
+    assert.match(html({ signedIn: true, enrolled: false, paymentsReady: true }, "unavailable"), /Payments are not available right now/);
+  });
+});

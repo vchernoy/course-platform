@@ -107,6 +107,53 @@ Without `config/sources.yaml`, this repository is the only source (customer `def
 
    Granting a student access is then a one-line edit to a `students.yaml` in the private repo, live about a minute later.
 
+## Paid enrollments
+
+With [platform checkout](./selling-a-course.md#platform-checkout), the Stripe webhook writes one file per payment, `config/enrollments/<yyyy-mm>/<checkout id>.yaml`, to **one** source of the course's customer:
+
+```yaml
+      - repo: vchernoy/investing-users          # PRIVATE: records hold buyers' emails and names
+        tokenEnv: GITHUB_TOKEN_VCHERNOY          # read-only token, used to clone at build time
+        enrollments:
+          tokenEnv: GITHUB_TOKEN_ENROLLMENTS_VCHERNOY   # write token, used only by the webhook
+```
+
+- **The write token** is a fine-grained GitHub token with **Contents: Read and write** on that one repository, stored in Vercel as *Sensitive*. Keep it separate from the read-only clone token.
+- **One target per customer.** This repository (`self`) can't be the target. A `dir:` source takes `enrollments: true`, and the webhook writes files to that folder; that's for local development and tests.
+- **How records count:** they are read together with `config/students.yaml`, and the most generous access wins. Records only ever apply to their own customer's offerings.
+
+### Batched deploys for enrollments
+
+A record goes live with the next deploy. A buyer gets in straight away regardless, through the signed cookie set after payment. Rather than deploying on every payment, run a scheduled check in the users repository that deploys only when something changed:
+
+```yaml
+# .github/workflows/deploy-on-change.yml (in the USERS repo)
+name: Deploy site when enrollments change
+on:
+  schedule:
+    - cron: "*/10 * * * *"   # GitHub may delay scheduled runs by a few minutes
+  workflow_dispatch: {}
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Deploy if the repo changed since the last deploy
+        env:
+          HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+        run: |
+          last=$(git rev-parse -q --verify refs/tags/deployed || echo none)
+          head=$(git rev-parse HEAD)
+          if [ "$last" != "$head" ]; then
+            curl -fsS -X POST "$HOOK" > /dev/null
+            git tag -f deployed "$head" && git push -f origin refs/tags/deployed
+          fi
+```
+
+The workflow needs **Settings → Actions → General → Workflow permissions: Read and write** in that repository, so it can move the `deployed` tag. Alternatively, keep the [push-triggered workflow](#adding-a-repository): it deploys once per commit, which is fine at a few dozen payments a day.
+
 ## Adding a customer
 
 Add another entry under `customers:` with its own sources and its own token variable (e.g. `GITHUB_TOKEN_ACME`, a token the customer creates for their own repos). Their students and admins only ever apply to their own offerings and sites.

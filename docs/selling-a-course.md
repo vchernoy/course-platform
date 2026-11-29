@@ -1,38 +1,88 @@
-# Selling a course (semi-manual)
+# Selling a course
 
-The first paid classes use a **Stripe Payment Link** plus a one-line `students.yaml` edit. Full automation (a Stripe webhook that grants access) is #21. Related: [Content layout](./content-layout.md), [Auth and visibility](./auth-and-visibility.md), [Content sources](./content-sources.md).
+There are two ways to take payment for a course:
 
-## Set up once per course
+- **Platform checkout (recommended).** The platform creates a Stripe Checkout for the signed-in buyer, and the Stripe webhook records the enrollment automatically (#21). Nobody edits YAML.
+- **Payment link (manual).** Use any https checkout, such as a Stripe Payment Link. After each payment you add the buyer to `students.yaml` by hand. See [below](#payment-link-manual).
 
-1. **Create the course** from the template (`npm run new-offering …`, see [Content layout](./content-layout.md#creating-a-course-from-the-template)) and fill in titles and dates.
-2. **Create a Payment Link in Stripe:** Product catalog → add a product (e.g. "Investing foundations — Mar 2027", one-time price), then **Payment Links → New**.
-   - Collect the customer's **email**; it is the address they must sign in with.
-   - **After payment** → *Don't show confirmation page* → redirect to `https://course-platform.vchernoy.xyz/p/<slug>/thanks`.
-   - Optional: allow promotion codes (discounts, later referral codes, #24).
-3. **Publish the course page** in `offering.yaml`:
+Related: [Content layout](./content-layout.md), [Auth and visibility](./auth-and-visibility.md), [Content sources](./content-sources.md).
+
+## Platform checkout
+
+### How it works
+
+1. **The buyer signs in.** On `/p/<course>`, signed-out visitors see **Sign in to enroll**. They create an account or sign in (Clerk verifies the email), then come back to the page.
+2. **They pay on Stripe.** **Pay & enroll · $480** creates a Stripe Checkout Session with:
+   - the course title and price;
+   - the login email (read-only, used for the receipt);
+   - the user id, and metadata tagged `source: course-platform`.
+   
+   Stripe shows the payment methods enabled in the account, for example cards, Apple Pay, Google Pay, Link and Afterpay.
+3. **The buyer is let in straight away.** Stripe returns to `/p/<course>/checkout/return`, which confirms with Stripe that the session is paid and belongs to this user and this course. It then sets a signed cookie that lasts 6 hours, so the buyer can open the course immediately. The thank-you page says "You're enrolled".
+4. **The webhook records the enrollment.** `/api/stripe/webhook`:
+   - verifies Stripe's signature;
+   - ignores any event that is not a paid checkout created by this platform (for example, from other integrations on the same Stripe account);
+   - writes one file to the customer's users repository: `config/enrollments/<yyyy-mm>/<checkout id>.yaml`. The file holds the email, name, user id, amount, payment time, and `until` (the payment date plus `access.course`).
+   
+   A retried event finds the file already there and changes nothing.
+5. **The next deploy makes it permanent.** See [Batched deploys](./content-sources.md#batched-deploys-for-enrollments). After that, the record grants access like a `students.yaml` row.
+
+If the webhook can't write the record (for example, a missing or expired token), it answers 500. Stripe then retries for up to 3 days and shows the failures under the endpoint in the Stripe dashboard.
+
+### Per course
+
+```yaml
+# offering.yaml
+visibility: public           # or unlisted
+enrollment:
+  status: open
+  amount: 480                # USD (also: eur, gbp, cad, aud via `currency:`)
+  # price: "$480 (early bird)"   # optional display text; defaults to "$480"
+  note: "Includes recordings for 3 months after you join."
+access:
+  course: 3 months           # access ends this long after the purchase date; omit for no end date
+```
+
+No Stripe product or payment link is needed. To close enrollment, set `status: closed`.
+
+### Once per platform (secrets go in Vercel only, never in a repository or chat)
+
+| What | Where |
+| --- | --- |
+| `STRIPE_SECRET_KEY` | A Stripe **restricted key** with *Checkout Sessions: Write* and everything else *None*. Use the sandbox key (`rk_test_…`) for testing. |
+| `STRIPE_WEBHOOK_SECRET` | The signing secret (`whsec_…`) of the Stripe webhook endpoint `https://<site>/api/stripe/webhook`, listening to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and `charge.refunded` |
+| Users repository | In `config/sources.yaml`, mark the customer's **private** users repo with `enrollments: { tokenEnv: GITHUB_TOKEN_ENROLLMENTS_<CUSTOMER> }`. See [Content sources](./content-sources.md#paid-enrollments). |
+| `GITHUB_TOKEN_ENROLLMENTS_<CUSTOMER>` | A fine-grained GitHub token with **Contents: Read and write** on that one repository |
+
+Until all of these are in place, the course page shows "Enrollment opens soon" instead of a payment button.
+
+**Use a private repository for enrollments.** Each record holds the buyer's email and name. Never point `enrollments:` at a public repository, including test repositories, if a real person might buy.
+
+### Refunds and changes
+
+- **Refund:** refund in Stripe, then delete the buyer's file under `config/enrollments/`. Automatic removal on `charge.refunded` is planned.
+- **Extend access:** add a `students.yaml` row with a later `until`. The most generous access wins.
+- **End access early:** change `until` in the record to a past date, or delete the record.
+
+## Payment link (manual)
+
+1. **Create a Payment Link in Stripe** for a product with a one-time price.
+   - After payment: *Don't show confirmation page*, then redirect to `https://<site>/p/<slug>/thanks`.
+2. **Add the link to `offering.yaml`:**
    ```yaml
-   visibility: unlisted        # or public; unlisted pages are reachable by link but not indexed
    enrollment:
      status: open
      price: "$299"
      paymentUrl: https://buy.stripe.com/...
-     note: "Includes recordings for 3 months after the last lesson."
    ```
-   The page `/p/<slug>` shows the description, dates, syllabus and a **Pay & enroll · $299** button. Link to it from a promo site page (`/s/...`).
-
-## For each payment
-
-1. Stripe emails you the payment (and the buyer's email).
-2. Add the buyer to `config/students.yaml` in the users repository:
+3. **For each payment**, add the buyer to `config/students.yaml` in the users repository:
    ```yaml
    - email: buyer@example.com
      offerings:
        - offering: spring-2027
          until: 2027-07-31
    ```
-3. Commit and push; the site redeploys, and the buyer sees the course on their dashboard after signing in with that email.
-
-To extend access, change `until`. To end it early, remove the line (or set a past date).
+   The buyer signs in with that email, and the course appears on their dashboard after the next deploy.
 
 ## Closing enrollment
 

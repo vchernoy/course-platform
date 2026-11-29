@@ -1,6 +1,7 @@
 import fs from "fs";
 import yaml from "yaml";
 import { customerConfigFiles, customerOfOffering, readContentFile } from "@/lib/content-roots";
+import { loadEnrollmentRecords, type EnrollmentRecord } from "@/lib/enrollment-records";
 import { isIsoCalendarDate } from "./dates";
 import { isSafeSlug } from "@/lib/slug";
 
@@ -204,9 +205,26 @@ function readStudentsFile(file: string): StudentsConfig {
   }
 }
 
-/** All `config/students.yaml` files of one customer's sources, merged. */
+/** Paid enrollment records as a students config (one row per record; merged like any other file). */
+export function studentsFromEnrollmentRecords(records: readonly EnrollmentRecord[]): StudentsConfig {
+  return {
+    students: records.map((r) => ({
+      email: r.email,
+      offerings: [r.offering],
+      ...(r.until ? { until: { [r.offering]: r.until } } : {}),
+    })),
+  };
+}
+
+/**
+ * All `config/students.yaml` files of one customer's sources, plus the paid enrollment records the
+ * Stripe webhook wrote (`config/enrollments/**`), merged: the most generous access wins.
+ */
 export function loadStudentsForCustomer(customer: string): StudentsConfig {
-  return mergeStudentsConfigs(customerConfigFiles(customer, "students.yaml").map(readStudentsFile));
+  return mergeStudentsConfigs([
+    ...customerConfigFiles(customer, "students.yaml").map(readStudentsFile),
+    studentsFromEnrollmentRecords(loadEnrollmentRecords(customer)),
+  ]);
 }
 
 export function canAccessOfferingWithConfig(

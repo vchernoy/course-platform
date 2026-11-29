@@ -16,13 +16,28 @@ import { isSafeSlug } from "./slug"; // relative: also loaded by scripts/sync-so
  * to offerings and sites of the **same customer**. See docs/content-sources.md.
  */
 
+/**
+ * Marks the one source per customer that receives paid enrollments (#21): the Stripe webhook writes
+ * `config/enrollments/<yyyy-mm>/<checkout session>.yaml` there. For a GitHub source, `tokenEnv` names
+ * the environment variable holding a token with Contents: Read and write on that repository.
+ */
+export type EnrollmentsTarget = { tokenEnv?: string };
+
 export type SourceSpec =
   /** This repository (its own `config/` and `content/`). */
   | { id: string; type: "self"; path?: string }
   /** A GitHub repository, cloned before the build into `external-content/<customer>/<id>/`. */
-  | { id: string; type: "github"; repo: string; ref?: string; path?: string; tokenEnv?: string }
+  | {
+      id: string;
+      type: "github";
+      repo: string;
+      ref?: string;
+      path?: string;
+      tokenEnv?: string;
+      enrollments?: EnrollmentsTarget;
+    }
   /** A folder on disk, relative to this repository (local development, self-hosting, tests). */
-  | { id: string; type: "dir"; dir: string; path?: string };
+  | { id: string; type: "dir"; dir: string; path?: string; enrollments?: EnrollmentsTarget };
 
 export type CustomerSpec = {
   id: string;
@@ -92,6 +107,9 @@ function parseSource(raw: unknown, where: string): SourceSpec {
   const pathPart = sub !== undefined ? { path: safeRelativePath(sub, `${where}.path`) } : {};
 
   if (o.self === true || o.repo === "self") {
+    if (o.enrollments !== undefined) {
+      throw new Error(prefix(`${where}.enrollments: paid enrollments go to a users repository or folder, not to this repository`));
+    }
     return { id, type: "self", ...pathPart };
   }
   if (typeof o.repo === "string") {
@@ -109,6 +127,7 @@ function parseSource(raw: unknown, where: string): SourceSpec {
         prefix(`${where}.tokenEnv must be an environment variable NAME like GITHUB_TOKEN_ACME (not the token itself)`)
       );
     }
+    const enrollments = parseEnrollmentsTarget(o, where, true);
     return {
       id,
       type: "github",
@@ -116,12 +135,35 @@ function parseSource(raw: unknown, where: string): SourceSpec {
       ...(ref ? { ref } : {}),
       ...pathPart,
       ...(tokenEnv ? { tokenEnv } : {}),
+      ...(enrollments ? { enrollments } : {}),
     };
   }
   if (typeof o.dir === "string" && o.dir.trim()) {
-    return { id, type: "dir", dir: o.dir.trim(), ...pathPart };
+    const enrollments = parseEnrollmentsTarget(o, where, false);
+    return { id, type: "dir", dir: o.dir.trim(), ...pathPart, ...(enrollments ? { enrollments } : {}) };
   }
   throw new Error(prefix(`${where} needs one of: self: true, repo: owner/name, dir: <folder>`));
+}
+
+/**
+ * `enrollments: true` on a folder source; on a GitHub source `enrollments: { tokenEnv: NAME }`, a
+ * write token separate from the read-only `tokenEnv` used to clone.
+ */
+function parseEnrollmentsTarget(o: Record<string, unknown>, where: string, github: boolean): EnrollmentsTarget | undefined {
+  const raw = o.enrollments;
+  if (raw === undefined || raw === false) return undefined;
+  if (!github) {
+    if (raw !== true) throw new Error(prefix(`${where}.enrollments must be true for a folder source`));
+    return {};
+  }
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(prefix(`${where}.enrollments must be { tokenEnv: NAME } (a token with Contents: Read and write)`));
+  }
+  const tokenEnv = optionalString(raw as Record<string, unknown>, "tokenEnv", `${where}.enrollments`);
+  if (!tokenEnv || !ENV_RE.test(tokenEnv)) {
+    throw new Error(prefix(`${where}.enrollments.tokenEnv must be an environment variable NAME like GITHUB_TOKEN_ENROLLMENTS_ACME`));
+  }
+  return { tokenEnv };
 }
 
 export function validateSourcesContent(raw: unknown): SourcesConfig {
@@ -172,6 +214,11 @@ export function validateSourcesContent(raw: unknown): SourcesConfig {
       }
       return src;
     });
+
+    const targets = sources.filter((src) => src.type !== "self" && src.enrollments);
+    if (targets.length > 1) {
+      throw new Error(prefix(`${where}: only one source may receive enrollments (found ${targets.map((t) => t.id).join(", ")})`));
+    }
 
     let bunnyLibraries: string[] | undefined;
     if (c.bunnyLibraries !== undefined) {
@@ -229,4 +276,11 @@ export function bunnyLibraryOwner(libraryId: string, projectRoot: string = proce
     if (c.bunnyLibraries?.includes(libraryId)) return c.id;
   }
   return null;
+}
+
+/** The customer's source that receives paid enrollments (`enrollments:` in sources.yaml), or null. */
+export function enrollmentsSource(customerId: string, projectRoot: string = process.cwd()): Exclude<SourceSpec, { type: "self" }> | null {
+  const customer = loadSourcesConfig(projectRoot).customers.find((c) => c.id === customerId);
+  const src = customer?.sources.find((s) => s.type !== "self" && s.enrollments);
+  return src && src.type !== "self" ? src : null;
 }

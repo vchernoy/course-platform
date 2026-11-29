@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import yaml from "yaml";
 import { listCollectionSlugs, offeringDir, readContentFile } from "@/lib/content-roots";
-import { isIsoCalendarDate } from "./dates";
+import { isIsoCalendarDate, parseDuration, type Duration } from "./dates";
 import { assertSafeSlug, isSafeSlug } from "@/lib/slug";
 
 export type LessonMeta = { slug: string; title: string };
@@ -25,14 +25,21 @@ export type ModuleMeta = {
 export type OfferingFormat = "course" | "webinar" | "workshop" | "mini-course";
 
 /**
- * Semi-manual paid enrollment shown on the public page (/p/<slug>): a Stripe Payment Link (or any
- * https checkout); after payment the owner adds the buyer's email to students.yaml.
+ * Paid enrollment shown on the public page (/p/<slug>). Either:
+ * - `amount`: the platform creates a Stripe Checkout for the signed-in buyer and the Stripe webhook
+ *   records the enrollment automatically (#21); or
+ * - `paymentUrl`: any https checkout (e.g. a Stripe Payment Link); the owner then adds the buyer's
+ *   email to students.yaml by hand.
  */
 export type OfferingEnrollment = {
   status: "open" | "closed" | "waitlist";
-  /** Display text, e.g. "$299" or "Free". */
+  /** Display text, e.g. "$299" or "Free". Defaults to the formatted `amount`. */
   price?: string;
-  /** https checkout link; required when status is open. */
+  /** Price in major units (480 = $480.00) for the platform's own Stripe Checkout. */
+  amount?: number;
+  /** ISO currency code, lowercase; defaults to "usd". */
+  currency?: string;
+  /** https checkout link (manual flow). */
   paymentUrl?: string;
   /** https link (form, mailto: is not allowed) for status waitlist. */
   waitlistUrl?: string;
@@ -57,6 +64,8 @@ export type OfferingMeta = {
   coverImage?: string;
   /** Paid enrollment for the public page; omitted means no enrollment button. */
   enrollment?: OfferingEnrollment;
+  /** How long access lasts, counted from the purchase date (e.g. `course: 3 months`). */
+  access?: { course?: Duration };
 };
 
 /** Alias kept so existing components can import `CourseMeta` without renaming files. */
@@ -65,6 +74,23 @@ export type CourseMeta = OfferingMeta;
 
 function prefix(msg: string) {
   return `offering.yaml: ${msg}`;
+}
+
+export const CHECKOUT_CURRENCIES = new Set(["usd", "eur", "gbp", "cad", "aud"]);
+
+/** 480 → "$480", 99.5 → "$99.50", other currencies → "480 EUR"-style via Intl. */
+export function formatMoney(amount: number, currency: string): string {
+  const whole = Number.isInteger(amount);
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: currency.toUpperCase(),
+      minimumFractionDigits: whole ? 0 : 2,
+      maximumFractionDigits: 2,
+    }).format(amount);
+  } catch {
+    return `${whole ? amount : amount.toFixed(2)} ${currency.toUpperCase()}`;
+  }
 }
 
 const FORMATS = new Set<OfferingFormat>(["course", "webinar", "workshop", "mini-course"]);
@@ -100,11 +126,32 @@ function parseEnrollment(raw: unknown): OfferingEnrollment {
       out[key] = (e[key] as string).trim();
     }
   }
+  if (e.amount !== undefined) {
+    const amount = e.amount;
+    if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0 || amount > 100000) {
+      throw new Error(prefix("enrollment.amount must be a price like 480 or 99.50 (major units, more than 0)"));
+    }
+    if (Math.round(amount * 100) / 100 !== amount) {
+      throw new Error(prefix("enrollment.amount can have at most 2 decimals"));
+    }
+    out.amount = amount;
+  }
+  if (e.currency !== undefined) {
+    // Two-decimal currencies only, so amount × 100 is always Stripe's minor unit.
+    if (typeof e.currency !== "string" || !CHECKOUT_CURRENCIES.has(e.currency.trim().toLowerCase())) {
+      throw new Error(prefix(`enrollment.currency must be one of ${[...CHECKOUT_CURRENCIES].join(", ")}`));
+    }
+    out.currency = e.currency.trim().toLowerCase();
+  }
   if (e.paymentUrl !== undefined) out.paymentUrl = httpsUrl(e.paymentUrl, "enrollment.paymentUrl");
   if (e.waitlistUrl !== undefined) out.waitlistUrl = httpsUrl(e.waitlistUrl, "enrollment.waitlistUrl");
-  if (status === "open" && !out.paymentUrl) {
-    throw new Error(prefix("enrollment.paymentUrl is required when enrollment.status is open"));
+  if (out.amount !== undefined && out.paymentUrl) {
+    throw new Error(prefix("enrollment: set either amount (platform checkout) or paymentUrl (payment link), not both"));
   }
+  if (status === "open" && out.amount === undefined && !out.paymentUrl) {
+    throw new Error(prefix("enrollment.amount or enrollment.paymentUrl is required when enrollment.status is open"));
+  }
+  if (out.amount !== undefined && !out.price) out.price = formatMoney(out.amount, out.currency ?? "usd");
   return out;
 }
 
@@ -282,6 +329,17 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
 
   if (o.enrollment !== undefined) {
     out.enrollment = parseEnrollment(o.enrollment);
+  }
+  if (o.access !== undefined) {
+    if (o.access === null || typeof o.access !== "object" || Array.isArray(o.access)) {
+      throw new Error(prefix("access must be a mapping, e.g. access: { course: 3 months }"));
+    }
+    const a = o.access as Record<string, unknown>;
+    if (a.course !== undefined) {
+      const course = parseDuration(a.course);
+      if (!course) throw new Error(prefix('access.course must be a length like "3 months", "90 days" or "1 year"'));
+      out.access = { course };
+    }
   }
 
   return out;

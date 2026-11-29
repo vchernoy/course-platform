@@ -8,9 +8,27 @@ import {
   loadOffering,
 } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
+import { auth } from "@clerk/nextjs/server";
+import { canAccessOfferingNow, getCurrentUserEmail } from "@/lib/authz";
+import { customerOfOffering } from "@/lib/content-roots";
+import type { OfferingEnrollment } from "@/lib/offerings";
+import { enrollmentsSource } from "@/lib/sources";
+import { stripeCheckoutConfigured } from "@/lib/stripe";
+
+/** Who is looking at the page, for the enrollment button (only computed for platform checkout). */
+async function enrollmentViewer(offeringSlug: string, enrollment: OfferingEnrollment | undefined) {
+  if (enrollment?.status !== "open" || enrollment.amount === undefined) return undefined;
+  const customer = customerOfOffering(offeringSlug);
+  const paymentsReady = stripeCheckoutConfigured() && Boolean(customer && enrollmentsSource(customer));
+  const { userId } = await auth();
+  if (!userId) return { signedIn: false, enrolled: false, paymentsReady };
+  const enrolled = await canAccessOfferingNow(await getCurrentUserEmail(), offeringSlug);
+  return { signedIn: true, enrolled, paymentsReady };
+}
 
 type Props = {
   params: Promise<{ offeringSlug: string }>;
+  searchParams: Promise<{ checkout?: string | string[] }>;
 };
 
 function formatBadgeLabel(format: OfferingFormat): string {
@@ -49,8 +67,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   };
 }
 
-export default async function PublicOfferingLandingPage({ params }: Props) {
+export default async function PublicOfferingLandingPage({ params, searchParams }: Props) {
   const { offeringSlug } = await params;
+  const checkoutParam = (await searchParams).checkout;
 
   if (!isSafeSlug(offeringSlug)) {
     notFound();
@@ -113,7 +132,12 @@ export default async function PublicOfferingLandingPage({ params }: Props) {
         </ol>
       </section>
 
-      <EnrollmentSection offeringSlug={offeringSlug} enrollment={offering.enrollment} />
+      <EnrollmentSection
+        offeringSlug={offeringSlug}
+        enrollment={offering.enrollment}
+        viewer={await enrollmentViewer(offeringSlug, offering.enrollment)}
+        checkoutProblem={typeof checkoutParam === "string" ? checkoutParam : undefined}
+      />
     </main>
   );
 }
