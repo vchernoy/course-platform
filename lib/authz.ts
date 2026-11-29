@@ -1,5 +1,6 @@
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { cookies } from "next/headers";
+import { forbidden } from "next/navigation";
 import { grantCookieName, verifyGrant } from "@/lib/paid-access-grant";
 import { isSafeSlug } from "@/lib/slug";
 import { stripeWebhookSecret } from "@/lib/stripe";
@@ -57,4 +58,18 @@ export function canAccessCourse(
   slug: string
 ): boolean {
   return canAccessOffering(email, slug);
+}
+
+/**
+ * Page-level guard for enrolled-only pages. The /offerings/[offeringSlug] layout checks access too,
+ * but Next.js can render a page segment without re-running its layout (client-side navigation
+ * requests only the segments that changed), so every page and its metadata checks on its own.
+ */
+export async function requireOfferingAccess(offeringSlug: string): Promise<void> {
+  if (!(await canAccessOfferingNow(await getCurrentUserEmail(), offeringSlug))) forbidden();
+}
+
+/** For generateMetadata: titles of lessons are only shown to people who may open them. */
+export async function mayViewOffering(offeringSlug: string): Promise<boolean> {
+  return canAccessOfferingNow(await getCurrentUserEmail(), offeringSlug);
 }

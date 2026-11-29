@@ -9,6 +9,7 @@ import {
 } from "@/lib/offerings";
 import { loadOfferingVideos, type OfferingVideoMap } from "@/lib/offering-videos";
 import { isSafeSlug } from "@/lib/slug";
+import { mayViewOffering, requireOfferingAccess } from "@/lib/authz";
 
 type Props = {
   params: Promise<{ offeringSlug: string }>;
@@ -25,6 +26,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (!isSafeSlug(offeringSlug)) {
     return { title: "Not found" };
   }
+  if (!(await mayViewOffering(offeringSlug))) return { title: "Course" };
   try {
     const offering = loadOffering(offeringSlug);
     return { title: `${offering.title} · Overview` };
@@ -39,6 +41,7 @@ export default async function OfferingOverviewPage({ params }: Props) {
   if (!isSafeSlug(offeringSlug)) {
     notFound();
   }
+  await requireOfferingAccess(offeringSlug);
 
   let offering;
   try {
