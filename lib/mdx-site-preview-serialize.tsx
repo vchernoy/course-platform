@@ -13,7 +13,7 @@ export async function serializeSiteMdxPreviewHtml(
   params: CompileSitePageMdxParams
 ): Promise<SiteMdxPreviewSerialization> {
   try {
-    const content = await compileSitePageMdx(params);
+    const content = await compileSitePageMdx({ ...params, preview: true });
     const { renderToString } = await import("react-dom/server");
     const html = renderToString(<div className="site-mdx">{content}</div>);
     return { ok: true, html };

@@ -61,7 +61,7 @@ Optional binaries (images, PDFs, text files, etc.). Served via [**`/api/site-ass
 
 MDX under **`pages/`** rewrites **`](../assets/...`** to that API (see [`prepareSiteMdxSource`](../lib/mdx-site-compile.tsx)). Path segments must satisfy **[`isSafeAssetSegment`](../lib/slug.ts)** after URL decoding.
 
-Site MDX uses [`lib/mdx-site-compile.tsx`](../lib/mdx-site-compile.tsx) — **`SiteImage`** / default **`img`**, callouts, math — not lesson-only components (`CourseImage`, `Quiz`, etc.).
+Site MDX uses [`lib/mdx-site-compile.tsx`](../lib/mdx-site-compile.tsx) — **`SiteImage`** / default **`img`**, callouts, math and ActiveMD calculators (`active-md` fences or `<ActiveDocument>` from the site's `assets/`) — not lesson-only components (`CourseImage`, `Quiz`, etc.).
 
 ## Lesson structure
 

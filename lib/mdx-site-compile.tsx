@@ -7,11 +7,13 @@ import rehypeSlug from "rehype-slug";
 import remarkDirective from "remark-directive";
 import remarkMath from "remark-math";
 import { Anchor } from "@/components/mdx/Anchor";
+import { createInlineActiveDocument, createSiteActiveDocument } from "@/components/mdx/ActiveDocument";
 import { AnchorBlock } from "@/components/mdx/AnchorBlock";
 import { Callout } from "@/components/mdx/Callout";
 import { Details } from "@/components/mdx/Details";
 import { SiteImage } from "@/components/mdx/SiteImage";
 import { remarkCalloutDirectives } from "@/lib/mdx-callouts";
+import { remarkActiveBlocks } from "@/lib/mdx-active-blocks";
 import { rewriteSiteAssetUrls } from "@/lib/site-assets";
 
 /** Resolve `](../assets/...` for site MDX (same convention as lesson `../assets/`). */
@@ -23,16 +25,20 @@ export type CompileSitePageMdxParams = {
   siteSlug: string;
   /** Raw page MDX (passed through {@link prepareSiteMdxSource}). */
   source: string;
+  /** Admin HTML preview: render ActiveMD as static sanitized HTML (the preview client activates it). */
+  preview?: boolean;
 };
 
 /**
  * Shared remark/rehype stack with lessons for markdown, math, heading anchors, and callouts.
- * Component map stays public-safe — no offering/video/quiz/course-only MDX tags.
+ * Component map stays public-safe — no offering/video/quiz/course-only MDX tags. ActiveMD is
+ * allowed: its output is sanitized server-side and it reads only this site's own assets.
  */
 function siteMdxOptions(): NonNullable<MDXRemoteProps["options"]> {
   return {
     mdxOptions: {
-      remarkPlugins: [remarkDirective, remarkCalloutDirectives, remarkMath],
+      // Fenced ```active-md blocks become ActiveDocumentInline before MDX parses their braces.
+      remarkPlugins: [remarkActiveBlocks, remarkDirective, remarkCalloutDirectives, remarkMath],
       rehypePlugins: [
         rehypeKatex,
         rehypeSlug,
@@ -51,9 +57,12 @@ function siteMdxOptions(): NonNullable<MDXRemoteProps["options"]> {
   };
 }
 
-function siteMdxComponents(siteSlug: string) {
+function siteMdxComponents(siteSlug: string, preview: boolean) {
   return {
     Anchor,
+    // ActiveMD calculators for promo/blog pages: site-local ../assets/*.md or fenced active-md blocks.
+    ActiveDocument: createSiteActiveDocument(siteSlug, preview),
+    ActiveDocumentInline: createInlineActiveDocument(preview),
     AnchorBlock,
     Callout,
     Details,
@@ -70,13 +79,13 @@ function siteMdxComponents(siteSlug: string) {
 
 /** Compile site page MDX for `/s/*` (uses {@link SiteImage} + asset URL rewrite). */
 export async function compileSitePageMdx(params: CompileSitePageMdxParams): Promise<ReactElement> {
-  const { siteSlug, source } = params;
+  const { siteSlug, source, preview = false } = params;
   const mdxSource = prepareSiteMdxSource(source, siteSlug);
 
   const { content } = await compileMDX({
     source: mdxSource,
     options: siteMdxOptions(),
-    components: siteMdxComponents(siteSlug) as ComponentProps<typeof MDXProvider>["components"],
+    components: siteMdxComponents(siteSlug, preview) as ComponentProps<typeof MDXProvider>["components"],
   });
   return content;
 }
