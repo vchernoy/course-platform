@@ -6,6 +6,23 @@ import { enrollmentsSource, sourceRootDir, type SourceSpec } from "@/lib/sources
 type Fetch = typeof fetch;
 
 /**
+ * True when a paid checkout for this customer could be recorded: an enrollments target exists and,
+ * for a GitHub target, its write token is set. Checked before showing "Pay & enroll" and before
+ * creating a Stripe session, so nobody is charged when the record could not be written.
+ */
+export function enrollmentsWritable(
+  customer: string,
+  env: Record<string, string | undefined> = process.env,
+  projectRoot: string = process.cwd()
+): boolean {
+  const source = enrollmentsSource(customer, projectRoot);
+  if (!source) return false;
+  if (source.type === "dir") return true;
+  const tokenEnv = source.enrollments?.tokenEnv;
+  return Boolean(tokenEnv && env[tokenEnv]?.trim());
+}
+
+/**
  * Writes one enrollment record to the customer's enrollments source (`enrollments:` in
  * sources.yaml). Never overwrites: a record that already exists (a Stripe retry of the same
  * checkout) is reported as "exists". The new file goes live with the next deploy of the site.

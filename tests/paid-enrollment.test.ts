@@ -21,7 +21,7 @@ import {
   validateEnrollmentRecord,
   type EnrollmentRecord,
 } from "../lib/enrollment-records";
-import { writeEnrollmentRecord } from "../lib/enrollment-writer";
+import { enrollmentsWritable, writeEnrollmentRecord } from "../lib/enrollment-writer";
 import { customerOfOffering } from "../lib/content-roots";
 import { loadOffering, validateOfferingContent } from "../lib/offerings";
 import { GRANT_TTL_SECONDS, grantExpiresAt, signGrant, verifyGrant } from "../lib/paid-access-grant";
@@ -307,6 +307,8 @@ describe("enrollment records give access (folder sources)", () => {
 
   it("writes once, then the buyer has access until the end date", async () => {
     assert.equal(enrollmentsSource("acme")?.id, "acme-users");
+    assert.equal(enrollmentsWritable("acme", {}), true);
+    assert.equal(enrollmentsWritable("other", {}), false);
     assert.equal(emailHasOfferingAccess("buyer@example.com", "spring-2027"), false);
     assert.equal(await writeEnrollmentRecord("acme", record()), "created");
     assert.equal(await writeEnrollmentRecord("acme", record({ until: "2099-01-01" })), "exists");
@@ -376,6 +378,13 @@ describe("GitHub enrollment writer", () => {
     assert.equal(body.message, `Enroll in spring-2027 (Stripe ${SESSION})`);
     assert.ok(!body.message.includes("@"));
     assert.deepEqual(validateEnrollmentRecord(yaml.parse(Buffer.from(body.content, "base64").toString("utf8"))), record);
+  });
+
+  it("is only ready for checkout when the write token is set", () => {
+    assert.equal(enrollmentsWritable("acme", env), true);
+    assert.equal(enrollmentsWritable("acme", {}), false);
+    assert.equal(enrollmentsWritable("acme", { GITHUB_TOKEN_ENROLLMENTS_ACME: "  " }), false);
+    assert.equal(enrollmentsWritable("nobody", env), false);
   });
 
   it("treats an existing file as already recorded, and reports other failures", async () => {

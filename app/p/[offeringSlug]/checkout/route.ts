@@ -5,7 +5,7 @@ import { buildCheckoutSessionParams } from "@/lib/checkout";
 import { customerOfOffering } from "@/lib/content-roots";
 import { isPublicOfferingLanding, loadOffering } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
-import { enrollmentsSource } from "@/lib/sources";
+import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { stripeCheckoutConfigured, stripeClient } from "@/lib/stripe";
 
 /**
@@ -39,7 +39,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   const customer = customerOfOffering(offeringSlug);
   const stripe = stripeClient();
-  if (!customer || !stripe || !stripeCheckoutConfigured() || !enrollmentsSource(customer)) return back("unavailable");
+  if (!customer || !stripe || !stripeCheckoutConfigured() || !enrollmentsWritable(customer)) return back("unavailable");
 
   const email = await getCurrentUserEmail();
   if (!email) return back("no-email");

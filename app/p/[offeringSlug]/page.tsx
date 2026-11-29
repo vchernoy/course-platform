@@ -12,14 +12,14 @@ import { auth } from "@clerk/nextjs/server";
 import { canAccessOfferingNow, getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
 import type { OfferingEnrollment } from "@/lib/offerings";
-import { enrollmentsSource } from "@/lib/sources";
+import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { stripeCheckoutConfigured } from "@/lib/stripe";
 
 /** Who is looking at the page, for the enrollment button (only computed for platform checkout). */
 async function enrollmentViewer(offeringSlug: string, enrollment: OfferingEnrollment | undefined) {
   if (enrollment?.status !== "open" || enrollment.amount === undefined) return undefined;
   const customer = customerOfOffering(offeringSlug);
-  const paymentsReady = stripeCheckoutConfigured() && Boolean(customer && enrollmentsSource(customer));
+  const paymentsReady = stripeCheckoutConfigured() && Boolean(customer && enrollmentsWritable(customer));
   const { userId } = await auth();
   if (!userId) return { signedIn: false, enrolled: false, paymentsReady };
   const enrolled = await canAccessOfferingNow(await getCurrentUserEmail(), offeringSlug);
