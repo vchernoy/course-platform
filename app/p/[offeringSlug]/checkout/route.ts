@@ -2,6 +2,8 @@ import { auth } from "@clerk/nextjs/server";
 import { NextResponse, type NextRequest } from "next/server";
 import { canAccessOfferingNow, getCurrentUserEmail } from "@/lib/authz";
 import { buildCheckoutSessionParams } from "@/lib/checkout";
+import { parseCodesInput } from "@/lib/discounts";
+import { quoteForBuyer } from "@/lib/discounts-load";
 import { customerOfOffering } from "@/lib/content-roots";
 import { isPublicOfferingLanding, loadOffering } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
@@ -49,9 +51,21 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return NextResponse.redirect(new URL(`/offerings/${offeringSlug}`, origin), 303);
   }
 
+  // The price is computed here, on the server, from the private discount rules and the codes the
+  // buyer entered; nothing from the form decides the amount.
+  const codes = parseCodesInput((await request.formData().catch(() => null))?.getAll("codes") ?? []);
+  let quote;
+  try {
+    quote = quoteForBuyer(offeringSlug, offering, email, codes) ?? undefined;
+  } catch (e) {
+    console.error(`[checkout] ${offeringSlug}: discounts: ${e instanceof Error ? e.message : String(e)}`);
+    return back("unavailable");
+  }
+  if (quote?.invalidCodes.length) return back("code");
+
   try {
     const session = await stripe.checkout.sessions.create(
-      buildCheckoutSessionParams({ offeringSlug, offering, customer, userId, email, origin })
+      buildCheckoutSessionParams({ offeringSlug, offering, customer, userId, email, origin, quote })
     );
     if (!session.url) return back("unavailable");
     return NextResponse.redirect(session.url, 303);

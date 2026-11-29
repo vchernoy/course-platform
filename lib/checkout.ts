@@ -1,5 +1,6 @@
 import type Stripe from "stripe";
 import { addDuration, parseDuration } from "./dates";
+import type { Quote } from "@/lib/discounts";
 import type { EnrollmentRecord } from "@/lib/enrollment-records";
 import type { OfferingMeta } from "@/lib/offerings";
 import { GRANT_TTL_SECONDS } from "@/lib/paid-access-grant";
@@ -18,8 +19,10 @@ export function buildCheckoutSessionParams(input: {
   email: string;
   origin: string;
   nowSeconds?: number;
+  /** This buyer's price after discounts (lib/discounts-load.ts); omitted means the list price. */
+  quote?: Quote;
 }): Stripe.Checkout.SessionCreateParams {
-  const { offeringSlug, offering, customer, userId, email, origin } = input;
+  const { offeringSlug, offering, customer, userId, email, origin, quote } = input;
   const now = input.nowSeconds ?? Math.floor(Date.now() / 1000);
   const amount = offering.enrollment?.amount;
   if (offering.enrollment?.status !== "open" || amount === undefined) {
@@ -36,7 +39,17 @@ export function buildCheckoutSessionParams(input: {
     user_id: userId,
     email,
     access_course: course ? `${course.count} ${course.unit}` : "unlimited",
+    // What was discounted, for the enrollment record (counting uses, reports). Ids and codes only.
+    ...(quote && quote.applied.length
+      ? {
+          list_amount: String(quote.listMinor),
+          discounts: quote.applied.map((a) => a.id).join(",").slice(0, 500),
+          codes: quote.applied.flatMap((a) => (a.code ? [a.code] : [])).join(",").slice(0, 500),
+        }
+      : {}),
   };
+  const unitAmount = quote ? quote.totalMinor : Math.round(amount * 100);
+  const productName = quote && quote.applied.length ? `${offering.title} (${quote.applied.map((a) => a.label).join(", ")})` : offering.title;
   return {
     mode: "payment",
     line_items: [
@@ -44,8 +57,8 @@ export function buildCheckoutSessionParams(input: {
         quantity: 1,
         price_data: {
           currency: offering.enrollment.currency ?? "usd",
-          unit_amount: Math.round(amount * 100),
-          product_data: { name: offering.title.slice(0, 250) },
+          unit_amount: unitAmount,
+          product_data: { name: productName.slice(0, 250) },
         },
       },
     ],
@@ -70,10 +83,24 @@ export function platformCheckoutMetadata(session: Pick<Stripe.Checkout.Session, 
   email: string;
   /** "3 month" or "unlimited" as sold; undefined only for sessions created before the snapshot. */
   accessCourse?: string;
+  listAmount?: number;
+  discounts?: string[];
+  codes?: string[];
 } | null {
   const m = session.metadata ?? {};
   if (m.source !== CHECKOUT_SOURCE || !m.offering || !m.customer || !m.user_id || !m.email) return null;
-  return { offering: m.offering, customer: m.customer, userId: m.user_id, email: m.email, accessCourse: m.access_course };
+  const list = (v?: string) => (v ? v.split(",").filter((x) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(x)) : []);
+  const listAmount = m.list_amount && /^\d{1,12}$/.test(m.list_amount) ? Number(m.list_amount) : undefined;
+  return {
+    offering: m.offering,
+    customer: m.customer,
+    userId: m.user_id,
+    email: m.email,
+    accessCourse: m.access_course,
+    ...(listAmount !== undefined ? { listAmount } : {}),
+    ...(list(m.discounts).length ? { discounts: list(m.discounts) } : {}),
+    ...(list(m.codes).length ? { codes: list(m.codes) } : {}),
+  };
 }
 
 export type WebhookDeps = {
@@ -122,6 +149,11 @@ export async function handleStripeEvent(event: Stripe.Event, deps: WebhookDeps):
   if (session.customer_details?.name) record.name = session.customer_details.name;
   if (typeof session.amount_total === "number") record.amount = session.amount_total;
   if (session.currency) record.currency = session.currency;
+  if (meta.discounts) {
+    record.discounts = meta.discounts;
+    if (meta.listAmount !== undefined) record.listAmount = meta.listAmount;
+    if (meta.codes) record.codes = meta.codes;
+  }
 
   const written = await deps.writeRecord(meta.customer, record);
   return {

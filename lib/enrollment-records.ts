@@ -24,6 +24,12 @@ export type EnrollmentRecord = {
   amount?: number;
   currency?: string;
   promoCode?: string;
+  /** Price before discounts, in minor units (only when discounts applied). */
+  listAmount?: number;
+  /** Ids of the discounts that applied (config/discounts.yaml); used to count uses. */
+  discounts?: string[];
+  /** Discount codes the buyer entered that applied. */
+  codes?: string[];
   stripeSession: string;
   source: "stripe";
 };
@@ -81,6 +87,18 @@ export function validateEnrollmentRecord(raw: unknown): EnrollmentRecord {
     if (v) out[key] = v;
   }
   if (typeof r.amount === "number") out.amount = r.amount;
+  if (r.listAmount !== undefined) {
+    if (typeof r.listAmount !== "number" || !Number.isInteger(r.listAmount) || r.listAmount < 0) throw new Error("listAmount must be a whole number of minor units");
+    out.listAmount = r.listAmount;
+  }
+  for (const key of ["discounts", "codes"] as const) {
+    const v = r[key];
+    if (v === undefined) continue;
+    if (!Array.isArray(v) || !v.every((x) => typeof x === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(x))) {
+      throw new Error(`${key} must be a list of ids`);
+    }
+    if (v.length) out[key] = v as string[];
+  }
   return out;
 }
 

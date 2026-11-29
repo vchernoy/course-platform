@@ -58,6 +58,10 @@ Until all of these are in place, the course page shows "Enrollment opens soon" i
 
 **Use a private repository for enrollments.** Each record holds the buyer's email and name. Never point `enrollments:` at a public repository, including test repositories, if a real person might buy.
 
+### Discounts and codes
+
+Past-student prices, personal codes, public codes with limits and early-bird prices are configured privately in the users repository: see [Discounts](./discounts.md). The buyer's price is computed on the server; Stripe is charged that amount, and the enrollment record keeps the list price and the discounts used.
+
 ### Refunds and changes
 
 - **Refund:** refund in Stripe, then delete the buyer's file under `config/enrollments/`. Automatic removal on `charge.refunded` is planned.

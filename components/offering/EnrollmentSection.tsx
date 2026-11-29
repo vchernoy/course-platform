@@ -5,13 +5,24 @@ const button = "inline-flex justify-center rounded-lg px-5 py-2.5 text-sm font-m
 const primary = `${button} bg-zinc-900 text-white hover:bg-zinc-800`;
 const muted = `${button} bg-zinc-100 text-zinc-600 ring-1 ring-zinc-200`;
 
+/** This buyer's price after their discounts (formatted on the server; no rules reach the page). */
+export type ViewerPrice = {
+  list: string;
+  total: string;
+  lines: { label: string; saved: string }[];
+  /** Codes that applied, carried to checkout. */
+  codes: string[];
+  invalidCodes: string[];
+};
+
 /** Who is viewing, for the platform's own checkout (`enrollment.amount`). */
-export type EnrollmentViewer = { signedIn: boolean; enrolled: boolean; paymentsReady: boolean };
+export type EnrollmentViewer = { signedIn: boolean; enrolled: boolean; paymentsReady: boolean; price?: ViewerPrice };
 
 const PROBLEMS: Record<string, string> = {
   unavailable: "Payments are not available right now. Please try again later, or contact us.",
   closed: "Enrollment for this class is closed.",
   "no-email": "Your account has no verified email address. Add one in your profile, then try again.",
+  code: "That discount code isn't valid for your account or this class. Please check it and try again.",
 };
 
 /**
@@ -66,22 +77,65 @@ export function EnrollmentSection({
       );
       after = (
         <p className="text-sm text-zinc-600">
-          Sign in or create an account first, so the class is added to your account as soon as you pay.
+          Sign in or create an account first, so the class is added to your account as soon as you pay. Your
+          price, with any discount you qualify for or a discount code, is shown after you sign in.
         </p>
       );
       secondary = null;
     } else {
+      const price = viewer.price;
+      const discounted = Boolean(price && price.lines.length);
       action = (
         <form action={`/p/${offeringSlug}/checkout`} method="post">
+          {price?.codes.map((c) => <input key={c} type="hidden" name="codes" value={c} />)}
           <button type="submit" className={primary}>
-            {label}
+            {price ? `Pay & enroll · ${price.total}` : label}
           </button>
         </form>
       );
       after = (
-        <p className="text-sm text-zinc-600">
-          You&apos;ll pay on Stripe&apos;s secure checkout. The class is added to your account right after payment.
-        </p>
+        <>
+          {discounted && price ? (
+            <div className="rounded-lg border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-700" data-price-breakdown>
+              <p>
+                <span className="text-zinc-500">Price </span>
+                <s>{price.list}</s> <strong className="text-zinc-900">{price.total}</strong>
+              </p>
+              <ul className="mt-1 space-y-0.5">
+                {price.lines.map((l, i) => (
+                  <li key={`${i}-${l.label}`}>
+                    {l.label}: −{l.saved}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {price?.invalidCodes.length ? (
+            <p role="alert" className="text-sm text-amber-900">
+              {PROBLEMS.code}
+            </p>
+          ) : null}
+          <form method="get" action={`/p/${offeringSlug}`} className="flex max-w-sm gap-2" aria-label="Discount code">
+            {price?.codes.map((c) => <input key={c} type="hidden" name="code" value={c} />)}
+            <label htmlFor="discount-code" className="sr-only">
+              Discount code
+            </label>
+            <input
+              id="discount-code"
+              name="code"
+              autoComplete="off"
+              autoCapitalize="characters"
+              placeholder="Discount code"
+              className="min-w-0 flex-1 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm"
+            />
+            <button type="submit" className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-50">
+              Apply
+            </button>
+          </form>
+          <p className="text-sm text-zinc-600">
+            You&apos;ll pay on Stripe&apos;s secure checkout. The class is added to your account right after payment.
+          </p>
+        </>
       );
       secondary = null;
     }
