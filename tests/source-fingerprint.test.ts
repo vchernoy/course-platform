@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { githubSources, sourceKey, sourcesFingerprint } from "../lib/source-fingerprint";
+import { commitFromLsRemote, githubSources, lsRemotePatterns, sourceKey, sourcesFingerprint } from "../lib/source-fingerprint";
 import { validateSourcesContent } from "../lib/sources";
 
 const A = "a".repeat(40);
@@ -35,4 +35,17 @@ test("githubSources lists each repo/branch once, across customers, and skips sel
     { repo: "o/users", ref: undefined, tokenEnv: "T1" },
     { repo: "o/content", ref: "main", tokenEnv: undefined },
   ]);
+});
+
+test("commitFromLsRemote picks what git clone --branch would check out", () => {
+  const C = "c".repeat(40);
+  const out = [`${A}\trefs/heads/main`, `${B}\trefs/tags/v1`, `${C}\trefs/tags/v1^{}`, `${A}\tHEAD`].join("\n");
+  assert.equal(commitFromLsRemote(out, "main"), A, "branch");
+  assert.equal(commitFromLsRemote(out, "v1"), C, "annotated tag, peeled");
+  assert.equal(commitFromLsRemote(`${B}\trefs/tags/v2`, "v2"), B, "lightweight tag");
+  assert.equal(commitFromLsRemote(out), A, "default branch");
+  assert.equal(commitFromLsRemote(out, "missing"), null);
+  assert.equal(commitFromLsRemote("", "main"), null);
+  assert.deepEqual(lsRemotePatterns("v1"), ["refs/heads/v1", "refs/tags/v1", "refs/tags/v1^{}"]);
+  assert.deepEqual(lsRemotePatterns(), ["HEAD"]);
 });

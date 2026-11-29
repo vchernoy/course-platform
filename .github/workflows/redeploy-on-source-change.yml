@@ -43,6 +43,10 @@ jobs:
       FORCE: ${{ inputs.force && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Don't leave this job's GitHub token in git config: it would be sent along with
+          # SOURCES_READ_TOKEN when reading the private source repositories.
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22

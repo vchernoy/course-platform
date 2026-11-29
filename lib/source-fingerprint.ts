@@ -39,5 +39,26 @@ export function sourcesFingerprint(entries: { repo: string; ref?: string; sha: s
   return createHash("sha256").update(lines.join("\n")).digest("hex");
 }
 
+/** `git ls-remote` patterns that cover what `git clone --branch <ref>` accepts (branch or tag). */
+export function lsRemotePatterns(ref?: string): string[] {
+  return ref ? [`refs/heads/${ref}`, `refs/tags/${ref}`, `refs/tags/${ref}^{}`] : ["HEAD"];
+}
+
+/**
+ * The commit `git clone --branch <ref>` checks out, from `git ls-remote` output: the branch head
+ * first, else the tag (an annotated tag peeled to its commit), else HEAD when no ref is set.
+ */
+export function commitFromLsRemote(output: string, ref?: string): string | null {
+  const refs = new Map<string, string>();
+  for (const line of output.split("\n")) {
+    const [sha, name] = line.trim().split(/\s+/);
+    if (sha && name) refs.set(name, sha);
+  }
+  const sha = ref
+    ? refs.get(`refs/heads/${ref}`) ?? refs.get(`refs/tags/${ref}^{}`) ?? refs.get(`refs/tags/${ref}`)
+    : refs.get("HEAD");
+  return sha && /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+}
+
 /** Where the build publishes its fingerprint (served as /build-info.json). */
 export const BUILD_INFO_FILE = "public/build-info.json";

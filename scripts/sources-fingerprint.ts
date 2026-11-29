@@ -9,24 +9,37 @@
  * so a missing token never looks like "changed".
  */
 import { execFileSync } from "node:child_process";
+import os from "node:os";
 import { loadSourcesConfig } from "../lib/sources";
-import { githubSources, sourcesFingerprint } from "../lib/source-fingerprint";
+import { commitFromLsRemote, githubSources, lsRemotePatterns, sourcesFingerprint } from "../lib/source-fingerprint";
 
+/**
+ * The commit `git clone --branch <ref>` would check out: the branch head, else the tag (annotated
+ * tags peeled to their commit), else the default branch when no ref is set.
+ */
 function headCommit(repo: string, ref: string | undefined, token: string | undefined): string {
-  const args: string[] = [];
+  // Run outside any checkout and reset inherited extra headers, so only this source's token is sent
+  // (actions/checkout persists its own Authorization header in the workspace's git config).
+  // An empty value resets a multi-valued http.extraHeader, so earlier headers are dropped.
+  const args: string[] = ["-c", "http.extraheader=", "-c", "http.https://github.com/.extraheader="];
   if (token) {
     const secret = Buffer.from(`x-access-token:${token}`).toString("base64");
     args.push("-c", `http.https://github.com/.extraheader=AUTHORIZATION: basic ${secret}`);
   }
-  args.push("ls-remote", `https://github.com/${repo}.git`, ref ? `refs/heads/${ref}` : "HEAD");
+  args.push("ls-remote", `https://github.com/${repo}.git`, ...lsRemotePatterns(ref));
   let out: string;
   try {
-    out = execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+    out = execFileSync("git", args, {
+      cwd: os.tmpdir(),
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    });
   } catch {
     throw new Error(`cannot read ${repo}${ref ? `@${ref}` : ""} (missing or insufficient token?)`);
   }
-  const sha = out.split(/\s/)[0];
-  if (!sha || !/^[0-9a-f]{40}$/.test(sha)) throw new Error(`no commit found for ${repo}${ref ? `@${ref}` : ""}`);
+  const sha = commitFromLsRemote(out, ref);
+  if (!sha) throw new Error(`no commit found for ${repo}${ref ? `@${ref}` : ""}`);
   return sha;
 }
 
