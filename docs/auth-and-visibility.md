@@ -115,7 +115,7 @@ Private slugs are not confirmed via `/p` (404 avoids enumeration signal).
 
 ## Security boundaries
 
-| Asset | Anonymous | Signed in, not allowlisted | Allowlisted |
+| Asset | Anonymous | Signed in, not allowlisted | Allowlisted, or the offering's owner/editor |
 |-------|-----------|----------------------------|-------------|
 | `/p/*` HTML | If `public`/`unlisted` | Same | Same |
 | `/offerings/*` lesson MDX | N/A (middleware) | 403 on layout | Served |
