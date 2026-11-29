@@ -124,37 +124,27 @@ With [platform checkout](./selling-a-course.md#platform-checkout), the Stripe we
 - **One target per customer.** This repository (`self`) can't be the target. A `dir:` source takes `enrollments: true`, and the webhook writes files to that folder; that's for local development and tests.
 - **How records count:** they are read together with `config/students.yaml`, and the most generous access wins. Records only ever apply to their own customer's offerings.
 
-### Batched deploys for enrollments
+### Batched deploys (enrollments, students, content)
 
-A record goes live with the next deploy. A buyer gets in straight away regardless, through the signed cookie set after payment. Rather than deploying on every payment, run a scheduled check in the users repository that deploys only when something changed:
+Vercel builds only on pushes to this repository. A change in a source repository (a new enrollment record, a `students.yaml` edit, a lesson) goes live with the next build. A buyer gets in straight away regardless, through the signed cookie set after payment, which lasts 6 hours.
 
-```yaml
-# .github/workflows/deploy-on-change.yml (in the USERS repo)
-name: Deploy site when enrollments change
-on:
-  schedule:
-    - cron: "*/10 * * * *"   # GitHub may delay scheduled runs by a few minutes
-  workflow_dispatch: {}
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Deploy if the repo changed since the last deploy
-        env:
-          HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
-        run: |
-          last=$(git rev-parse -q --verify refs/tags/deployed || echo none)
-          head=$(git rev-parse HEAD)
-          if [ "$last" != "$head" ]; then
-            curl -fsS -X POST "$HOOK" > /dev/null
-            git tag -f deployed "$head" && git push -f origin refs/tags/deployed
-          fi
-```
+One scheduled workflow in **this** repository covers every customer's sources: [`.github/workflows/redeploy-on-source-change.yml`](../.github/workflows/redeploy-on-source-change.yml). Every 15 minutes it:
 
-The workflow needs **Settings → Actions → General → Workflow permissions: Read and write** in that repository, so it can move the `deployed` tag. Alternatively, keep the [push-triggered workflow](#adding-a-repository): it deploys once per commit, which is fine at a few dozen payments a day.
+1. reads the current commit of each GitHub source in `config/sources.yaml` (`git ls-remote`, no cloning) and hashes them into one fingerprint ([`scripts/sources-fingerprint.ts`](../scripts/sources-fingerprint.ts));
+2. fetches `/build-info.json` from the live site, the same fingerprint written by [`scripts/sync-sources.ts`](../scripts/sync-sources.ts) for the commits that build actually used. It holds only a hash: no repository names or commits;
+3. calls the Vercel deploy hook only when the two differ, at most once per 20 minutes for the same state.
+
+The live site is the source of truth. A failed deploy is retried on a later run, and a manual redeploy is noticed. Source repositories need no workflow or secrets of their own.
+
+**Setup** (this repository, Settings → Secrets and variables → Actions):
+
+| Name | Kind | What |
+|------|------|------|
+| `VERCEL_DEPLOY_HOOK` | secret | Vercel → project Settings → Git → Deploy Hooks, branch `main`. It can only start a build. |
+| `SOURCES_READ_TOKEN` | secret | A fine-grained token with **Contents: Read-only** (and Metadata) on the private source repositories. It only reads commit ids. A source's own `tokenEnv` variable is used instead when the workflow has one. |
+| `SITE_URL` | variable, optional | Defaults to `https://course-platform.vchernoy.xyz` |
+
+Run it by hand from the Actions tab: **dry run** reports without deploying, and **force** deploys right away (for example after merging content).
 
 ## Adding a customer
 

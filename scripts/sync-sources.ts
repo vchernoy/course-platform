@@ -19,6 +19,7 @@ import path from "node:path";
 import { loadEnvConfig } from "@next/env";
 import { keepOnlyPlatformFolders } from "../lib/source-prune";
 import { EXTERNAL_CONTENT_DIR, githubCloneDir, loadSourcesConfig, sourceRootDir } from "../lib/sources";
+import { BUILD_INFO_FILE, sourcesFingerprint } from "../lib/source-fingerprint";
 
 const projectRoot = process.cwd();
 // Load .env, .env.local, .env.production[.local] the same way `next build` does, so tokens and
@@ -40,7 +41,10 @@ try {
 
 const problems: string[] = [];
 
-function clone(repo: string, ref: string | undefined, token: string | undefined, target: string) {
+/** Commit each cloned repository/branch was at, for the build fingerprint (see lib/source-fingerprint.ts). */
+const cloned: { repo: string; ref?: string; sha: string | null }[] = [];
+
+function clone(repo: string, ref: string | undefined, token: string | undefined, target: string): string {
   const args: string[] = [];
   let secret: string | undefined;
   if (token) {
@@ -61,6 +65,7 @@ function clone(repo: string, ref: string | undefined, token: string | undefined,
     for (const t of [token, secret]) if (t) clean = clean.split(t).join("***");
     throw new Error(`git clone failed: ${clean.trim()}`);
   }
+  const sha = execFileSync("git", ["-C", target, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   fs.rmSync(path.join(target, ".git"), { recursive: true, force: true });
   const links = findSymlinks(target);
   if (links.length) {
@@ -70,6 +75,7 @@ function clone(repo: string, ref: string | undefined, token: string | undefined,
         (links.length > 5 ? ` (+${links.length - 5} more)` : "")
     );
   }
+  return sha;
 }
 
 /** Relative paths of all symlinks under `dir`. Symlinks could point into another customer's files. */
@@ -109,7 +115,7 @@ for (const customer of config.customers) {
         }
         const target = githubCloneDir(projectRoot, customer.id, source.id);
         fs.mkdirSync(path.dirname(target), { recursive: true });
-        clone(source.repo, source.ref, token, target);
+        cloned.push({ repo: source.repo, ref: source.ref, sha: clone(source.repo, source.ref, token, target) });
         // Only config/ and content/ are used; drop the rest (e.g. raw exports with personal data).
         keepOnlyPlatformFolders(target, source.path);
       }
@@ -120,12 +126,25 @@ for (const customer of config.customers) {
       const where = source.type === "github" ? `${source.repo}${source.ref ? `@${source.ref}` : ""}` : source.type;
       log(`${label} (${where}${source.path ? `, path ${source.path}` : ""}): ${describe(root)}`);
     } catch (e) {
+      // A source that couldn't be fetched counts as "missing" in the fingerprint, so this build never
+      // looks up to date (the scheduled check keeps retrying until a build has every source).
+      if (source.type === "github" && !cloned.some((c) => c.repo === source.repo && c.ref === source.ref)) {
+        cloned.push({ repo: source.repo, ref: source.ref, sha: null });
+      }
       const msg = `${label}: ${e instanceof Error ? e.message : String(e)}`;
       problems.push(msg);
       console[strict ? "error" : "warn"](`[content-sources] ${strict ? "ERROR" : "skipping"} ${msg}`);
     }
   }
 }
+
+// Publish which commits this build used (no repository names: only a hash), for the scheduled
+// redeploy check (.github/workflows/redeploy-on-source-change.yml).
+fs.mkdirSync(path.dirname(path.join(projectRoot, BUILD_INFO_FILE)), { recursive: true });
+fs.writeFileSync(
+  path.join(projectRoot, BUILD_INFO_FILE),
+  JSON.stringify({ sources: sourcesFingerprint(cloned), builtAt: new Date().toISOString() }) + "\n"
+);
 
 if (problems.length && strict) {
   console.error(`[content-sources] ${problems.length} source(s) failed; stopping the build.`);
