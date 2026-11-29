@@ -4,13 +4,14 @@ import yaml from "yaml";
 import { listCollectionSlugs, offeringDir, readContentFile } from "@/lib/content-roots";
 import { isIsoCalendarDate, parseDuration, type Duration } from "./dates";
 import { assertSafeSlug, isSafeSlug } from "@/lib/slug";
+import { parseReleaseFields, type ReleaseFields } from "@/lib/offering-release";
 
-export type LessonMeta = { slug: string; title: string };
+export type LessonMeta = { slug: string; title: string } & ReleaseFields;
 /**
  * A module is one live lesson (e.g. one Zoom session); its `lessons` are the topic pages.
  * Optional fields describe the live session itself.
  */
-export type ModuleMeta = {
+export type ModuleMeta = ReleaseFields & {
   slug: string;
   title: string;
   lessons: LessonMeta[];
@@ -274,10 +275,10 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
           prefix(`modules[${mi}].lessons[${li}].title must be a non-empty string`)
         );
       }
-      lessons.push({ slug: lessonSlug, title: l.title.trim() });
+      lessons.push({ slug: lessonSlug, title: l.title.trim(), ...parseReleaseFields(l, `modules[${mi}].lessons[${li}]`) });
     }
 
-    const moduleMeta: ModuleMeta = { slug: moduleSlug, title: m.title.trim(), lessons };
+    const moduleMeta: ModuleMeta = { slug: moduleSlug, title: m.title.trim(), lessons, ...parseReleaseFields(m, `modules[${mi}]`) };
     if (m.date !== undefined) {
       // YAML parses unquoted 2027-01-10 as a Date; accept both forms.
       const date = m.date instanceof Date ? m.date.toISOString().slice(0, 10) : typeof m.date === "string" ? m.date.trim() : "";

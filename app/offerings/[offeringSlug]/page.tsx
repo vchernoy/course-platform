@@ -7,9 +7,10 @@ import {
   getOrderedLessons,
   loadOffering,
 } from "@/lib/offerings";
+import { ReleaseBadge } from "@/components/course/ReleaseBadge";
 import { loadOfferingVideos, type OfferingVideoMap } from "@/lib/offering-videos";
 import { isSafeSlug } from "@/lib/slug";
-import { mayViewOffering, requireOfferingAccess } from "@/lib/authz";
+import { loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
 
 type Props = {
   params: Promise<{ offeringSlug: string }>;
@@ -45,7 +46,7 @@ export default async function OfferingOverviewPage({ params }: Props) {
 
   let offering;
   try {
-    offering = loadOffering(offeringSlug);
+    ({ offering } = await loadOfferingForViewer(offeringSlug));
   } catch {
     notFound();
   }
@@ -93,6 +94,9 @@ export default async function OfferingOverviewPage({ params }: Props) {
         <p className="mt-4 text-base leading-relaxed text-zinc-700">{offering.description}</p>
       ) : null}
 
+      {!first ? (
+        <p className="mt-8 text-sm text-zinc-600">Lessons will appear here when they open.</p>
+      ) : (
       <div className="mt-8">
         <Link
           href={firstLessonHref}
@@ -102,6 +106,7 @@ export default async function OfferingOverviewPage({ params }: Props) {
           Open first lesson
         </Link>
       </div>
+      )}
 
       <section className="mt-12 border-t border-zinc-200 pt-10">
         <h2 className="text-xl font-semibold text-zinc-900">Lessons</h2>
@@ -126,6 +131,7 @@ export default async function OfferingOverviewPage({ params }: Props) {
                     >
                       {les.title}
                     </Link>
+                    <ReleaseBadge release={les.release} />
                   </li>
                 ))}
               </ul>

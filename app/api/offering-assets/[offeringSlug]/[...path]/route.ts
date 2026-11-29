@@ -3,7 +3,7 @@ import { stat } from "fs/promises";
 import { Readable } from "node:stream";
 import { auth } from "@clerk/nextjs/server";
 import { isSafeSlug } from "@/lib/slug";
-import { canAccessOfferingNow, getCurrentUserEmail } from "@/lib/authz";
+import { canViewOffering, getCurrentUserEmail } from "@/lib/authz";
 import { mimeForFile, safeAssetFilePath } from "@/lib/offering-assets";
 import { logDevWarning, logProdDiagnostic } from "@/lib/logger";
 
@@ -22,7 +22,7 @@ export async function GET(_req: Request, ctx: RouteCtx) {
   }
 
   const email = await getCurrentUserEmail();
-  if (!(await canAccessOfferingNow(email, offeringSlug))) {
+  if (!(await canViewOffering(email, offeringSlug))) {
     return new Response("Forbidden", { status: 403 });
   }
 

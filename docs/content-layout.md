@@ -46,6 +46,37 @@ modules:
       - { slug: traditional-401k, title: "401(k)" }
 ```
 
+### Draft and scheduled pages
+
+Any module or page can be held back from students until it's ready:
+
+| Field | Example | Effect |
+|-------|---------|--------|
+| `draft` | `true` | Hidden from students until you remove it (or set `false`) |
+| `opensAt` | `2027-03-01` or `"2027-03-01T09:00:00-08:00"` | Hidden until that moment, then opens on its own. A date alone means midnight UTC; add a time with an offset for an exact moment |
+
+On a module, the setting applies to all its pages. A page with both its own and its module's `opensAt` opens at the later one. `draft` always wins.
+
+- **Students** don't see a held-back page anywhere: it's left out of the sidebar, the overview, search, next/previous links and the dashboard page count, and its URL is "not found". A module with no open pages disappears.
+- **Owners and editors** of the offering (`config/admins.yaml`, role `owner` or `editor` on a scope that grants the offering) see every page, marked **Draft** or **Opens …**, with a note at the top of the page. They can open the course without being enrolled.
+- **The public page** (`/p/<slug>`) lists scheduled modules and pages in the syllabus, but not drafts.
+
+```yaml
+modules:
+  - slug: lesson-01
+    title: "Lesson 1 · Stocks"
+    lessons:
+      - { slug: lesson-01-overview, title: Overview }
+      - { slug: lesson-01-extra, title: Extra reading, draft: true }
+  - slug: lesson-02
+    title: "Lesson 2 · Bonds"
+    opensAt: "2027-03-08T09:00:00-08:00"   # an hour before the live session
+    lessons:
+      - { slug: lesson-02-overview, title: Overview }
+```
+
+Because the pages are rendered per request, a scheduled page opens at its time without a deploy. Removing `draft: true` needs the usual content deploy.
+
 ## `videos.yaml`
 
 Path: `content/offerings/<offeringSlug>/videos.yaml`

@@ -3,9 +3,9 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { PortalBreadcrumbs } from "@/components/portal/PortalBreadcrumbs";
 import { searchOfferingLessons } from "@/lib/offering-search";
-import { loadOffering } from "@/lib/offerings";
+import { findLessonMeta, loadOffering } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
-import { mayViewOffering, requireOfferingAccess } from "@/lib/authz";
+import { loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
 
 type Props = {
   params: Promise<{ offeringSlug: string }>;
@@ -46,12 +46,13 @@ export default async function OfferingSearchPage({ params, searchParams }: Props
 
   let offering;
   try {
-    offering = loadOffering(offeringSlug);
+    ({ offering } = await loadOfferingForViewer(offeringSlug));
   } catch {
     notFound();
   }
 
-  const hits = searchOfferingLessons(offeringSlug, q);
+  // The index covers every page; keep only those this viewer may open (drafts stay hidden, #48).
+  const hits = searchOfferingLessons(offeringSlug, q).filter((h) => findLessonMeta(offering, h.lessonSlug));
 
   return (
     <main className="mx-auto max-w-3xl px-6 py-8 lg:py-12">

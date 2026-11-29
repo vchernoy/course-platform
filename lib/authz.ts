@@ -5,6 +5,9 @@ import { grantCookieName, verifyGrant } from "@/lib/paid-access-grant";
 import { isSafeSlug } from "@/lib/slug";
 import { stripeWebhookSecret } from "@/lib/stripe";
 import { emailHasOfferingAccess, normalizeEmail } from "@/lib/students";
+import { canAdminMutateOffering } from "@/lib/admin-auth";
+import { loadOffering } from "@/lib/offerings";
+import { offeringForViewer, type ViewerOffering } from "@/lib/offering-release";
 
 /**
  * Primary Clerk email used for allowlist matching.
@@ -66,10 +69,32 @@ export function canAccessCourse(
  * requests only the segments that changed), so every page and its metadata checks on its own.
  */
 export async function requireOfferingAccess(offeringSlug: string): Promise<void> {
-  if (!(await canAccessOfferingNow(await getCurrentUserEmail(), offeringSlug))) forbidden();
+  if (!(await mayViewOffering(offeringSlug))) forbidden();
+}
+
+/**
+ * Owners and editors of an offering (admins.yaml) may open its pages without an enrollment and see
+ * draft and scheduled pages (#48).
+ */
+export function canEditOffering(email: string | undefined, offeringSlug: string): boolean {
+  return canAdminMutateOffering(email, offeringSlug);
+}
+
+/** Enrolled students, buyers holding a fresh grant, and the offering's owners and editors. */
+export async function canViewOffering(email: string | undefined, offeringSlug: string): Promise<boolean> {
+  return canEditOffering(email, offeringSlug) || (await canAccessOfferingNow(email, offeringSlug));
 }
 
 /** For generateMetadata: titles of lessons are only shown to people who may open them. */
 export async function mayViewOffering(offeringSlug: string): Promise<boolean> {
-  return canAccessOfferingNow(await getCurrentUserEmail(), offeringSlug);
+  return canViewOffering(await getCurrentUserEmail(), offeringSlug);
+}
+
+/**
+ * The offering as the current viewer may see it: students get only released pages; owners and
+ * editors get all of them, with drafts and scheduled pages marked. Throws if the offering is missing.
+ */
+export async function loadOfferingForViewer(offeringSlug: string): Promise<{ offering: ViewerOffering; canEdit: boolean }> {
+  const canEdit = canEditOffering(await getCurrentUserEmail(), offeringSlug);
+  return { offering: offeringForViewer(loadOffering(offeringSlug), { showUnreleased: canEdit }), canEdit };
 }

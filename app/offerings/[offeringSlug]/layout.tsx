@@ -3,8 +3,7 @@ import { forbidden, notFound } from "next/navigation";
 import { CourseSidebar } from "@/components/course/CourseSidebar";
 import { DevStudentsYamlNote } from "@/components/DevStudentsYamlNote";
 import { PortalHeader } from "@/components/portal/PortalHeader";
-import { canAccessOfferingNow, getCurrentUserEmail } from "@/lib/authz";
-import { loadOffering } from "@/lib/offerings";
+import { canViewOffering, getCurrentUserEmail, loadOfferingForViewer } from "@/lib/authz";
 import { isSafeSlug } from "@/lib/slug";
 
 type Props = {
@@ -21,13 +20,13 @@ export default async function OfferingLayout({ children, params }: Props) {
 
   let offering;
   try {
-    offering = loadOffering(offeringSlug);
+    ({ offering } = await loadOfferingForViewer(offeringSlug));
   } catch {
     notFound();
   }
 
   const email = await getCurrentUserEmail();
-  if (!(await canAccessOfferingNow(email, offeringSlug))) {
+  if (!(await canViewOffering(email, offeringSlug))) {
     forbidden();
   }
 
