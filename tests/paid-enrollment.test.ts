@@ -347,6 +347,25 @@ describe("enrollment records give access (folder sources)", () => {
     assert.equal(loadEnrollmentRecords("acme").length, 1);
   });
 
+  it("never writes through a symlink into another source", async () => {
+    // acme's enrollments folder is a symlink to the other customer's folder.
+    fs.mkdirSync(path.join(tmp, "other-users/config/enrollments"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "acme-users/config"), { recursive: true });
+    fs.symlinkSync(path.join(tmp, "other-users/config/enrollments"), path.join(tmp, "acme-users/config/enrollments"));
+    await assert.rejects(writeEnrollmentRecord("acme", record()), /not a plain directory/);
+    assert.deepEqual(fs.readdirSync(path.join(tmp, "other-users/config/enrollments")), []);
+    // Same for a symlinked month folder, and for a symlink at the file name itself.
+    fs.rmSync(path.join(tmp, "acme-users/config/enrollments"));
+    fs.mkdirSync(path.join(tmp, "acme-users/config/enrollments"));
+    fs.symlinkSync(path.join(tmp, "other-users/config/enrollments"), path.join(tmp, "acme-users/config/enrollments/2027-03"));
+    await assert.rejects(writeEnrollmentRecord("acme", record()), /not a plain directory/);
+    fs.rmSync(path.join(tmp, "acme-users/config/enrollments/2027-03"));
+    fs.mkdirSync(path.join(tmp, "acme-users/config/enrollments/2027-03"));
+    fs.symlinkSync(path.join(tmp, "other-users/config/enrollments/x.yaml"), path.join(tmp, `acme-users/config/enrollments/2027-03/${SESSION}.yaml`));
+    await assert.rejects(writeEnrollmentRecord("acme", record()));
+    assert.deepEqual(fs.readdirSync(path.join(tmp, "other-users/config/enrollments")), []);
+  });
+
   it("expired paid access ends access", async () => {
     await writeEnrollmentRecord("acme", record({ until: "2000-01-01" }));
     assert.equal(emailHasOfferingAccess("buyer@example.com", "spring-2027"), false);

@@ -43,16 +43,56 @@ export async function writeEnrollmentRecord(
   return writeToGitHub(source, relative, body, record, deps.fetch ?? fetch, deps.env ?? process.env);
 }
 
+/**
+ * Writes under the source's own folder only. Every directory between the source root and the file is
+ * created or checked one at a time and must be a real directory (no symlinks), so a symlinked
+ * `config/enrollments` can't send one customer's buyer data into another source. The file itself is
+ * opened with O_EXCL | O_NOFOLLOW.
+ */
 function writeToFolder(projectRoot: string, customer: string, source: SourceSpec, relative: string, body: string): "created" | "exists" {
-  const file = path.join(/*turbopackIgnore: true*/ sourceRootDir(projectRoot, customer, source), relative);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  try {
-    fs.writeFileSync(/*turbopackIgnore: true*/ file, body, { flag: "wx" });
-    return "created";
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "EEXIST") return "exists";
-    throw e;
+  const root = fs.realpathSync(/*turbopackIgnore: true*/ sourceRootDir(projectRoot, customer, source));
+  const parts = relative.split("/");
+  const fileName = parts.pop()!;
+  let dir = root;
+  for (const part of parts) {
+    if (!part || part === "." || part === "..") throw new Error(`unsafe enrollment path ${relative}`);
+    dir = path.join(/*turbopackIgnore: true*/ dir, part);
+    let stat: fs.Stats | null = null;
+    try {
+      stat = fs.lstatSync(/*turbopackIgnore: true*/ dir);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    }
+    if (!stat) {
+      try {
+        fs.mkdirSync(/*turbopackIgnore: true*/ dir);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      }
+      stat = fs.lstatSync(/*turbopackIgnore: true*/ dir);
+    }
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new Error(`refusing to write enrollments through ${path.relative(root, dir)}: not a plain directory inside the source`);
+    }
   }
+  if (path.relative(root, fs.realpathSync(/*turbopackIgnore: true*/ dir)).startsWith("..")) {
+    throw new Error("refusing to write enrollments outside the source");
+  }
+  const file = path.join(/*turbopackIgnore: true*/ dir, fileName);
+  let fd: number;
+  try {
+    fd = fs.openSync(/*turbopackIgnore: true*/ file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o644);
+  } catch (e) {
+    // Already recorded only if a real file is there; a symlink in its place is an error, not success.
+    if ((e as NodeJS.ErrnoException).code === "EEXIST" && fs.lstatSync(/*turbopackIgnore: true*/ file).isFile()) return "exists";
+    throw (e as NodeJS.ErrnoException).code === "EEXIST" ? new Error("refusing to treat a non-file enrollment record as recorded") : e;
+  }
+  try {
+    fs.writeFileSync(fd, body);
+  } finally {
+    fs.closeSync(fd);
+  }
+  return "created";
 }
 
 async function writeToGitHub(
