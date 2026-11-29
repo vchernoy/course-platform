@@ -1,7 +1,8 @@
 import { auth } from "@clerk/nextjs/server";
 import Link from "next/link";
-import { HomeSignOutButton } from "@/components/HomeSignOutButton";
-import { getCurrentUserEmail } from "@/lib/authz";
+import { redirect } from "next/navigation";
+import { isPublicOfferingLanding, listOfferingSlugs, loadOffering, effectiveOfferingVisibility } from "@/lib/offerings";
+import { effectiveSiteVisibility, listSiteSlugs, loadSite } from "@/lib/sites";
 
 function signUpLinkEnabled(): boolean {
   const v = process.env.NEXT_PUBLIC_SHOW_SIGN_UP_LINK;
@@ -9,54 +10,89 @@ function signUpLinkEnabled(): boolean {
   return v.toLowerCase() !== "false";
 }
 
+/** Public (not unlisted) course pages and sites, for the signed-out home page. */
+function publicListings() {
+  const offerings: { slug: string; title: string; description?: string }[] = [];
+  const sites: { slug: string; title: string }[] = [];
+  try {
+    for (const slug of listOfferingSlugs()) {
+      try {
+        const o = loadOffering(slug);
+        if (isPublicOfferingLanding(o) && effectiveOfferingVisibility(o) === "public") {
+          offerings.push({ slug, title: o.title, description: o.description });
+        }
+      } catch {
+        /* skip invalid offerings */
+      }
+    }
+    for (const slug of listSiteSlugs()) {
+      try {
+        const s = loadSite(slug);
+        if (effectiveSiteVisibility(s) === "public") sites.push({ slug, title: s.title });
+      } catch {
+        /* skip invalid sites */
+      }
+    }
+  } catch {
+    /* listing must never break the home page */
+  }
+  return { offerings, sites };
+}
+
 export default async function HomePage() {
   const { userId } = await auth();
+  // Signed-in users land on their dashboard (their courses, webinars and access dates).
+  if (userId) redirect("/dashboard");
 
-  if (!userId) {
-    return (
-      <main className="mx-auto flex max-w-lg flex-col gap-6 px-6 py-16">
-        <h1 className="text-2xl font-semibold text-zinc-900">
-          Course platform
-        </h1>
-        <p className="text-zinc-600">Sign in to access your offerings.</p>
-        <Link
-          href="/sign-in"
-          className="inline-flex w-fit rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800"
-        >
-          Sign in
-        </Link>
-        {signUpLinkEnabled() ? (
-          <p className="text-sm text-zinc-500">
-            Need an account?{" "}
-            <Link href="/sign-up" className="underline hover:text-zinc-800">
-              Sign up
-            </Link>
-          </p>
-        ) : null}
-      </main>
-    );
-  }
-
-  const email = await getCurrentUserEmail();
+  const { offerings, sites } = publicListings();
 
   return (
-    <main className="mx-auto flex max-w-lg flex-col gap-6 px-6 py-16">
-      <h1 className="text-2xl font-semibold text-zinc-900">Course platform</h1>
-      <p className="text-lg font-medium text-zinc-900">Welcome back</p>
-      <p className="text-sm text-zinc-600">{email ?? "Signed in"}</p>
-      <Link
-        href="/dashboard"
-        className="inline-flex w-fit rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800"
-      >
-        Dashboard
-      </Link>
-      <Link
-        href="/offerings/investing-basics-2026-05"
-        className="inline-flex w-fit rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-50"
-      >
-        Open sample offering
-      </Link>
-      <HomeSignOutButton />
+    <main className="mx-auto flex max-w-2xl flex-col gap-8 px-6 py-16">
+      <header className="space-y-3">
+        <h1 className="text-3xl font-semibold tracking-tight text-zinc-900">Course platform</h1>
+        <p className="text-zinc-600">Live classes, webinars and recordings. Sign in to open the classes you are enrolled in.</p>
+        <div className="flex flex-wrap items-center gap-4">
+          <Link href="/sign-in" className="inline-flex rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800">
+            Sign in
+          </Link>
+          {signUpLinkEnabled() ? (
+            <Link href="/sign-up" className="text-sm text-zinc-600 underline-offset-2 hover:text-zinc-900 hover:underline">
+              Create an account
+            </Link>
+          ) : null}
+        </div>
+      </header>
+
+      {offerings.length ? (
+        <section aria-labelledby="home-offerings" className="space-y-3">
+          <h2 id="home-offerings" className="text-lg font-semibold text-zinc-900">Upcoming classes and webinars</h2>
+          <ul className="space-y-3">
+            {offerings.map((o) => (
+              <li key={o.slug} className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm">
+                <Link href={`/p/${o.slug}`} className="font-medium text-zinc-900 underline-offset-2 hover:underline">
+                  {o.title}
+                </Link>
+                {o.description ? <p className="mt-1 text-sm text-zinc-600">{o.description}</p> : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {sites.length ? (
+        <section aria-labelledby="home-sites" className="space-y-3">
+          <h2 id="home-sites" className="text-lg font-semibold text-zinc-900">Sites</h2>
+          <ul className="list-disc space-y-1 pl-5">
+            {sites.map((s) => (
+              <li key={s.slug}>
+                <Link href={`/s/${s.slug}`} className="text-zinc-800 underline-offset-2 hover:underline">
+                  {s.title}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
     </main>
   );
 }

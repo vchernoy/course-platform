@@ -16,6 +16,7 @@ import {
   loadLessonSource,
   loadOffering,
 } from "@/lib/offerings";
+import { stripDuplicateTitleHeading } from "@/lib/mdx-lesson-title";
 import { isSafeSlug } from "@/lib/slug";
 
 type Props = {
@@ -60,7 +61,8 @@ export default async function LessonPage({ params }: Props) {
 
   let source: string;
   try {
-    source = loadLessonSource(offeringSlug, hit.moduleSlug, lessonSlug);
+    // The page shows the title as <h1>; drop a leading "# <title>" in the file so it isn't doubled.
+    source = stripDuplicateTitleHeading(loadLessonSource(offeringSlug, hit.moduleSlug, lessonSlug), hit.title);
   } catch {
     notFound();
   }
