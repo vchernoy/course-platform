@@ -8,6 +8,8 @@ import {
   loadSitePageSource,
 } from "@/lib/sites";
 import { isSafeSlug } from "@/lib/slug";
+import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
+import { hasRuNotes } from "@/lib/ru-notes";
 
 type Props = {
   params: Promise<{ siteSlug: string }>;
@@ -63,6 +65,7 @@ export default async function SiteIndexPage({ params }: Props) {
 
   return (
     <article className="lesson-mdx">
+      {hasRuNotes(source) ? <RuNotesToggle className="mb-4" /> : null}
       {content}
     </article>
   );

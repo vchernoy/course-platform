@@ -123,6 +123,7 @@ The remote MDX pipeline removes JSX attributes whose values are JavaScript expre
 | `<DownloadFile assetId="..." />` | Signed-offering file delivery hook |
 | `<Quiz … />` | Client-only MCQ; see below |
 | ```` ```selftest ```` | Several questions, a score and feedback; see [Self-tests](#self-tests-several-questions-with-a-score) |
+| `:ru[…]`, `:::ru` | Optional Russian explanations, shown when the reader turns them on; see [Russian explanations](#russian-explanations-optional-reader-controlled) |
 | Markdown `[text](url)` | `<a>` via [`MdxAnchor`](../components/mdx/MdxAnchor.tsx); supports `lesson:` / `offering:` pseudo-URLs |
 | `<Anchor id="…">…</Anchor>` | Manual inline fragment target — [Manual anchors](#manual-anchors) |
 | `<AnchorBlock id="…">…</AnchorBlock>` | Manual block fragment target — [Manual anchors](#manual-anchors) |
@@ -146,6 +147,23 @@ Example:
 ```
 
 No server persistence: state resets on navigation.
+
+## Russian explanations (optional, reader-controlled)
+
+Lessons and site pages are written in English. Russian help for readers who want it goes in two forms:
+
+```mdx
+**Compound interest** :ru[(сложный процент)] means returns earn further returns.
+
+:::ru
+Проще говоря: доход начисляется не только на вложенную сумму, но и на уже полученный доход.
+:::
+```
+
+- `:ru[…]` is a short inline term or gloss. `:::ru … :::` is a block, which can hold paragraphs, lists, bold text and links.
+- **Hidden by default.** Readers turn them on with **Пояснения на русском**. The switch appears at the top of any page that uses them, and in the course menu next to Style. The choice is remembered in their browser and applies on every page.
+- **Admin preview** always shows them, dimmed, so editors can check the Russian text.
+- Not available inside ```` ```selftest ```` YAML. Write self-test explanations in English, or put a `:::ru` block right after the self-test.
 
 ## Self-tests (several questions with a score)
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { SignOutButton, useUser } from "@clerk/nextjs";
+import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
 import { StylePicker } from "@/components/theme/StylePicker";
 
 export function CourseUserMenu() {
@@ -18,6 +19,7 @@ export function CourseUserMenu() {
         {isLoaded ? email ?? "—" : "…"}
       </p>
       <StylePicker className="mt-3" />
+      <RuNotesToggle className="mt-3" />
       <SignOutButton>
         <button
           type="button"

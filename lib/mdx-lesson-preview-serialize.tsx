@@ -15,7 +15,7 @@ export async function serializeLessonMdxPreviewHtml(
   try {
     const content = await compileLessonMdxContentForHtmlPreview(params);
     const { renderToString } = await import("react-dom/server");
-    const html = renderToString(<div className="lesson-mdx">{content}</div>);
+    const html = renderToString(<div className="lesson-mdx ru-preview">{content}</div>);
     return { ok: true, html };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
