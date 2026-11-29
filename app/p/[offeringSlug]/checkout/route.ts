@@ -1,6 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse, type NextRequest } from "next/server";
-import { canAccessOffering, getCurrentUserEmail } from "@/lib/authz";
+import { canAccessOfferingNow, getCurrentUserEmail } from "@/lib/authz";
 import { buildCheckoutSessionParams } from "@/lib/checkout";
 import { customerOfOffering } from "@/lib/content-roots";
 import { isPublicOfferingLanding, loadOffering } from "@/lib/offerings";
@@ -43,7 +43,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   const email = await getCurrentUserEmail();
   if (!email) return back("no-email");
-  if (canAccessOffering(email, offeringSlug)) {
+  // Includes the post-payment grant: a buyer who just paid (record not deployed yet) and resubmits
+  // the still-open page is sent to the class, not to a second checkout.
+  if (await canAccessOfferingNow(email, offeringSlug)) {
     return NextResponse.redirect(new URL(`/offerings/${offeringSlug}`, origin), 303);
   }
 
