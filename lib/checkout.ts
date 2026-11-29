@@ -2,7 +2,12 @@ import type Stripe from "stripe";
 import { addDuration, parseDuration } from "./dates";
 import type { EnrollmentRecord } from "@/lib/enrollment-records";
 import type { OfferingMeta } from "@/lib/offerings";
+import { GRANT_TTL_SECONDS } from "@/lib/paid-access-grant";
 import { CHECKOUT_SOURCE } from "@/lib/stripe";
+
+/** How long a created checkout stays payable; must leave most of GRANT_TTL_SECONDS after payment. */
+export const CHECKOUT_EXPIRES_SECONDS = 60 * 60;
+if (CHECKOUT_EXPIRES_SECONDS * 2 > GRANT_TTL_SECONDS) throw new Error("checkout lifetime must be well inside the grant window");
 
 /** Everything Stripe needs to sell one offering to one signed-in user. Pure: no Stripe calls. */
 export function buildCheckoutSessionParams(input: {
@@ -12,8 +17,10 @@ export function buildCheckoutSessionParams(input: {
   userId: string;
   email: string;
   origin: string;
+  nowSeconds?: number;
 }): Stripe.Checkout.SessionCreateParams {
   const { offeringSlug, offering, customer, userId, email, origin } = input;
+  const now = input.nowSeconds ?? Math.floor(Date.now() / 1000);
   const amount = offering.enrollment?.amount;
   if (offering.enrollment?.status !== "open" || amount === undefined) {
     throw new Error(`offering ${offeringSlug} is not open for platform checkout`);
@@ -47,6 +54,9 @@ export function buildCheckoutSessionParams(input: {
     client_reference_id: userId,
     metadata,
     payment_intent_data: { metadata },
+    // Stripe's default is 24 h. One hour (Stripe's minimum is 30 min) keeps every payment well inside
+    // the post-payment grant window, which is fixed from the session's creation (see paid-access-grant).
+    expires_at: now + CHECKOUT_EXPIRES_SECONDS,
     success_url: `${origin}/p/${offeringSlug}/checkout/return?session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${origin}/p/${offeringSlug}`,
   };

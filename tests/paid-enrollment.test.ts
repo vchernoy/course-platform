@@ -12,7 +12,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type Stripe from "stripe";
 import yaml from "yaml";
 import { EnrollmentSection } from "../components/offering/EnrollmentSection";
-import { buildCheckoutSessionParams, handleStripeEvent, platformCheckoutMetadata } from "../lib/checkout";
+import { buildCheckoutSessionParams, CHECKOUT_EXPIRES_SECONDS, handleStripeEvent, platformCheckoutMetadata } from "../lib/checkout";
 import { addDuration, parseDuration } from "../lib/dates";
 import {
   enrollmentRecordPath,
@@ -137,6 +137,7 @@ describe("checkout session and webhook", () => {
     userId: "user_123",
     email: "buyer@example.com",
     origin: "https://course-platform.example",
+    nowSeconds: 1_800_000_000,
   });
 
   it("sells the offering to the signed-in user, with server-side metadata", () => {
@@ -154,6 +155,9 @@ describe("checkout session and webhook", () => {
       access_course: "3 month",
     });
     assert.deepEqual(params.payment_intent_data?.metadata, params.metadata);
+    // Payable for 1 hour only, so a payment always leaves most of the 6-hour grant window.
+    assert.equal(params.expires_at, 1_800_000_000 + CHECKOUT_EXPIRES_SECONDS);
+    assert.ok(GRANT_TTL_SECONDS - CHECKOUT_EXPIRES_SECONDS >= 5 * 60 * 60);
     assert.equal(params.success_url, "https://course-platform.example/p/spring-2027/checkout/return?session_id={CHECKOUT_SESSION_ID}");
     assert.throws(() =>
       buildCheckoutSessionParams({
