@@ -1,5 +1,6 @@
 import type Stripe from "stripe";
 import { addDuration, parseDuration } from "./dates";
+import type { Quote } from "@/lib/discounts";
 import type { EnrollmentRecord } from "@/lib/enrollment-records";
 import type { OfferingMeta } from "@/lib/offerings";
 import { GRANT_TTL_SECONDS } from "@/lib/paid-access-grant";
@@ -10,6 +11,34 @@ export const CHECKOUT_EXPIRES_SECONDS = 60 * 60;
 if (CHECKOUT_EXPIRES_SECONDS * 2 > GRANT_TTL_SECONDS) throw new Error("checkout lifetime must be well inside the grant window");
 
 /** Everything Stripe needs to sell one offering to one signed-in user. Pure: no Stripe calls. */
+/** Stripe limits each metadata value to 500 characters (and a session to 50 keys). */
+const METADATA_VALUE_MAX = 500;
+const METADATA_LIST_KEYS_MAX = 10;
+
+/**
+ * A list of ids as metadata without losing any: comma-joined, split across `key`, `key_1`, `key_2`…
+ * at item boundaries. Throws rather than truncating, since a partial list would undercount uses.
+ */
+export function metadataList(key: string, items: readonly string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  let n = 0;
+  let cur = "";
+  const flush = () => {
+    if (!cur) return;
+    if (n >= METADATA_LIST_KEYS_MAX) throw new Error(`checkout: too many ${key} to record in Stripe metadata`);
+    out[n === 0 ? key : `${key}_${n}`] = cur;
+    n++;
+    cur = "";
+  };
+  for (const item of items) {
+    if (item.length > METADATA_VALUE_MAX) throw new Error(`checkout: ${key} item too long for Stripe metadata`);
+    if (cur && cur.length + 1 + item.length > METADATA_VALUE_MAX) flush();
+    cur = cur ? `${cur},${item}` : item;
+  }
+  flush();
+  return out;
+}
+
 export function buildCheckoutSessionParams(input: {
   offeringSlug: string;
   offering: OfferingMeta;
@@ -18,8 +47,10 @@ export function buildCheckoutSessionParams(input: {
   email: string;
   origin: string;
   nowSeconds?: number;
+  /** This buyer's price after discounts (lib/discounts-load.ts); omitted means the list price. */
+  quote?: Quote;
 }): Stripe.Checkout.SessionCreateParams {
-  const { offeringSlug, offering, customer, userId, email, origin } = input;
+  const { offeringSlug, offering, customer, userId, email, origin, quote } = input;
   const now = input.nowSeconds ?? Math.floor(Date.now() / 1000);
   const amount = offering.enrollment?.amount;
   if (offering.enrollment?.status !== "open" || amount === undefined) {
@@ -36,7 +67,17 @@ export function buildCheckoutSessionParams(input: {
     user_id: userId,
     email,
     access_course: course ? `${course.count} ${course.unit}` : "unlimited",
+    // What was discounted, for the enrollment record (counting uses, reports). Ids and codes only.
+    ...(quote && quote.applied.length
+      ? {
+          list_amount: String(quote.listMinor),
+          ...metadataList("discounts", quote.applied.map((a) => a.id)),
+          ...metadataList("codes", quote.applied.flatMap((a) => (a.code ? [a.code] : []))),
+        }
+      : {}),
   };
+  const unitAmount = quote ? quote.totalMinor : Math.round(amount * 100);
+  const productName = quote && quote.applied.length ? `${offering.title} (${quote.applied.map((a) => a.label).join(", ")})` : offering.title;
   return {
     mode: "payment",
     line_items: [
@@ -44,8 +85,8 @@ export function buildCheckoutSessionParams(input: {
         quantity: 1,
         price_data: {
           currency: offering.enrollment.currency ?? "usd",
-          unit_amount: Math.round(amount * 100),
-          product_data: { name: offering.title.slice(0, 250) },
+          unit_amount: unitAmount,
+          product_data: { name: productName.slice(0, 250) },
         },
       },
     ],
@@ -70,10 +111,29 @@ export function platformCheckoutMetadata(session: Pick<Stripe.Checkout.Session, 
   email: string;
   /** "3 month" or "unlimited" as sold; undefined only for sessions created before the snapshot. */
   accessCourse?: string;
+  listAmount?: number;
+  discounts?: string[];
+  codes?: string[];
 } | null {
   const m = session.metadata ?? {};
   if (m.source !== CHECKOUT_SOURCE || !m.offering || !m.customer || !m.user_id || !m.email) return null;
-  return { offering: m.offering, customer: m.customer, userId: m.user_id, email: m.email, accessCourse: m.access_course };
+  const list = (key: string) =>
+    Object.keys(m)
+      .filter((k) => k === key || new RegExp(`^${key}_\\d{1,2}$`).test(k))
+      .sort((a, b) => (a === key ? -1 : b === key ? 1 : Number(a.slice(key.length + 1)) - Number(b.slice(key.length + 1))))
+      .flatMap((k) => (m[k] ?? "").split(","))
+      .filter((x) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(x));
+  const listAmount = m.list_amount && /^\d{1,12}$/.test(m.list_amount) ? Number(m.list_amount) : undefined;
+  return {
+    offering: m.offering,
+    customer: m.customer,
+    userId: m.user_id,
+    email: m.email,
+    accessCourse: m.access_course,
+    ...(listAmount !== undefined ? { listAmount } : {}),
+    ...(list("discounts").length ? { discounts: list("discounts") } : {}),
+    ...(list("codes").length ? { codes: list("codes") } : {}),
+  };
 }
 
 export type WebhookDeps = {
@@ -122,6 +182,11 @@ export async function handleStripeEvent(event: Stripe.Event, deps: WebhookDeps):
   if (session.customer_details?.name) record.name = session.customer_details.name;
   if (typeof session.amount_total === "number") record.amount = session.amount_total;
   if (session.currency) record.currency = session.currency;
+  if (meta.discounts) {
+    record.discounts = meta.discounts;
+    if (meta.listAmount !== undefined) record.listAmount = meta.listAmount;
+    if (meta.codes) record.codes = meta.codes;
+  }
 
   const written = await deps.writeRecord(meta.customer, record);
   return {

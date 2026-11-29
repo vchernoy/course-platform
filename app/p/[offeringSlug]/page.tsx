@@ -15,21 +15,45 @@ import type { OfferingEnrollment } from "@/lib/offerings";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { stripeCheckoutConfigured } from "@/lib/stripe";
 import { modulesForLanding } from "@/lib/offering-release";
+import { parseCodesInput } from "@/lib/discounts";
+import { quoteForBuyer } from "@/lib/discounts-load";
+import { formatMoney, type OfferingMeta } from "@/lib/offerings";
 
 /** Who is looking at the page, for the enrollment button (only computed for platform checkout). */
-async function enrollmentViewer(offeringSlug: string, enrollment: OfferingEnrollment | undefined) {
+async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, enrollment: OfferingEnrollment | undefined, codeInput: unknown) {
   if (enrollment?.status !== "open" || enrollment.amount === undefined) return undefined;
   const customer = customerOfOffering(offeringSlug);
   const paymentsReady = stripeCheckoutConfigured() && Boolean(customer && enrollmentsWritable(customer));
   const { userId } = await auth();
   if (!userId) return { signedIn: false, enrolled: false, paymentsReady };
-  const enrolled = await canAccessOfferingNow(await getCurrentUserEmail(), offeringSlug);
-  return { signedIn: true, enrolled, paymentsReady };
+  const email = await getCurrentUserEmail();
+  const enrolled = await canAccessOfferingNow(email, offeringSlug);
+  if (enrolled || !paymentsReady) return { signedIn: true, enrolled, paymentsReady };
+  // This buyer's own price: automatic discounts they qualify for, plus codes they entered. Rules,
+  // groups and other codes stay on the server.
+  let price;
+  try {
+    const q = quoteForBuyer(offeringSlug, offering, email ?? null, parseCodesInput(codeInput));
+    if (q) {
+      const currency = enrollment.currency ?? "usd";
+      const money = (minor: number) => formatMoney(minor / 100, currency);
+      price = {
+        list: money(q.listMinor),
+        total: money(q.totalMinor),
+        lines: q.applied.map((a) => ({ label: a.label, saved: money(a.savedMinor) })),
+        codes: q.applied.flatMap((a) => (a.code ? [a.code] : [])),
+        invalidCodes: q.invalidCodes,
+      };
+    }
+  } catch (e) {
+    console.error(`[discounts] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return { signedIn: true, enrolled, paymentsReady, price };
 }
 
 type Props = {
   params: Promise<{ offeringSlug: string }>;
-  searchParams: Promise<{ checkout?: string | string[] }>;
+  searchParams: Promise<{ checkout?: string | string[]; code?: string | string[] }>;
 };
 
 function formatBadgeLabel(format: OfferingFormat): string {
@@ -136,7 +160,7 @@ export default async function PublicOfferingLandingPage({ params, searchParams }
       <EnrollmentSection
         offeringSlug={offeringSlug}
         enrollment={offering.enrollment}
-        viewer={await enrollmentViewer(offeringSlug, offering.enrollment)}
+        viewer={await enrollmentViewer(offeringSlug, offering, offering.enrollment, (await searchParams).code)}
         checkoutProblem={typeof checkoutParam === "string" ? checkoutParam : undefined}
       />
     </main>

@@ -1,0 +1,109 @@
+import fs from "fs";
+import path from "path";
+import yaml from "yaml";
+import { contentRoots, customerOfOffering, readContentFile } from "@/lib/content-roots";
+import {
+  EMPTY_DISCOUNTS,
+  mergeDiscountsConfigs,
+  quote,
+  validateDiscountsContent,
+  type DiscountsConfig,
+  type Quote,
+} from "@/lib/discounts";
+import { loadEnrollmentRecords } from "@/lib/enrollment-records";
+import type { OfferingMeta } from "@/lib/offerings";
+import { loadStudentsForCustomer, normalizeEmail } from "@/lib/students";
+
+/** A customer's discounts plus the members listed in group files (resolved per source). */
+type LoadedDiscounts = { config: DiscountsConfig; fileMembers: Map<string, Set<string>> };
+
+/** Emails from a group file: a YAML list of emails, or of mappings with `email:` (e.g. an import). */
+export function emailsFromGroupFile(raw: unknown, where: string): string[] {
+  if (!Array.isArray(raw)) throw new Error(`${where}: must be a list of emails (or of mappings with email:)`);
+  const out: string[] = [];
+  for (const item of raw) {
+    const e = typeof item === "string" ? item : item && typeof item === "object" && "email" in item ? (item as { email: unknown }).email : null;
+    if (typeof e === "string" && e.includes("@")) out.push(normalizeEmail(e));
+  }
+  return out;
+}
+
+/**
+ * Every `config/discounts.yaml` of the customer's sources, merged. Group `file:` paths are relative
+ * to that source's `config/` folder and must stay inside it.
+ */
+export function loadDiscountsForCustomer(customer: string): LoadedDiscounts {
+  const configs: DiscountsConfig[] = [];
+  const fileMembers = new Map<string, Set<string>>();
+  for (const root of contentRoots()) {
+    if (root.customer !== customer) continue;
+    const configDir = path.join(/*turbopackIgnore: true*/ root.dir, "config");
+    const file = path.join(/*turbopackIgnore: true*/ configDir, "discounts.yaml");
+    if (!fs.existsSync(/*turbopackIgnore: true*/ file)) continue;
+    const config = validateDiscountsContent(yaml.parse(readContentFile(file)));
+    for (const [name, group] of Object.entries(config.groups)) {
+      for (const rel of group.files) {
+        const target = path.resolve(/*turbopackIgnore: true*/ configDir, rel);
+        if (path.relative(configDir, target).startsWith("..")) throw new Error(`discounts.yaml: groups.${name}.file must stay inside config/`);
+        const members = fileMembers.get(name) ?? new Set<string>();
+        for (const e of emailsFromGroupFile(yaml.parse(readContentFile(target)), `groups.${name}.file ${rel}`)) members.add(e);
+        fileMembers.set(name, members);
+      }
+    }
+    configs.push(config);
+  }
+  return { config: configs.length ? mergeDiscountsConfigs(configs) : EMPTY_DISCOUNTS, fileMembers };
+}
+
+/** Groups this email belongs to: listed, in a group file, or ever had access to one of the group's offerings. */
+export function groupsForEmail(customer: string, email: string, loaded: LoadedDiscounts): Set<string> {
+  const e = normalizeEmail(email);
+  const out = new Set<string>();
+  const needsHistory = Object.values(loaded.config.groups).some((g) => g.offerings.length > 0);
+  const history = needsHistory ? new Set(loadStudentsForCustomer(customer).students.filter((s) => normalizeEmail(s.email) === e).flatMap((s) => s.offerings)) : new Set<string>();
+  for (const [name, g] of Object.entries(loaded.config.groups)) {
+    if (g.emails.includes(e) || loaded.fileMembers.get(name)?.has(e) || g.offerings.some((o) => history.has(o))) out.add(name);
+  }
+  return out;
+}
+
+/** Paid uses of each discount (from enrollment records), in total and per buyer. */
+export function discountUses(customer: string): { usesById: Map<string, number>; usesByIdAndEmail: Map<string, number> } {
+  const usesById = new Map<string, number>();
+  const usesByIdAndEmail = new Map<string, number>();
+  for (const r of loadEnrollmentRecords(customer)) {
+    for (const id of r.discounts ?? []) {
+      usesById.set(id, (usesById.get(id) ?? 0) + 1);
+      const k = `${id}|${normalizeEmail(r.email)}`;
+      usesByIdAndEmail.set(k, (usesByIdAndEmail.get(k) ?? 0) + 1);
+    }
+  }
+  return { usesById, usesByIdAndEmail };
+}
+
+/**
+ * The price this buyer pays for an offering with platform checkout (`enrollment.amount`), after the
+ * customer's discounts and the codes they entered. Null when the offering has no platform price.
+ * Server-only: rules, groups and codes never reach the browser; only this buyer's result does.
+ */
+export function quoteForBuyer(offeringSlug: string, offering: OfferingMeta, email: string | null, codes: readonly string[], nowMs = Date.now()): Quote | null {
+  const amount = offering.enrollment?.amount;
+  if (amount === undefined) return null;
+  const listMinor = Math.round(amount * 100);
+  const customer = customerOfOffering(offeringSlug);
+  if (!customer) return { listMinor, totalMinor: listMinor, discountMinor: 0, applied: [], invalidCodes: [...codes] };
+  const loaded = loadDiscountsForCustomer(customer);
+  if (!loaded.config.discounts.length) {
+    return { listMinor, totalMinor: listMinor, discountMinor: 0, applied: [], invalidCodes: [...codes] };
+  }
+  const uses = discountUses(customer);
+  return quote(loaded.config, {
+    offeringSlug,
+    listMinor,
+    email: email ? normalizeEmail(email) : null,
+    groups: email ? groupsForEmail(customer, email, loaded) : new Set(),
+    codes,
+    nowMs,
+    ...uses,
+  });
+}
