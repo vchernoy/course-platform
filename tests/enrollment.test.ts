@@ -52,6 +52,21 @@ describe("students.yaml access end dates", () => {
     assert.throws(() => students("students:\n  - email: x@example.com\n    offerings: [{ until: 2027-01-01 }]\n"), /offering must be a non-empty string/);
     assert.throws(() => students("students:\n  - email: x@example.com\n    offerings: [{ offering: Bad Slug }]\n"), /invalid offering slug/);
   });
+  it("keeps the most generous grant when one student lists the same offering twice", () => {
+    const unlimitedFirst = students(
+      "students:\n  - email: a@example.com\n    offerings: [spring-2027, { offering: spring-2027, until: 2027-06-30 }]\n"
+    );
+    assert.deepEqual(unlimitedFirst.students[0], { email: "a@example.com", offerings: ["spring-2027"] });
+    const unlimitedLast = students(
+      "students:\n  - email: a@example.com\n    offerings: [{ offering: spring-2027, until: 2027-06-30 }, spring-2027]\n"
+    );
+    assert.equal(studentAccessUntil(unlimitedLast, "a@example.com", "spring-2027"), null);
+    const twoDates = students(
+      "students:\n  - email: a@example.com\n    offerings:\n      - { offering: spring-2027, until: 2027-09-30 }\n      - { offering: spring-2027, until: 2027-06-30 }\n"
+    );
+    assert.equal(studentAccessUntil(twoDates, "a@example.com", "spring-2027"), "2027-09-30");
+    assert.deepEqual(twoDates.students[0]!.offerings, ["spring-2027"]);
+  });
 });
 
 describe("offering.yaml enrollment", () => {

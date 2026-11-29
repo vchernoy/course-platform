@@ -47,6 +47,7 @@ function normalizeOfferingSlugs(
     const c = raw[ci];
     const where = `${studentIndex}.${arrayLabel}[${ci}]`;
     let slug: string;
+    let date: string | null = null;
     if (typeof c === "string" && c.trim()) {
       slug = c.trim();
     } else if (c !== null && typeof c === "object" && !Array.isArray(c)) {
@@ -57,9 +58,8 @@ function normalizeOfferingSlugs(
       }
       slug = name.trim();
       if (o.until !== undefined) {
-        const date = asIsoDate(o.until);
+        date = asIsoDate(o.until);
         if (!date) throw new Error(prefix(`${where}.until must be YYYY-MM-DD`));
-        until[slug] = date;
       }
     } else {
       throw new Error(prefix(`${where} must be an offering slug or { offering, until }`));
@@ -67,7 +67,15 @@ function normalizeOfferingSlugs(
     if (!isSafeSlug(slug)) {
       throw new Error(prefix(`${where} invalid offering slug: ${JSON.stringify(slug)}`));
     }
-    slugs.push(slug);
+    // The same offering listed twice keeps the most generous grant: no end date beats any date,
+    // otherwise the latest date.
+    if (!slugs.includes(slug)) {
+      slugs.push(slug);
+      if (date) until[slug] = date;
+    } else if (slug in until) {
+      if (date === null) delete until[slug];
+      else if (date > until[slug]!) until[slug] = date;
+    }
   }
   return { slugs, until };
 }
