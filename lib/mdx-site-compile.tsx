@@ -13,6 +13,7 @@ import { Callout } from "@/components/mdx/Callout";
 import { Details } from "@/components/mdx/Details";
 import { SiteImage } from "@/components/mdx/SiteImage";
 import { remarkCalloutDirectives } from "@/lib/mdx-callouts";
+import { remarkRuNotes } from "@/lib/mdx-ru-notes";
 import { remarkActiveBlocks } from "@/lib/mdx-active-blocks";
 import { rewriteSiteAssetUrls } from "@/lib/site-assets";
 
@@ -38,7 +39,7 @@ function siteMdxOptions(): NonNullable<MDXRemoteProps["options"]> {
   return {
     mdxOptions: {
       // Fenced ```active-md blocks become ActiveDocumentInline before MDX parses their braces.
-      remarkPlugins: [remarkActiveBlocks, remarkDirective, remarkCalloutDirectives, remarkMath],
+      remarkPlugins: [remarkActiveBlocks, remarkDirective, remarkRuNotes, remarkCalloutDirectives, remarkMath],
       rehypePlugins: [
         rehypeKatex,
         rehypeSlug,

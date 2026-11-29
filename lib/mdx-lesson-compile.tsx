@@ -21,6 +21,7 @@ import { SelfTest } from "@/components/mdx/SelfTest";
 import { createLessonVideoPlayer } from "@/components/mdx/VideoPlayer";
 import { rewriteLessonAssetUrls } from "@/lib/offering-assets";
 import { remarkCalloutDirectives } from "@/lib/mdx-callouts";
+import { remarkRuNotes } from "@/lib/mdx-ru-notes";
 import { remarkActiveBlocks } from "@/lib/mdx-active-blocks";
 import { remarkSelfTestBlocks } from "@/lib/mdx-self-test-blocks";
 import type { OfferingResourceMap } from "@/lib/offering-resources";
@@ -66,7 +67,7 @@ export type CompileLessonMdxParams = {
 function lessonMdxOptions(): NonNullable<MDXRemoteProps["options"]> {
   return {
     mdxOptions: {
-      remarkPlugins: [remarkActiveBlocks, remarkSelfTestBlocks, remarkDirective, remarkCalloutDirectives, remarkMath],
+      remarkPlugins: [remarkActiveBlocks, remarkSelfTestBlocks, remarkDirective, remarkRuNotes, remarkCalloutDirectives, remarkMath],
       rehypePlugins: [
         rehypeKatex,
         rehypeSlug,

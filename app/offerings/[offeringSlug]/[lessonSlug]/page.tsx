@@ -18,6 +18,8 @@ import {
 } from "@/lib/offerings";
 import { stripDuplicateTitleHeading } from "@/lib/mdx-lesson-title";
 import { isSafeSlug } from "@/lib/slug";
+import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
+import { hasRuNotes } from "@/lib/ru-notes";
 import { mayViewOffering, requireOfferingAccess } from "@/lib/authz";
 
 type Props = {
@@ -124,6 +126,7 @@ export default async function LessonPage({ params }: Props) {
           <h1 className="mt-1 text-3xl font-bold tracking-tight text-zinc-900">
             {hit.title}
           </h1>
+          {hasRuNotes(source) ? <RuNotesToggle className="mt-3" /> : null}
           {recording ? (
             <section aria-label="Session recording" className="mt-6" data-session-recording={recordingId}>
               {recording}
