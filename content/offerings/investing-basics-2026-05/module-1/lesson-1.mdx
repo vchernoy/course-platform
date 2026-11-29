@@ -70,6 +70,31 @@ Demo paths for Markdown pseudo-links (`lesson:`, `offering:`); same auth as norm
 - [Manual inline anchor on this lesson](offering:investing-basics-2026-05/lesson-1#five-year-rule)
 - [Manual block anchor on this lesson](offering:investing-basics-2026-05/lesson-1#roth-clock)
 
+## Self-test
+
+```selftest
+title: Check yourself
+questions:
+  - question: What makes compound growth faster than simple growth?
+    choices:
+      - Returns are reinvested and earn returns of their own
+      - The principal is withdrawn each year
+      - Interest is paid only on the original deposit
+    answer: Returns are reinvested and earn returns of their own
+    explanation: Each year's growth is added to the balance, so the next year grows a larger amount.
+  - question: Which of these slow a real portfolio's growth?
+    choices: [Fees, Inflation, Reinvesting dividends]
+    answer: [Fees, Inflation]
+  - question: Doubling the number of years doubles the final balance.
+    answer: false
+    explanation: Growth is exponential, so more years add more than proportionally.
+  - question: $1,000 grows at 10% a year for 2 years. What is the balance?
+    answer: 1210
+    tolerance: 0.5
+    unit: dollars
+    explanation: 1,000 × 1.1 × 1.1 = 1,210.
+```
+
 ## Summary
 
 - Start early: time in the market magnifies compounding.

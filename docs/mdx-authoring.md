@@ -122,6 +122,7 @@ The remote MDX pipeline removes JSX attributes whose values are JavaScript expre
 | `<ResourceLink assetId="..." />` | Link from `resources.yaml` — local file via asset API or external `https` URL |
 | `<DownloadFile assetId="..." />` | Signed-offering file delivery hook |
 | `<Quiz … />` | Client-only MCQ; see below |
+| ```` ```selftest ```` | Several questions, a score and feedback; see [Self-tests](#self-tests-several-questions-with-a-score) |
 | Markdown `[text](url)` | `<a>` via [`MdxAnchor`](../components/mdx/MdxAnchor.tsx); supports `lesson:` / `offering:` pseudo-URLs |
 | `<Anchor id="…">…</Anchor>` | Manual inline fragment target — [Manual anchors](#manual-anchors) |
 | `<AnchorBlock id="…">…</AnchorBlock>` | Manual block fragment target — [Manual anchors](#manual-anchors) |
@@ -145,6 +146,39 @@ Example:
 ```
 
 No server persistence: state resets on navigation.
+
+## Self-tests (several questions with a score)
+
+For a lesson check with several questions, use a ```` ```selftest ```` fenced block written in YAML. Learners answer, press **Check answers**, and see a score, which answers were right, the correct answer and an optional explanation. **Try again** clears it. Nothing is saved yet: answers reset when the page reloads.
+
+````mdx
+```selftest
+title: Check yourself            # optional; default "Self-test"
+questions:
+  - question: What makes compound growth faster than simple growth?
+    choices:
+      - Returns are reinvested and earn returns of their own
+      - The principal is withdrawn each year
+    answer: Returns are reinvested and earn returns of their own
+    explanation: Each year's growth is added to the balance.   # optional, shown after checking
+  - question: Which of these slow a real portfolio's growth?   # several correct answers → checkboxes
+    choices: [Fees, Inflation, Reinvesting dividends]
+    answer: [Fees, Inflation]
+  - question: Doubling the years doubles the final balance.    # true / false
+    answer: false
+  - question: $1,000 at 10% a year for 2 years is how much?   # typed number
+    answer: 1210
+    tolerance: 0.5     # optional; accepted range is answer ± tolerance (default 0)
+    unit: dollars      # optional; shown next to the input
+```
+````
+
+- **The answer is the choice's text**, not a number, so reordering choices never breaks a question. Case doesn't matter.
+- **The question type comes from the answer:** text means one choice, a list means several, `true`/`false` means true/false, and a number without `choices` means a typed number. You can also set `type: single | multi | truefalse | number`.
+- **Typed numbers** accept `1,210`, `$1 210.50` and `8%`.
+- **Mistakes show on the page:** a misspelled answer or invalid YAML shows a "Self-test could not load" message naming the question, so check the page after editing.
+- **Admin preview** shows a placeholder with the question count. Try the test on the published lesson.
+- **Limits:** up to 50 questions, 10 choices per question, and 2,000 characters per text field. All text is shown as plain text (no Markdown or HTML).
 
 ## VideoPlayer
 

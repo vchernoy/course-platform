@@ -17,10 +17,12 @@ import { DownloadFile } from "@/components/mdx/DownloadFile";
 import { createMdxAnchor } from "@/components/mdx/MdxAnchor";
 import { createOfferingResourceLink } from "@/components/mdx/ResourceLink";
 import { Quiz } from "@/components/mdx/Quiz";
+import { SelfTest } from "@/components/mdx/SelfTest";
 import { createLessonVideoPlayer } from "@/components/mdx/VideoPlayer";
 import { rewriteLessonAssetUrls } from "@/lib/offering-assets";
 import { remarkCalloutDirectives } from "@/lib/mdx-callouts";
 import { remarkActiveBlocks } from "@/lib/mdx-active-blocks";
+import { remarkSelfTestBlocks } from "@/lib/mdx-self-test-blocks";
 import type { OfferingResourceMap } from "@/lib/offering-resources";
 import type { OfferingVideoMap } from "@/lib/offering-videos";
 
@@ -49,6 +51,7 @@ export type CompileLessonMdxParams = {
  * **Preview-only client component stubs** (keep in sync when the lesson map changes):
  *
  * - **Quiz** → `HtmlPreviewQuizPlaceholder`
+ * - **SelfTest** → `HtmlPreviewSelfTestPlaceholder` (still shows the authoring error, if any)
  * - **CompoundInterestCalculator** → `HtmlPreviewCompoundInterestPlaceholder`
  * - **ActiveDocument** → sanitized HTML; preview clients mount each nested ActiveMD root.
  *
@@ -63,7 +66,7 @@ export type CompileLessonMdxParams = {
 function lessonMdxOptions(): NonNullable<MDXRemoteProps["options"]> {
   return {
     mdxOptions: {
-      remarkPlugins: [remarkActiveBlocks, remarkDirective, remarkCalloutDirectives, remarkMath],
+      remarkPlugins: [remarkActiveBlocks, remarkSelfTestBlocks, remarkDirective, remarkCalloutDirectives, remarkMath],
       rehypePlugins: [
         rehypeKatex,
         rehypeSlug,
@@ -90,6 +93,24 @@ function HtmlPreviewQuizPlaceholder() {
     >
       <strong className="font-semibold">Quiz</strong> — not interactive in this admin preview (client-only
       block). Open the published lesson for the full experience.
+    </aside>
+  );
+}
+
+function HtmlPreviewSelfTestPlaceholder({ data, error }: { data?: string; error?: string }) {
+  let count = 0;
+  try {
+    count = data ? (JSON.parse(data) as { questions?: unknown[] }).questions?.length ?? 0 : 0;
+  } catch {
+    /* shown as "0 questions" */
+  }
+  return (
+    <aside
+      className="my-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950"
+      role="note"
+    >
+      <strong className="font-semibold">Self-test</strong>
+      {error ? ` could not load: ${error}` : ` — ${count} ${count === 1 ? "question" : "questions"}; not interactive in this admin preview. Open the published lesson to try it.`}
     </aside>
   );
 }
@@ -143,6 +164,7 @@ function lessonMdxComponents(
     ResourceLink: ResourceLinkMdx,
     DownloadFile,
     Quiz,
+    SelfTest,
     a: LessonMdxAnchor,
   };
 }
@@ -162,6 +184,7 @@ function lessonMdxComponentsForHtmlPreview(
     ActiveDocument: createActiveDocument(offeringSlug, true),
     ActiveDocumentInline: createInlineActiveDocument(true),
     Quiz: HtmlPreviewQuizPlaceholder,
+    SelfTest: HtmlPreviewSelfTestPlaceholder,
     CompoundInterestCalculator: HtmlPreviewCompoundInterestPlaceholder,
   };
 }
