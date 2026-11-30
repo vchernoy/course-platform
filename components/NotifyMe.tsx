@@ -1,0 +1,72 @@
+import { auth } from "@clerk/nextjs/server";
+import { CurrentPathInput } from "@/components/CurrentPathInput";
+import { NotifyMeStatus } from "@/components/NotifyMeStatus";
+import { getCurrentUserEmail } from "@/lib/authz";
+import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
+import { kitApiKey } from "@/lib/kit";
+import { HONEYPOT_FIELD } from "@/lib/subscribe";
+
+/**
+ * "Get an email when the next class is announced." Posts to /api/subscribe, which adds the person
+ * to the customer's Kit list. Renders nothing unless the customer has a Kit key, so pages look the
+ * same until the owner sets it up. Signed-in people subscribe with one click (their account email).
+ */
+export async function NotifyMe({
+  offering,
+  site,
+  topic = "all",
+  title = "Get notified about new classes",
+  text = "Leave your email and we'll write when the next class is announced. No spam; unsubscribe in one click.",
+}: {
+  offering?: string;
+  site?: string;
+  topic?: string;
+  title?: string;
+  text?: string;
+}) {
+  const customer = offering ? customerOfOffering(offering) : site ? customerOfSite(site) : null;
+  if (!customer || !kitApiKey(customer)) return null;
+  const { userId } = await auth();
+  const email = userId ? await getCurrentUserEmail() : undefined;
+  const fallback = offering ? `/p/${offering}` : `/s/${site}`;
+
+  return (
+    <section aria-labelledby="notify-me" className="not-prose my-8 rounded-xl border border-zinc-200 bg-white p-5" data-notify-me>
+      <h2 id="notify-me" className="text-base font-semibold text-zinc-900">
+        {title}
+      </h2>
+      <p className="mt-1 text-sm text-zinc-600">{text}</p>
+      <form method="post" action="/api/subscribe" className="mt-3 flex flex-wrap items-center gap-2">
+        {offering ? <input type="hidden" name="offering" value={offering} /> : <input type="hidden" name="site" value={site} />}
+        <input type="hidden" name="topic" value={topic} />
+        <CurrentPathInput fallback={fallback} />
+        {/* Invisible to people (and screen readers); bots fill it in. */}
+        <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}>
+          <label>
+            Website <input type="text" name={HONEYPOT_FIELD} tabIndex={-1} autoComplete="off" />
+          </label>
+        </div>
+        {email ? (
+          <span className="text-sm text-zinc-700">
+            We&apos;ll write to <span className="font-medium">{email}</span>.
+          </span>
+        ) : (
+          <input
+            type="email"
+            name="email"
+            required
+            maxLength={254}
+            autoComplete="email"
+            placeholder="you@example.com"
+            aria-label="Email address"
+            className="min-w-0 flex-1 rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+          />
+        )}
+        <button type="submit" className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800">
+          Notify me
+        </button>
+      </form>
+      <NotifyMeStatus />
+    </section>
+  );
+}
