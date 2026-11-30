@@ -36,7 +36,7 @@ function formatBadgeLabel(format: OfferingFormat): string {
   return "Workshop";
 }
 
-function OfferingCard({ slug, offering, accessUntil }: { slug: string; offering: OfferingMeta; accessUntil: string | null }) {
+function OfferingCard({ slug, offering, accessUntil, unlisted }: { slug: string; offering: OfferingMeta; accessUntil: string | null; unlisted: boolean }) {
   const href = `/offerings/${slug}`;
 
   const dateLine = [offering.startDate, offering.endDate].filter(Boolean).join(" → ");
@@ -52,6 +52,7 @@ function OfferingCard({ slug, offering, accessUntil }: { slug: string; offering:
             <span className="inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-900">
               Available
             </span>
+            {unlisted ? <UnlistedBadge /> : null}
           </div>
           <div>
             <h3 className="text-lg font-semibold tracking-tight text-zinc-900">{offering.title}</h3>
@@ -107,7 +108,7 @@ function AvailableSection({ offerings, sites }: { offerings: ListedOffering[]; s
   return (
     <section aria-labelledby="group-available" className="mt-12">
       <h2 id="group-available" className="text-lg font-semibold tracking-tight text-zinc-900">
-        Available
+        More classes and pages
       </h2>
       <ul className="mt-4 grid gap-4 sm:grid-cols-2">
         {offerings.map(({ slug, offering, unlisted }) => (
@@ -166,7 +167,7 @@ export default async function DashboardPage() {
   const available = await listedOfferings(email, new Set(accessible));
   const sites = await listedSites(email);
 
-  const grouped: Record<GroupKey, { slug: string; offering: OfferingMeta }[]> = {
+  const grouped: Record<GroupKey, { slug: string; offering: OfferingMeta; unlisted: boolean }[]> = {
     courses: [],
     webinars: [],
     workshops: [],
@@ -175,7 +176,9 @@ export default async function DashboardPage() {
   for (const slug of accessible) {
     // Count only the pages this viewer can open (drafts and scheduled pages stay hidden, #48).
     const offering = offeringForViewer(loadOffering(slug), { showUnreleased: await canEditOfferingNow(email, slug) });
-    grouped[formatToGroup(offering.format)].push({ slug, offering });
+    // Editors see their unlisted courses marked here too (not while previewing).
+    const unlisted = offering.visibility === "unlisted" && (await canEditOfferingNow(email, slug));
+    grouped[formatToGroup(offering.format)].push({ slug, offering, unlisted });
   }
 
   return (
@@ -214,9 +217,9 @@ export default async function DashboardPage() {
                     {GROUP_LABELS[key]}
                   </h2>
                   <ul className="mt-4 space-y-4">
-                    {items.map(({ slug, offering }) => (
+                    {items.map(({ slug, offering, unlisted }) => (
                       <li key={slug}>
-                        <OfferingCard slug={slug} offering={offering} accessUntil={email ? emailAccessUntil(email, slug) : null} />
+                        <OfferingCard slug={slug} offering={offering} accessUntil={email ? emailAccessUntil(email, slug) : null} unlisted={unlisted} />
                       </li>
                     ))}
                   </ul>
