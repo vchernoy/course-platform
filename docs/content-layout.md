@@ -66,7 +66,7 @@ On a lesson, the setting applies to all its pages. A page with both its own and 
 - **The public page** (`/p/<slug>`) lists scheduled lessons and pages in the syllabus, but not drafts.
 - **View as student / visitor:** owners and editors get a thin bar above the course and its public page.
   - **View as student** hides drafts, unopened lessons and editor notes, exactly as an enrolled student sees them, and keeps access to the course.
-  - **View as visitor** shows the course as someone who hasn't paid: the course redirects to the public page, which shows the price and the **Pay & enroll** button. Payments are turned off in this mode.
+  - **View as visitor** shows the course as someone who hasn't paid: the course redirects to the public page, which shows the price and the **Pay & enroll** button. Payments are turned off in this mode. It only applies to offerings with a public page; others stay in the editor view.
   - **Back to editor view** ends it. The mode lasts up to 8 hours and applies to every offering you edit; for anyone else the setting has no effect.
 
 ```yaml

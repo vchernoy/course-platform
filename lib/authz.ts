@@ -73,9 +73,8 @@ export async function requireOfferingAccess(offeringSlug: string): Promise<void>
   const email = await getCurrentUserEmail();
   if (await canViewOffering(email, offeringSlug)) return;
   // An editor previewing as a visitor lands where a visitor would: the public page.
-  if ((await viewAsFor(email, offeringSlug)) === "visitor" && isPublicOfferingLanding(loadOffering(offeringSlug))) {
-    redirect(`/p/${offeringSlug}`);
-  }
+  // (viewAsFor only reports visitor for offerings that have a public page.)
+  if ((await viewAsFor(email, offeringSlug)) === "visitor") redirect(`/p/${offeringSlug}`);
   forbidden();
 }
 
@@ -93,7 +92,19 @@ export function canEditOffering(email: string | undefined, offeringSlug: string)
  */
 export async function viewAsFor(email: string | undefined, offeringSlug: string): Promise<ViewAs | null> {
   if (!canEditOffering(email, offeringSlug)) return null;
-  return parseViewAs((await cookies()).get(VIEW_AS_COOKIE)?.value);
+  const mode = parseViewAs((await cookies()).get(VIEW_AS_COOKIE)?.value);
+  // The cookie covers every offering the editor edits. Visitor view needs a public page to land on
+  // (and to show the bar with the way back), so offerings without one stay in editor view.
+  if (mode === "visitor" && !hasPublicPage(offeringSlug)) return null;
+  return mode;
+}
+
+function hasPublicPage(offeringSlug: string): boolean {
+  try {
+    return isPublicOfferingLanding(loadOffering(offeringSlug));
+  } catch {
+    return false;
+  }
 }
 
 /** Owners and editors, unless they are viewing the offering as a student or a visitor. */

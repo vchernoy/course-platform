@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ email: "", cookie: undefined as string | undefined, editors: new Set<string>(), students: new Set<string>() }));
+const state = vi.hoisted(() => ({ email: "", cookie: undefined as string | undefined, editors: new Set<string>(), students: new Set<string>(), publicPages: new Set<string>() }));
 
 vi.mock("@clerk/nextjs/server", () => ({
   auth: async () => ({ userId: state.email ? "user_1" : null }),
@@ -10,6 +10,11 @@ vi.mock("next/headers", () => ({
   cookies: async () => ({ get: (name: string) => (name === "cp_view_as" && state.cookie ? { value: state.cookie } : undefined) }),
 }));
 vi.mock("@/lib/admin-auth", () => ({ canAdminMutateOffering: (email: string | undefined) => Boolean(email && state.editors.has(email)) }));
+vi.mock("@/lib/offerings", async (orig) => ({
+  ...(await orig<typeof import("@/lib/offerings")>()),
+  loadOffering: (slug: string) => ({ slug }),
+  isPublicOfferingLanding: (o: { slug: string }) => state.publicPages.has(o.slug),
+}));
 vi.mock("@/lib/students", () => ({
   emailHasOfferingAccess: (email: string) => state.students.has(email),
   normalizeEmail: (e: string) => e.trim().toLowerCase(),
@@ -26,6 +31,7 @@ beforeEach(() => {
   state.cookie = undefined;
   state.editors = new Set([EDITOR]);
   state.students = new Set([STUDENT]);
+  state.publicPages = new Set(["c"]);
 });
 
 describe("view as (editors only)", () => {
@@ -47,6 +53,15 @@ describe("view as (editors only)", () => {
     state.students.add(EDITOR);
     expect(await canEditOfferingNow(EDITOR, "c")).toBe(false);
     expect(await canViewOffering(EDITOR, "c")).toBe(false);
+  });
+
+  it("visitor mode skips offerings without a public page (editor view there, never a dead end)", async () => {
+    state.cookie = "visitor";
+    expect(await viewAsFor(EDITOR, "private")).toBe(null);
+    expect(await canViewOffering(EDITOR, "private")).toBe(true);
+    expect(await canEditOfferingNow(EDITOR, "private")).toBe(true);
+    state.cookie = "student";
+    expect(await viewAsFor(EDITOR, "private")).toBe("student");
   });
 
   it("the cookie means nothing to non-editors: it never adds or removes rights", async () => {
