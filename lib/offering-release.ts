@@ -1,5 +1,6 @@
 import { isIsoCalendarDate } from "@/lib/dates";
 import type { LessonMeta, ModuleMeta, OfferingMeta } from "@/lib/offerings";
+import { withoutZoom } from "@/lib/live-sessions";
 
 /**
  * Draft and scheduled pages (#48). A module or a lesson in offering.yaml may set:
@@ -83,7 +84,9 @@ export function offeringForViewer(offering: OfferingMeta, opts: { showUnreleased
       if (r.state === "open") lessons.push(lesson);
       else if (opts.showUnreleased) lessons.push({ ...lesson, release: r });
     }
-    if (lessons.length > 0) modules.push({ ...mod, lessons });
+    // Zoom details never travel with the offering (it reaches client components such as the
+    // sidebar); the lesson page and the calendar read them on the server after an access check.
+    if (lessons.length > 0) modules.push(withoutZoom({ ...mod, lessons }));
   }
   return { ...offering, modules };
 }
@@ -92,6 +95,6 @@ export function offeringForViewer(offering: OfferingMeta, opts: { showUnreleased
 export function modulesForLanding(offering: OfferingMeta): ModuleMeta[] {
   return offering.modules
     .filter((m) => !m.draft)
-    .map((m) => ({ ...m, lessons: m.lessons.filter((l) => !l.draft) }))
+    .map((m) => withoutZoom({ ...m, lessons: m.lessons.filter((l) => !l.draft) }))
     .filter((m) => m.lessons.length > 0);
 }

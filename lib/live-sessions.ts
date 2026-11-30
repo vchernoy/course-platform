@@ -1,0 +1,201 @@
+import { parseOpensAt } from "@/lib/offering-release";
+
+/**
+ * Live sessions (#60). A lesson in offering.yaml may describe its live session:
+ *
+ *   live:
+ *     at: "2027-06-20T09:00:00-07:00"   # start, with an offset
+ *     duration: 2h                      # default 2h; e.g. 90m, 1h30m
+ *     topics: [Robo-advisors, Tax Harvesting]
+ *     zoom: { url: https://zoom.us/j/…, meetingId: "832 …", passcode: "…" }
+ *
+ * Before and during the session the lesson's first page leads with a "Live session" block; after
+ * it ends the block is gone (the recording, `video:`, takes its place). Zoom details are for
+ * enrolled students and the offering's editors only: they never reach the browser otherwise (see
+ * withoutZoom).
+ */
+export type ZoomDetails = { url: string; meetingId?: string; passcode?: string };
+export type LiveSession = {
+  at: string;
+  startMs: number;
+  endMs: number;
+  topics: string[];
+  zoom?: ZoomDetails;
+};
+export type LiveState = "upcoming" | "live" | "ended";
+
+const DEFAULT_MINUTES = 120;
+const WITH_TIME = /T\d{2}:\d{2}/;
+
+/** "2h", "90m", "1h30m", "1h 30m" → minutes; null when unreadable or out of 5 min – 12 h. */
+export function parseSessionDuration(raw: unknown): number | null {
+  if (typeof raw === "number" && Number.isInteger(raw)) return raw >= 5 && raw <= 720 ? raw : null;
+  if (typeof raw !== "string") return null;
+  const m = /^\s*(?:(\d{1,2})\s*h)?\s*(?:(\d{1,3})\s*m(?:in)?)?\s*$/i.exec(raw);
+  if (!m || (!m[1] && !m[2])) return null;
+  const minutes = Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0);
+  return minutes >= 5 && minutes <= 720 ? minutes : null;
+}
+
+/** A Zoom (or any https) link: https only, so a page can never carry javascript: or http links. */
+function httpsUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  try {
+    const u = new URL(raw.trim());
+    return u.protocol === "https:" ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function shortText(raw: unknown, where: string, max = 80): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const v = typeof raw === "number" ? String(raw) : raw;
+  if (typeof v !== "string" || !v.trim() || v.length > max) throw new Error(`${where} must be a short text`);
+  return v.trim();
+}
+
+/** Validates a lesson's `live:` block; `where` names it in errors, e.g. "lessons[2].live". */
+export function parseLiveSession(raw: unknown, where: string): LiveSession {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`offering.yaml: ${where} must be a mapping`);
+  const r = raw as Record<string, unknown>;
+  const at = typeof r.at === "string" ? r.at.trim() : "";
+  const startMs = WITH_TIME.test(at) ? parseOpensAt(at) : null;
+  if (startMs === null) {
+    throw new Error(`offering.yaml: ${where}.at must be a date and time with an offset, in quotes, e.g. "2027-06-20T09:00:00-07:00"`);
+  }
+  const minutes = r.duration === undefined ? DEFAULT_MINUTES : parseSessionDuration(r.duration);
+  if (minutes === null) throw new Error(`offering.yaml: ${where}.duration must be like 2h, 90m or 1h30m`);
+
+  let topics: string[] = [];
+  if (r.topics !== undefined) {
+    if (!Array.isArray(r.topics) || r.topics.length > 30) throw new Error(`offering.yaml: ${where}.topics must be a list`);
+    topics = r.topics.map((t, i) => shortText(t, `offering.yaml: ${where}.topics[${i}]`, 120)!);
+  }
+
+  const out: LiveSession = { at, startMs, endMs: startMs + minutes * 60_000, topics };
+  if (r.zoom !== undefined) {
+    if (r.zoom === null || typeof r.zoom !== "object" || Array.isArray(r.zoom)) throw new Error(`offering.yaml: ${where}.zoom must be a mapping`);
+    const z = r.zoom as Record<string, unknown>;
+    const url = httpsUrl(z.url);
+    if (!url) throw new Error(`offering.yaml: ${where}.zoom.url must be an https link`);
+    const zoom: ZoomDetails = { url };
+    const meetingId = shortText(z.meetingId, `offering.yaml: ${where}.zoom.meetingId`);
+    const passcode = shortText(z.passcode, `offering.yaml: ${where}.zoom.passcode`);
+    if (meetingId) zoom.meetingId = meetingId;
+    if (passcode) zoom.passcode = passcode;
+    out.zoom = zoom;
+  }
+  return out;
+}
+
+export function liveState(live: Pick<LiveSession, "startMs" | "endMs">, nowMs: number): LiveState {
+  if (nowMs >= live.endMs) return "ended";
+  return nowMs >= live.startMs ? "live" : "upcoming";
+}
+
+/** The same session without Zoom details: for anything that reaches the browser or the public page. */
+export function withoutZoom<T extends { live?: LiveSession }>(mod: T): T {
+  if (!mod.live?.zoom) return mod;
+  const { zoom: _zoom, ...live } = mod.live;
+  return { ...mod, live };
+}
+
+/** US time zones shown next to each session (the audience of the first customer). */
+export const SESSION_ZONES: readonly { label: string; timeZone: string }[] = [
+  { label: "PT", timeZone: "America/Los_Angeles" },
+  { label: "MT", timeZone: "America/Denver" },
+  { label: "CT", timeZone: "America/Chicago" },
+  { label: "ET", timeZone: "America/New_York" },
+];
+
+/** "Sat, Jun 20" in the first zone (the course's own). */
+export function sessionDate(live: Pick<LiveSession, "startMs">, timeZone = SESSION_ZONES[0]!.timeZone): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", month: "short", day: "numeric" }).format(live.startMs);
+}
+
+/** "9:00–11:00 AM" (or "11:00 AM–1:00 PM") in one zone. */
+export function sessionTimeRange(live: Pick<LiveSession, "startMs" | "endMs">, timeZone: string): string {
+  const fmt = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" });
+  const [a, b] = [fmt.format(live.startMs), fmt.format(live.endMs)];
+  const ap = (s: string) => s.slice(-2);
+  return ap(a) === ap(b) ? `${a.slice(0, -3)}–${b}` : `${a}–${b}`;
+}
+
+/** The first session that hasn't ended, with its lesson; null when none is left. */
+export function nextSession<M extends { slug: string; title: string; live?: LiveSession }>(
+  modules: readonly M[],
+  nowMs: number = Date.now()
+): { module: M; live: LiveSession; state: LiveState } | null {
+  let best: { module: M; live: LiveSession; state: LiveState } | null = null;
+  for (const m of modules) {
+    if (!m.live) continue;
+    const state = liveState(m.live, nowMs);
+    if (state === "ended") continue;
+    if (!best || m.live.startMs < best.live.startMs) best = { module: m, live: m.live, state };
+  }
+  return best;
+}
+
+function icsDate(ms: number): string {
+  return new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+}
+
+/** RFC 5545 text: escape \ ; , and newlines, then fold lines at 75 octets. */
+function icsText(s: string): string {
+  return s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+}
+
+function fold(line: string): string {
+  const out: string[] = [];
+  let rest = line;
+  while (Buffer.byteLength(rest, "utf8") > 75) {
+    let cut = 75;
+    while (Buffer.byteLength(rest.slice(0, cut), "utf8") > 75) cut--;
+    out.push(rest.slice(0, cut));
+    rest = " " + rest.slice(cut);
+  }
+  out.push(rest);
+  return out.join("\r\n");
+}
+
+/**
+ * An .ics calendar with every session of an offering. Zoom details only when `withZoom` (enrolled
+ * students and editors); the link back to the lesson always.
+ */
+export function sessionsCalendar(input: {
+  offeringSlug: string;
+  offeringTitle: string;
+  siteOrigin: string;
+  sessions: readonly { moduleSlug: string; title: string; firstPage?: string; live: LiveSession }[];
+  withZoom: boolean;
+  nowMs?: number;
+}): string {
+  const stamp = icsDate(input.nowMs ?? Date.now());
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//course-platform//live sessions//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", `X-WR-CALNAME:${icsText(input.offeringTitle)}`];
+  for (const s of input.sessions) {
+    const page = `${input.siteOrigin}/offerings/${input.offeringSlug}${s.firstPage ? `/${s.firstPage}` : ""}`;
+    const zoom = input.withZoom ? s.live.zoom : undefined;
+    const desc = [
+      s.live.topics.length ? `Topics: ${s.live.topics.join(", ")}` : "",
+      zoom ? `Zoom: ${zoom.url}` : "",
+      zoom?.meetingId ? `Meeting ID: ${zoom.meetingId}` : "",
+      zoom?.passcode ? `Passcode: ${zoom.passcode}` : "",
+      `Lesson: ${page}`,
+    ].filter(Boolean);
+    lines.push(
+      "BEGIN:VEVENT",
+      `UID:${input.offeringSlug}-${s.moduleSlug}@course-platform`,
+      `DTSTAMP:${stamp}`,
+      `DTSTART:${icsDate(s.live.startMs)}`,
+      `DTEND:${icsDate(s.live.endMs)}`,
+      `SUMMARY:${icsText(`${input.offeringTitle}: ${s.title}`)}`,
+      `DESCRIPTION:${icsText(desc.join("\n"))}`,
+      `URL:${zoom ? zoom.url : page}`,
+      ...(zoom ? [`LOCATION:${icsText(zoom.url)}`] : []),
+      "END:VEVENT"
+    );
+  }
+  lines.push("END:VCALENDAR");
+  return lines.map(fold).join("\r\n") + "\r\n";
+}

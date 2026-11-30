@@ -50,6 +50,40 @@ lessons:
       - { slug: traditional-401k, title: "401(k)" }
 ```
 
+### Live sessions
+
+A lesson can describe its live session. Before and during the session, the lesson's **first page** starts with a **Live session** block:
+- the date;
+- the time in PT / MT / CT / ET, and in the viewer's own zone;
+- the topics;
+- **Join on Zoom**, the Meeting ID and the passcode.
+
+When the session ends, the block disappears by itself: no draft switch, no deploy. The recording (`video:`) shows in the same place once it's in `videos.yaml`.
+
+```yaml
+opensBeforeLive: 1h          # optional: each lesson with a session opens 1h before it (an explicit opensAt wins)
+lessons:
+  - slug: lesson-08
+    title: "Lesson 8 · Target date funds and robo-advisors"
+    live:
+      at: "2027-06-20T09:00:00-07:00"   # quoted, with an offset
+      duration: 2h                      # default 2h; 90m, 1h30m…
+      topics: [Robo-advisors, Tax Harvesting, Asset Location]
+      zoom:
+        url: https://zoom.us/j/…        # https only
+        meetingId: "832 …"
+        passcode: "…"
+    pages: …
+```
+
+- **Extra text:** put it in `<lesson folder>/live.mdx` (MDX, Russian notes allowed): what to read before class, homework, where to ask questions. It's shown inside the block.
+- **Where else it shows:**
+  - the course overview shows each session's date and time, and a **Next live session** banner;
+  - the dashboard shows the next session on the course card;
+  - **Add all sessions to calendar** downloads `/offerings/<slug>/calendar.ics`.
+- **Who sees the Zoom details:** enrolled students and the offering's editors only. They're read on the server after the access check and never sent to the browser otherwise. The public page shows only the date, time and topics, without the link. Keep Zoom details in a **private** content repository.
+- **Lesson 1 when you use `opensBeforeLive`:** give it `opensAt` with a past date so it's open from the start.
+
 ### Draft and scheduled pages
 
 Any lesson or page can be held back from students until it's ready:

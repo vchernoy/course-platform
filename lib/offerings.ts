@@ -5,6 +5,7 @@ import { listCollectionSlugs, offeringDir, readContentFile } from "@/lib/content
 import { isIsoCalendarDate, parseDuration, type Duration } from "./dates";
 import { assertSafeSlug, isSafeSlug } from "@/lib/slug";
 import { parseReleaseFields, type ReleaseFields } from "@/lib/offering-release";
+import { parseLiveSession, parseSessionDuration, type LiveSession } from "@/lib/live-sessions";
 
 export type LessonMeta = { slug: string; title: string } & ReleaseFields;
 /**
@@ -22,6 +23,8 @@ export type ModuleMeta = ReleaseFields & {
    * `module:`). Lessons with the same value next to each other appear under one heading.
    */
   group?: string;
+  /** The lesson's live session (lib/live-sessions.ts). Zoom details are stripped before reaching the browser. */
+  live?: LiveSession;
   /** One or two sentences shown on the course overview. */
   description?: string;
   /** Asset id in videos.yaml: the session recording, shown at the top of the module's first page. */
@@ -321,7 +324,18 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
       }
       moduleMeta.group = m.module.trim().slice(0, 120);
     }
+    if (m.live !== undefined) moduleMeta.live = parseLiveSession(m.live, `${top}[${mi}].live`);
     modules.push(moduleMeta);
+  }
+
+  // `opensBeforeLive: 1h`: a lesson with a live session and no opensAt of its own opens that long
+  // before the session starts. An explicit opensAt (or draft) on the lesson wins.
+  if (o.opensBeforeLive !== undefined) {
+    const lead = o.opensBeforeLive === 0 || o.opensBeforeLive === "0" ? 0 : parseSessionDuration(o.opensBeforeLive);
+    if (lead === null) throw new Error(prefix('"opensBeforeLive" must be like 1h, 30m or 0'));
+    for (const mod of modules) {
+      if (mod.live && mod.opensAt === undefined) mod.opensAt = new Date(mod.live.startMs - lead * 60_000).toISOString();
+    }
   }
 
   const out: OfferingMeta = {
