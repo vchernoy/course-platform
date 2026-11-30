@@ -61,6 +61,16 @@ describe("POST /api/subscribe", () => {
     expect(state.calls).toHaveLength(0);
   });
 
+  it("tells someone who unsubscribed earlier that they can't be re-added from here", async () => {
+    state.kit = "not-active";
+    expect(loc(await POST(req({ email: "a@x.com", offering: "course", return: "/p/course" })))).toBe("/p/course?subscribed=inactive");
+    expect(state.copies).toHaveLength(0);
+  });
+
+  it("never redirects off-site, even with a path that normalizes to //host", async () => {
+    expect(loc(await POST(req({ website: "bot", return: "/a/..//evil.com" })))).toBe("/?subscribed=ok");
+  });
+
   it("reports an error when Kit is not set up or fails, and writes no copy", async () => {
     state.kit = "disabled";
     expect(loc(await POST(req({ email: "a@x.com", offering: "course", return: "/p/course" })))).toBe("/p/course?subscribed=error");

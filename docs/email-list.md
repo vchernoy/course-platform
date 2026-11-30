@@ -10,12 +10,13 @@ automatically; the owner writes and sends announcements in Kit. Nobody exports o
 | A visitor who wants to hear about new classes | **Notify me** form on the course page (`/p/<slug>`) and on site pages (`<NotifyMe />`) | `interested: all` (or `interested: <topic>`) |
 | A signed-in user | The same form, one click: their verified account email is used | same |
 | A buyer | Added automatically after payment | `student: <offering>` |
-| Past students and existing students | One-time import (below) | `group: <name>` (groups in `discounts.yaml`, e.g. `group: xl-course-students`), `student: <offering>` |
+| Past students and existing students | One-time import (below) | `group: <name>` for each group in `discounts.yaml` (its emails, group files such as `xl-course-students`, and its `offerings:` history), `student: <offering>` |
 
 - **No confirmation email** (the owner's choice): signed-in emails are already verified; a hidden
   field stops bots; addresses that bounce are dropped by Kit.
-- **Every Kit email has an unsubscribe link.** People who unsubscribed are **never** added back by a
-  purchase or by the import; only their own new sign-up through the form brings them back.
+- **Every Kit email has an unsubscribe link.** People who unsubscribed (or bounced) are left alone by
+  purchases, the import and the form: Kit's API can't reactivate a subscriber, so the form tells them
+  so instead of pretending, and the owner can restore them in Kit by hand if they ask.
 - **A copy stays with you:** each sign-up is also written to the users repository as
   `config/subscribers/<topic>/<hash>.yaml` (email, topic, page, time), so the list doesn't depend on
   Kit alone.

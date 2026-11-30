@@ -37,7 +37,7 @@ export async function POST(request: Request) {
       writeRefund: (customer, refund) => writeRefundRecord(customer, refund),
       // Buyers join the customer's Kit list, tagged with the course (no-op without a Kit key).
       afterRecorded: async (customer, record) => {
-        await kitSubscribe(customer, record.email, [kitTags.student(record.offering)], { firstName: record.name?.split(/\s+/)[0], respectUnsubscribe: true });
+        await kitSubscribe(customer, record.email, [kitTags.student(record.offering)], { firstName: record.name?.split(/\s+/)[0] });
       },
       findCheckoutSession: async (paymentIntent) => (await stripe.checkout.sessions.list({ payment_intent: paymentIntent, limit: 1 })).data[0] ?? null,
     });

@@ -11,10 +11,16 @@ export function validSubscriberEmail(raw: unknown): string | null {
 export const HONEYPOT_FIELD = "website";
 
 /** Back to a same-site path with ?subscribed=<state>; anything else goes to the home page. */
-export function subscribeReturnPath(raw: unknown, state: "ok" | "invalid" | "error"): string {
-  const path = typeof raw === "string" && /^\/(?![/\\])[^\s]*$/.test(raw) ? raw : "/";
+export type SubscribeState = "ok" | "invalid" | "error" | "inactive";
+
+export function subscribeReturnPath(raw: unknown, state: SubscribeState): string {
+  const SAFE = /^\/(?![/\\])[^\s]*$/;
+  const path = typeof raw === "string" && SAFE.test(raw) ? raw : "/";
   const [base, hash] = path.split("#", 2) as [string, string?];
   const url = new URL(base, "https://x.invalid");
-  url.searchParams.set("subscribed", state);
-  return `${url.pathname}${url.search}${hash ? `#${hash}` : ""}`;
+  // Check again after URL normalization: "/a/..//evil.com" becomes "//evil.com".
+  const pathname = url.origin === "https://x.invalid" && SAFE.test(url.pathname) ? url.pathname : "/";
+  const search = pathname === url.pathname ? url.searchParams : new URLSearchParams();
+  search.set("subscribed", state);
+  return `${pathname}?${search.toString()}${hash && pathname === url.pathname ? `#${hash}` : ""}`;
 }

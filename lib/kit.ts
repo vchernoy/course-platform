@@ -30,11 +30,10 @@ export const kitTags = {
   pastStudents: (source: string) => `past students: ${source}`,
 };
 
-export type KitResult = "ok" | "skipped" | "disabled";
+export type KitResult = "ok" | "not-active" | "disabled";
 
 export class KitClient {
   private tagIds = new Map<string, number>();
-  private tagsLoaded = false;
 
   constructor(
     private readonly apiKey: string,
@@ -59,23 +58,10 @@ export class KitClient {
     await this.call("POST", "/subscribers", { email_address: email, ...(firstName ? { first_name: firstName } : {}), state: "active" });
   }
 
-  /** The id of a tag by name, creating it when missing; cached for this client. */
+  /** The id of a tag by name. Kit's create is idempotent on the name (200 with the existing tag). Cached. */
   async tagId(name: string): Promise<number> {
     const cached = this.tagIds.get(name);
     if (cached !== undefined) return cached;
-    let after: string | null = null;
-    for (let page = 0; !this.tagsLoaded && page < 20; page++) {
-      const q: string = `/tags?per_page=1000${after ? `&after=${encodeURIComponent(after)}` : ""}`;
-      const data = (await this.call("GET", q)) as { tags?: { id: number; name: string }[]; pagination?: { has_next_page?: boolean; end_cursor?: string } };
-      for (const t of data.tags ?? []) this.tagIds.set(t.name, t.id);
-      if (!data.pagination?.has_next_page || !data.pagination.end_cursor) {
-        this.tagsLoaded = true;
-        break;
-      }
-      after = data.pagination.end_cursor;
-    }
-    const found = this.tagIds.get(name);
-    if (found !== undefined) return found;
     const created = (await this.call("POST", "/tags", { name })) as { tag?: { id: number } };
     if (typeof created.tag?.id !== "number") throw new Error("Kit POST /tags returned no tag id");
     this.tagIds.set(name, created.tag.id);
@@ -89,14 +75,14 @@ export class KitClient {
   }
 
   /**
-   * Adds the subscriber (if new) and the tags. With `respectUnsubscribe`, someone who unsubscribed,
-   * bounced or complained is left alone ("skipped"): only their own new sign-up may bring them back.
+   * Adds the subscriber (if new) and the tags. Someone already in Kit who is not active (unsubscribed,
+   * bounced, complained, or never confirmed) is left alone and reported as "not-active": Kit's API
+   * can't reactivate a subscriber (create is an upsert that doesn't change the state), so tagging them
+   * would look like success while they'd get no email.
    */
-  async subscribe(email: string, tags: readonly string[], firstName?: string, opts: { respectUnsubscribe?: boolean } = {}): Promise<"ok" | "skipped"> {
-    if (opts.respectUnsubscribe) {
-      const state = await this.subscriberState(email);
-      if (state && state !== "active" && state !== "inactive") return "skipped";
-    }
+  async subscribe(email: string, tags: readonly string[], firstName?: string): Promise<"ok" | "not-active"> {
+    const state = await this.subscriberState(email);
+    if (state && state !== "active") return "not-active";
     await this.upsertSubscriber(email, firstName);
     for (const name of tags) {
       const id = await this.tagId(name);
@@ -111,9 +97,9 @@ export async function kitSubscribe(
   customer: string,
   email: string,
   tags: readonly string[],
-  opts: { firstName?: string; respectUnsubscribe?: boolean; env?: Env; fetch?: Fetch } = {}
+  opts: { firstName?: string; env?: Env; fetch?: Fetch } = {}
 ): Promise<KitResult> {
   const key = kitApiKey(customer, opts.env);
   if (!key) return "disabled";
-  return new KitClient(key, opts.fetch).subscribe(email, tags, opts.firstName, { respectUnsubscribe: opts.respectUnsubscribe });
+  return new KitClient(key, opts.fetch).subscribe(email, tags, opts.firstName);
 }

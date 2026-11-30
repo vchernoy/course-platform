@@ -1,7 +1,7 @@
 /**
  * One-time (re-runnable) import into Kit of everyone the platform already knows for a customer:
  * groups from discounts.yaml (e.g. past XL students), paid enrollments and students.yaml rows, with
- * tags (lib/kit-sync.ts). People who unsubscribed in Kit are skipped, never re-subscribed.
+ * tags (lib/kit-sync.ts). Anyone not active in Kit (unsubscribed, bounced, unconfirmed) is left alone.
  *
  *   npm run sync-sources            # fetch the customer's private repos (needs their read tokens)
  *   KIT_API_KEY_VCHERNOY=… npx tsx scripts/kit-sync.ts vchernoy [--apply]
@@ -37,8 +37,8 @@ async function main() {
   let failed = 0;
   for (const [email, tags] of plan) {
     try {
-      const r = await kit.subscribe(email, [...tags], undefined, { respectUnsubscribe: true });
-      if (r === "skipped") skipped++;
+      const r = await kit.subscribe(email, [...tags]);
+      if (r === "not-active") skipped++;
       else added++;
     } catch (e) {
       failed++;
@@ -46,7 +46,7 @@ async function main() {
     }
     if ((added + skipped + failed) % 50 === 0) console.log(`  … ${added + skipped + failed}/${plan.size}`);
   }
-  console.log(`Done: ${added} added or updated, ${skipped} skipped (unsubscribed in Kit), ${failed} failed.`);
+  console.log(`Done: ${added} added or updated, ${skipped} skipped (not active in Kit: unsubscribed, bounced or unconfirmed), ${failed} failed.`);
   if (failed) process.exitCode = 1;
 }
 
