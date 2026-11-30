@@ -22,6 +22,7 @@ const PROBLEMS: Record<string, string> = {
   unavailable: "Payments are not available right now. Please try again later, or contact us.",
   closed: "Enrollment for this class is closed.",
   "no-email": "Your account has no verified email address. Add one in your profile, then try again.",
+  preview: "You're previewing as a visitor, so payments are turned off. Switch back to the editor view to pay for real.",
   code: "That discount code isn't valid for your account or this class. Please check it and try again.",
 };
 

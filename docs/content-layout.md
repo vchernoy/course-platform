@@ -64,6 +64,10 @@ On a lesson, the setting applies to all its pages. A page with both its own and 
 - **Students** don't see a held-back page anywhere: it's left out of the sidebar, the overview, search, next/previous links and the dashboard page count, and its URL is "not found". A lesson with no open pages disappears (and a `module` heading with no open lessons).
 - **Owners and editors** of the offering (`config/admins.yaml`, role `owner` or `editor` on a scope that grants the offering) see every page, marked **Draft** or **Opens …**, with a note at the top of the page. They can open the course without being enrolled.
 - **The public page** (`/p/<slug>`) lists scheduled lessons and pages in the syllabus, but not drafts.
+- **View as student / visitor:** owners and editors get a thin bar above the course and its public page.
+  - **View as student** hides drafts, unopened lessons and editor notes, exactly as an enrolled student sees them, and keeps access to the course.
+  - **View as visitor** shows the course as someone who hasn't paid: the course redirects to the public page, which shows the price and the **Pay & enroll** button. Payments are turned off in this mode.
+  - **Back to editor view** ends it. The mode lasts up to 8 hours and applies to every offering you edit; for anyone else the setting has no effect.
 
 ```yaml
 lessons:

@@ -1,6 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse, type NextRequest } from "next/server";
-import { canAccessOfferingNow, getCurrentUserEmail } from "@/lib/authz";
+import { canAccessOfferingNow, getCurrentUserEmail, viewAsFor } from "@/lib/authz";
 import { buildCheckoutSessionParams } from "@/lib/checkout";
 import { parseCodesInput } from "@/lib/discounts";
 import { quoteForBuyer } from "@/lib/discounts-load";
@@ -45,6 +45,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   const email = await getCurrentUserEmail();
   if (!email) return back("no-email");
+  // An editor previewing as a student or visitor sees the real button but can't pay by accident.
+  if (await viewAsFor(email, offeringSlug)) return back("preview");
   // Includes the post-payment grant: a buyer who just paid (record not deployed yet) and resubmits
   // the still-open page is sent to the class, not to a second checkout.
   if (await canAccessOfferingNow(email, offeringSlug)) {
