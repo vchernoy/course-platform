@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
-import { forbidden, notFound } from "next/navigation";
+import { notFound } from "next/navigation";
 import { CourseSidebar } from "@/components/course/CourseSidebar";
 import { DevStudentsYamlNote } from "@/components/DevStudentsYamlNote";
 import { PortalHeader } from "@/components/portal/PortalHeader";
-import { canViewOffering, getCurrentUserEmail, loadOfferingForViewer } from "@/lib/authz";
+import { ViewAsBar } from "@/components/ViewAsBar";
+import { getCurrentUserEmail, loadOfferingForViewer, requireOfferingAccess } from "@/lib/authz";
 import { isSafeSlug } from "@/lib/slug";
 
 type Props = {
@@ -26,13 +27,13 @@ export default async function OfferingLayout({ children, params }: Props) {
   }
 
   const email = await getCurrentUserEmail();
-  if (!(await canViewOffering(email, offeringSlug))) {
-    forbidden();
-  }
+  // Forbidden, or for an editor previewing as a visitor, a redirect to the public page.
+  await requireOfferingAccess(offeringSlug);
 
   return (
     <>
       <PortalHeader email={email} activeNav="offering" />
+      <ViewAsBar offeringSlug={offeringSlug} returnPath={`/offerings/${offeringSlug}`} />
       <div className="min-h-screen bg-zinc-50 lg:flex">
         <CourseSidebar course={offering} courseSlug={offeringSlug} />
         <div className="flex min-w-0 flex-1 flex-col">

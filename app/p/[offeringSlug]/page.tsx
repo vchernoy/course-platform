@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { EnrollmentSection } from "@/components/offering/EnrollmentSection";
+import { ViewAsBar } from "@/components/ViewAsBar";
 import {
   type OfferingFormat,
   effectiveOfferingVisibility,
@@ -10,7 +11,7 @@ import {
 import { isSafeSlug } from "@/lib/slug";
 import { groupModules } from "@/lib/module-groups";
 import { auth } from "@clerk/nextjs/server";
-import { canAccessOfferingNow, getCurrentUserEmail } from "@/lib/authz";
+import { canAccessOfferingNow, getCurrentUserEmail, viewAsFor } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
 import type { OfferingEnrollment } from "@/lib/offerings";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
@@ -28,7 +29,9 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
   const { userId } = await auth();
   if (!userId) return { signedIn: false, enrolled: false, paymentsReady };
   const email = await getCurrentUserEmail();
-  const enrolled = await canAccessOfferingNow(email, offeringSlug);
+  // Previewing editors: as a student they're enrolled, as a visitor they aren't.
+  const viewAs = await viewAsFor(email, offeringSlug);
+  const enrolled = viewAs ? viewAs === "student" : await canAccessOfferingNow(email, offeringSlug);
   if (enrolled || !paymentsReady) return { signedIn: true, enrolled, paymentsReady };
   // This buyer's own price: automatic discounts they qualify for, plus codes they entered. Rules,
   // groups and other codes stay on the server.
@@ -112,9 +115,12 @@ export default async function PublicOfferingLandingPage({ params, searchParams }
     notFound();
   }
 
+  const viewAs = await viewAsFor(await getCurrentUserEmail(), offeringSlug);
   const dateLine = [offering.startDate, offering.endDate].filter(Boolean).join(" → ");
 
   return (
+    <>
+    <ViewAsBar offeringSlug={offeringSlug} returnPath={`/p/${offeringSlug}`} />
     <main className="mx-auto max-w-3xl px-6 py-8 lg:py-12">
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs font-semibold text-zinc-700">
@@ -169,8 +175,10 @@ export default async function PublicOfferingLandingPage({ params, searchParams }
         offeringSlug={offeringSlug}
         enrollment={offering.enrollment}
         viewer={await enrollmentViewer(offeringSlug, offering, offering.enrollment, (await searchParams).code)}
-        checkoutProblem={typeof checkoutParam === "string" ? checkoutParam : undefined}
+        checkoutProblem={typeof checkoutParam === "string" ? checkoutParam : viewAs === "visitor" ? "preview" : undefined}
+        previewing={viewAs !== null}
       />
     </main>
+    </>
   );
 }

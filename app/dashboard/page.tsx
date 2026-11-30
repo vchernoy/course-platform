@@ -2,7 +2,7 @@ import { auth } from "@clerk/nextjs/server";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { PortalHeader } from "@/components/portal/PortalHeader";
-import { canEditOffering, getCurrentUserEmail, hasPaidAccessGrant } from "@/lib/authz";
+import { canEditOfferingNow, getCurrentUserEmail, hasPaidAccessGrant } from "@/lib/authz";
 import { offeringForViewer } from "@/lib/offering-release";
 import {
   type OfferingFormat,
@@ -109,7 +109,7 @@ export default async function DashboardPage() {
 
   for (const slug of accessible) {
     // Count only the pages this viewer can open (drafts and scheduled pages stay hidden, #48).
-    const offering = offeringForViewer(loadOffering(slug), { showUnreleased: canEditOffering(email, slug) });
+    const offering = offeringForViewer(loadOffering(slug), { showUnreleased: await canEditOfferingNow(email, slug) });
     grouped[formatToGroup(offering.format)].push({ slug, offering });
   }
 

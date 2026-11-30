@@ -1,13 +1,14 @@
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { cookies } from "next/headers";
-import { forbidden } from "next/navigation";
+import { forbidden, redirect } from "next/navigation";
 import { grantCookieName, verifyGrant } from "@/lib/paid-access-grant";
 import { isSafeSlug } from "@/lib/slug";
 import { stripeWebhookSecret } from "@/lib/stripe";
 import { emailHasOfferingAccess, normalizeEmail } from "@/lib/students";
 import { canAdminMutateOffering } from "@/lib/admin-auth";
-import { loadOffering } from "@/lib/offerings";
+import { isPublicOfferingLanding, loadOffering } from "@/lib/offerings";
 import { offeringForViewer, type ViewerOffering } from "@/lib/offering-release";
+import { VIEW_AS_COOKIE, parseViewAs, type ViewAs } from "@/lib/view-as";
 
 /**
  * Primary Clerk email used for allowlist matching.
@@ -69,7 +70,12 @@ export function canAccessCourse(
  * requests only the segments that changed), so every page and its metadata checks on its own.
  */
 export async function requireOfferingAccess(offeringSlug: string): Promise<void> {
-  if (!(await mayViewOffering(offeringSlug))) forbidden();
+  const email = await getCurrentUserEmail();
+  if (await canViewOffering(email, offeringSlug)) return;
+  // An editor previewing as a visitor lands where a visitor would: the public page.
+  // (viewAsFor only reports visitor for offerings that have a public page.)
+  if ((await viewAsFor(email, offeringSlug)) === "visitor") redirect(`/p/${offeringSlug}`);
+  forbidden();
 }
 
 /**
@@ -80,9 +86,39 @@ export function canEditOffering(email: string | undefined, offeringSlug: string)
   return canAdminMutateOffering(email, offeringSlug);
 }
 
-/** Enrolled students, buyers holding a fresh grant, and the offering's owners and editors. */
+/**
+ * An editor's "view as" mode for this offering (lib/view-as.ts), or null. Always null for people who
+ * aren't owners or editors of it, so the cookie never matters for them.
+ */
+export async function viewAsFor(email: string | undefined, offeringSlug: string): Promise<ViewAs | null> {
+  if (!canEditOffering(email, offeringSlug)) return null;
+  const mode = parseViewAs((await cookies()).get(VIEW_AS_COOKIE)?.value);
+  // The cookie covers every offering the editor edits. Visitor view needs a public page to land on
+  // (and to show the bar with the way back), so offerings without one stay in editor view.
+  if (mode === "visitor" && !hasPublicPage(offeringSlug)) return null;
+  return mode;
+}
+
+function hasPublicPage(offeringSlug: string): boolean {
+  try {
+    return isPublicOfferingLanding(loadOffering(offeringSlug));
+  } catch {
+    return false;
+  }
+}
+
+/** Owners and editors, unless they are viewing the offering as a student or a visitor. */
+export async function canEditOfferingNow(email: string | undefined, offeringSlug: string): Promise<boolean> {
+  return canEditOffering(email, offeringSlug) && (await viewAsFor(email, offeringSlug)) === null;
+}
+
+/**
+ * Enrolled students, buyers holding a fresh grant, and the offering's owners and editors. An editor
+ * viewing as a student keeps access (as if enrolled); viewing as a visitor, has none.
+ */
 export async function canViewOffering(email: string | undefined, offeringSlug: string): Promise<boolean> {
-  return canEditOffering(email, offeringSlug) || (await canAccessOfferingNow(email, offeringSlug));
+  if (canEditOffering(email, offeringSlug)) return (await viewAsFor(email, offeringSlug)) !== "visitor";
+  return canAccessOfferingNow(email, offeringSlug);
 }
 
 /** For generateMetadata: titles of lessons are only shown to people who may open them. */
@@ -92,9 +128,10 @@ export async function mayViewOffering(offeringSlug: string): Promise<boolean> {
 
 /**
  * The offering as the current viewer may see it: students get only released pages; owners and
- * editors get all of them, with drafts and scheduled pages marked. Throws if the offering is missing.
+ * editors get all of them, with drafts and scheduled pages marked (unless viewing as a student).
+ * Throws if the offering is missing.
  */
 export async function loadOfferingForViewer(offeringSlug: string): Promise<{ offering: ViewerOffering; canEdit: boolean }> {
-  const canEdit = canEditOffering(await getCurrentUserEmail(), offeringSlug);
+  const canEdit = await canEditOfferingNow(await getCurrentUserEmail(), offeringSlug);
   return { offering: offeringForViewer(loadOffering(offeringSlug), { showUnreleased: canEdit }), canEdit };
 }
