@@ -84,6 +84,28 @@ lessons:
 - **Who sees the Zoom details:** enrolled students and the offering's editors only. They're read on the server after the access check and never sent to the browser otherwise. The public page shows only the date, time and topics, without the link. Keep Zoom details in a **private** content repository.
 - **Lesson 1 when you use `opensBeforeLive`:** give it `opensAt` with a past date so it's open from the start.
 
+### Announcements
+
+Short notes at the top of the course page, newest first, for example "Lesson 3 moves to Sunday" or "Homework for Saturday". The dashboard card shows the two newest titles. Only enrolled students and editors see them; keep the file in a **private** content repository.
+
+`content/offerings/<slug>/announcements.yaml`:
+
+```yaml
+announcements:
+  - id: lesson-3-moved            # lowercase, unique
+    date: 2027-01-12              # when it appears (or "2027-01-12T09:00:00-08:00")
+    title: Lesson 3 moves to Sunday
+    body: |                        # optional Markdown: links, lists, tables, callouts, :ru[…] (no MDX components)
+      Same time, **9:00 PT**. The Zoom link is on the lesson page.
+    until: 2027-01-18             # optional: hidden after that day ends (UTC)
+  - id: draft-note
+    date: 2027-01-20
+    title: Not ready yet
+    draft: true                   # editors only, marked Draft
+```
+
+Editors also see future (**Scheduled**) and **Draft** announcements, marked. After `until`, an announcement disappears for everyone. An invalid file is logged and shows nothing; it never breaks the course page.
+
 ### Draft and scheduled pages
 
 Any lesson or page can be held back from students until it's ready:

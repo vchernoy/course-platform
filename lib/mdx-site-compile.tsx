@@ -1,4 +1,5 @@
 import { MDXProvider } from "@mdx-js/react";
+import { remarkColonText } from "@/lib/mdx-colon-text";
 import { compileMDX, type MDXRemoteProps } from "next-mdx-remote/rsc";
 import type { ComponentProps, ImgHTMLAttributes, ReactElement } from "react";
 import rehypeAutolinkHeadings from "rehype-autolink-headings";
@@ -41,7 +42,7 @@ function siteMdxOptions(): NonNullable<MDXRemoteProps["options"]> {
   return {
     mdxOptions: {
       // Fenced ```active-md blocks become ActiveDocumentInline before MDX parses their braces.
-      remarkPlugins: [[remarkGfm, { singleTilde: false }], remarkActiveBlocks, remarkDirective, remarkRuNotes, remarkCalloutDirectives, remarkMath],
+      remarkPlugins: [[remarkGfm, { singleTilde: false }], remarkActiveBlocks, remarkDirective, remarkColonText, remarkRuNotes, remarkCalloutDirectives, remarkMath],
       rehypePlugins: [
         rehypeScrollableTables,
         rehypeKatex,

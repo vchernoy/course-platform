@@ -14,6 +14,7 @@ import {
 import { emailAccessUntil, emailHasOfferingAccess } from "@/lib/students";
 import { listedOfferings, listedSites, type ListedOffering, type ListedSite } from "@/lib/listings";
 import { nextSession, sessionDate, sessionTimeRange, SESSION_ZONES } from "@/lib/live-sessions";
+import { announcementsForViewer, loadOfferingAnnouncements } from "@/lib/announcements";
 
 type GroupKey = "courses" | "webinars" | "workshops";
 
@@ -37,7 +38,7 @@ function formatBadgeLabel(format: OfferingFormat): string {
   return "Workshop";
 }
 
-function OfferingCard({ slug, offering, accessUntil, unlisted, nextLive }: { slug: string; offering: OfferingMeta; accessUntil: string | null; unlisted: boolean; nextLive?: string }) {
+function OfferingCard({ slug, offering, accessUntil, unlisted, nextLive, news }: { slug: string; offering: OfferingMeta; accessUntil: string | null; unlisted: boolean; nextLive?: string; news: string[] }) {
   const href = `/offerings/${slug}`;
 
   const dateLine = [offering.startDate, offering.endDate].filter(Boolean).join(" → ");
@@ -72,6 +73,13 @@ function OfferingCard({ slug, offering, accessUntil, unlisted, nextLive }: { slu
               <span className="font-medium text-zinc-700">Lessons </span>
               {describeOfferingSize(offering)}
             </p>
+            {news.length ? (
+              <ul className="mt-2 space-y-0.5 text-sm text-amber-900" data-announcements>
+                {news.map((t) => (
+                  <li key={t}>📣 {t}</li>
+                ))}
+              </ul>
+            ) : null}
             {nextLive ? (
               <p className="mt-2 text-sm text-sky-900" data-next-session>
                 <span className="font-medium">Next live session </span>
@@ -174,7 +182,7 @@ export default async function DashboardPage() {
   const available = await listedOfferings(email, new Set(accessible));
   const sites = await listedSites(email);
 
-  const grouped: Record<GroupKey, { slug: string; offering: OfferingMeta; unlisted: boolean; nextLive?: string }[]> = {
+  const grouped: Record<GroupKey, { slug: string; offering: OfferingMeta; unlisted: boolean; nextLive?: string; news: string[] }[]> = {
     courses: [],
     webinars: [],
     workshops: [],
@@ -189,7 +197,14 @@ export default async function DashboardPage() {
     const nextLive = upcoming
       ? `${upcoming.state === "live" ? "now · " : ""}${upcoming.module.title} · ${sessionDate(upcoming.live)}, ${sessionTimeRange(upcoming.live, SESSION_ZONES[0]!.timeZone)} ${SESSION_ZONES[0]!.label}`
       : undefined;
-    grouped[formatToGroup(offering.format)].push({ slug, offering, unlisted, nextLive });
+    // The two newest announcements students can see (#60); a broken announcements.yaml shows none.
+    let news: string[] = [];
+    try {
+      news = announcementsForViewer(loadOfferingAnnouncements(slug), { showUnreleased: false }).slice(0, 2).map((a) => a.title);
+    } catch {
+      news = [];
+    }
+    grouped[formatToGroup(offering.format)].push({ slug, offering, unlisted, nextLive, news });
   }
 
   return (
@@ -228,9 +243,9 @@ export default async function DashboardPage() {
                     {GROUP_LABELS[key]}
                   </h2>
                   <ul className="mt-4 space-y-4">
-                    {items.map(({ slug, offering, unlisted, nextLive }) => (
+                    {items.map(({ slug, offering, unlisted, nextLive, news }) => (
                       <li key={slug}>
-                        <OfferingCard slug={slug} offering={offering} accessUntil={email ? emailAccessUntil(email, slug) : null} unlisted={unlisted} nextLive={nextLive} />
+                        <OfferingCard slug={slug} offering={offering} accessUntil={email ? emailAccessUntil(email, slug) : null} unlisted={unlisted} nextLive={nextLive} news={news} />
                       </li>
                     ))}
                   </ul>

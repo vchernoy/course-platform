@@ -12,6 +12,12 @@ import { loadOfferingVideos, type OfferingVideoMap } from "@/lib/offering-videos
 import { isSafeSlug } from "@/lib/slug";
 import { groupModules } from "@/lib/module-groups";
 import { nextSession, sessionDate, sessionTimeRange, SESSION_ZONES } from "@/lib/live-sessions";
+import { announcementsForViewer, loadOfferingAnnouncements } from "@/lib/announcements";
+import { Announcements, type RenderedAnnouncement } from "@/components/course/Announcements";
+import { compileAnnouncementMarkdown } from "@/lib/mdx-lesson-compile";
+import { loadOfferingResources } from "@/lib/offering-resources";
+import { hasRuNotes } from "@/lib/ru-notes";
+import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
 import { loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
 
 type Props = {
@@ -47,8 +53,9 @@ export default async function OfferingOverviewPage({ params }: Props) {
   await requireOfferingAccess(offeringSlug);
 
   let offering;
+  let canEdit = false;
   try {
-    ({ offering } = await loadOfferingForViewer(offeringSlug));
+    ({ offering, canEdit } = await loadOfferingForViewer(offeringSlug));
   } catch {
     notFound();
   }
@@ -59,6 +66,27 @@ export default async function OfferingOverviewPage({ params }: Props) {
     videos = loadOfferingVideos(offeringSlug);
   } catch {
     videos = {};
+  }
+
+  // Announcements (#60): an invalid announcements.yaml never takes the course page down.
+  let announcements: RenderedAnnouncement[] = [];
+  let announcementsHaveRu = false;
+  try {
+    const visible = announcementsForViewer(loadOfferingAnnouncements(offeringSlug), { showUnreleased: canEdit });
+    const resources = visible.some((a) => a.body) ? loadOfferingResources(offeringSlug) : {};
+    announcementsHaveRu = visible.some((a) => a.body && hasRuNotes(a.body));
+    announcements = await Promise.all(
+      visible.map(async (a) => ({
+        id: a.id,
+        title: a.title,
+        date: a.date,
+        state: a.state,
+        // Markdown only (no MDX components), so a body can't fail later while React renders the page.
+        body: a.body ? await compileAnnouncementMarkdown({ offeringSlug, source: a.body, videos, resources }) : undefined,
+      }))
+    );
+  } catch (e) {
+    console.error(`[announcements] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
   }
 
   const lessons = getOrderedLessons(offering);
@@ -99,6 +127,9 @@ export default async function OfferingOverviewPage({ params }: Props) {
       {offering.description ? (
         <p className="mt-4 text-base leading-relaxed text-zinc-700">{offering.description}</p>
       ) : null}
+
+      {announcementsHaveRu ? <RuNotesToggle className="mt-6" /> : null}
+      <Announcements items={announcements} />
 
       {upcoming ? (
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm" data-next-session={upcoming.module.slug}>
@@ -180,12 +211,6 @@ export default async function OfferingOverviewPage({ params }: Props) {
       </section>
 
       <section className="mt-12 space-y-6 border-t border-zinc-200 pt-10">
-        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
-          <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">
-            Announcements
-          </h3>
-          <p className="mt-2 text-sm text-zinc-600">No announcements yet.</p>
-        </div>
         <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
           <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">
             Resources
