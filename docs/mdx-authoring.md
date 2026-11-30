@@ -298,7 +298,7 @@ Escape literal dollar signs when needed (e.g. `\$100`) to avoid accidental math 
 - [Auth and visibility](./auth-and-visibility.md)
 - [Content layout](./content-layout.md)
 
-## Optional ActiveMD document (0.13.1)
+## Optional ActiveMD document (0.14.0)
 
 In a lesson or on a site page, use a **literal string** attribute:
 
@@ -364,6 +364,32 @@ Cost: :value[cost]{format=fixed:2}.
 $$C = {{hours}} \times 50 = {{cost | fixed:2}}$$
 ````
 `````
+
+Since ActiveMD 0.14.0:
+
+- **Slider without its own number:** `:slider[Stocks]{input=sp step=5 output=none}`, then show the value
+  yourself, e.g. `:value[sp]{format=int}%`. Or keep the slider's number and format it:
+  `:slider{input=share format=percent:0}`.
+- **Pie charts:** values are weights, normalized to percentages of the total, and the chart redraws
+  when inputs change. Quote expressions that contain spaces.
+
+`````mdx
+````active-md
+```calc
+input sp = 60 in 0..100
+input bonds = 30 in 0..100
+```
+
+:::pie[Portfolio]{labels=both digits=0 format=fixed:0}
+::slice[S&P 500]{value=sp}
+::slice[Bonds]{value=bonds}
+::slice[Cash]{value="100 - sp - bonds"}
+:::
+````
+`````
+
+`labels=percent` (default), `value`, `both` or `none`; `digits` for percentages; `format` for values.
+See ActiveMD's README for the details.
 
 Each fence is an independent ActiveMD document. Variables do not flow between
 fences, asset-backed documents or surrounding MDX. Inside it, write ActiveMD

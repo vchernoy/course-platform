@@ -99,6 +99,18 @@
   --color-blue-600: #9fc2ff;
   --color-blue-800: #b9d3ff;
 }
+/* ActiveMD pie charts (0.14): the platform's own themes set the slice colors that ActiveMD's styles.css
+   would, with the paper or the board between slices. */
+:root[data-active-style="notebook"] .active-doc {
+  --active-chart-1: #0072b2; --active-chart-2: #e69f00; --active-chart-3: #009e73; --active-chart-4: #cc79a7;
+  --active-chart-5: #56b4e9; --active-chart-6: #d55e00; --active-chart-7: #7a6f00; --active-chart-8: #6b7280;
+  --active-chart-gap: #fffef7;
+}
+:root[data-active-style="chalkboard"] .active-doc {
+  --active-chart-1: #8fb8ff; --active-chart-2: #ffd479; --active-chart-3: #8ee6a5; --active-chart-4: #f5a8d4;
+  --active-chart-5: #7fdfee; --active-chart-6: #ffab7a; --active-chart-7: #e6e08a; --active-chart-8: #c7ccd1;
+  --active-chart-gap: #23392f;
+}
 /* White surfaces become the paper or the board. --color-white is not remapped: text-white on
    filled buttons must stay white. */
 :root[data-active-style="notebook"] :is(.bg-white, .hover\:bg-white:hover) {
