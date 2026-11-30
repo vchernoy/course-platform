@@ -1,4 +1,5 @@
 import { MDXProvider } from "@mdx-js/react";
+import { remarkColonText } from "@/lib/mdx-colon-text";
 import { compileMDX, type MDXRemoteProps } from "next-mdx-remote/rsc";
 import type { ComponentProps, ImgHTMLAttributes, ReactElement } from "react";
 import rehypeAutolinkHeadings from "rehype-autolink-headings";
@@ -69,7 +70,7 @@ export type CompileLessonMdxParams = {
 function lessonMdxOptions(): NonNullable<MDXRemoteProps["options"]> {
   return {
     mdxOptions: {
-      remarkPlugins: [[remarkGfm, { singleTilde: false }], remarkActiveBlocks, remarkSelfTestBlocks, remarkDirective, remarkRuNotes, remarkCalloutDirectives, remarkMath],
+      remarkPlugins: [[remarkGfm, { singleTilde: false }], remarkActiveBlocks, remarkSelfTestBlocks, remarkDirective, remarkColonText, remarkRuNotes, remarkCalloutDirectives, remarkMath],
       rehypePlugins: [
         rehypeScrollableTables,
         rehypeKatex,
@@ -208,6 +209,27 @@ export async function compileLessonMdxContent(params: CompileLessonMdxParams): P
     >["components"],
   });
 
+  return content;
+}
+
+/**
+ * A short Markdown text (course announcements): no MDX components, expressions, calculators or
+ * self-tests, so nothing in it can fail later while the page renders. Tables, links, callouts and
+ * Russian notes (:ru[…], :::ru) still work.
+ */
+export async function compileAnnouncementMarkdown(params: CompileLessonMdxParams): Promise<ReactElement> {
+  const { offeringSlug, videos, resources } = params;
+  const { content } = await compileMDX({
+    source: prepareLessonMdxSource(params.source, offeringSlug),
+    options: {
+      mdxOptions: {
+        format: "md",
+        remarkPlugins: [[remarkGfm, { singleTilde: false }], remarkDirective, remarkColonText, remarkRuNotes, remarkCalloutDirectives],
+        rehypePlugins: [rehypeScrollableTables],
+      },
+    },
+    components: lessonMdxComponents(offeringSlug, videos, resources) as ComponentProps<typeof MDXProvider>["components"],
+  });
   return content;
 }
 

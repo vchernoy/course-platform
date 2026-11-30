@@ -95,7 +95,7 @@ announcements:
   - id: lesson-3-moved            # lowercase, unique
     date: 2027-01-12              # when it appears (or "2027-01-12T09:00:00-08:00")
     title: Lesson 3 moves to Sunday
-    body: |                        # optional, Markdown/MDX like a lesson page (:ru[…] allowed)
+    body: |                        # optional Markdown: links, lists, tables, callouts, :ru[…] (no MDX components)
       Same time, **9:00 PT**. The Zoom link is on the lesson page.
     until: 2027-01-18             # optional: hidden after that day ends (UTC)
   - id: draft-note

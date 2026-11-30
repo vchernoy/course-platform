@@ -23,7 +23,7 @@ import { assertSafeSlug } from "@/lib/slug";
 export type Announcement = {
   id: string;
   title: string;
-  /** Markdown/MDX, like a lesson page (Russian notes allowed). */
+  /** Markdown (no MDX components); Russian notes allowed. */
   body?: string;
   /** When it appears (date, or date-time with an offset); also its sort key. */
   date: string;
@@ -84,9 +84,10 @@ export function validateAnnouncementsContent(raw: unknown): Announcement[] {
 }
 
 export function announcementState(a: Announcement, nowMs: number): AnnouncementState {
+  // Expiry first: an expired announcement is gone for everyone, drafts included.
+  if (a.untilMs !== undefined && nowMs >= a.untilMs) return "expired";
   if (a.draft) return "draft";
   if (a.dateMs > nowMs) return "scheduled";
-  if (a.untilMs !== undefined && nowMs >= a.untilMs) return "expired";
   return "shown";
 }
 

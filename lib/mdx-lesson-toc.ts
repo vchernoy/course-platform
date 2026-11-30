@@ -1,4 +1,5 @@
 import { compile } from "@mdx-js/mdx";
+import { remarkColonText } from "@/lib/mdx-colon-text";
 import { toString } from "hast-util-to-string";
 import rehypeKatex from "rehype-katex";
 import rehypeSlug from "rehype-slug";
@@ -40,7 +41,7 @@ function rehypeCaptureLessonToc(items: LessonTocItem[]) {
 export async function extractLessonTocItems(source: string): Promise<LessonTocItem[]> {
   const items: LessonTocItem[] = [];
   await compile(new VFile(source), {
-    remarkPlugins: [remarkDirective, remarkCalloutDirectives, remarkMath],
+    remarkPlugins: [remarkDirective, remarkColonText, remarkCalloutDirectives, remarkMath],
     rehypePlugins: [rehypeKatex, rehypeSlug, rehypeCaptureLessonToc(items)],
     providerImportSource: undefined,
     outputFormat: "function-body",

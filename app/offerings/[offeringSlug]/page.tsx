@@ -14,7 +14,7 @@ import { groupModules } from "@/lib/module-groups";
 import { nextSession, sessionDate, sessionTimeRange, SESSION_ZONES } from "@/lib/live-sessions";
 import { announcementsForViewer, loadOfferingAnnouncements } from "@/lib/announcements";
 import { Announcements, type RenderedAnnouncement } from "@/components/course/Announcements";
-import { compileLessonMdxContent } from "@/lib/mdx-lesson-compile";
+import { compileAnnouncementMarkdown } from "@/lib/mdx-lesson-compile";
 import { loadOfferingResources } from "@/lib/offering-resources";
 import { hasRuNotes } from "@/lib/ru-notes";
 import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
@@ -81,7 +81,8 @@ export default async function OfferingOverviewPage({ params }: Props) {
         title: a.title,
         date: a.date,
         state: a.state,
-        body: a.body ? await compileLessonMdxContent({ offeringSlug, source: a.body, videos, resources }) : undefined,
+        // Markdown only (no MDX components), so a body can't fail later while React renders the page.
+        body: a.body ? await compileAnnouncementMarkdown({ offeringSlug, source: a.body, videos, resources }) : undefined,
       }))
     );
   } catch (e) {

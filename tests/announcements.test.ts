@@ -31,6 +31,10 @@ describe("announcements", () => {
     assert.equal(announcementState(file[0]!, Date.parse("2027-01-19T00:00:00Z")), "expired");
     assert.equal(announcementState(file[1]!, Date.parse("2027-01-20T16:59:00Z")), "scheduled");
     assert.equal(announcementState(file[2]!, Date.parse("2030-01-01T00:00:00Z")), "draft");
+    // An expired draft is gone for editors too.
+    const [old] = validateAnnouncementsContent({ announcements: [{ id: "x", date: "2027-01-01", until: "2027-01-02", title: "T", draft: true }] });
+    assert.equal(announcementState(old!, Date.parse("2027-01-05T00:00:00Z")), "expired");
+    assert.deepEqual(announcementsForViewer([old!], { showUnreleased: true, nowMs: Date.parse("2027-01-05T00:00:00Z") }), []);
   });
 
   it("students see shown ones, newest first; editors also drafts and scheduled; expired are gone", () => {
