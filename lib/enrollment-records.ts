@@ -35,6 +35,24 @@ export type EnrollmentRecord = {
 };
 
 export const ENROLLMENTS_DIR = path.join("config", "enrollments");
+export const REFUNDS_DIR = path.join("config", "refunds");
+
+/**
+ * A full refund of a platform checkout, written by the Stripe webhook (`charge.refunded`) under
+ * `config/refunds/<yyyy-mm>/<checkout session id>.yaml`. The enrollment record stays as it was (the
+ * payment happened); a refund record next to it means that checkout no longer grants access and no
+ * longer counts as a discount use. Delete the refund file to restore access.
+ */
+export type RefundRecord = {
+  stripeSession: string;
+  offering: string;
+  /** ISO timestamp of the refund. */
+  refundedAt: string;
+  /** Refunded amount in minor units, and currency. */
+  amount?: number;
+  currency?: string;
+  source: "stripe";
+};
 
 const SESSION_RE = /^cs_(test|live)_[A-Za-z0-9]{10,200}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -45,6 +63,41 @@ export function enrollmentRecordPath(record: Pick<EnrollmentRecord, "paidAt" | "
   const month = record.paidAt.slice(0, 7);
   if (!/^\d{4}-\d{2}$/.test(month)) throw new Error(`unexpected paidAt ${JSON.stringify(record.paidAt)}`);
   return `config/enrollments/${month}/${record.stripeSession}.yaml`;
+}
+
+/** Repository-relative path of a refund: config/refunds/2027-03/cs_live_….yaml */
+export function refundRecordPath(refund: Pick<RefundRecord, "refundedAt" | "stripeSession">): string {
+  if (!SESSION_RE.test(refund.stripeSession)) throw new Error(`unexpected checkout session id ${JSON.stringify(refund.stripeSession)}`);
+  const month = refund.refundedAt.slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(month)) throw new Error(`unexpected refundedAt ${JSON.stringify(refund.refundedAt)}`);
+  return `config/refunds/${month}/${refund.stripeSession}.yaml`;
+}
+
+export function serializeRefundRecord(refund: RefundRecord): string {
+  const header = "# Written by the course platform after a full Stripe refund. Delete this file to restore access.\n";
+  return header + yaml.stringify(refund, { lineWidth: 0 });
+}
+
+export function validateRefundRecord(raw: unknown): RefundRecord {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw new Error("refund must be a mapping");
+  const r = raw as Record<string, unknown>;
+  const stripeSession = typeof r.stripeSession === "string" ? r.stripeSession.trim() : "";
+  if (!SESSION_RE.test(stripeSession)) throw new Error("stripeSession must be a Stripe checkout session id");
+  const offering = typeof r.offering === "string" ? r.offering.trim() : "";
+  if (!isSafeSlug(offering)) throw new Error("offering must be an offering slug");
+  const refundedAt = r.refundedAt instanceof Date ? r.refundedAt.toISOString() : typeof r.refundedAt === "string" ? r.refundedAt.trim() : "";
+  if (Number.isNaN(Date.parse(refundedAt))) throw new Error("refundedAt must be a timestamp");
+  if (r.source !== "stripe") throw new Error('source must be "stripe"');
+  const out: RefundRecord = { stripeSession, offering, refundedAt, source: "stripe" };
+  if (r.amount !== undefined) {
+    if (typeof r.amount !== "number" || !Number.isInteger(r.amount) || r.amount < 0) throw new Error("amount must be a whole number of minor units");
+    out.amount = r.amount;
+  }
+  if (r.currency !== undefined) {
+    if (typeof r.currency !== "string" || !/^[a-z]{3}$/.test(r.currency)) throw new Error("currency must be a 3-letter code");
+    out.currency = r.currency;
+  }
+  return out;
 }
 
 export function serializeEnrollmentRecord(record: EnrollmentRecord): string {
@@ -120,23 +173,44 @@ function listYamlFiles(dir: string, depth = 0): string[] {
   return out.sort();
 }
 
-/**
- * Every valid enrollment record in the customer's sources. A file that does not parse is logged and
- * skipped, so one bad file never locks other students out; records are written by the platform and
- * validated before writing, so this should not happen in practice.
- */
-export function loadEnrollmentRecords(customer: string): EnrollmentRecord[] {
-  const records: EnrollmentRecord[] = [];
+function loadValidated<T>(customer: string, dir: string, validate: (raw: unknown) => T, label: string): T[] {
+  const out: T[] = [];
   for (const root of contentRoots()) {
     if (root.customer !== customer) continue;
-    for (const file of listYamlFiles(path.join(/*turbopackIgnore: true*/ root.dir, ENROLLMENTS_DIR))) {
+    for (const file of listYamlFiles(path.join(/*turbopackIgnore: true*/ root.dir, dir))) {
       try {
-        records.push(validateEnrollmentRecord(yaml.parse(readContentFile(file))));
+        out.push(validate(yaml.parse(readContentFile(file))));
       } catch (e) {
         // No PII: a repository-relative path (checkout id) and the validation message.
-        console.error(`[enrollments] skipped ${path.relative(root.dir, file)}: ${e instanceof Error ? e.message : String(e)}`);
+        console.error(`[${label}] skipped ${path.relative(root.dir, file)}: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
   }
-  return records;
+  return out;
+}
+
+/** Full refunds recorded for the customer, by checkout session id. */
+export function loadRefunds(customer: string): Map<string, RefundRecord> {
+  return new Map(loadValidated(customer, REFUNDS_DIR, validateRefundRecord, "refunds").map((r) => [r.stripeSession, r]));
+}
+
+/** Every paid record, refunded ones included and marked (for reports such as the admin page). */
+export function loadAllEnrollmentRecords(customer: string): (EnrollmentRecord & { refund?: RefundRecord })[] {
+  const refunds = loadRefunds(customer);
+  return loadValidated(customer, ENROLLMENTS_DIR, validateEnrollmentRecord, "enrollments").map((r) => {
+    const refund = refunds.get(r.stripeSession);
+    return refund ? { ...r, refund } : r;
+  });
+}
+
+/**
+ * Every valid enrollment record in the customer's sources that still counts: refunded checkouts are
+ * left out (no access, not a discount use). A file that does not parse is logged and skipped, so one
+ * bad file never locks other students out; records are written by the platform and validated before
+ * writing, so this should not happen in practice.
+ */
+export function loadEnrollmentRecords(customer: string): EnrollmentRecord[] {
+  return loadAllEnrollmentRecords(customer)
+    .filter((r) => !r.refund)
+    .map(({ refund: _refund, ...r }) => r);
 }

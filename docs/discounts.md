@@ -99,7 +99,7 @@ A group is only a way to say *who*; the benefits come from the discounts that na
 
 ## Use limits and timing
 
-`maxUses` and `maxUsesPerUser` count paid enrollments **that are already live**. A purchase becomes visible to the count after the next deploy, about 15 minutes. Several people buying with the same last-use code within those minutes could go over the limit by a few. For a hard cap, use a lower limit or a code per person.
+`maxUses` and `maxUsesPerUser` count paid enrollments **that are already live**. A fully refunded purchase doesn't count, so the use is given back. A purchase becomes visible to the count after the next deploy, about 15 minutes. Several people buying with the same last-use code within those minutes could go over the limit by a few. For a hard cap, use a lower limit or a code per person.
 
 ## What the buyer sees
 
@@ -113,4 +113,3 @@ On `/p/<course>`, signed in and not yet enrolled:
 
 - **Free enrollment (100% off):** the minimum price is $1. Add the person to `students.yaml` instead.
 - **Referral links** that credit the referrer: planned. A personal code per student (`who: everyone`, `code: REF-ANNA`) works today, without automatic rewards.
-- **Refunds** don't give a use back yet. That comes with automatic refund handling.

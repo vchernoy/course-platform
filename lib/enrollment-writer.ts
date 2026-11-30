@@ -1,6 +1,15 @@
 import fs from "fs";
 import path from "path";
-import { enrollmentRecordPath, serializeEnrollmentRecord, validateEnrollmentRecord, type EnrollmentRecord } from "@/lib/enrollment-records";
+import {
+  enrollmentRecordPath,
+  refundRecordPath,
+  serializeEnrollmentRecord,
+  serializeRefundRecord,
+  validateEnrollmentRecord,
+  validateRefundRecord,
+  type EnrollmentRecord,
+  type RefundRecord,
+} from "@/lib/enrollment-records";
 import { enrollmentsSource, sourceRootDir, type SourceSpec } from "@/lib/sources";
 
 type Fetch = typeof fetch;
@@ -30,17 +39,30 @@ export function enrollmentsWritable(
 export async function writeEnrollmentRecord(
   customer: string,
   record: EnrollmentRecord,
-  deps: { fetch?: Fetch; env?: Record<string, string | undefined>; projectRoot?: string } = {}
+  deps: WriteDeps = {}
 ): Promise<"created" | "exists"> {
+  validateEnrollmentRecord(record);
+  // No email or name in the commit message: repositories (and their history) may be shared.
+  return writeNewFile(customer, enrollmentRecordPath(record), serializeEnrollmentRecord(record), `Enroll in ${record.offering} (Stripe ${record.stripeSession})`, deps);
+}
+
+/**
+ * Writes a refund record next to the enrollments (same source, same rules: never overwrites, so a
+ * Stripe retry of the same refund is "exists").
+ */
+export async function writeRefundRecord(customer: string, refund: RefundRecord, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  validateRefundRecord(refund);
+  return writeNewFile(customer, refundRecordPath(refund), serializeRefundRecord(refund), `Refund ${refund.offering} (Stripe ${refund.stripeSession})`, deps);
+}
+
+type WriteDeps = { fetch?: Fetch; env?: Record<string, string | undefined>; projectRoot?: string };
+
+async function writeNewFile(customer: string, relative: string, body: string, message: string, deps: WriteDeps): Promise<"created" | "exists"> {
   const projectRoot = deps.projectRoot ?? process.cwd();
   const source = enrollmentsSource(customer, projectRoot);
   if (!source) throw new Error(`customer ${customer} has no source with "enrollments:" in sources.yaml`);
-  validateEnrollmentRecord(record);
-  const relative = enrollmentRecordPath(record);
-  const body = serializeEnrollmentRecord(record);
-
   if (source.type === "dir") return writeToFolder(projectRoot, customer, source, relative, body);
-  return writeToGitHub(source, relative, body, record, deps.fetch ?? fetch, deps.env ?? process.env);
+  return writeToGitHub(source, relative, body, message, deps.fetch ?? fetch, deps.env ?? process.env);
 }
 
 /**
@@ -99,7 +121,7 @@ async function writeToGitHub(
   source: Extract<SourceSpec, { type: "github" }>,
   relative: string,
   body: string,
-  record: EnrollmentRecord,
+  message: string,
   fetchImpl: Fetch,
   env: Record<string, string | undefined>
 ): Promise<"created" | "exists"> {
@@ -118,8 +140,7 @@ async function writeToGitHub(
       "user-agent": "course-platform",
     },
     body: JSON.stringify({
-      // No email or name in the commit message: repositories (and their history) may be shared.
-      message: `Enroll in ${record.offering} (Stripe ${record.stripeSession})`,
+      message,
       content: Buffer.from(body, "utf8").toString("base64"),
       ...(source.ref ? { branch: source.ref } : {}),
     }),
@@ -132,5 +153,5 @@ async function writeToGitHub(
     });
     if (exists.status === 200) return "exists";
   }
-  throw new Error(`GitHub refused the enrollment record for ${source.repo} (HTTP ${res.status})`);
+  throw new Error(`GitHub refused the record for ${source.repo} (HTTP ${res.status})`);
 }

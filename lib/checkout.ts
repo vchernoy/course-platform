@@ -1,7 +1,7 @@
 import type Stripe from "stripe";
 import { addDuration, parseDuration } from "./dates";
 import type { Quote } from "@/lib/discounts";
-import type { EnrollmentRecord } from "@/lib/enrollment-records";
+import type { EnrollmentRecord, RefundRecord } from "@/lib/enrollment-records";
 import type { OfferingMeta } from "@/lib/offerings";
 import { GRANT_TTL_SECONDS } from "@/lib/paid-access-grant";
 import { CHECKOUT_SOURCE } from "@/lib/stripe";
@@ -140,11 +140,14 @@ export type WebhookDeps = {
   loadOffering(slug: string): OfferingMeta;
   customerOfOffering(slug: string): string | null;
   writeRecord(customer: string, record: EnrollmentRecord): Promise<"created" | "exists">;
+  /** The checkout session that created a payment intent (for refunds), or null when there is none. */
+  findCheckoutSession?(paymentIntent: string): Promise<Pick<Stripe.Checkout.Session, "id" | "metadata"> | null>;
+  writeRefund?(customer: string, refund: RefundRecord): Promise<"created" | "exists">;
 };
 
 export type WebhookOutcome =
   | { result: "ignored"; reason: string }
-  | { result: "recorded" | "already-recorded"; customer: string; offering: string; session: string };
+  | { result: "recorded" | "already-recorded" | "refunded" | "already-refunded"; customer: string; offering: string; session: string };
 
 /**
  * Turns a verified Stripe event into an enrollment record. Throws when a paid checkout of ours can't
@@ -152,6 +155,7 @@ export type WebhookOutcome =
  * 500 and Stripe retries; ignores everything that isn't a paid checkout created by this platform.
  */
 export async function handleStripeEvent(event: Stripe.Event, deps: WebhookDeps): Promise<WebhookOutcome> {
+  if (event.type === "charge.refunded") return handleRefund(event, deps);
   if (event.type !== "checkout.session.completed" && event.type !== "checkout.session.async_payment_succeeded") {
     return { result: "ignored", reason: `event ${event.type}` };
   }
@@ -195,4 +199,36 @@ export async function handleStripeEvent(event: Stripe.Event, deps: WebhookDeps):
     offering: meta.offering,
     session: session.id,
   };
+}
+
+/**
+ * A refunded charge: when it is fully refunded and was paid through one of our checkouts, record the
+ * refund (the enrollment then stops granting access and counting as a discount use, after the next
+ * deploy). Partial refunds keep access: the buyer still paid for the class. Throws when a full refund
+ * of ours can't be recorded, so Stripe retries.
+ */
+async function handleRefund(event: Stripe.Event, deps: WebhookDeps): Promise<WebhookOutcome> {
+  const charge = event.data.object as Stripe.Charge;
+  if (!charge.refunded || charge.amount_refunded < charge.amount) return { result: "ignored", reason: "partial refund" };
+  const paymentIntent = typeof charge.payment_intent === "string" ? charge.payment_intent : charge.payment_intent?.id;
+  if (!paymentIntent) return { result: "ignored", reason: "charge without a payment intent" };
+  if (!deps.findCheckoutSession || !deps.writeRefund) throw new Error("refunds are not wired up");
+  const session = await deps.findCheckoutSession(paymentIntent);
+  if (!session) return { result: "ignored", reason: "no checkout session for this payment" };
+  const meta = platformCheckoutMetadata(session);
+  if (!meta) return { result: "ignored", reason: "not a course-platform checkout" };
+  const owner = deps.customerOfOffering(meta.offering);
+  if (owner !== meta.customer) {
+    throw new Error(`refund of ${session.id}: offering ${meta.offering} belongs to ${owner ?? "no customer"}, not ${meta.customer}`);
+  }
+  const refund: RefundRecord = {
+    stripeSession: session.id,
+    offering: meta.offering,
+    refundedAt: new Date(event.created * 1000).toISOString(),
+    amount: charge.amount_refunded,
+    source: "stripe",
+  };
+  if (charge.currency) refund.currency = charge.currency;
+  const written = await deps.writeRefund(meta.customer, refund);
+  return { result: written === "created" ? "refunded" : "already-refunded", customer: meta.customer, offering: meta.offering, session: session.id };
 }
