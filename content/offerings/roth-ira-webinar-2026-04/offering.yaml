@@ -4,7 +4,7 @@ description: "Short webinar-style offering (single lesson placeholder)."
 startDate: "2026-04-15"
 endDate: "2026-04-15"
 published: true
-visibility: public
+visibility: unlisted   # test content: listed only for editors
 modules:
   - slug: module-1
     title: Session
