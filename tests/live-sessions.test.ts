@@ -124,6 +124,11 @@ describe("live sessions: calendar", () => {
     assert.ok(ics.includes("X-WR-CALNAME:Investing\\, for beginners\\; part 1"));
     assert.ok(ics.includes("abc123"));
     for (const line of ics.split("\r\n")) assert.ok(Buffer.byteLength(line, "utf8") <= 75, line);
+    // Emoji and Cyrillic at fold boundaries stay whole (no split surrogates, no U+FFFD).
+    const fancy = sessionsCalendar({ ...input, withZoom: false, sessions: [{ ...input.sessions[0]!, title: `${"x".repeat(40)}😀 Урок 8 — фонды 😀😀😀 ${"y".repeat(60)}` }] });
+    assert.ok(!Buffer.from(fancy, "utf8").toString("utf8").includes("\uFFFD"));
+    assert.ok(fancy.replace(/\r\n /g, "").includes(`${"x".repeat(40)}😀 Урок 8 — фонды 😀😀😀`));
+    for (const line of fancy.split("\r\n")) assert.ok(Buffer.byteLength(line, "utf8") <= 75, line);
     const pub = sessionsCalendar({ ...input, withZoom: false });
     assert.doesNotMatch(pub, /zoom\.us|abc123/);
     assert.match(pub.replace(/\r\n /g, ""), /URL:https:\/\/site\.test\/offerings\/c\/l8-overview/);

@@ -147,15 +147,22 @@ function icsText(s: string): string {
 }
 
 function fold(line: string): string {
+  // Fold at 75 octets, between whole code points (an emoji's surrogate pair or a Cyrillic letter's
+  // bytes are never split). Continuation lines start with a space, which counts toward their 75.
   const out: string[] = [];
-  let rest = line;
-  while (Buffer.byteLength(rest, "utf8") > 75) {
-    let cut = 75;
-    while (Buffer.byteLength(rest.slice(0, cut), "utf8") > 75) cut--;
-    out.push(rest.slice(0, cut));
-    rest = " " + rest.slice(cut);
+  let cur = "";
+  let bytes = 0;
+  for (const ch of line) {
+    const n = Buffer.byteLength(ch, "utf8");
+    if (bytes + n > 75) {
+      out.push(cur);
+      cur = " ";
+      bytes = 1;
+    }
+    cur += ch;
+    bytes += n;
   }
-  out.push(rest);
+  out.push(cur);
   return out.join("\r\n");
 }
 
