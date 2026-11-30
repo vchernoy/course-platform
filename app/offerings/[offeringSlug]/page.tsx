@@ -112,7 +112,7 @@ export default async function OfferingOverviewPage({ params }: Props) {
                 Details and Zoom
               </Link>
             ) : null}
-            <a href={`/offerings/${offeringSlug}/calendar.ics`} className="text-zinc-700 underline-offset-2 hover:underline">
+            <a href={`/offerings/${offeringSlug}/calendar`} className="text-zinc-700 underline-offset-2 hover:underline">
               Add all sessions to calendar
             </a>
           </span>

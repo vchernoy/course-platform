@@ -4,6 +4,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import yaml from "yaml";
 import { LiveSessionCard } from "../components/course/LiveSessionCard";
+import { LocalTime } from "../components/LocalTime";
+import fs from "node:fs";
+import path from "node:path";
 import {
   liveState,
   nextSession,
@@ -124,5 +127,20 @@ describe("live sessions: calendar", () => {
     const pub = sessionsCalendar({ ...input, withZoom: false });
     assert.doesNotMatch(pub, /zoom\.us|abc123/);
     assert.match(pub.replace(/\r\n /g, ""), /URL:https:\/\/site\.test\/offerings\/c\/l8-overview/);
+  });
+});
+
+describe("live sessions: rendering details", () => {
+  it("'your time' is left to the browser: the server renders a placeholder, never its own zone", () => {
+    const html = renderToStaticMarkup(createElement(LocalTime, { startMs: live.startMs, endMs: live.endMs }));
+    assert.match(html, /^<span data-local-time="[^"]*">…<\/span>$/);
+  });
+
+  it("course routes have no dot in their path, so Clerk middleware runs for them (calendar included)", () => {
+    const walk = (dir: string): string[] =>
+      fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? [path.join(dir, e.name), ...walk(path.join(dir, e.name))] : []));
+    const dirs = walk(path.join(process.cwd(), "app", "offerings")).map((d) => path.relative(process.cwd(), d));
+    assert.ok(dirs.some((d) => d.endsWith(path.join("[offeringSlug]", "calendar"))), dirs.join(", "));
+    for (const d of dirs) assert.ok(!path.basename(d).includes("."), d);
   });
 });

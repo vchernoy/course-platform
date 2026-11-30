@@ -80,7 +80,7 @@ lessons:
 - **Where else it shows:**
   - the course overview shows each session's date and time, and a **Next live session** banner;
   - the dashboard shows the next session on the course card;
-  - **Add all sessions to calendar** downloads `/offerings/<slug>/calendar.ics`.
+  - **Add all sessions to calendar** downloads `/offerings/<slug>/calendar`.
 - **Who sees the Zoom details:** enrolled students and the offering's editors only. They're read on the server after the access check and never sent to the browser otherwise. The public page shows only the date, time and topics, without the link. Keep Zoom details in a **private** content repository.
 - **Lesson 1 when you use `opensBeforeLive`:** give it `opensAt` with a past date so it's open from the start.
 

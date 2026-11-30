@@ -5,7 +5,8 @@ import { loadOffering } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
 
 /**
- * All live sessions of an offering as an .ics file (#60), for people who may open the course:
+ * All live sessions of an offering as an .ics file (#60), at /offerings/<slug>/calendar (no extension in
+ * the path: middleware.ts skips paths with a dot, and the access check needs Clerk middleware), for people who may open the course:
  * enrolled students and its editors. Zoom details included; drafts left out. A route handler runs
  * outside the course layout, so it checks access itself.
  */

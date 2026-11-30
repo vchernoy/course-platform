@@ -122,9 +122,9 @@ export default async function LessonPage({ params }: Props) {
   // raw offering.yaml, on the server, after requireOfferingAccess above; the viewer offering has none.
   const session = where?.isFirstPage ? currentLiveSession(offeringSlug, where.module.slug) : null;
   let liveNote = null;
+  let noteSource: string | null = null;
   if (session && where) {
     // Optional <lesson folder>/live.mdx: explanations for the session (what to read first, homework).
-    let noteSource: string | null = null;
     try {
       noteSource = loadLiveNoteSource(offeringSlug, where.module.slug, "live");
     } catch {
@@ -153,7 +153,7 @@ export default async function LessonPage({ params }: Props) {
               {hit.release.state === "draft" ? " Remove draft: true in offering.yaml to publish it." : " Students can open it from that moment."}
             </p>
           ) : null}
-          {hasRuNotes(source) ? <RuNotesToggle className="mt-3" /> : null}
+          {hasRuNotes(source) || (noteSource && hasRuNotes(noteSource)) ? <RuNotesToggle className="mt-3" /> : null}
           {session ? <LiveSessionCard live={session.live} state={session.state} note={liveNote} /> : null}
           {recording ? (
             <section aria-label="Session recording" className="mt-6" data-session-recording={recordingId}>
