@@ -213,12 +213,6 @@ export default async function OfferingOverviewPage({ params }: Props) {
       <section className="mt-12 space-y-6 border-t border-zinc-200 pt-10">
         <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
           <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">
-            Announcements
-          </h3>
-          <p className="mt-2 text-sm text-zinc-600">No announcements yet.</p>
-        </div>
-        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
-          <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">
             Resources
           </h3>
           <p className="mt-2 text-sm text-zinc-600">Resources will appear here.</p>
