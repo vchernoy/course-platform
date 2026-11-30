@@ -66,6 +66,9 @@ describe("view as (editors only)", () => {
     expect(viewAsReturnPath("/offerings/c/l1", "c", "visitor")).toBe("/p/c");
     expect(viewAsReturnPath("/offerings/cx", "c", "visitor")).toBe("/offerings/cx");
     expect(viewAsReturnPath("/p/c", "c", null)).toBe("/p/c");
+    expect(viewAsReturnPath("/p/c?code=WINTER10", "c", "visitor")).toBe("/p/c?code=WINTER10");
+    expect(viewAsReturnPath("/offerings/c/search?q=roth", "c", "student")).toBe("/offerings/c/search?q=roth");
+    expect(viewAsReturnPath("/offerings/c?x=1", "c", "visitor")).toBe("/p/c");
     for (const bad of ["https://evil.com/", "//evil.com", "/\\evil.com", "javascript:x", "", 7]) {
       expect(viewAsReturnPath(bad, "c", null)).toBe("/offerings/c");
     }
@@ -100,5 +103,20 @@ describe("POST /api/view-as", async () => {
     state.email = EDITOR;
     expect((await POST(req({ offering: "c", mode: "student" }, "https://evil.com"))).status).toBe(403);
     expect((await POST(req({ offering: "../x", mode: "student" }))).status).toBe(400);
+  });
+});
+
+describe("enrollment box while previewing", async () => {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { createElement } = await import("react");
+  const { EnrollmentSection } = await import("@/components/offering/EnrollmentSection");
+  it("disables an external payment link and says why", () => {
+    const enrollment = { status: "open", paymentUrl: "https://pay.example.com/x", price: "$480" } as never;
+    const live = renderToStaticMarkup(createElement(EnrollmentSection, { offeringSlug: "c", enrollment }));
+    expect(live).toContain('href="https://pay.example.com/x"');
+    const preview = renderToStaticMarkup(createElement(EnrollmentSection, { offeringSlug: "c", enrollment, previewing: true, checkoutProblem: "preview" }));
+    expect(preview).not.toContain("pay.example.com");
+    expect(preview).toContain('aria-disabled="true"');
+    expect(preview).toContain("payments are turned off");
   });
 });

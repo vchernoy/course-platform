@@ -1,9 +1,14 @@
 "use client";
 
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 
-/** Hidden `return` field with the current page, so a form can bring the user back to it. */
+/**
+ * Hidden `return` field with the current page and its query (search terms, discount codes), so a
+ * form can bring the user back to the same state.
+ */
 export function CurrentPathInput({ name = "return", fallback }: { name?: string; fallback: string }) {
   const pathname = usePathname();
-  return <input type="hidden" name={name} value={pathname || fallback} />;
+  const query = useSearchParams()?.toString();
+  const value = pathname ? `${pathname}${query ? `?${query}` : ""}` : fallback;
+  return <input type="hidden" name={name} value={value} />;
 }

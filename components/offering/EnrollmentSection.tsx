@@ -37,11 +37,14 @@ export function EnrollmentSection({
   enrollment,
   viewer,
   checkoutProblem,
+  previewing = false,
 }: {
   offeringSlug: string;
   enrollment?: OfferingEnrollment;
   viewer?: EnrollmentViewer;
   checkoutProblem?: string;
+  /** An editor viewing as a student or visitor: no real payment may start from this page. */
+  previewing?: boolean;
 }) {
   const platformCheckout = enrollment?.status === "open" && enrollment.amount !== undefined;
   const label = enrollment?.price ? `Pay & enroll · ${enrollment.price}` : "Pay & enroll";
@@ -141,7 +144,12 @@ export function EnrollmentSection({
       secondary = null;
     }
   } else if (enrollment?.status === "open" && enrollment.paymentUrl) {
-    action = (
+    // An external link never reaches our checkout route, so preview mode disables it here.
+    action = previewing ? (
+      <span aria-disabled="true" className={`${primary} cursor-not-allowed opacity-60`} title={PROBLEMS.preview}>
+        {label}
+      </span>
+    ) : (
       <a href={enrollment.paymentUrl} rel="noopener" className={primary}>
         {label}
       </a>

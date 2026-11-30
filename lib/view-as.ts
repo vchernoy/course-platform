@@ -20,7 +20,8 @@ export function parseViewAs(value: unknown): ViewAs | null {
  */
 export function viewAsReturnPath(raw: unknown, offeringSlug: string, mode: ViewAs | null): string {
   const path = typeof raw === "string" && /^\/(?![/\\])[^\s]*$/.test(raw) ? raw : `/offerings/${offeringSlug}`;
-  if (mode === "visitor" && (path === `/offerings/${offeringSlug}` || path.startsWith(`/offerings/${offeringSlug}/`))) {
+  const bare = path.split(/[?#]/)[0]!;
+  if (mode === "visitor" && (bare === `/offerings/${offeringSlug}` || bare.startsWith(`/offerings/${offeringSlug}/`))) {
     return `/p/${offeringSlug}`;
   }
   return path;

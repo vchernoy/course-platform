@@ -115,6 +115,7 @@ export default async function PublicOfferingLandingPage({ params, searchParams }
     notFound();
   }
 
+  const viewAs = await viewAsFor(await getCurrentUserEmail(), offeringSlug);
   const dateLine = [offering.startDate, offering.endDate].filter(Boolean).join(" → ");
 
   return (
@@ -174,7 +175,8 @@ export default async function PublicOfferingLandingPage({ params, searchParams }
         offeringSlug={offeringSlug}
         enrollment={offering.enrollment}
         viewer={await enrollmentViewer(offeringSlug, offering, offering.enrollment, (await searchParams).code)}
-        checkoutProblem={typeof checkoutParam === "string" ? checkoutParam : undefined}
+        checkoutProblem={typeof checkoutParam === "string" ? checkoutParam : viewAs === "visitor" ? "preview" : undefined}
+        previewing={viewAs !== null}
       />
     </main>
     </>
