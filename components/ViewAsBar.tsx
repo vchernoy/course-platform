@@ -1,5 +1,5 @@
 import { canEditOffering, getCurrentUserEmail, viewAsFor } from "@/lib/authz";
-import { isPublicOfferingLanding, loadOffering } from "@/lib/offerings";
+import { effectiveOfferingVisibility, isPublicOfferingLanding, loadOffering } from "@/lib/offerings";
 import type { ViewAs } from "@/lib/view-as";
 import { CurrentPathInput } from "@/components/CurrentPathInput";
 
@@ -18,8 +18,11 @@ export async function ViewAsBar({ offeringSlug, returnPath }: { offeringSlug: st
   const mode = await viewAsFor(email, offeringSlug);
   // Visitor view needs the public page to land on.
   let hasPublicPage = false;
+  let unlisted = false;
   try {
-    hasPublicPage = isPublicOfferingLanding(loadOffering(offeringSlug));
+    const offering = loadOffering(offeringSlug);
+    hasPublicPage = isPublicOfferingLanding(offering);
+    unlisted = effectiveOfferingVisibility(offering) === "unlisted";
   } catch {
     hasPublicPage = false;
   }
@@ -39,6 +42,9 @@ export async function ViewAsBar({ offeringSlug, returnPath }: { offeringSlug: st
     return (
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-zinc-200 bg-white px-4 py-1.5 text-xs text-zinc-600" data-view-as="editor">
         <span className="font-medium text-zinc-800">Editor view</span>
+        {unlisted ? (
+          <span title="Not listed for students and visitors; anyone with the link can open the public page.">· Unlisted (link only)</span>
+        ) : null}
         <span aria-hidden>·</span>
         {button("student", "View as student")}
         {hasPublicPage ? (

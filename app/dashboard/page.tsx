@@ -12,6 +12,7 @@ import {
   loadOffering,
 } from "@/lib/offerings";
 import { emailAccessUntil, emailHasOfferingAccess } from "@/lib/students";
+import { listedOfferings, listedSites, type ListedOffering, type ListedSite } from "@/lib/listings";
 
 type GroupKey = "courses" | "webinars" | "workshops";
 
@@ -88,6 +89,67 @@ function OfferingCard({ slug, offering, accessUntil }: { slug: string; offering:
   );
 }
 
+function UnlistedBadge() {
+  return (
+    <span
+      className="inline-flex rounded-full border border-dashed border-zinc-400 px-2 py-0.5 text-[0.65rem] font-semibold uppercase tracking-wider text-zinc-600"
+      title="Not listed for students and visitors; reachable by link. You see it because you edit it."
+      data-unlisted
+    >
+      Unlisted
+    </span>
+  );
+}
+
+/** Courses and pages the viewer can buy or read: public ones, plus unlisted ones they edit (marked). */
+function AvailableSection({ offerings, sites }: { offerings: ListedOffering[]; sites: ListedSite[] }) {
+  if (offerings.length === 0 && sites.length === 0) return null;
+  return (
+    <section aria-labelledby="group-available" className="mt-12">
+      <h2 id="group-available" className="text-lg font-semibold tracking-tight text-zinc-900">
+        Available
+      </h2>
+      <ul className="mt-4 grid gap-4 sm:grid-cols-2">
+        {offerings.map(({ slug, offering, unlisted }) => (
+          <li key={slug} className="flex flex-col rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs font-semibold text-zinc-700">
+                {formatBadgeLabel(offering.format)}
+              </span>
+              {unlisted ? <UnlistedBadge /> : null}
+            </div>
+            <h3 className="mt-3 text-base font-semibold text-zinc-900">{offering.title}</h3>
+            {offering.description ? <p className="mt-1 line-clamp-3 text-sm text-zinc-600">{offering.description}</p> : null}
+            <div className="mt-auto flex items-center justify-between gap-3 pt-4">
+              <span className="text-sm font-medium text-zinc-800">
+                {offering.enrollment?.status === "open" ? offering.enrollment.price ?? "" : offering.enrollment?.status === "waitlist" ? "Waitlist" : ""}
+              </span>
+              <Link
+                href={`/p/${slug}`}
+                className="inline-flex rounded-lg bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-800"
+              >
+                See the course
+              </Link>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {sites.length ? (
+        <ul className="mt-6 space-y-2">
+          {sites.map((site) => (
+            <li key={site.slug} className="flex items-center gap-2 text-sm">
+              <Link href={`/s/${site.slug}`} className="text-zinc-800 underline-offset-2 hover:underline">
+                {site.title}
+              </Link>
+              {site.unlisted ? <UnlistedBadge /> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
 export default async function DashboardPage() {
   const { userId } = await auth();
   if (!userId) {
@@ -100,6 +162,9 @@ export default async function DashboardPage() {
   for (const slug of allSlugs) {
     if ((email && emailHasOfferingAccess(email, slug)) || (await hasPaidAccessGrant(slug))) accessible.push(slug);
   }
+
+  const available = await listedOfferings(email, new Set(accessible));
+  const sites = await listedSites(email);
 
   const grouped: Record<GroupKey, { slug: string; offering: OfferingMeta }[]> = {
     courses: [],
@@ -127,20 +192,12 @@ export default async function DashboardPage() {
         </div>
 
         {accessible.length === 0 ? (
-          <div className="mt-10 rounded-xl border border-dashed border-zinc-300 bg-zinc-50/80 px-6 py-14 text-center">
-            <p className="text-base font-medium text-zinc-900">
-              You do not have access to any offerings yet.
-            </p>
-            <p className="mx-auto mt-3 max-w-md text-sm text-zinc-600">
-              Ask your administrator to add your email under{" "}
-              <code className="rounded bg-white px-1 py-0.5 font-mono text-xs text-zinc-800 ring-1 ring-zinc-200">
-                offerings
-              </code>{" "}
-              in{" "}
-              <code className="rounded bg-white px-1 py-0.5 font-mono text-xs text-zinc-800 ring-1 ring-zinc-200">
-                config/students.yaml
-              </code>
-              .
+          <div className="mt-10 rounded-xl border border-dashed border-zinc-300 bg-zinc-50/80 px-6 py-10 text-center">
+            <p className="text-base font-medium text-zinc-900">You&apos;re not enrolled in a class yet.</p>
+            <p className="mx-auto mt-2 max-w-md text-sm text-zinc-600">
+              {available.length
+                ? "Pick a class below to see the program and enroll. Classes you join appear here."
+                : "Classes you join appear here."}
             </p>
           </div>
         ) : (
@@ -168,6 +225,7 @@ export default async function DashboardPage() {
             })}
           </div>
         )}
+        <AvailableSection offerings={available} sites={sites} />
       </main>
     </>
   );

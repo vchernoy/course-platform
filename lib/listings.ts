@@ -1,0 +1,75 @@
+import { canAdminMutateSite } from "@/lib/admin-auth";
+import { canEditOfferingNow, viewAsFor } from "@/lib/authz";
+import {
+  effectiveOfferingVisibility,
+  isPublicOfferingLanding,
+  listOfferingSlugs,
+  loadOffering,
+  type OfferingMeta,
+} from "@/lib/offerings";
+import { effectiveSiteVisibility, isPublicSite, listSiteSlugs, loadSite } from "@/lib/sites";
+
+export type ListedOffering = { slug: string; offering: OfferingMeta; unlisted: boolean };
+export type ListedSite = { slug: string; title: string; unlisted: boolean };
+
+/**
+ * Which listings a viewer sees. Public items are listed for everyone. Unlisted ones work like
+ * drafts: reachable by link, but listed only for the offering's (or site's) owners and editors,
+ * marked "Unlisted" — and not while an editor is viewing as a student or visitor.
+ */
+export function listingVisible(visibility: string, isEditor: boolean): { show: boolean; unlisted: boolean } {
+  if (visibility === "public") return { show: true, unlisted: false };
+  if (visibility === "unlisted") return { show: isEditor, unlisted: true };
+  return { show: false, unlisted: false };
+}
+
+/** Course pages (`/p/<slug>`) this viewer may see listed, minus `exclude` (e.g. their own courses). */
+export async function listedOfferings(email: string | undefined, exclude: ReadonlySet<string> = new Set()): Promise<ListedOffering[]> {
+  const out: ListedOffering[] = [];
+  for (const slug of safeList(listOfferingSlugs)) {
+    if (exclude.has(slug)) continue;
+    let offering: OfferingMeta;
+    try {
+      offering = loadOffering(slug);
+    } catch {
+      continue; // an invalid offering never breaks a listing
+    }
+    if (!isPublicOfferingLanding(offering)) continue;
+    const v = listingVisible(effectiveOfferingVisibility(offering), await canEditOfferingNow(email, slug));
+    if (v.show) out.push({ slug, offering, unlisted: v.unlisted });
+  }
+  return out;
+}
+
+/** Sites (`/s/<slug>`) this viewer may see listed. */
+export async function listedSites(email: string | undefined): Promise<ListedSite[]> {
+  // Editors previewing as a student or visitor see what those see (the mode is per user, so any
+  // offering they edit reports it; null when they edit none).
+  const previewing = await previewingAnywhere(email);
+  const out: ListedSite[] = [];
+  for (const slug of safeList(listSiteSlugs)) {
+    try {
+      const site = loadSite(slug);
+      if (!isPublicSite(site)) continue;
+      const v = listingVisible(effectiveSiteVisibility(site), !previewing && canAdminMutateSite(email, slug));
+      if (v.show) out.push({ slug, title: site.title, unlisted: v.unlisted });
+    } catch {
+      continue;
+    }
+  }
+  return out;
+}
+
+async function previewingAnywhere(email: string | undefined): Promise<boolean> {
+  if (!email) return false;
+  for (const slug of safeList(listOfferingSlugs)) if (await viewAsFor(email, slug)) return true;
+  return false;
+}
+
+function safeList(list: () => string[]): string[] {
+  try {
+    return list();
+  } catch {
+    return [];
+  }
+}
