@@ -118,6 +118,7 @@ describe("POST /api/view-as", async () => {
     state.email = EDITOR;
     expect((await POST(req({ offering: "c", mode: "student" }, "https://evil.com"))).status).toBe(403);
     expect((await POST(req({ offering: "../x", mode: "student" }))).status).toBe(400);
+    expect((await POST(new NextRequest("https://site.test/api/view-as", { method: "POST" }))).status).toBe(400);
   });
 });
 
