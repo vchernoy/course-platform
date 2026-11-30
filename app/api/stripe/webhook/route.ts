@@ -2,6 +2,7 @@ import type Stripe from "stripe";
 import { handleStripeEvent } from "@/lib/checkout";
 import { customerOfOffering } from "@/lib/content-roots";
 import { writeEnrollmentRecord, writeRefundRecord } from "@/lib/enrollment-writer";
+import { kitSubscribe, kitTags } from "@/lib/kit";
 import { loadOffering } from "@/lib/offerings";
 import { stripeClient, stripeWebhookSecret } from "@/lib/stripe";
 
@@ -34,6 +35,10 @@ export async function POST(request: Request) {
       customerOfOffering,
       writeRecord: (customer, record) => writeEnrollmentRecord(customer, record),
       writeRefund: (customer, refund) => writeRefundRecord(customer, refund),
+      // Buyers join the customer's Kit list, tagged with the course (no-op without a Kit key).
+      afterRecorded: async (customer, record) => {
+        await kitSubscribe(customer, record.email, [kitTags.student(record.offering)], { firstName: record.name?.split(/\s+/)[0] });
+      },
       findCheckoutSession: async (paymentIntent) => (await stripe.checkout.sessions.list({ payment_intent: paymentIntent, limit: 1 })).data[0] ?? null,
     });
     // No PII in logs: event, outcome, offering and checkout ids only.

@@ -207,6 +207,15 @@ describe("checkout session and webhook", () => {
     };
   }
 
+  it("runs the after-record step (Kit) once for a new record, and its failure never undoes the payment", async () => {
+    const d = deps();
+    const seen: string[] = [];
+    const withHook = { ...d, afterRecorded: async (_c: string, r: EnrollmentRecord) => { seen.push(r.email); throw new Error("Kit down"); } };
+    assert.equal((await handleStripeEvent(event("checkout.session.completed", {}), withHook)).result, "recorded");
+    assert.equal((await handleStripeEvent(event("checkout.session.completed", {}), withHook)).result, "already-recorded");
+    assert.deepEqual(seen, ["buyer@example.com"]);
+  });
+
   it("records a paid checkout with the login email and the access end date", async () => {
     const d = deps();
     const out = await handleStripeEvent(event("checkout.session.completed", {}), d);

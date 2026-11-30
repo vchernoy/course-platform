@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { EnrollmentSection } from "@/components/offering/EnrollmentSection";
 import { ViewAsBar } from "@/components/ViewAsBar";
+import { NotifyMe } from "@/components/NotifyMe";
 import {
   type OfferingFormat,
   effectiveOfferingVisibility,
@@ -178,6 +179,7 @@ export default async function PublicOfferingLandingPage({ params, searchParams }
         checkoutProblem={typeof checkoutParam === "string" ? checkoutParam : viewAs === "visitor" ? "preview" : undefined}
         previewing={viewAs !== null}
       />
+      <NotifyMe offering={offeringSlug} />
     </main>
     </>
   );

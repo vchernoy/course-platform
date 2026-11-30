@@ -1,0 +1,47 @@
+name: Import known people into Kit
+
+# One-time (re-runnable) import of past students, buyers and students.yaml into the customer's Kit
+# list, with tags (scripts/kit-sync.ts). Run it by hand: Actions → this workflow → Run workflow.
+# Dry run (default) only prints counts. People who unsubscribed in Kit are never re-subscribed.
+#
+# Secrets (Settings → Secrets and variables → Actions):
+#   SOURCES_READ_TOKEN     read-only token for the private source repositories (already set)
+#   KIT_API_KEY_VCHERNOY   Kit V4 API key (Kit → Settings → Developer)
+
+on:
+  workflow_dispatch:
+    inputs:
+      customer:
+        description: Customer id (sources.yaml)
+        default: vchernoy
+      apply:
+        description: Send to Kit (unchecked = dry run, counts only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      # sync-sources reads each private repo with the token named in sources.yaml.
+      GITHUB_TOKEN_VCHERNOY_USERS: ${{ secrets.SOURCES_READ_TOKEN }}
+      KIT_API_KEY_VCHERNOY: ${{ secrets.KIT_API_KEY_VCHERNOY }}
+      CUSTOMER: ${{ inputs.customer }}
+      APPLY: ${{ inputs.apply && '--apply' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npx tsx scripts/sync-sources.ts
+      - run: |
+          case "$CUSTOMER" in *[!a-z0-9-]*|"") echo "bad customer id"; exit 1;; esac
+          npx tsx scripts/kit-sync.ts "$CUSTOMER" $APPLY

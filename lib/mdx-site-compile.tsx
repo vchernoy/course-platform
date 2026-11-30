@@ -1,4 +1,5 @@
 import { MDXProvider } from "@mdx-js/react";
+import { NotifyMe } from "@/components/NotifyMe";
 import { remarkColonText } from "@/lib/mdx-colon-text";
 import { compileMDX, type MDXRemoteProps } from "next-mdx-remote/rsc";
 import type { ComponentProps, ImgHTMLAttributes, ReactElement } from "react";
@@ -71,6 +72,14 @@ function siteMdxComponents(siteSlug: string, preview: boolean) {
     AnchorBlock,
     Callout,
     Details,
+    // <NotifyMe /> (optional title, text, topic): the "email me about new classes" form. The site is
+    // always this page's own, so a page can't subscribe people to another customer's list.
+    NotifyMe: (props: { title?: string; text?: string; topic?: string }) =>
+      preview ? (
+        <p className="rounded-md border border-dashed border-zinc-300 p-3 text-sm text-zinc-500">[Notify-me form]</p>
+      ) : (
+        <NotifyMe site={siteSlug} title={props.title} text={props.text} topic={typeof props.topic === "string" ? props.topic : undefined} />
+      ),
     img: (props: ImgHTMLAttributes<HTMLImageElement>) => (
       <SiteImage
         siteSlug={siteSlug}

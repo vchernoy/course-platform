@@ -1,4 +1,6 @@
+import { createHash } from "crypto";
 import fs from "fs";
+import yaml from "yaml";
 import path from "path";
 import {
   enrollmentRecordPath,
@@ -53,6 +55,24 @@ export async function writeEnrollmentRecord(
 export async function writeRefundRecord(customer: string, refund: RefundRecord, deps: WriteDeps = {}): Promise<"created" | "exists"> {
   validateRefundRecord(refund);
   return writeNewFile(customer, refundRecordPath(refund), serializeRefundRecord(refund), `Refund ${refund.offering} (Stripe ${refund.stripeSession})`, deps);
+}
+
+/**
+ * Our own copy of a subscription to announcements (the list itself lives in Kit):
+ * config/subscribers/<topic>/<sha256(email)[0..16]>.yaml in the enrollments source. Written once;
+ * a repeat is "exists". No email in the path or the commit message.
+ */
+export async function writeSubscriberRecord(
+  customer: string,
+  sub: { email: string; topic: string; source: string; subscribedAt: string },
+  deps: WriteDeps = {}
+): Promise<"created" | "exists"> {
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(sub.topic)) throw new Error("subscriber topic must be a slug");
+  const hash = createHash("sha256").update(sub.email.trim().toLowerCase()).digest("hex").slice(0, 16);
+  const body =
+    "# Written by the course platform when someone asked to hear about new classes. Delete to forget them here (also remove them in Kit).\n" +
+    yaml.stringify({ email: sub.email, topic: sub.topic, source: sub.source, subscribedAt: sub.subscribedAt }, { lineWidth: 0 });
+  return writeNewFile(customer, `config/subscribers/${sub.topic}/${hash}.yaml`, body, `Subscriber for ${sub.topic}`, deps);
 }
 
 type WriteDeps = { fetch?: Fetch; env?: Record<string, string | undefined>; projectRoot?: string };

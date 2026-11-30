@@ -143,6 +143,8 @@ export type WebhookDeps = {
   /** The checkout session that created a payment intent (for refunds), or null when there is none. */
   findCheckoutSession?(paymentIntent: string): Promise<Pick<Stripe.Checkout.Session, "id" | "metadata"> | null>;
   writeRefund?(customer: string, refund: RefundRecord): Promise<"created" | "exists">;
+  /** After a new enrollment is written (e.g. add the buyer to the email list). Never fails the webhook. */
+  afterRecorded?(customer: string, record: EnrollmentRecord): Promise<void>;
 };
 
 export type WebhookOutcome =
@@ -193,6 +195,14 @@ export async function handleStripeEvent(event: Stripe.Event, deps: WebhookDeps):
   }
 
   const written = await deps.writeRecord(meta.customer, record);
+  if (written === "created" && deps.afterRecorded) {
+    try {
+      await deps.afterRecorded(meta.customer, record);
+    } catch (e) {
+      // The payment is recorded; a side effect failing must not make Stripe retry it.
+      console.error(`[stripe] after-record step for ${session.id} failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
   return {
     result: written === "created" ? "recorded" : "already-recorded",
     customer: meta.customer,
