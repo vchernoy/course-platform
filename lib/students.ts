@@ -216,6 +216,11 @@ export function studentsFromEnrollmentRecords(records: readonly EnrollmentRecord
   };
 }
 
+/** Only the hand-written `config/students.yaml` files of a customer (no paid records), merged. */
+export function loadManualStudentsForCustomer(customer: string): StudentsConfig {
+  return mergeStudentsConfigs(customerConfigFiles(customer, "students.yaml").map(readStudentsFile));
+}
+
 /**
  * All `config/students.yaml` files of one customer's sources, plus the paid enrollment records the
  * Stripe webhook wrote (`config/enrollments/**`), merged: the most generous access wins.
