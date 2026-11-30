@@ -1,0 +1,62 @@
+# Go-live checklist
+
+Steps for the owner to take the site from test mode (Clerk development keys, Stripe sandbox) to real students and real payments. Keys go into **Vercel → Project → Settings → Environment Variables (Production)** only. Never put them in a repository, an issue or a chat. After changing variables, redeploy: Vercel → Deployments → ⋯ → Redeploy.
+
+## 1. Clerk (sign-in) production instance
+
+1. Clerk dashboard: create the **production** instance for the app.
+2. Add the domain `course-platform.vchernoy.xyz` and the DNS records Clerk shows, at your DNS provider. Wait until Clerk shows them as verified.
+3. Turn on the sign-in methods you want (email code or link, Google, …), the same as in development.
+4. Vercel (Production):
+   - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` = `pk_live_…`
+   - `CLERK_SECRET_KEY` = `sk_live_…`
+5. Redeploy, then sign up with a fresh email. Production users are separate from development users, so everyone signs up again (enrollments match by **email**, so nothing is lost).
+6. Check that admins (`config/admins.yaml`) sign in with the same emails listed there.
+
+## 2. Stripe live mode
+
+1. Stripe dashboard: finish account activation (business details, bank account) so live payments are allowed.
+2. **Restricted key** (Developers → API keys → Create restricted key), live mode:
+   - *Checkout Sessions*: **Write**. Write includes reading sessions, which refunds need to find the purchase.
+   - Everything else: **None**.
+3. **Webhook** (Developers → Webhooks → Add endpoint), live mode:
+   - URL: `https://course-platform.vchernoy.xyz/api/stripe/webhook`
+   - Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `charge.refunded`
+4. Vercel (Production):
+   - `STRIPE_SECRET_KEY` = the live restricted key (`rk_live_…`)
+   - `STRIPE_WEBHOOK_SECRET` = the live endpoint's signing secret (`whsec_…`)
+5. Redeploy.
+
+Keep the sandbox keys for Preview deployments if you want to keep testing there.
+
+## 3. The course
+
+In `vchernoy/investing-courses`, `content/offerings/investing-basics-next/offering.yaml`:
+
+- `visibility: public` when you want it listed on the home page and on everyone's dashboard. `unlisted` keeps it link-only, shown to admins with a mark.
+- `published: true`.
+- `enrollment.amount` (and `access.course`) as you want to sell it.
+- Lesson dates: `opensAt:` per lesson, or `draft: true` until a lesson is ready ([Content layout](./content-layout.md#draft-and-scheduled-pages)).
+- The sales site `content/sites/investing-for-beginners/site.yaml`: `visibility: public` if it should be listed.
+
+Changes go live with the next deploy (the scheduled check runs every 15 minutes).
+
+## 4. One real purchase, then a refund
+
+1. Sign in with your own account, open `/p/investing-basics-next`, and pay with a real card (use a discount code or a small test offering if you prefer).
+2. Check:
+   - you land in the course right away;
+   - `config/enrollments/<yyyy-mm>/cs_live_….yaml` appears in `vchernoy/investing-users`;
+   - **Admin → the offering → Enrollments and payments** shows the payment.
+3. Refund it in full in Stripe (Payments → the payment → Refund). Check:
+   - `config/refunds/<yyyy-mm>/cs_live_….yaml` appears;
+   - after the next deploy (about 15 minutes), access is gone and the Enrollments page shows **Refunded**.
+4. Stripe → Webhooks → the endpoint should show the events delivered with status 200.
+
+## 5. Discounts (optional)
+
+Turn on the past-student discount in `vchernoy/investing-users/config/discounts.yaml` (uncomment `xl-alumni-half`, set its end date) ([Discounts](./discounts.md)).
+
+## 6. Retire XL
+
+When the new site has worked for a full purchase cycle: stop selling on XL, and link students from XL to the new course page.

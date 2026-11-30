@@ -573,3 +573,13 @@ export function listAdminAllowedSiteSlugsFromConfig(
   const allowed = new Set(explicitSiteSlugs(access.assignments));
   return allSiteSlugs.filter((s) => allowed.has(s));
 }
+
+/**
+ * Buyer data (emails, names, payments) for an offering: owners only, on an assignment that grants
+ * the offering. Editors and viewers manage content, not money.
+ */
+export function canAdminSeeEnrollmentsFromConfig(config: AdminsConfig, email: string | undefined, offeringSlug: string): boolean {
+  const access = getAdminAccessFromConfig(config, email);
+  if (!access || !isSafeSlug(offeringSlug)) return false;
+  return access.assignments.some((a) => a.role === "owner" && assignmentGrantsOfferingSlug(a, offeringSlug));
+}

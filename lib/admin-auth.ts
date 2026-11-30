@@ -7,6 +7,7 @@ import {
   canAdminAccessSiteFromConfig,
   canAdminMutateOfferingFromConfig,
   canAdminMutateSiteFromConfig,
+  canAdminSeeEnrollmentsFromConfig,
   listAdminAllowedOfferingSlugsFromConfig,
   listAdminAllowedSiteSlugsFromConfig,
   type AdminAccess,
@@ -57,6 +58,12 @@ export function canAdminAccessOffering(email: string | undefined, offeringSlug: 
 export function canAdminMutateOffering(email: string | undefined, offeringSlug: string): boolean {
   const config = adminsForOffering(offeringSlug);
   return config ? canAdminMutateOfferingFromConfig(config, email, offeringSlug) : false;
+}
+
+/** Enrollments and payments of an offering: owners only (lib/admins.ts). */
+export function canAdminSeeEnrollments(email: string | undefined, offeringSlug: string): boolean {
+  const config = adminsForOffering(offeringSlug);
+  return config ? canAdminSeeEnrollmentsFromConfig(config, email, offeringSlug) : false;
 }
 
 /** Filters slugs to those this admin may manage, checking each against its own customer. */
