@@ -23,6 +23,9 @@ import { hasRuNotes } from "@/lib/ru-notes";
 import { loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
 import type { ViewerLesson } from "@/lib/offering-release";
 import { releaseLabel } from "@/components/course/ReleaseBadge";
+import { LiveSessionCard } from "@/components/course/LiveSessionCard";
+import { currentLiveSession } from "@/lib/live-sessions-load";
+import { loadLessonSource as loadLiveNoteSource } from "@/lib/offerings";
 
 type Props = {
   params: Promise<{ offeringSlug: string; lessonSlug: string }>;
@@ -115,6 +118,21 @@ export default async function LessonPage({ params }: Props) {
   // createLessonVideoPlayer returns a hook-free render function; call it for an element.
   const recording = recordingId ? createLessonVideoPlayer(videos, offeringSlug)({ assetId: recordingId }) : null;
 
+  // The live session leads the lesson's first page until it ends (#60). Zoom details come from the
+  // raw offering.yaml, on the server, after requireOfferingAccess above; the viewer offering has none.
+  const session = where?.isFirstPage ? currentLiveSession(offeringSlug, where.module.slug) : null;
+  let liveNote = null;
+  let noteSource: string | null = null;
+  if (session && where) {
+    // Optional <lesson folder>/live.mdx: explanations for the session (what to read first, homework).
+    try {
+      noteSource = loadLiveNoteSource(offeringSlug, where.module.slug, "live");
+    } catch {
+      noteSource = null;
+    }
+    if (noteSource) liveNote = await compileLessonMdxContent({ offeringSlug, source: noteSource, videos, resources });
+  }
+
   return (
     <div className="mx-auto max-w-7xl px-6 py-8 lg:py-12">
       <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_220px] lg:gap-10 xl:grid-cols-[minmax(0,1fr)_260px]">
@@ -135,7 +153,8 @@ export default async function LessonPage({ params }: Props) {
               {hit.release.state === "draft" ? " Remove draft: true in offering.yaml to publish it." : " Students can open it from that moment."}
             </p>
           ) : null}
-          {hasRuNotes(source) ? <RuNotesToggle className="mt-3" /> : null}
+          {hasRuNotes(source) || (noteSource && hasRuNotes(noteSource)) ? <RuNotesToggle className="mt-3" /> : null}
+          {session ? <LiveSessionCard live={session.live} state={session.state} note={liveNote} /> : null}
           {recording ? (
             <section aria-label="Session recording" className="mt-6" data-session-recording={recordingId}>
               {recording}

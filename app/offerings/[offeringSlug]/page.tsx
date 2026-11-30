@@ -11,6 +11,7 @@ import { ReleaseBadge } from "@/components/course/ReleaseBadge";
 import { loadOfferingVideos, type OfferingVideoMap } from "@/lib/offering-videos";
 import { isSafeSlug } from "@/lib/slug";
 import { groupModules } from "@/lib/module-groups";
+import { nextSession, sessionDate, sessionTimeRange, SESSION_ZONES } from "@/lib/live-sessions";
 import { loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
 
 type Props = {
@@ -62,6 +63,10 @@ export default async function OfferingOverviewPage({ params }: Props) {
 
   const lessons = getOrderedLessons(offering);
   const first = lessons[0];
+  // The next session that has not ended, from the whole schedule (drafts excluded): a lesson that
+  // opens shortly before its session is still announced here. Only text is rendered; no Zoom details.
+  const upcoming = nextSession(loadOffering(offeringSlug).modules.filter((m) => !m.draft));
+  const upcomingOpenPage = upcoming ? offering.modules.find((m) => m.slug === upcoming.module.slug)?.lessons[0]?.slug : undefined;
   const firstLessonHref = first
     ? `/offerings/${offeringSlug}/${first.lessonSlug}`
     : `/offerings/${offeringSlug}/lesson-1`;
@@ -95,6 +100,25 @@ export default async function OfferingOverviewPage({ params }: Props) {
         <p className="mt-4 text-base leading-relaxed text-zinc-700">{offering.description}</p>
       ) : null}
 
+      {upcoming ? (
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm" data-next-session={upcoming.module.slug}>
+          <p className="text-zinc-800">
+            <span className="font-semibold">{upcoming.state === "live" ? "Live now" : "Next live session"}:</span>{" "}
+            {upcoming.module.title} · {sessionDate(upcoming.live)} · {sessionTimeRange(upcoming.live, SESSION_ZONES[0]!.timeZone)} {SESSION_ZONES[0]!.label}
+          </p>
+          <span className="flex items-center gap-4">
+            {upcomingOpenPage ? (
+              <Link href={`/offerings/${offeringSlug}/${upcomingOpenPage}`} className="font-medium text-zinc-900 underline-offset-2 hover:underline">
+                Details and Zoom
+              </Link>
+            ) : null}
+            <a href={`/offerings/${offeringSlug}/calendar`} className="text-zinc-700 underline-offset-2 hover:underline">
+              Add all sessions to calendar
+            </a>
+          </span>
+        </div>
+      ) : null}
+
       {!first ? (
         <p className="mt-8 text-sm text-zinc-600">Lessons will appear here when they open.</p>
       ) : (
@@ -119,9 +143,16 @@ export default async function OfferingOverviewPage({ params }: Props) {
                 {g.modules.map((mod) => (
                   <li key={mod.slug}>
                     <p className="font-semibold text-zinc-900">{mod.title}</p>
-                    {mod.date || (mod.video && videos[mod.video]) ? (
+                    {mod.live || mod.date || (mod.video && videos[mod.video]) ? (
                       <p className="mt-1 text-sm text-zinc-500">
-                        {[mod.date ? `Live session ${mod.date}` : null, mod.video && videos[mod.video] ? "Recording available" : null]
+                        {[
+                          mod.live
+                            ? `Live session ${sessionDate(mod.live)}, ${sessionTimeRange(mod.live, SESSION_ZONES[0]!.timeZone)} ${SESSION_ZONES[0]!.label}`
+                            : mod.date
+                              ? `Live session ${mod.date}`
+                              : null,
+                          mod.video && videos[mod.video] ? "Recording available" : null,
+                        ]
                           .filter(Boolean)
                           .join(" · ")}
                       </p>

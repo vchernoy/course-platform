@@ -13,6 +13,7 @@ import {
 } from "@/lib/offerings";
 import { emailAccessUntil, emailHasOfferingAccess } from "@/lib/students";
 import { listedOfferings, listedSites, type ListedOffering, type ListedSite } from "@/lib/listings";
+import { nextSession, sessionDate, sessionTimeRange, SESSION_ZONES } from "@/lib/live-sessions";
 
 type GroupKey = "courses" | "webinars" | "workshops";
 
@@ -36,7 +37,7 @@ function formatBadgeLabel(format: OfferingFormat): string {
   return "Workshop";
 }
 
-function OfferingCard({ slug, offering, accessUntil, unlisted }: { slug: string; offering: OfferingMeta; accessUntil: string | null; unlisted: boolean }) {
+function OfferingCard({ slug, offering, accessUntil, unlisted, nextLive }: { slug: string; offering: OfferingMeta; accessUntil: string | null; unlisted: boolean; nextLive?: string }) {
   const href = `/offerings/${slug}`;
 
   const dateLine = [offering.startDate, offering.endDate].filter(Boolean).join(" → ");
@@ -71,6 +72,12 @@ function OfferingCard({ slug, offering, accessUntil, unlisted }: { slug: string;
               <span className="font-medium text-zinc-700">Lessons </span>
               {describeOfferingSize(offering)}
             </p>
+            {nextLive ? (
+              <p className="mt-2 text-sm text-sky-900" data-next-session>
+                <span className="font-medium">Next live session </span>
+                {nextLive}
+              </p>
+            ) : null}
             {accessUntil ? (
               <p className="mt-2 text-sm text-zinc-600">
                 <span className="font-medium text-zinc-700">Access until </span>
@@ -167,7 +174,7 @@ export default async function DashboardPage() {
   const available = await listedOfferings(email, new Set(accessible));
   const sites = await listedSites(email);
 
-  const grouped: Record<GroupKey, { slug: string; offering: OfferingMeta; unlisted: boolean }[]> = {
+  const grouped: Record<GroupKey, { slug: string; offering: OfferingMeta; unlisted: boolean; nextLive?: string }[]> = {
     courses: [],
     webinars: [],
     workshops: [],
@@ -178,7 +185,11 @@ export default async function DashboardPage() {
     const offering = offeringForViewer(loadOffering(slug), { showUnreleased: await canEditOfferingNow(email, slug) });
     // Editors see their unlisted courses marked here too (not while previewing).
     const unlisted = offering.visibility === "unlisted" && (await canEditOfferingNow(email, slug));
-    grouped[formatToGroup(offering.format)].push({ slug, offering, unlisted });
+    const upcoming = nextSession(loadOffering(slug).modules.filter((m) => !m.draft));
+    const nextLive = upcoming
+      ? `${upcoming.state === "live" ? "now · " : ""}${upcoming.module.title} · ${sessionDate(upcoming.live)}, ${sessionTimeRange(upcoming.live, SESSION_ZONES[0]!.timeZone)} ${SESSION_ZONES[0]!.label}`
+      : undefined;
+    grouped[formatToGroup(offering.format)].push({ slug, offering, unlisted, nextLive });
   }
 
   return (
@@ -217,9 +228,9 @@ export default async function DashboardPage() {
                     {GROUP_LABELS[key]}
                   </h2>
                   <ul className="mt-4 space-y-4">
-                    {items.map(({ slug, offering, unlisted }) => (
+                    {items.map(({ slug, offering, unlisted, nextLive }) => (
                       <li key={slug}>
-                        <OfferingCard slug={slug} offering={offering} accessUntil={email ? emailAccessUntil(email, slug) : null} unlisted={unlisted} />
+                        <OfferingCard slug={slug} offering={offering} accessUntil={email ? emailAccessUntil(email, slug) : null} unlisted={unlisted} nextLive={nextLive} />
                       </li>
                     ))}
                   </ul>
