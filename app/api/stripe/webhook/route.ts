@@ -1,7 +1,7 @@
 import type Stripe from "stripe";
 import { handleStripeEvent } from "@/lib/checkout";
 import { customerOfOffering } from "@/lib/content-roots";
-import { writeEnrollmentRecord } from "@/lib/enrollment-writer";
+import { writeEnrollmentRecord, writeRefundRecord } from "@/lib/enrollment-writer";
 import { loadOffering } from "@/lib/offerings";
 import { stripeClient, stripeWebhookSecret } from "@/lib/stripe";
 
@@ -9,7 +9,8 @@ export const runtime = "nodejs";
 
 /**
  * Stripe webhook (#21). Verifies the signature, then records paid checkouts created by this platform
- * as enrollment files in the customer's users repository. Answers 500 when a paid checkout of ours
+ * as enrollment files in the customer's users repository, and full refunds of them (`charge.refunded`)
+ * as refund files next to them. Answers 500 when a paid checkout of ours
  * could not be recorded, so Stripe retries (for up to 3 days) and the failure shows in the dashboard.
  */
 export async function POST(request: Request) {
@@ -32,6 +33,8 @@ export async function POST(request: Request) {
       loadOffering,
       customerOfOffering,
       writeRecord: (customer, record) => writeEnrollmentRecord(customer, record),
+      writeRefund: (customer, refund) => writeRefundRecord(customer, refund),
+      findCheckoutSession: async (paymentIntent) => (await stripe.checkout.sessions.list({ payment_intent: paymentIntent, limit: 1 })).data[0] ?? null,
     });
     // No PII in logs: event, outcome, offering and checkout ids only.
     console.info(`[stripe] ${event.id} ${event.type}: ${outcome.result}${"session" in outcome ? ` ${outcome.offering} ${outcome.session}` : ` (${outcome.reason})`}`);

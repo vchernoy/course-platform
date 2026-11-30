@@ -16,12 +16,16 @@ import { buildCheckoutSessionParams, CHECKOUT_EXPIRES_SECONDS, handleStripeEvent
 import { addDuration, parseDuration } from "../lib/dates";
 import {
   enrollmentRecordPath,
+  loadAllEnrollmentRecords,
   loadEnrollmentRecords,
+  refundRecordPath,
+  validateRefundRecord,
+  type RefundRecord,
   serializeEnrollmentRecord,
   validateEnrollmentRecord,
   type EnrollmentRecord,
 } from "../lib/enrollment-records";
-import { enrollmentsWritable, writeEnrollmentRecord } from "../lib/enrollment-writer";
+import { enrollmentsWritable, writeEnrollmentRecord, writeRefundRecord } from "../lib/enrollment-writer";
 import { customerOfOffering } from "../lib/content-roots";
 import { loadOffering, validateOfferingContent } from "../lib/offerings";
 import { GRANT_TTL_SECONDS, grantExpiresAt, signGrant, verifyGrant } from "../lib/paid-access-grant";
@@ -260,6 +264,80 @@ describe("checkout session and webhook", () => {
   });
 });
 
+describe("refunds (charge.refunded)", () => {
+  const offering = validateOfferingContent(yaml.parse(offeringYaml("enrollment:\n  status: open\n  amount: 480\n")));
+  const params = buildCheckoutSessionParams({
+    offeringSlug: "spring-2027",
+    offering,
+    customer: "acme",
+    userId: "user_123",
+    email: "buyer@example.com",
+    origin: "https://course-platform.example",
+  });
+  const refundEvent = (charge: Partial<Stripe.Charge>): Stripe.Event =>
+    ({
+      id: "evt_r",
+      type: "charge.refunded",
+      created: Date.parse("2027-03-10T12:00:00Z") / 1000,
+      data: { object: { id: "ch_1", amount: 48000, amount_refunded: 48000, refunded: true, currency: "usd", payment_intent: "pi_1", ...charge } },
+    }) as unknown as Stripe.Event;
+
+  function deps(opts: { session?: Pick<Stripe.Checkout.Session, "id" | "metadata"> | null; owner?: string | null } = {}) {
+    const refunds: { customer: string; refund: RefundRecord }[] = [];
+    const lookups: string[] = [];
+    return {
+      refunds,
+      lookups,
+      loadOffering: () => offering,
+      customerOfOffering: () => (opts.owner === undefined ? "acme" : opts.owner),
+      writeRecord: async () => "created" as const,
+      findCheckoutSession: async (pi: string) => {
+        lookups.push(pi);
+        return opts.session === undefined ? { id: SESSION, metadata: (params.metadata ?? {}) as Stripe.Metadata } : opts.session;
+      },
+      writeRefund: async (customer: string, refund: RefundRecord) => {
+        const dup = refunds.some((r) => r.refund.stripeSession === refund.stripeSession);
+        refunds.push({ customer, refund });
+        return dup ? ("exists" as const) : ("created" as const);
+      },
+    };
+  }
+
+  it("records a full refund of our checkout, once", async () => {
+    const d = deps();
+    const out = await handleStripeEvent(refundEvent({}), d);
+    assert.deepEqual(out, { result: "refunded", customer: "acme", offering: "spring-2027", session: SESSION });
+    assert.deepEqual(d.lookups, ["pi_1"]);
+    assert.deepEqual(d.refunds[0], {
+      customer: "acme",
+      refund: { stripeSession: SESSION, offering: "spring-2027", refundedAt: "2027-03-10T12:00:00.000Z", amount: 48000, currency: "usd", source: "stripe" },
+    });
+    assert.equal((await handleStripeEvent(refundEvent({}), d)).result, "already-refunded");
+    assert.equal(refundRecordPath(d.refunds[0]!.refund), `config/refunds/2027-03/${SESSION}.yaml`);
+  });
+
+  it("keeps access on a partial refund and ignores payments that aren't our checkouts", async () => {
+    const d = deps();
+    assert.deepEqual(await handleStripeEvent(refundEvent({ refunded: false, amount_refunded: 10000 }), d), { result: "ignored", reason: "partial refund" });
+    assert.equal(d.lookups.length, 0);
+    assert.equal((await handleStripeEvent(refundEvent({}), deps({ session: null }))).result, "ignored");
+    assert.equal((await handleStripeEvent(refundEvent({}), deps({ session: { id: SESSION, metadata: { source: "other-app" } } }))).result, "ignored");
+    assert.equal((await handleStripeEvent(refundEvent({ payment_intent: null }), deps())).result, "ignored");
+  });
+
+  it("refuses a refund whose offering belongs to another customer (so it is never written there)", async () => {
+    const d = deps({ owner: "other" });
+    await assert.rejects(handleStripeEvent(refundEvent({}), d), /belongs to other/);
+    assert.equal(d.refunds.length, 0);
+  });
+
+  it("validates refund records", () => {
+    assert.throws(() => validateRefundRecord({ stripeSession: "x", offering: "a", refundedAt: "2027-01-01T00:00:00Z", source: "stripe" }), /stripeSession/);
+    assert.throws(() => validateRefundRecord({ stripeSession: SESSION, offering: "a", refundedAt: "soon", source: "stripe" }), /refundedAt/);
+    assert.equal(validateRefundRecord({ stripeSession: SESSION, offering: "a", refundedAt: "2027-01-01T00:00:00Z", source: "stripe" }).offering, "a");
+  });
+});
+
 describe("post-payment grant cookie", () => {
   const secret = "whsec_test";
   const now = 1_800_000_000;
@@ -368,6 +446,21 @@ describe("enrollment records give access (folder sources)", () => {
     fs.symlinkSync(path.join(tmp, "other-users/config/enrollments/x.yaml"), path.join(tmp, `acme-users/config/enrollments/2027-03/${SESSION}.yaml`));
     await assert.rejects(writeEnrollmentRecord("acme", record()));
     assert.deepEqual(fs.readdirSync(path.join(tmp, "other-users/config/enrollments")), []);
+  });
+
+  it("a full refund ends access and is kept on record; deleting the refund restores it", async () => {
+    await writeEnrollmentRecord("acme", record());
+    assert.equal(emailHasOfferingAccess("buyer@example.com", "spring-2027"), true);
+    const refund: RefundRecord = { stripeSession: SESSION, offering: "spring-2027", refundedAt: "2027-03-10T12:00:00.000Z", amount: 48000, currency: "usd", source: "stripe" };
+    assert.equal(await writeRefundRecord("acme", refund), "created");
+    assert.equal(await writeRefundRecord("acme", refund), "exists");
+    assert.equal(emailHasOfferingAccess("buyer@example.com", "spring-2027"), false);
+    assert.equal(loadEnrollmentRecords("acme").length, 0);
+    const all = loadAllEnrollmentRecords("acme");
+    assert.equal(all.length, 1);
+    assert.equal(all[0]!.refund?.refundedAt, "2027-03-10T12:00:00.000Z");
+    fs.rmSync(path.join(tmp, `acme-users/config/refunds/2027-03/${SESSION}.yaml`));
+    assert.equal(emailHasOfferingAccess("buyer@example.com", "spring-2027"), true);
   });
 
   it("expired paid access ends access", async () => {
