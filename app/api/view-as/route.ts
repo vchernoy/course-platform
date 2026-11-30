@@ -12,7 +12,8 @@ export async function POST(request: NextRequest) {
   const origin = request.headers.get("origin");
   if (origin && origin !== request.nextUrl.origin) return new NextResponse("Forbidden", { status: 403 });
 
-  const form = await request.formData();
+  const form = await request.formData().catch(() => null);
+  if (!form) return new NextResponse("Bad request", { status: 400 });
   const offering = String(form.get("offering") ?? "");
   if (!isSafeSlug(offering)) return new NextResponse("Bad request", { status: 400 });
   if (!canEditOffering(await getCurrentUserEmail(), offering)) return new NextResponse("Forbidden", { status: 403 });
