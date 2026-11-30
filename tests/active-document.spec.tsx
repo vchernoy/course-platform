@@ -20,6 +20,21 @@ describe("ActiveDocument", () => {
       expect(html).toContain('example = 123');
     }
   });
+  it("renders ActiveMD 0.14 pie charts and slider readout options inside lesson MDX", async () => {
+    const active = '```calc\ninput sp = 60 in 0..100\nbonds = 100 - sp\n```\n\n:slider[Stocks]{input=sp step=5 output=none} :value[sp]{format=int}%\n\n:::pie[Portfolio]\n::slice[S&P 500]{value=sp}\n::slice[Bonds]{value=bonds}\n:::';
+    for (const compile of [compileLessonMdxContent, compileLessonMdxContentForHtmlPreview]) {
+      const html = renderToStaticMarkup(await compile({ offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + active + '\n````', videos: {}, resources: {} }));
+      expect(html).not.toContain('role="alert"');
+      expect(html).toContain('type="range"');
+      // output=none: the only <output> is the author's own :value.
+      expect(html.match(/<output/g)).toHaveLength(1);
+      expect(html).toContain('<figcaption class="active-chart-title">Portfolio</figcaption>');
+      expect(html).toContain('role="img" aria-label="Pie chart: Portfolio"');
+      expect(html.match(/<path class="active-chart-slice/g)).toHaveLength(2);
+      expect(html).toContain('<span class="active-chart-share">60%</span>');
+      expect(html).toContain('<span class="active-chart-share">40%</span>');
+    }
+  });
   it("sanitizes inline source and reports failures without enabling MDX JavaScript", async () => {
     const compile = async (body: string) => renderToStaticMarkup(await compileLessonMdxContentForHtmlPreview({
       offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + body + '\n````', videos: {}, resources: {},
