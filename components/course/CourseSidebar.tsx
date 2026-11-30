@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useMemo, useState } from "react";
 import type { ViewerOffering } from "@/lib/offering-release";
 import { ReleaseBadge } from "@/components/course/ReleaseBadge";
+import { groupModules } from "@/lib/module-groups";
 import { CourseUserMenu } from "@/components/course/CourseUserMenu";
 
 type Props = {
@@ -110,33 +111,42 @@ export function CourseSidebar({ course, courseSlug }: Props) {
           </button>
         </form>
       </div>
-      {course.modules.map((mod) => (
-        <div key={mod.slug}>
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">
-            {mod.title}
-          </p>
-          <ul className="space-y-0.5 border-l border-zinc-200">
-            {mod.lessons.map((les) => {
-              const href = `/offerings/${courseSlug}/${les.slug}`;
-              const active = current === les.slug;
-              return (
-                <li key={les.slug}>
-                  <Link
-                    href={href}
-                    onClick={() => setOpen(false)}
-                    className={
-                      active
-                        ? "-ml-px block border-l-2 border-zinc-900 py-1.5 pl-3 text-sm font-medium text-zinc-900"
-                        : "-ml-px block border-l-2 border-transparent py-1.5 pl-3 text-sm text-zinc-600 hover:border-zinc-300 hover:text-zinc-900"
-                    }
-                  >
-                    {les.title}
-                    <ReleaseBadge release={les.release} />
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
+      {groupModules(course.modules).map((g) => (
+        <div key={g.modules[0]!.slug}>
+          {g.group ? (
+            <p className="mb-3 border-t border-zinc-200 pt-4 text-sm font-semibold text-zinc-900">{g.group}</p>
+          ) : null}
+          <div className="space-y-6">
+            {g.modules.map((mod) => (
+              <div key={mod.slug}>
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                  {mod.title}
+                </p>
+                <ul className="space-y-0.5 border-l border-zinc-200">
+                  {mod.lessons.map((les) => {
+                    const href = `/offerings/${courseSlug}/${les.slug}`;
+                    const active = current === les.slug;
+                    return (
+                      <li key={les.slug}>
+                        <Link
+                          href={href}
+                          onClick={() => setOpen(false)}
+                          className={
+                            active
+                              ? "-ml-px block border-l-2 border-zinc-900 py-1.5 pl-3 text-sm font-medium text-zinc-900"
+                              : "-ml-px block border-l-2 border-transparent py-1.5 pl-3 text-sm text-zinc-600 hover:border-zinc-300 hover:text-zinc-900"
+                          }
+                        >
+                          {les.title}
+                          <ReleaseBadge release={les.release} />
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
         </div>
       ))}
     </nav>
