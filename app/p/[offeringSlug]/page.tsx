@@ -8,6 +8,7 @@ import {
   loadOffering,
 } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
+import { groupModules } from "@/lib/module-groups";
 import { auth } from "@clerk/nextjs/server";
 import { canAccessOfferingNow, getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
@@ -140,18 +141,25 @@ export default async function PublicOfferingLandingPage({ params, searchParams }
           Outline only — full lessons are available to enrolled students after sign-in.
         </p>
         <ol className="mt-6 space-y-8">
-          {modulesForLanding(offering).map((mod) => (
-            <li key={mod.slug}>
-              <p className="font-semibold text-zinc-900">{mod.title}</p>
-              {mod.date ? <p className="mt-1 text-sm text-zinc-500">Live session {mod.date}</p> : null}
-              {mod.description ? <p className="mt-1 text-sm text-zinc-600">{mod.description}</p> : null}
-              <ul className="mt-3 space-y-2 border-l border-zinc-200 pl-4">
-                {mod.lessons.map((les) => (
-                  <li key={les.slug} className="text-sm text-zinc-700">
-                    {les.title}
+          {groupModules(modulesForLanding(offering)).map((g) => (
+            <li key={g.modules[0]!.slug}>
+              {g.group ? <h3 className="mb-4 border-b border-zinc-200 pb-2 text-lg font-semibold text-zinc-900">{g.group}</h3> : null}
+              <ol className="space-y-8">
+                {g.modules.map((mod) => (
+                  <li key={mod.slug}>
+                    <p className="font-semibold text-zinc-900">{mod.title}</p>
+                    {mod.date ? <p className="mt-1 text-sm text-zinc-500">Live session {mod.date}</p> : null}
+                    {mod.description ? <p className="mt-1 text-sm text-zinc-600">{mod.description}</p> : null}
+                    <ul className="mt-3 space-y-2 border-l border-zinc-200 pl-4">
+                      {mod.lessons.map((les) => (
+                        <li key={les.slug} className="text-sm text-zinc-700">
+                          {les.title}
+                        </li>
+                      ))}
+                    </ul>
                   </li>
                 ))}
-              </ul>
+              </ol>
             </li>
           ))}
         </ol>

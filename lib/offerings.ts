@@ -17,6 +17,11 @@ export type ModuleMeta = ReleaseFields & {
   lessons: LessonMeta[];
   /** Session date, YYYY-MM-DD. */
   date?: string;
+  /**
+   * Optional heading that groups consecutive lessons, e.g. "Module 1 · Stocks and bonds" (YAML key
+   * `module:`). Lessons with the same value next to each other appear under one heading.
+   */
+  group?: string;
   /** One or two sentences shown on the course overview. */
   description?: string;
   /** Asset id in videos.yaml: the session recording, shown at the top of the module's first page. */
@@ -209,96 +214,112 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
     throw new Error(prefix('"coverImage" must be a string when set'));
   }
 
-  if (!("modules" in o)) {
-    throw new Error(prefix('"modules" is required'));
+  // Two spellings of the same structure: `lessons:` → `pages:` (what students see), or the original
+  // `modules:` → `lessons:`. Internally a ModuleMeta is one lesson and its `lessons` are its pages.
+  if ("lessons" in o && "modules" in o) {
+    throw new Error(prefix('use either "lessons" (with "pages") or "modules" (with "lessons"), not both'));
+  }
+  const top = "lessons" in o ? "lessons" : "modules";
+  const inner = top === "lessons" ? "pages" : "lessons";
+  const rawModules = o[top];
+
+  if (rawModules === undefined) {
+    throw new Error(prefix('"lessons" is required'));
   }
 
-  if (!Array.isArray(o.modules)) {
-    throw new Error(prefix('"modules" must be an array'));
+  if (!Array.isArray(rawModules)) {
+    throw new Error(prefix(`"${top}" must be an array`));
   }
 
-  if (o.modules.length === 0) {
-    throw new Error(prefix('"modules" must contain at least one module'));
+  if (rawModules.length === 0) {
+    throw new Error(prefix(`"${top}" must contain at least one ${top === "modules" ? "module" : "lesson"}`));
   }
 
   const modules: ModuleMeta[] = [];
 
-  for (let mi = 0; mi < o.modules.length; mi++) {
-    const mod = o.modules[mi];
+  for (let mi = 0; mi < rawModules.length; mi++) {
+    const mod = rawModules[mi];
     if (mod === null || typeof mod !== "object") {
-      throw new Error(prefix(`modules[${mi}] must be an object`));
+      throw new Error(prefix(`${top}[${mi}] must be an object`));
     }
     const m = mod as Record<string, unknown>;
 
     if (typeof m.slug !== "string" || !m.slug.trim()) {
-      throw new Error(prefix(`modules[${mi}].slug must be a non-empty string`));
+      throw new Error(prefix(`${top}[${mi}].slug must be a non-empty string`));
     }
     const moduleSlug = m.slug.trim();
     if (!isSafeSlug(moduleSlug)) {
-      throw new Error(prefix(`modules[${mi}].slug has invalid format: ${JSON.stringify(moduleSlug)}`));
+      throw new Error(prefix(`${top}[${mi}].slug has invalid format: ${JSON.stringify(moduleSlug)}`));
     }
     if (typeof m.title !== "string" || !m.title.trim()) {
-      throw new Error(prefix(`modules[${mi}].title must be a non-empty string`));
+      throw new Error(prefix(`${top}[${mi}].title must be a non-empty string`));
     }
-    if (!("lessons" in m)) {
-      throw new Error(prefix(`modules[${mi}] is missing "lessons"`));
+    const rawPages = m[inner];
+    if (rawPages === undefined) {
+      throw new Error(prefix(`${top}[${mi}] is missing "${inner}"`));
     }
-    if (!Array.isArray(m.lessons)) {
-      throw new Error(prefix(`modules[${mi}].lessons must be an array`));
+    if (!Array.isArray(rawPages)) {
+      throw new Error(prefix(`${top}[${mi}].${inner} must be an array`));
     }
-    if (m.lessons.length === 0) {
-      throw new Error(prefix(`modules[${mi}].lessons must contain at least one lesson`));
+    if (rawPages.length === 0) {
+      throw new Error(prefix(`${top}[${mi}].${inner} must contain at least one page`));
     }
 
     const lessons: LessonMeta[] = [];
-    for (let li = 0; li < m.lessons.length; li++) {
-      const les = m.lessons[li];
+    for (let li = 0; li < rawPages.length; li++) {
+      const les = rawPages[li];
       if (les === null || typeof les !== "object") {
-        throw new Error(prefix(`modules[${mi}].lessons[${li}] must be an object`));
+        throw new Error(prefix(`${top}[${mi}].${inner}[${li}] must be an object`));
       }
       const l = les as Record<string, unknown>;
       if (typeof l.slug !== "string" || !l.slug.trim()) {
         throw new Error(
-          prefix(`modules[${mi}].lessons[${li}].slug must be a non-empty string`)
+          prefix(`${top}[${mi}].${inner}[${li}].slug must be a non-empty string`)
         );
       }
       const lessonSlug = l.slug.trim();
       if (!isSafeSlug(lessonSlug)) {
         throw new Error(
           prefix(
-            `modules[${mi}].lessons[${li}].slug has invalid format: ${JSON.stringify(lessonSlug)}`
+            `${top}[${mi}].${inner}[${li}].slug has invalid format: ${JSON.stringify(lessonSlug)}`
           )
         );
       }
       if (typeof l.title !== "string" || !l.title.trim()) {
         throw new Error(
-          prefix(`modules[${mi}].lessons[${li}].title must be a non-empty string`)
+          prefix(`${top}[${mi}].${inner}[${li}].title must be a non-empty string`)
         );
       }
-      lessons.push({ slug: lessonSlug, title: l.title.trim(), ...parseReleaseFields(l, `modules[${mi}].lessons[${li}]`) });
+      lessons.push({ slug: lessonSlug, title: l.title.trim(), ...parseReleaseFields(l, `${top}[${mi}].${inner}[${li}]`) });
     }
 
-    const moduleMeta: ModuleMeta = { slug: moduleSlug, title: m.title.trim(), lessons, ...parseReleaseFields(m, `modules[${mi}]`) };
+    const moduleMeta: ModuleMeta = { slug: moduleSlug, title: m.title.trim(), lessons, ...parseReleaseFields(m, `${top}[${mi}]`) };
     if (m.date !== undefined) {
       // YAML parses unquoted 2027-01-10 as a Date; accept both forms.
       const date = m.date instanceof Date ? m.date.toISOString().slice(0, 10) : typeof m.date === "string" ? m.date.trim() : "";
       if (!isIsoCalendarDate(date)) {
-        throw new Error(prefix(`modules[${mi}].date must be a real date, YYYY-MM-DD`));
+        throw new Error(prefix(`${top}[${mi}].date must be a real date, YYYY-MM-DD`));
       }
       moduleMeta.date = date;
     }
     if (m.description !== undefined) {
       if (typeof m.description !== "string" || !m.description.trim()) {
-        throw new Error(prefix(`modules[${mi}].description must be a non-empty string`));
+        throw new Error(prefix(`${top}[${mi}].description must be a non-empty string`));
       }
       moduleMeta.description = m.description.trim();
     }
     if (m.video !== undefined) {
       const video = typeof m.video === "string" ? m.video.trim() : "";
       if (!isSafeSlug(video)) {
-        throw new Error(prefix(`modules[${mi}].video must be an asset id from videos.yaml`));
+        throw new Error(prefix(`${top}[${mi}].video must be an asset id from videos.yaml`));
       }
       moduleMeta.video = video;
+    }
+    if (m.module !== undefined) {
+      if (typeof m.module !== "string" || !m.module.trim()) {
+        throw new Error(prefix(`${top}[${mi}].module must be a non-empty string (a heading that groups lessons)`));
+      }
+      moduleMeta.group = m.module.trim().slice(0, 120);
     }
     modules.push(moduleMeta);
   }
@@ -463,3 +484,4 @@ export function describeOfferingSize(offering: OfferingMeta): string {
   const lessonPart = lessons === 1 ? "1 lesson" : `${lessons} lessons`;
   return pages > lessons ? `${lessonPart} · ${pages} pages` : lessonPart;
 }
+

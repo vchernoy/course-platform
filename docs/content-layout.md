@@ -25,53 +25,57 @@ Optional fields:
     note: "Includes recordings for 3 months after the last lesson."
   ```
 
-### Live lessons (modules)
+### Lessons and pages
 
-For a live course, **each module is one live session** (e.g. one 2–3 hour Zoom lesson) and its `lessons` are that session's **topic pages**. The dashboard shows the size as "9 lessons" (or "3 lessons · 8 pages" when sessions have several pages). Optional module fields:
+For a live course, **each lesson is one live session** (e.g. one 2–3 hour Zoom lesson) and its `pages` are that session's **topic pages**. The dashboard shows the size as "9 lessons" (or "3 lessons · 8 pages" when sessions have several pages).
+
+The older spelling, `modules:` with `lessons:` inside, means exactly the same and still works; use one or the other in a file. Optional lesson fields:
 
 | Field | Example | Effect |
 |-------|---------|--------|
 | `date` | `"2027-03-01"` | "Live session 2027-03-01" on the course overview |
 | `description` | `"Roth IRA, 401(k), HSA"` | Short summary under the lesson on the course overview |
-| `video` | `lesson-01-recording` | The session recording (an id in `videos.yaml`) is shown at the top of the module's **first page**, with the same signed, customer-scoped player as `<VideoPlayer>`; nothing is shown until the `videos.yaml` entry exists |
+| `video` | `lesson-01-recording` | The session recording (an id in `videos.yaml`) is shown at the top of the lesson's **first page**, with the same signed, customer-scoped player as `<VideoPlayer>`; nothing is shown until the `videos.yaml` entry exists |
+| `module` | `"Module 1 · Stocks and bonds"` | A heading above the lesson in the sidebar, the course overview and the public syllabus. Consecutive lessons with the same `module` share one heading. Leave it out for no headings |
 
 ```yaml
-modules:
+lessons:
   - slug: lesson-01
     title: "Lesson 1 · Retirement accounts"
+    module: "Module 1 · Retirement"
     date: "2027-03-01"
     video: lesson-01-recording
-    lessons:
+    pages:
       - { slug: roth-ira, title: Roth IRA }
       - { slug: traditional-401k, title: "401(k)" }
 ```
 
 ### Draft and scheduled pages
 
-Any module or page can be held back from students until it's ready:
+Any lesson or page can be held back from students until it's ready:
 
 | Field | Example | Effect |
 |-------|---------|--------|
 | `draft` | `true` | Hidden from students until you remove it (or set `false`) |
 | `opensAt` | `2027-03-01` or `"2027-03-01T09:00:00-08:00"` | Hidden until that moment, then opens on its own. A date alone means midnight UTC; add a time with an offset for an exact moment |
 
-On a module, the setting applies to all its pages. A page with both its own and its module's `opensAt` opens at the later one. `draft` always wins.
+On a lesson, the setting applies to all its pages. A page with both its own and its lesson's `opensAt` opens at the later one. `draft` always wins.
 
-- **Students** don't see a held-back page anywhere: it's left out of the sidebar, the overview, search, next/previous links and the dashboard page count, and its URL is "not found". A module with no open pages disappears.
+- **Students** don't see a held-back page anywhere: it's left out of the sidebar, the overview, search, next/previous links and the dashboard page count, and its URL is "not found". A lesson with no open pages disappears (and a `module` heading with no open lessons).
 - **Owners and editors** of the offering (`config/admins.yaml`, role `owner` or `editor` on a scope that grants the offering) see every page, marked **Draft** or **Opens …**, with a note at the top of the page. They can open the course without being enrolled.
-- **The public page** (`/p/<slug>`) lists scheduled modules and pages in the syllabus, but not drafts.
+- **The public page** (`/p/<slug>`) lists scheduled lessons and pages in the syllabus, but not drafts.
 
 ```yaml
-modules:
+lessons:
   - slug: lesson-01
     title: "Lesson 1 · Stocks"
-    lessons:
+    pages:
       - { slug: lesson-01-overview, title: Overview }
       - { slug: lesson-01-extra, title: Extra reading, draft: true }
   - slug: lesson-02
     title: "Lesson 2 · Bonds"
     opensAt: "2027-03-08T09:00:00-08:00"   # an hour before the live session
-    lessons:
+    pages:
       - { slug: lesson-02-overview, title: Overview }
 ```
 
