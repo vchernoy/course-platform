@@ -298,7 +298,7 @@ Escape literal dollar signs when needed (e.g. `\$100`) to avoid accidental math 
 - [Auth and visibility](./auth-and-visibility.md)
 - [Content layout](./content-layout.md)
 
-## Optional ActiveMD document (0.14.0)
+## Optional ActiveMD document (0.15.0)
 
 In a lesson or on a site page, use a **literal string** attribute:
 
@@ -389,6 +389,10 @@ input bonds = 30 in 0..100
 `````
 
 `labels=percent` (default), `value`, `both` or `none`; `digits` for percentages; `format` for values.
+
+Colors follow the slice's position. Since 0.15.0, `color=1`…`8` on a slice keeps one meaning in one
+color across a course's charts. In investing-basics: US stocks (and "you keep") 1, international 2,
+bonds 3, cash 4, fees 6, lost growth 8, e.g. `::slice[Bonds]{value=bonds color=3}`.
 See ActiveMD's README for the details.
 
 Each fence is an independent ActiveMD document. Variables do not flow between
