@@ -124,6 +124,11 @@
 .active-document input[type="number"] { width: 8rem; max-width: 100%; border: 1px solid #a1a1aa; border-radius: .25rem; padding: .2rem .4rem; }
 .active-document input[type="range"] { max-width: 100%; vertical-align: middle; }
 .active-document .active-math-scroll { max-width: 100%; overflow-x: auto; }
+/* ActiveMD formulas are MathML. A wide one scrolls inside the column instead of running past it
+   (in Chromium the overflow of <math> doesn't make its wrapper scroll, so the rule is on <math>);
+   one math font for the whole formula where the device has one. */
+.active-document math[display="block"] { display: block math; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+.active-document math { font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", math, serif; }
 .active-document output { font-variant-numeric: tabular-nums; }
 .active-document table { margin-block: 0 1rem; }
 
