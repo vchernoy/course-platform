@@ -298,7 +298,7 @@ Escape literal dollar signs when needed (e.g. `\$100`) to avoid accidental math 
 - [Auth and visibility](./auth-and-visibility.md)
 - [Content layout](./content-layout.md)
 
-## Optional ActiveMD document (0.15.0)
+## Optional ActiveMD document (0.16.0)
 
 In a lesson or on a site page, use a **literal string** attribute:
 
@@ -368,7 +368,8 @@ $$C = {{hours}} \times 50 = {{cost | fixed:2}}$$
 Since ActiveMD 0.14.0:
 
 - **Slider without its own number:** `:slider[Stocks]{input=sp step=5 output=none}`, then show the value
-  yourself, e.g. `:value[sp]{format=int}%`. Or keep the slider's number and format it:
+  yourself, e.g. `:value[sp]{format=pct}` (since 0.16.0: `pct:N` for a number already in percent,
+  `percent:N` for a fraction like 0.6). Or keep the slider's number and format it:
   `:slider{input=share format=percent:0}`.
 - **Pie charts:** values are weights, normalized to percentages of the total, and the chart redraws
   when inputs change. Quote expressions that contain spaces.
@@ -380,7 +381,7 @@ input sp = 60 in 0..100
 input bonds = 30 in 0..100
 ```
 
-:::pie[Portfolio]{labels=both digits=0 format=fixed:0}
+:::pie[Portfolio]{labels=both share=percent:0 format=fixed:0}
 ::slice[S&P 500]{value=sp}
 ::slice[Bonds]{value=bonds}
 ::slice[Cash]{value="100 - sp - bonds"}
@@ -388,7 +389,7 @@ input bonds = 30 in 0..100
 ````
 `````
 
-`labels=percent` (default), `value`, `both` or `none`; `digits` for percentages; `format` for values.
+`labels=percent` (default), `value`, `both` or `none`; `share=percent:N` for percentages (0.16.0; `digits=N` still works); `format` for values.
 
 Colors follow the slice's position. Since 0.15.0, `color=1`…`8` on a slice keeps one meaning in one
 color across a course's charts. In investing-basics: US stocks (and "you keep") 1, international 2,

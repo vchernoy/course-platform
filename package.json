@@ -17,8 +17,8 @@
   "dependencies": {
     "@clerk/nextjs": "^7.3.4",
     "@mdx-js/mdx": "^3.1.1",
-    "@vchernoy/active-runtime": "0.15.0",
-    "@vchernoy/remark-active": "0.15.0",
+    "@vchernoy/active-runtime": "0.16.0",
+    "@vchernoy/remark-active": "0.16.0",
     "@vercel/blob": "^2.4.0",
     "hast-util-to-string": "^3.0.0",
     "katex": "0.19.1",
