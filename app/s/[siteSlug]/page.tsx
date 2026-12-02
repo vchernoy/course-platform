@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { compileSitePageMdx } from "@/lib/mdx-site-compile";
 import { loadSitePageForViewer, sitePageSourceOrNull } from "@/lib/site-page-load";
 import { SitePageStateNote } from "@/components/site/SitePageStateNote";
+import { sitePageDescription } from "@/lib/site-page-meta";
 import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
 import { hasRuNotes } from "@/lib/ru-notes";
 
@@ -15,7 +16,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const hit = await loadSitePageForViewer(siteSlug, "index");
   if (!hit) return { title: "Not found" };
   const robots = hit.view.indexable ? undefined : ({ index: false, follow: false } satisfies Metadata["robots"]);
-  return { title: hit.site.title, robots };
+  const description = sitePageDescription(sitePageSourceOrNull(siteSlug, "index"));
+  return {
+    title: hit.site.title,
+    description,
+    robots,
+    openGraph: { title: hit.site.title, description, siteName: hit.site.title, type: "website" },
+  };
 }
 
 export default async function SiteIndexPage({ params }: Props) {

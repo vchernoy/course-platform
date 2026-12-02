@@ -16,7 +16,7 @@ const nextConfig: NextConfig = {
   // Content and config are read with fs at request time; make sure server bundles include them,
   // including GitHub sources cloned into external-content/ before the build (docs/content-sources.md).
   outputFileTracingIncludes: {
-    "/**": ["./content/**/*", "./config/**/*", "./external-content/**/*"],
+    "/**": ["./content/**/*", "./config/**/*", "./external-content/**/*", "./brand/fonts/*"],
   },
   async redirects() {
     return [

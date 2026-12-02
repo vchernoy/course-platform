@@ -1,5 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
 import Link from "next/link";
+import { PLATFORM_NAME } from "@/lib/brand";
 import { redirect } from "next/navigation";
 import { isPublicOfferingLanding, listOfferingSlugs, loadOffering, effectiveOfferingVisibility } from "@/lib/offerings";
 import { listSiteSlugs, loadSite } from "@/lib/sites";
@@ -50,7 +51,7 @@ export default async function HomePage() {
   return (
     <main className="mx-auto flex max-w-2xl flex-col gap-8 px-6 py-16">
       <header className="space-y-3">
-        <h1 className="text-3xl font-semibold tracking-tight text-zinc-900">Course platform</h1>
+        <h1 className="text-3xl font-semibold tracking-tight text-zinc-900">{PLATFORM_NAME}</h1>
         <p className="text-zinc-600">Live classes, webinars and recordings. Sign in to open the classes you are enrolled in.</p>
         <div className="flex flex-wrap items-center gap-4">
           <Link href="/sign-in" className="inline-flex rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800">
