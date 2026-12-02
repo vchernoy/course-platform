@@ -46,7 +46,7 @@ export default async function SitePage({ params }: Props) {
 
   return (
     <article className="lesson-mdx">
-      <SitePageStateNote view={hit.view} isTeam={hit.viewer.isTeam} />
+      <SitePageStateNote view={hit.view} isTeam={hit.viewer.isTeam} ownLabel={hit.ownLabel} />
       {hasRuNotes(source) ? <RuNotesToggle className="mb-4" /> : null}
       {content}
     </article>
