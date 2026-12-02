@@ -2,7 +2,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import yaml from "yaml";
 import { validateSiteContent } from "../lib/sites";
-import { canEnterSite, siteAssetAccess, siteListedPublicly, sitePageView, siteStateLabel } from "../lib/site-access";
+import { canEnterSite, siteAssetAccess, siteListedPublicly, sitePageOwnLabel, sitePageView, siteStateLabel } from "../lib/site-access";
 
 const NOW = Date.parse("2027-01-05T12:00:00Z");
 const site = (src: string) => validateSiteContent(yaml.parse(src));
@@ -143,3 +143,17 @@ describe("site.yaml page settings validation (#73)", () => {
     assert.deepEqual(s.pages, { a: { draft: true } });
   });
 });
+
+describe("labels for the team mark only what differs from the site", () => {
+  test("pages that follow an unlisted or draft site get no label; their own state does", () => {
+    const unlisted = site(`title: S\nvisibility: unlisted\nnavigation: []\npages:\n  a: { draft: true }\n  b: { visibility: private }\n`);
+    assert.equal(sitePageOwnLabel(unlisted, sitePageView(unlisted, "index", team, NOW)!, NOW), null);
+    assert.equal(sitePageOwnLabel(unlisted, sitePageView(unlisted, "a", team, NOW)!, NOW), "Draft");
+    assert.equal(sitePageOwnLabel(unlisted, sitePageView(unlisted, "b", team, NOW)!, NOW), "Private");
+    const draft = site(`title: S\nvisibility: public\ndraft: true\nnavigation: []\npages:\n  c: { visibility: unlisted }\n`);
+    assert.equal(sitePageOwnLabel(draft, sitePageView(draft, "index", team, NOW)!, NOW), null);
+    assert.equal(sitePageOwnLabel(draft, sitePageView(draft, "c", team, NOW)!, NOW), "Unlisted");
+    assert.equal(sitePageOwnLabel(PUBLIC, sitePageView(PUBLIC, "calc", team, NOW)!, NOW), "Unlisted");
+  });
+});
+

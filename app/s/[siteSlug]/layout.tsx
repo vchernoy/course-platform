@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { loadSite } from "@/lib/sites";
-import { canEnterSite, siteNowMs, sitePageView, siteStateLabel } from "@/lib/site-access";
+import { canEnterSite, siteNowMs, sitePageOwnLabel, sitePageView } from "@/lib/site-access";
 import { currentSiteViewer } from "@/lib/site-viewer";
 import { isSafeSlug } from "@/lib/slug";
 
@@ -34,7 +34,7 @@ export default async function SiteLayout({ children, params }: Props) {
   const navigation = site.navigation.flatMap((item) => {
     const view = sitePageView(site, item.page, viewer, now);
     if (!view?.listed) return [];
-    return [{ ...item, label: viewer.isTeam ? siteStateLabel(view) : null }];
+    return [{ ...item, label: viewer.isTeam ? sitePageOwnLabel(site, view, now) : null }];
   });
 
   return (

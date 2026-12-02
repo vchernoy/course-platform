@@ -14,7 +14,7 @@ import {
   loadSite,
 } from "@/lib/sites";
 import { isSafeSlug } from "@/lib/slug";
-import { siteNowMs, sitePageView, siteRelease, siteStateLabel } from "@/lib/site-access";
+import { siteNowMs, sitePageOwnLabel, sitePageView, siteRelease, siteStateLabel } from "@/lib/site-access";
 
 type Props = {
   params: Promise<{ siteSlug: string }>;
@@ -163,7 +163,7 @@ export default async function AdminSiteDetailPage({ params }: Props) {
             const displayTitle = getSitePageDisplayTitle(site, p);
             const href = p === "index" ? `/s/${siteSlug}` : `/s/${siteSlug}/${p}`;
             const view = sitePageView(site, p, team, now);
-            const stateLabel = view ? siteStateLabel(view) : null;
+            const stateLabel = view ? sitePageOwnLabel(site, view, now) : null;
             return (
               <li
                 key={p}

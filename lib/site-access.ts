@@ -112,3 +112,21 @@ export function siteStateLabel(view: Pick<SitePageView, "visibility" | "release"
   if (view.visibility === "unlisted") return "Unlisted";
   return null;
 }
+
+/**
+ * The label of what sets a page apart from its site, for the team's menu and page note: its own
+ * draft or schedule, or a visibility narrower than the site's. Null when the page simply follows
+ * its site (an unlisted site doesn't mark every page Unlisted; the site's own state shows on the
+ * dashboard and in admin).
+ */
+export function sitePageOwnLabel(site: SiteMeta, view: Pick<SitePageView, "visibility" | "release">, nowMs: number): string | null {
+  const siteRel = siteRelease(site, nowMs);
+  if (view.release.state !== "open" && JSON.stringify(view.release) !== JSON.stringify(siteRel)) {
+    return siteStateLabel({ visibility: view.visibility, release: view.release });
+  }
+  if (VISIBILITY_RANK[view.visibility] < VISIBILITY_RANK[effectiveSiteVisibility(site)]) {
+    return siteStateLabel({ visibility: view.visibility, release: { state: "open" } });
+  }
+  return null;
+}
+

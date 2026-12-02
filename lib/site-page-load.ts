@@ -1,9 +1,10 @@
 import { loadSite, loadSitePageSource, type SiteMeta } from "@/lib/sites";
-import { sitePageView, type SitePageView, type SiteViewer } from "@/lib/site-access";
+import { sitePageOwnLabel, sitePageView, type SitePageView, type SiteViewer } from "@/lib/site-access";
 import { currentSiteViewer } from "@/lib/site-viewer";
 import { isSafeSlug } from "@/lib/slug";
 
-export type ViewerSitePage = { site: SiteMeta; view: SitePageView; viewer: SiteViewer };
+/** `ownLabel`: what sets the page apart from its site (sitePageOwnLabel), for the team. */
+export type ViewerSitePage = { site: SiteMeta; view: SitePageView; viewer: SiteViewer; ownLabel: string | null };
 
 /**
  * A site page as the current viewer may see it, or null (render 404) when the site or page is
@@ -19,8 +20,9 @@ export async function loadSitePageForViewer(siteSlug: string, pageSlug: string):
     return null;
   }
   const viewer = await currentSiteViewer(siteSlug);
-  const view = sitePageView(site, pageSlug, viewer, Date.now());
-  return view ? { site, view, viewer } : null;
+  const now = Date.now();
+  const view = sitePageView(site, pageSlug, viewer, now);
+  return view ? { site, view, viewer, ownLabel: sitePageOwnLabel(site, view, now) } : null;
 }
 
 /** The page's MDX source, or null when the file is missing. */
