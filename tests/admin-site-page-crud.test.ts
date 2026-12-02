@@ -170,6 +170,47 @@ describe("createSitePageOnDisk / deleteSitePageOnDisk", () => {
   });
 });
 
+describe("site.yaml rewrites keep visibility settings (#73)", () => {
+  it("create and delete keep draft, opensAt, sharedWith and pages; delete drops only that page's settings", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "site-crud-"));
+    try {
+      const siteSlug = "test-site";
+      const root = path.join(tmp, "content", "sites", siteSlug);
+      fs.mkdirSync(path.join(root, "pages"), { recursive: true });
+      for (const p of ["index", "about", "secret"]) fs.writeFileSync(path.join(root, "pages", `${p}.mdx`), "# P\n", "utf8");
+      fs.writeFileSync(
+        path.join(root, "site.yaml"),
+        yaml.stringify({
+          title: "T",
+          visibility: "private",
+          draft: true,
+          opensAt: "2027-03-01",
+          sharedWith: ["a@x.com"],
+          navigation: [{ title: "Home", page: "index" }],
+          pages: { about: { draft: true }, secret: { sharedWith: ["b@x.com"], opensAt: "2027-04-01" } },
+        }),
+        "utf8"
+      );
+
+      let r = createSitePageOnDisk(tmp, siteSlug, { title: "New", slug: "new-page", addToNavigation: true });
+      assert.equal(r.ok, true);
+      let meta = tryReadSiteMetaFromYaml(tmp, siteSlug)!;
+      assert.equal(meta.draft, true);
+      assert.equal(meta.opensAt, "2027-03-01");
+      assert.deepEqual(meta.sharedWith, ["a@x.com"]);
+      assert.deepEqual(meta.pages, { about: { draft: true }, secret: { sharedWith: ["b@x.com"], opensAt: "2027-04-01" } });
+
+      r = deleteSitePageOnDisk(tmp, siteSlug, "about");
+      assert.equal(r.ok, true);
+      meta = tryReadSiteMetaFromYaml(tmp, siteSlug)!;
+      assert.deepEqual(meta.pages, { secret: { sharedWith: ["b@x.com"], opensAt: "2027-04-01" } });
+      assert.equal(meta.draft, true);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("sitePageFilesystemMutationBlockedReason", () => {
   it("matches local publish policy on Vercel", async () => {
     await withEnv({ VERCEL: "1" }, () => {

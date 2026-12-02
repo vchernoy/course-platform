@@ -5,7 +5,7 @@ const state = vi.hoisted(() => ({
   siteEditorOf: new Set<string>(),
   previewing: false,
   offerings: {} as Record<string, { visibility?: string; title: string }>,
-  sites: {} as Record<string, { visibility?: string; title: string }>,
+  sites: {} as Record<string, { visibility?: string; title: string; draft?: boolean; opensAt?: string }>,
 }));
 
 vi.mock("@/lib/authz", () => ({
@@ -68,5 +68,23 @@ describe("listings: unlisted works like a draft", () => {
     expect((await listedSites("e@x.com")).map((s) => s.slug)).toEqual(["site-public"]);
     state.previewing = false;
     expect((await listedOfferings("e@x.com", new Set(["course-public"]))).map((o) => o.slug)).toEqual(["course-unlisted"]);
+  });
+
+  it("draft, scheduled and private sites (#73): listed only for their editors, with a label", async () => {
+    state.sites = {
+      "site-public": { visibility: "public", title: "P" },
+      "site-draft": { visibility: "public", title: "D", draft: true },
+      "site-soon": { visibility: "public", title: "S", opensAt: "2999-01-01" },
+      "site-private": { visibility: "private", title: "X" },
+    };
+    state.siteEditorOf = new Set();
+    expect((await listedSites("s@x.com")).map((s) => s.slug)).toEqual(["site-public"]);
+    state.siteEditorOf = new Set(["site-draft", "site-soon", "site-private"]);
+    expect((await listedSites("e@x.com")).map((s) => [s.slug, s.label ?? null])).toEqual([
+      ["site-public", null],
+      ["site-draft", "Draft"],
+      ["site-soon", "Opens 2999-01-01"],
+      ["site-private", "Private"],
+    ]);
   });
 });

@@ -1,13 +1,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { compileSitePageMdx } from "@/lib/mdx-site-compile";
-import {
-  effectiveSiteVisibility,
-  isPublicSite,
-  loadSite,
-  loadSitePageSource,
-} from "@/lib/sites";
-import { isSafeSlug } from "@/lib/slug";
+import { loadSitePageForViewer, sitePageSourceOrNull } from "@/lib/site-page-load";
+import { SitePageStateNote } from "@/components/site/SitePageStateNote";
 import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
 import { hasRuNotes } from "@/lib/ru-notes";
 
@@ -17,54 +12,24 @@ type Props = {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { siteSlug } = await params;
-  if (!isSafeSlug(siteSlug)) {
-    return { title: "Not found" };
-  }
-  try {
-    const site = loadSite(siteSlug);
-    if (!isPublicSite(site)) {
-      return { title: "Not found" };
-    }
-    const visibility = effectiveSiteVisibility(site);
-    const robots =
-      visibility === "unlisted"
-        ? ({ index: false, follow: false } satisfies Metadata["robots"])
-        : undefined;
-    return { title: site.title, robots };
-  } catch {
-    return { title: "Not found" };
-  }
+  const hit = await loadSitePageForViewer(siteSlug, "index");
+  if (!hit) return { title: "Not found" };
+  const robots = hit.view.indexable ? undefined : ({ index: false, follow: false } satisfies Metadata["robots"]);
+  return { title: hit.site.title, robots };
 }
 
 export default async function SiteIndexPage({ params }: Props) {
   const { siteSlug } = await params;
-
-  if (!isSafeSlug(siteSlug)) {
-    notFound();
-  }
-
-  let site;
-  try {
-    site = loadSite(siteSlug);
-  } catch {
-    notFound();
-  }
-
-  if (!isPublicSite(site)) {
-    notFound();
-  }
-
-  let source: string;
-  try {
-    source = loadSitePageSource(siteSlug, "index");
-  } catch {
-    notFound();
-  }
+  const hit = await loadSitePageForViewer(siteSlug, "index");
+  if (!hit) notFound();
+  const source = sitePageSourceOrNull(siteSlug, "index");
+  if (source === null) notFound();
 
   const content = await compileSitePageMdx({ siteSlug, source });
 
   return (
     <article className="lesson-mdx">
+      <SitePageStateNote view={hit.view} isTeam={hit.viewer.isTeam} />
       {hasRuNotes(source) ? <RuNotesToggle className="mb-4" /> : null}
       {content}
     </article>

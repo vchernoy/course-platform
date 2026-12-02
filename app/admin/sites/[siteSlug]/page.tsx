@@ -14,6 +14,7 @@ import {
   loadSite,
 } from "@/lib/sites";
 import { isSafeSlug } from "@/lib/slug";
+import { siteNowMs, sitePageView, siteRelease, siteStateLabel } from "@/lib/site-access";
 
 type Props = {
   params: Promise<{ siteSlug: string }>;
@@ -54,6 +55,10 @@ export default async function AdminSiteDetailPage({ params }: Props) {
   const visibility = effectiveSiteVisibility(site);
   const pages = listSitePageSlugs(siteSlug);
   const publicOk = isPublicSite(site);
+  // The team opens every page at its real URL, drafts and private pages included (#73).
+  const now = siteNowMs();
+  const team = { email, isTeam: true };
+  const siteLabel = siteStateLabel({ visibility, release: siteRelease(site, now) });
 
   const canMutatePages = Boolean(email && canAdminMutateSite(email, siteSlug));
   const siteFsBlocked = sitePageFilesystemMutationBlockedReason();
@@ -78,7 +83,10 @@ export default async function AdminSiteDetailPage({ params }: Props) {
       <dl className="mt-6 grid gap-3 text-sm sm:grid-cols-2">
         <div className="rounded-lg border border-zinc-200 bg-white p-4 shadow-sm">
           <dt className="text-zinc-500">Visibility</dt>
-          <dd className="font-medium text-zinc-800">{visibility}</dd>
+          <dd className="font-medium text-zinc-800">
+            {visibility}
+            {site.draft ? " · draft" : site.opensAt ? ` · opens ${site.opensAt.replace("T", " ")}` : ""}
+          </dd>
         </div>
         <div className="rounded-lg border border-zinc-200 bg-white p-4 shadow-sm">
           <dt className="text-zinc-500">Public URL</dt>
@@ -91,7 +99,12 @@ export default async function AdminSiteDetailPage({ params }: Props) {
                 </Link>
               </span>
             ) : (
-              <span className="text-zinc-500">Not publicly reachable</span>
+              <span className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
+                <span className="text-zinc-500">{siteLabel ?? "Private"}: not open to visitors</span>
+                <Link href={`/s/${siteSlug}`} className="text-sm text-emerald-700 underline-offset-2 hover:underline">
+                  Open as team
+                </Link>
+              </span>
             )}
           </dd>
         </div>
@@ -148,14 +161,9 @@ export default async function AdminSiteDetailPage({ params }: Props) {
         <ul className="mt-3 space-y-3 text-sm text-zinc-800">
           {pages.map((p) => {
             const displayTitle = getSitePageDisplayTitle(site, p);
-            const href =
-              p === "index"
-                ? publicOk
-                  ? `/s/${siteSlug}`
-                  : null
-                : publicOk
-                  ? `/s/${siteSlug}/${p}`
-                  : null;
+            const href = p === "index" ? `/s/${siteSlug}` : `/s/${siteSlug}/${p}`;
+            const view = sitePageView(site, p, team, now);
+            const stateLabel = view ? siteStateLabel(view) : null;
             return (
               <li
                 key={p}
@@ -164,6 +172,11 @@ export default async function AdminSiteDetailPage({ params }: Props) {
                 <span>
                   <span className="font-medium text-zinc-900">{displayTitle}</span>
                   <span className="text-zinc-400"> · {p}</span>
+                  {stateLabel ? (
+                    <span className="ml-2 text-[0.65rem] font-semibold uppercase tracking-wider text-amber-700" data-site-state-badge>
+                      {stateLabel}
+                    </span>
+                  ) : null}
                 </span>
                 <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   {canMutatePages ? (
@@ -183,13 +196,9 @@ export default async function AdminSiteDetailPage({ params }: Props) {
                       disabledReason={createDeleteDisabledReason}
                     />
                   ) : null}
-                  {href ? (
-                    <Link href={href} className="text-xs font-medium text-emerald-700 underline-offset-2 hover:underline">
-                      Open public page
-                    </Link>
-                  ) : (
-                    <span className="text-xs text-zinc-400">Public page unavailable</span>
-                  )}
+                  <Link href={href} className="text-xs font-medium text-emerald-700 underline-offset-2 hover:underline">
+                    {stateLabel ? "Open page" : "Open public page"}
+                  </Link>
                 </span>
               </li>
             );

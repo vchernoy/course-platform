@@ -55,8 +55,9 @@ No database sync: edit YAML and reload.
 ### `/s/[siteSlug]`, `/s/[siteSlug]/[pageSlug]`
 
 - Not behind Clerk middleware — anonymous requests reach the route handler ([`middleware.ts`](../middleware.ts) does not match `/s/*`).
-- Renders MDX from **`content/sites/`** only when [`isPublicSite`](../lib/sites.ts) is true (`visibility` **`public`** or **`unlisted`** in **`site.yaml`**). **`private`** (or omitted visibility, treated as private) → **404**.
-- **`unlisted`:** page metadata sets **`robots: noindex, nofollow`** (same pattern as `/p`).
+- Each page and its metadata check the viewer with [`sitePageView`](../lib/site-access.ts) (#73): `draft` / `opensAt` (site or page) admit only the site's team (`canAdminAccessSite`: owners, editors, viewers); `private` admits the team plus `sharedWith` emails (signed in with Clerk); `public` and `unlisted` admit everyone. Anyone else → **404**. Omitted visibility is private. Rules and examples: [Content layout — Who sees a site and its pages](./content-layout.md#who-sees-a-site-and-its-pages).
+- Not public or not open: page metadata sets **`robots: noindex, nofollow`** (same pattern as `/p`).
+- Anonymous visitors cost no Clerk user lookup ([`currentSiteViewer`](../lib/site-viewer.ts) reads the session first).
 - **`../assets/`** references in site MDX rewrite to **`/api/site-assets/...`** ([`lib/mdx-site-compile.tsx`](../lib/mdx-site-compile.tsx)). Whether those URLs require Clerk depends on **`site.yaml`** visibility — see [Site asset API](#site-asset-api).
 
 ### `/p/[offeringSlug]`
@@ -107,7 +108,7 @@ Private slugs are not confirmed via `/p` (404 avoids enumeration signal).
 
 ## Visibility semantics (`site.yaml`)
 
-**`visibility`** gates **`/s/*`** public routes ([`lib/sites.ts`](../lib/sites.ts)): omitted → **`private`** → **404** on `/s/...`; **`public`** / **`unlisted`** render MDX; **`unlisted`** adds **`robots: noindex, nofollow`** (see Route behavior above).
+**`visibility`**, **`draft`**, **`opensAt`**, **`sharedWith`** and per-page **`pages:`** settings gate **`/s/*`** ([`lib/site-access.ts`](../lib/site-access.ts)): omitted visibility → **`private`** (team and `sharedWith` only, others **404**); **`public`** / **`unlisted`** render for everyone once open; anything not public or not open adds **`robots: noindex, nofollow`** (see Route behavior above).
 
 ## Middleware
 
@@ -125,8 +126,8 @@ Private slugs are not confirmed via `/p` (404 avoids enumeration signal).
 
 [`/api/site-assets/[siteSlug]/[...path]`](../app/api/site-assets/%5BsiteSlug%5D/%5B...path%5D/route.ts) serves files under **`content/sites/<siteSlug>/assets/`**.
 
-- **Public or unlisted site** ([`isPublicSite`](../lib/sites.ts)): assets are served **without Clerk**. This is intentional: `/s/*` HTML is already public for those visibilities, so direct asset URLs are not treated as a separate confidentiality layer.
-- **Private site**: requires signed-in Clerk and **`canAdminAccessSite`** (same **`sites`** scope as `/admin/sites/[siteSlug]`). No session → **401**; session without site admin access → **403**. Invalid path or missing file → **404**.
+- **Open public or unlisted site** ([`siteAssetAccess`](../lib/site-access.ts)): assets are served **without Clerk**. This is intentional: `/s/*` HTML is already public for those visibilities, so direct asset URLs are not treated as a separate confidentiality layer — including images of a draft or private page inside such a site.
+- **Private, draft or not-yet-open site**: requires signed-in Clerk and **`canAdminAccessSite`** (same **`sites`** scope as `/admin/sites/[siteSlug]`) or, once the site is open, a **`sharedWith`** email of the site or any of its pages. No session → **401**; otherwise not allowed → **403**. Invalid path or missing file → **404**.
 
 - **404:** [`app/not-found.tsx`](../app/not-found.tsx); loaders call `notFound()` for bad slugs or missing files.
 - **403:** offering layout when email lacks slug.

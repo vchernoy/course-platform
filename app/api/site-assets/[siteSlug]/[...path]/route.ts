@@ -2,21 +2,23 @@ import { createReadStream } from "fs";
 import { stat } from "fs/promises";
 import { Readable } from "node:stream";
 import { auth } from "@clerk/nextjs/server";
-import { canAdminAccessSite } from "@/lib/admin-auth";
-import { getCurrentUserEmail } from "@/lib/authz";
 import { logDevWarning, logProdDiagnostic } from "@/lib/logger";
 import { mimeForFile } from "@/lib/offering-assets";
 import { safeSiteAssetFilePath } from "@/lib/site-assets";
-import { isPublicSite, loadSite } from "@/lib/sites";
+import { loadSite } from "@/lib/sites";
+import { siteAssetAccess } from "@/lib/site-access";
+import { currentSiteViewer } from "@/lib/site-viewer";
 import { isSafeSlug } from "@/lib/slug";
 
 type RouteCtx = { params: Promise<{ siteSlug: string; path: string[] }> };
 
 /**
- * Site asset access mirrors site visibility:
- * - **Public / unlisted** (`isPublicSite`): assets are served **without** Clerk — intentional, because the site
- *   HTML on `/s/*` is already public; asset URLs are not a separate confidentiality boundary.
- * - **Private**: requires signed-in Clerk + **`canAdminAccessSite`** (same scope as `/admin/sites/[slug]`).
+ * Site asset access follows the site (lib/site-access.ts, #73):
+ * - **Open public / unlisted site:** served **without** Clerk — intentional, because the site HTML on
+ *   `/s/*` is already public; asset URLs are not a separate confidentiality boundary (images of a
+ *   draft or narrowed page inside such a site are reachable by URL).
+ * - **Private, draft or not-yet-open site:** signed-in Clerk user who is on the site's team
+ *   (`canAdminAccessSite`) or, once it is open, in its `sharedWith` (site or any page).
  */
 export async function GET(_req: Request, ctx: RouteCtx) {
   const { siteSlug, path: segments } = await ctx.params;
@@ -32,15 +34,15 @@ export async function GET(_req: Request, ctx: RouteCtx) {
     return new Response("Not found", { status: 404 });
   }
 
-  const isPublic = isPublicSite(site);
+  const now = Date.now();
+  const isPublic = siteAssetAccess(site, null, now) === "public";
 
   if (!isPublic) {
     const { userId } = await auth();
     if (!userId) {
       return new Response("Unauthorized", { status: 401 });
     }
-    const email = await getCurrentUserEmail();
-    if (!canAdminAccessSite(email, siteSlug)) {
+    if (siteAssetAccess(site, await currentSiteViewer(siteSlug), now) !== "allowed") {
       return new Response("Forbidden", { status: 403 });
     }
   }

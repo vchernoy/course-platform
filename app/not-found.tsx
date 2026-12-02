@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
+import { SignInToOpenHint } from "@/components/site/SignInToOpenHint";
 
 export const metadata: Metadata = {
   title: "Page not found",
@@ -13,6 +14,7 @@ export default function NotFound() {
         <p className="mt-3 text-zinc-600">
           The page or lesson you requested does not exist or has moved.
         </p>
+        <SignInToOpenHint />
         <Link
           href="/"
           className="mt-8 inline-flex rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800"

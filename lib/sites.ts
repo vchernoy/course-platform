@@ -3,6 +3,8 @@ import path from "path";
 import yaml from "yaml";
 import { listCollectionSlugs, readContentFile, siteDir } from "@/lib/content-roots";
 import { assertSafeSlug, isSafeSlug } from "@/lib/slug";
+import { parseReleaseFields } from "@/lib/offering-release";
+import { normalizeEmail } from "@/lib/students";
 
 export type SiteVisibility = "private" | "public" | "unlisted";
 
@@ -12,11 +14,29 @@ export type SiteNavItem = {
   page: string;
 };
 
+/**
+ * Per-page settings under `pages:` in site.yaml (#73). A page can only narrow its site's visibility;
+ * `draft` / `opensAt` hold it back for everyone but the site's team.
+ */
+export type SitePageSettings = {
+  visibility?: SiteVisibility;
+  draft?: boolean;
+  opensAt?: string;
+  /** Emails (normalized) who may open this page when it is private, besides the site's team. */
+  sharedWith?: string[];
+};
+
 /** Parsed `site.yaml` (filesystem checks happen in {@link loadSite}). */
 export type SiteMeta = {
   title: string;
   visibility?: SiteVisibility;
   navigation: SiteNavItem[];
+  draft?: boolean;
+  opensAt?: string;
+  /** Emails (normalized) who may open the private site, besides its team. */
+  sharedWith?: string[];
+  /** Settings of single pages, keyed by page slug (`index` for the home page). */
+  pages?: Record<string, SitePageSettings>;
 };
 
 
@@ -25,6 +45,34 @@ function prefix(msg: string) {
 }
 
 const VISIBILITIES = new Set<SiteVisibility>(["private", "public", "unlisted"]);
+
+/** How open a visibility is: a page may not be more open than its site. */
+export const VISIBILITY_RANK: Record<SiteVisibility, number> = { private: 0, unlisted: 1, public: 2 };
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function parseVisibility(raw: unknown, where: string): SiteVisibility | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string" || !VISIBILITIES.has(raw.trim() as SiteVisibility)) {
+    throw new Error(prefix(`${where} must be one of: private | public | unlisted`));
+  }
+  return raw.trim() as SiteVisibility;
+}
+
+function parseSharedWith(raw: unknown, where: string): string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) throw new Error(prefix(`${where} must be a list of email addresses`));
+  const out: string[] = [];
+  for (const [i, item] of raw.entries()) {
+    // Never echo the value: it is an email address.
+    if (typeof item !== "string" || !EMAIL.test(item.trim())) {
+      throw new Error(prefix(`${where}[${i}] must be an email address`));
+    }
+    const email = normalizeEmail(item);
+    if (!out.includes(email)) out.push(email);
+  }
+  return out;
+}
 
 /** Validates parsed YAML from `site.yaml` (shape only; disk checks in {@link loadSite}). */
 export function validateSiteContent(raw: unknown): SiteMeta {
@@ -38,14 +86,7 @@ export function validateSiteContent(raw: unknown): SiteMeta {
     throw new Error(prefix('"title" is required and must be a non-empty string'));
   }
 
-  if ("visibility" in o && o.visibility !== undefined) {
-    if (
-      typeof o.visibility !== "string" ||
-      !VISIBILITIES.has(o.visibility.trim() as SiteVisibility)
-    ) {
-      throw new Error(prefix(`"visibility" must be one of: private | public | unlisted`));
-    }
-  }
+  const siteVisibility = parseVisibility(o.visibility, '"visibility"');
 
   if (!("navigation" in o)) {
     throw new Error(prefix('"navigation" is required'));
@@ -80,8 +121,49 @@ export function validateSiteContent(raw: unknown): SiteMeta {
     title: o.title.trim(),
     navigation,
   };
-  if (typeof o.visibility === "string" && VISIBILITIES.has(o.visibility.trim() as SiteVisibility)) {
-    out.visibility = o.visibility.trim() as SiteVisibility;
+  if (siteVisibility) out.visibility = siteVisibility;
+  const effective = siteVisibility ?? "private";
+
+  Object.assign(out, parseReleaseFields(o, "", "site.yaml"));
+  const sharedWith = parseSharedWith(o.sharedWith, '"sharedWith"');
+  if (sharedWith) {
+    if (effective !== "private") throw new Error(prefix('"sharedWith" only applies to a private site (visibility: private)'));
+    out.sharedWith = sharedWith;
+  }
+
+  if (o.pages !== undefined) {
+    if (o.pages === null || typeof o.pages !== "object" || Array.isArray(o.pages)) {
+      throw new Error(prefix('"pages" must be a mapping of page slug to settings'));
+    }
+    const pages: Record<string, SitePageSettings> = {};
+    for (const [slug, value] of Object.entries(o.pages as Record<string, unknown>)) {
+      const where = `pages.${slug}`;
+      if (slug !== "index" && !isSafeSlug(slug)) throw new Error(prefix(`"pages" has an invalid page slug ${JSON.stringify(slug)}`));
+      if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        throw new Error(prefix(`${where} must be a mapping (visibility, draft, opensAt, sharedWith)`));
+      }
+      const row = value as Record<string, unknown>;
+      for (const key of Object.keys(row)) {
+        if (!["visibility", "draft", "opensAt", "sharedWith"].includes(key)) {
+          throw new Error(prefix(`${where}.${key} is not a page setting (use visibility, draft, opensAt, sharedWith)`));
+        }
+      }
+      const settings: SitePageSettings = parseReleaseFields(row, where, "site.yaml");
+      const visibility = parseVisibility(row.visibility, `${where}.visibility`);
+      if (visibility) {
+        if (VISIBILITY_RANK[visibility] > VISIBILITY_RANK[effective]) {
+          throw new Error(prefix(`${where}.visibility "${visibility}" is more open than the site's "${effective}"; a page can only narrow it`));
+        }
+        settings.visibility = visibility;
+      }
+      const pageShared = parseSharedWith(row.sharedWith, `${where}.sharedWith`);
+      if (pageShared) {
+        if ((visibility ?? effective) !== "private") throw new Error(prefix(`${where}.sharedWith only applies to a private page (visibility: private)`));
+        settings.sharedWith = pageShared;
+      }
+      pages[slug] = settings;
+    }
+    out.pages = pages;
   }
   return out;
 }
@@ -115,6 +197,12 @@ function verifySiteOnDisk(siteSlug: string, meta: SiteMeta): void {
   const indexPath = sitePageFilePath(siteSlug, "index");
   if (!fs.existsSync(indexPath)) {
     throw new Error(`Site "${siteSlug}" is missing required ${path.relative(process.cwd(), indexPath)}`);
+  }
+
+  for (const page of Object.keys(meta.pages ?? {})) {
+    if (!fs.existsSync(sitePageFilePath(siteSlug, page))) {
+      throw new Error(prefix(`pages.${page} has no page file (pages/${page}.mdx)`));
+    }
   }
 
   for (let i = 0; i < meta.navigation.length; i++) {
@@ -204,7 +292,7 @@ export function effectiveSiteVisibility(meta: SiteMeta): SiteVisibility {
   return meta.visibility ?? "private";
 }
 
-/** Whether this site may be rendered on public `/s/*` routes (public or unlisted). */
+/** Whether the site's visibility lets visitors in (public or unlisted). Drafts and per-page settings: lib/site-access.ts. */
 export function isPublicSite(meta: SiteMeta): boolean {
   const v = effectiveSiteVisibility(meta);
   return v === "public" || v === "unlisted";

@@ -72,6 +72,23 @@ export function writeSiteYaml(projectRoot: string, siteSlug: string, meta: SiteM
   if (meta.visibility !== undefined) {
     doc.visibility = meta.visibility;
   }
+  // Keep every visibility setting (#73): dropping one would publish a draft or a private page.
+  if (meta.draft) doc.draft = true;
+  if (meta.opensAt !== undefined) doc.opensAt = meta.opensAt;
+  if (meta.sharedWith?.length) doc.sharedWith = [...meta.sharedWith];
+  if (meta.pages && Object.keys(meta.pages).length > 0) {
+    doc.pages = Object.fromEntries(
+      Object.entries(meta.pages).map(([slug, p]) => [
+        slug,
+        {
+          ...(p.visibility !== undefined ? { visibility: p.visibility } : {}),
+          ...(p.draft ? { draft: true } : {}),
+          ...(p.opensAt !== undefined ? { opensAt: p.opensAt } : {}),
+          ...(p.sharedWith?.length ? { sharedWith: [...p.sharedWith] } : {}),
+        },
+      ])
+    );
+  }
   fs.writeFileSync(yamlPath, yaml.stringify(doc), "utf8");
 }
 
@@ -181,7 +198,9 @@ export function deleteSitePageOnDisk(
 
   try {
     const nextNav = meta.navigation.filter((n) => n.page !== pageSlug);
-    const nextMeta: SiteMeta = { ...meta, navigation: nextNav };
+    // Drop the deleted page's own settings, or the site would fail validation (no page file).
+    const nextPages = meta.pages ? Object.fromEntries(Object.entries(meta.pages).filter(([slug]) => slug !== pageSlug)) : undefined;
+    const nextMeta: SiteMeta = { ...meta, navigation: nextNav, pages: nextPages };
     writeSiteYaml(projectRoot, siteSlug, nextMeta);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
