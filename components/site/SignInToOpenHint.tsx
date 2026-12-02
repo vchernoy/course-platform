@@ -1,13 +1,18 @@
 "use client";
 
 import Link from "next/link";
+import { useAuth } from "@clerk/nextjs";
 
 /**
  * On a 404 for a signed-out visitor: a private page shared with someone (#73) is "not found" until
  * they sign in with the email it was shared with. Shown on every 404, so it doesn't reveal whether a
- * private page exists. The link returns to the current same-site path after sign-in.
+ * private page exists. The link returns to the current same-site path after sign-in. Decided in the
+ * browser: the 404 also renders for paths the Clerk middleware skips (e.g. /missing.png), where a
+ * server-side auth() call would throw.
  */
 export function SignInToOpenHint() {
+  const { isLoaded, isSignedIn } = useAuth();
+  if (!isLoaded || isSignedIn) return null;
   return (
     <p className="mt-3 text-sm text-zinc-600">
       If someone shared a private page with you,{" "}
