@@ -2,7 +2,8 @@ import { auth } from "@clerk/nextjs/server";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { isPublicOfferingLanding, listOfferingSlugs, loadOffering, effectiveOfferingVisibility } from "@/lib/offerings";
-import { effectiveSiteVisibility, listSiteSlugs, loadSite } from "@/lib/sites";
+import { listSiteSlugs, loadSite } from "@/lib/sites";
+import { siteListedPublicly } from "@/lib/site-access";
 
 function signUpLinkEnabled(): boolean {
   const v = process.env.NEXT_PUBLIC_SHOW_SIGN_UP_LINK;
@@ -28,7 +29,7 @@ function publicListings() {
     for (const slug of listSiteSlugs()) {
       try {
         const s = loadSite(slug);
-        if (effectiveSiteVisibility(s) === "public") sites.push({ slug, title: s.title });
+        if (siteListedPublicly(s, Date.now())) sites.push({ slug, title: s.title });
       } catch {
         /* skip invalid sites */
       }

@@ -31,10 +31,11 @@ export function parseOpensAt(value: string): number | null {
 }
 
 /** Validates the optional `draft` / `opensAt` fields of a module or lesson in offering.yaml. */
-export function parseReleaseFields(raw: Record<string, unknown>, where: string): ReleaseFields {
+export function parseReleaseFields(raw: Record<string, unknown>, where: string, file = "offering.yaml"): ReleaseFields {
   const out: ReleaseFields = {};
+  const at = where ? `${where}.` : "";
   if (raw.draft !== undefined) {
-    if (typeof raw.draft !== "boolean") throw new Error(`offering.yaml: ${where}.draft must be true or false`);
+    if (typeof raw.draft !== "boolean") throw new Error(`${file}: ${at}draft must be true or false`);
     if (raw.draft) out.draft = true;
   }
   if (raw.opensAt !== undefined) {
@@ -43,7 +44,7 @@ export function parseReleaseFields(raw: Record<string, unknown>, where: string):
       ? raw.opensAt.toISOString().replace(/T00:00:00\.000Z$/, "")
       : typeof raw.opensAt === "string" ? raw.opensAt.trim() : "";
     if (parseOpensAt(value) === null) {
-      throw new Error(`offering.yaml: ${where}.opensAt must be a date (YYYY-MM-DD) or a date-time with an offset (2027-01-10T09:00:00-08:00)`);
+      throw new Error(`${file}: ${at}opensAt must be a date (YYYY-MM-DD) or a date-time with an offset (2027-01-10T09:00:00-08:00)`);
     }
     out.opensAt = value;
   }
@@ -51,7 +52,7 @@ export function parseReleaseFields(raw: Record<string, unknown>, where: string):
 }
 
 /** The later of two opensAt values. */
-function laterOpensAt(a?: string, b?: string): string | undefined {
+export function laterOpensAt(a?: string, b?: string): string | undefined {
   if (!a) return b;
   if (!b) return a;
   return parseOpensAt(a)! >= parseOpensAt(b)! ? a : b;

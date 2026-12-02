@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
-import { isPublicSite, loadSite } from "@/lib/sites";
+import { loadSite } from "@/lib/sites";
+import { canEnterSite, siteNowMs, sitePageView, siteStateLabel } from "@/lib/site-access";
+import { currentSiteViewer } from "@/lib/site-viewer";
 import { isSafeSlug } from "@/lib/slug";
 
 type Props = {
@@ -23,9 +25,17 @@ export default async function SiteLayout({ children, params }: Props) {
     notFound();
   }
 
-  if (!isPublicSite(site)) {
+  // Pages check themselves too (lib/site-page-load.ts); the menu lists only what this viewer may open.
+  const viewer = await currentSiteViewer(siteSlug);
+  const now = siteNowMs();
+  if (!canEnterSite(site, viewer, now)) {
     notFound();
   }
+  const navigation = site.navigation.flatMap((item) => {
+    const view = sitePageView(site, item.page, viewer, now);
+    if (!view?.listed) return [];
+    return [{ ...item, label: viewer.isTeam ? siteStateLabel(view) : null }];
+  });
 
   return (
     <div className="min-h-screen bg-zinc-50">
@@ -34,14 +44,19 @@ export default async function SiteLayout({ children, params }: Props) {
           <Link href={`/s/${siteSlug}`} className="text-lg font-semibold text-zinc-900 hover:underline">
             {site.title}
           </Link>
-          {site.navigation.length > 0 ? (
+          {navigation.length > 0 ? (
             <nav className="flex flex-wrap gap-x-4 gap-y-2 text-sm text-zinc-600">
-              {site.navigation.map((item) => {
+              {navigation.map((item) => {
                 const href =
                   item.page === "index" ? `/s/${siteSlug}` : `/s/${siteSlug}/${item.page}`;
                 return (
                   <Link key={`${item.page}:${item.title}`} href={href} className="hover:text-zinc-900">
                     {item.title}
+                    {item.label ? (
+                      <span className="ml-1.5 whitespace-nowrap align-[0.1em] text-[0.625rem] font-semibold uppercase leading-none tracking-wider text-amber-700" data-site-state-badge>
+                        {item.label}
+                      </span>
+                    ) : null}
                   </Link>
                 );
               })}

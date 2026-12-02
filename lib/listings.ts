@@ -7,10 +7,12 @@ import {
   loadOffering,
   type OfferingMeta,
 } from "@/lib/offerings";
-import { effectiveSiteVisibility, isPublicSite, listSiteSlugs, loadSite } from "@/lib/sites";
+import { effectiveSiteVisibility, listSiteSlugs, loadSite } from "@/lib/sites";
+import { siteListedPublicly, siteRelease, siteStateLabel } from "@/lib/site-access";
 
 export type ListedOffering = { slug: string; offering: OfferingMeta; unlisted: boolean };
-export type ListedSite = { slug: string; title: string; unlisted: boolean };
+/** `label` (Draft, Opens …, Private, Unlisted) is set only for sites listed because the viewer edits them. */
+export type ListedSite = { slug: string; title: string; unlisted: boolean; label?: string };
 
 /**
  * Which listings a viewer sees. Public items are listed for everyone. Unlisted ones work like
@@ -46,13 +48,20 @@ export async function listedSites(email: string | undefined): Promise<ListedSite
   // Editors previewing as a student or visitor see what those see (the mode is per user, so any
   // offering they edit reports it; null when they edit none).
   const previewing = await previewingAnywhere(email);
+  const now = Date.now();
   const out: ListedSite[] = [];
   for (const slug of safeList(listSiteSlugs)) {
     try {
       const site = loadSite(slug);
-      if (!isPublicSite(site)) continue;
-      const v = listingVisible(effectiveSiteVisibility(site), !previewing && canAdminMutateSite(email, slug));
-      if (v.show) out.push({ slug, title: site.title, unlisted: v.unlisted });
+      const visibility = effectiveSiteVisibility(site);
+      const editor = !previewing && canAdminMutateSite(email, slug);
+      if (siteListedPublicly(site, now)) {
+        out.push({ slug, title: site.title, unlisted: false });
+      } else if (editor) {
+        // Unlisted, private, draft and scheduled sites: listed for their editors only, marked (#73).
+        const label = siteStateLabel({ visibility, release: siteRelease(site, now) });
+        out.push({ slug, title: site.title, unlisted: visibility === "unlisted", ...(label ? { label } : {}) });
+      }
     } catch {
       continue;
     }

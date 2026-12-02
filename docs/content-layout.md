@@ -171,11 +171,51 @@ Binary files (images, PDFs, etc.) served through [`app/api/offering-assets/[offe
 
 Path: **`content/sites/<siteSlug>/`**
 
-- **`site.yaml`** — validated by [`lib/sites.ts`](../lib/sites.ts). Required: **`title`** (non-empty string), **`navigation`** (array; may be empty). Each nav item has **`title`** and **`page`** (`index` for the home file, or any safe slug matching a page file). Optional **`visibility`**: `private` \| `public` \| `unlisted` (omitted → **`private`**). **`loadSite`** also requires **`pages/index.mdx`** and that every **`navigation[].page`** resolves to an existing **`pages/<page>.mdx`** (for `index`, **`pages/index.mdx`**).
+- **`site.yaml`** — validated by [`lib/sites.ts`](../lib/sites.ts). Required: **`title`** (non-empty string), **`navigation`** (array; may be empty). Each nav item has **`title`** and **`page`** (`index` for the home file, or any safe slug matching a page file). Optional **`visibility`**: `private` \| `public` \| `unlisted` (omitted → **`private`**), **`draft`**, **`opensAt`**, **`sharedWith`** and per-page **`pages:`** settings (see [Who sees a site and its pages](#who-sees-a-site-and-its-pages)). **`loadSite`** also requires **`pages/index.mdx`** and that every **`navigation[].page`** resolves to an existing **`pages/<page>.mdx`** (for `index`, **`pages/index.mdx`**).
 - **`pages/index.mdx`** — rendered at **`/s/<siteSlug>`**.
 - **`pages/<pageSlug>.mdx`** — rendered at **`/s/<siteSlug>/<pageSlug>`** (requests to **`/s/<siteSlug>/index`** redirect to **`/s/<siteSlug>`**).
 
-Public routing mirrors offerings: **`private`** yields **404** on `/s/*`; **`unlisted`** sets **`robots: noindex, nofollow`**.
+### Who sees a site and its pages
+
+Two separate questions ([#73](https://github.com/vchernoy/course-platform/issues/73)):
+
+- **Is it finished?** `draft: true` or `opensAt` (same format as for lessons) on the whole site or one page. Until it opens, only the site's **team** (owners, editors and viewers with a `sites` scope in [`config/admins.yaml`](../config/admins.yaml)) can open it, whatever its visibility. A scheduled page opens on its own, no deploy needed.
+- **Who sees it once it is?** `visibility`:
+  - `public`: everyone; listed on the home page; indexed by search engines;
+  - `unlisted`: anyone with the link; not listed, not indexed (`noindex, nofollow`);
+  - `private` (the default): the team, plus the people in **`sharedWith`**, signed in with that email. Everyone else gets **404**.
+
+```yaml
+title: Investing for Beginners
+visibility: public
+navigation:
+  - { title: The course, page: index }
+  - { title: Compound interest, page: compound }
+pages:
+  compound: { visibility: unlisted }      # link only, not in the menu, not indexed
+  new-post: { draft: true }               # team only, marked Draft
+  spring-sale: { opensAt: "2027-03-01T09:00:00-08:00" }
+  review-copy:
+    visibility: private
+    sharedWith:                            # emails: keep them in a private content repository
+      - reviewer@example.com
+```
+
+| `draft` / not open yet | `visibility` | Who can open it | In the menu | Indexed |
+|---|---|---|---|---|
+| yes | any | the team | the team (marked) | no |
+| no | private | the team + `sharedWith` | for them | no |
+| no | unlisted | anyone with the link | only if the whole site is unlisted | no |
+| no | public | everyone | yes | yes |
+
+Rules:
+
+- A page can only **narrow** its site (`public` › `unlisted` › `private`); a wider page is a validation error. `sharedWith` is allowed only where the result is private.
+- A draft or not-yet-open site hides all its pages. A page opens at the later of its own and its site's `opensAt`; `draft` always wins.
+- A site's `sharedWith` people see all its private pages; a page's `sharedWith` adds people for that page only.
+- The menu (`navigation`) lists only pages the viewer may open. The team sees every page, with a label (Draft, Opens …, Private, Unlisted) and a note at the top of the page.
+- Keys under `pages:` must name existing page files; unknown settings are errors.
+- This is about visibility. The admin editor's **draft** (save / discard / publish) is about unpublished edits to a file.
 
 ### `assets/` (sites)
 
@@ -183,8 +223,8 @@ Path: **`content/sites/<siteSlug>/assets/`**
 
 Optional binaries (images, PDFs, text files, etc.). Served via [**`/api/site-assets/[siteSlug]/[...path]`**](../app/api/site-assets/%5BsiteSlug%5D/%5B...path%5D/route.ts):
 
-- **Public or unlisted** site: assets are served **without Clerk** (same visibility as `/s/*` HTML — intentionally public at the asset URL once linked from public pages).
-- **Private** site: requires **Clerk** + **site admin** access (`sites` row in [`config/admins.yaml`](../config/admins.yaml)); see [Auth and visibility — Site asset API](./auth-and-visibility.md#site-asset-api).
+- **Open public or unlisted** site: assets are served **without Clerk** (same as `/s/*` HTML — intentionally public at the asset URL). Assets belong to the site, not a page: images of a draft or private page inside such a site are reachable by URL.
+- **Private, draft or not-yet-open** site: requires **Clerk** and the site's team (`sites` row in [`config/admins.yaml`](../config/admins.yaml)) or, once open, a `sharedWith` email of the site or any of its pages; see [Auth and visibility — Site asset API](./auth-and-visibility.md#site-asset-api).
 
 MDX under **`pages/`** rewrites **`](../assets/...`** to that API (see [`prepareSiteMdxSource`](../lib/mdx-site-compile.tsx)). Path segments must satisfy **[`isSafeAssetSegment`](../lib/slug.ts)** after URL decoding.
 

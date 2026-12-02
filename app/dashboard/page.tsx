@@ -105,14 +105,14 @@ function OfferingCard({ slug, offering, accessUntil, unlisted, nextLive, news }:
   );
 }
 
-function UnlistedBadge() {
+function UnlistedBadge({ label = "Unlisted" }: { label?: string }) {
   return (
     <span
       className="inline-flex rounded-full border border-dashed border-zinc-400 px-2 py-0.5 text-[0.65rem] font-semibold uppercase tracking-wider text-zinc-600"
-      title="Not listed for students and visitors; reachable by link. You see it because you edit it."
+      title={label === "Unlisted" ? "Not listed for students and visitors; reachable by link. You see it because you edit it." : "Not listed for students and visitors. You see it because you edit it."}
       data-unlisted
     >
-      Unlisted
+      {label}
     </span>
   );
 }
@@ -157,7 +157,7 @@ function AvailableSection({ offerings, sites }: { offerings: ListedOffering[]; s
               <Link href={`/s/${site.slug}`} className="text-zinc-800 underline-offset-2 hover:underline">
                 {site.title}
               </Link>
-              {site.unlisted ? <UnlistedBadge /> : null}
+              {site.label ? <UnlistedBadge label={site.label} /> : site.unlisted ? <UnlistedBadge /> : null}
             </li>
           ))}
         </ul>
