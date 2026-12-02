@@ -6,10 +6,16 @@ import "@vchernoy/active-runtime/style.css";
 import "./styles.css";
 import { RU_NOTES_BOOT_SCRIPT } from "@/lib/ru-notes";
 import { STYLE_BOOT_SCRIPT } from "@/lib/styles";
+import { PLATFORM_NAME, PLATFORM_TAGLINE } from "@/lib/brand";
 
 export const metadata: Metadata = {
-  title: "Course platform",
-  description: "Local-file LMS prototype",
+  title: PLATFORM_NAME,
+  description: PLATFORM_TAGLINE,
+  applicationName: PLATFORM_NAME,
+  // Absolute URLs for link previews; on Vercel Next.js otherwise falls back to the production URL.
+  ...(process.env.SITE_URL ? { metadataBase: new URL(process.env.SITE_URL) } : {}),
+  openGraph: { siteName: PLATFORM_NAME, type: "website" },
+  twitter: { card: "summary_large_image" },
 };
 
 export default function RootLayout({

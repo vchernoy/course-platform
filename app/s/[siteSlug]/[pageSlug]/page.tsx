@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { compileSitePageMdx } from "@/lib/mdx-site-compile";
 import { loadSitePageForViewer, sitePageSourceOrNull } from "@/lib/site-page-load";
 import { SitePageStateNote } from "@/components/site/SitePageStateNote";
+import { sitePageDescription, sitePageTitle } from "@/lib/site-page-meta";
 import { isSafeSlug } from "@/lib/slug";
 import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
 import { hasRuNotes } from "@/lib/ru-notes";
@@ -11,11 +12,6 @@ type Props = {
   params: Promise<{ siteSlug: string; pageSlug: string }>;
 };
 
-function pageTitleForMeta(siteTitle: string, pageSlug: string, navigation: { title: string; page: string }[]) {
-  const hit = navigation.find((n) => n.page === pageSlug);
-  if (hit) return `${hit.title} · ${siteTitle}`;
-  return `${pageSlug} · ${siteTitle}`;
-}
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { siteSlug, pageSlug } = await params;
@@ -23,7 +19,16 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const hit = await loadSitePageForViewer(siteSlug, pageSlug);
   if (!hit) return { title: "Not found" };
   const robots = hit.view.indexable ? undefined : ({ index: false, follow: false } satisfies Metadata["robots"]);
-  return { title: pageTitleForMeta(hit.site.title, pageSlug, hit.site.navigation), robots };
+  const source = sitePageSourceOrNull(siteSlug, pageSlug);
+  const pageTitle = sitePageTitle(hit.site, pageSlug, source);
+  const description = sitePageDescription(source);
+  return {
+    title: `${pageTitle} · ${hit.site.title}`,
+    description,
+    robots,
+    // The author's site is the brand here, not the platform (the preview image says "Powered by ActivePress").
+    openGraph: { title: pageTitle, description, siteName: hit.site.title, type: "article" },
+  };
 }
 
 export default async function SitePage({ params }: Props) {

@@ -217,6 +217,17 @@ Rules:
 - Keys under `pages:` must name existing page files; unknown settings are errors.
 - This is about visibility. The admin editor's **draft** (save / discard / publish) is about unpublished edits to a file.
 
+### Link previews and branding
+
+The platform is **ActivePress** ([`lib/brand.ts`](../lib/brand.ts)): its icons (`app/icon.svg`, `app/favicon.ico`, `app/apple-icon.png`, `public/icon-*.png`, sources in `brand/`) and its default link preview (`app/opengraph-image.png`) apply to the home page, sign-in, dashboard and course pages.
+
+A site is the author's brand. Each public site page gets its own preview image ([`lib/og-card.tsx`](../lib/og-card.tsx)) with the site title, the page title and a short description, and "Powered by ActivePress":
+
+- **Title:** the home page uses the site title; other pages use their menu title, else their first `#` heading, else the slug.
+- **Description:** the page's first prose paragraph, about 160 characters.
+- Pages a visitor can't open (draft, scheduled, private, missing) get the generic ActivePress card, so a preview never reveals them.
+- Site pages also carry `og:title`, `og:description` and `og:site_name` (the site title), and a "Powered by ActivePress" footer.
+
 ### `assets/` (sites)
 
 Path: **`content/sites/<siteSlug>/assets/`**

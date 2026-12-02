@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
+import { PLATFORM_NAME } from "@/lib/brand";
 
 export default function PublicOfferingLayout({ children }: { children: ReactNode }) {
   return (
@@ -7,7 +8,7 @@ export default function PublicOfferingLayout({ children }: { children: ReactNode
       <header className="border-b border-zinc-200 bg-white">
         <div className="mx-auto flex max-w-3xl items-center px-6 py-4">
           <Link href="/" className="text-sm font-semibold text-zinc-900 hover:text-zinc-700">
-            Course platform
+            {PLATFORM_NAME}
           </Link>
         </div>
       </header>

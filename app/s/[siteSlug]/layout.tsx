@@ -5,6 +5,7 @@ import { loadSite } from "@/lib/sites";
 import { canEnterSite, siteNowMs, sitePageOwnLabel, sitePageView } from "@/lib/site-access";
 import { currentSiteViewer } from "@/lib/site-viewer";
 import { isSafeSlug } from "@/lib/slug";
+import { PLATFORM_NAME } from "@/lib/brand";
 
 type Props = {
   children: ReactNode;
@@ -65,6 +66,12 @@ export default async function SiteLayout({ children, params }: Props) {
         </div>
       </header>
       <div className="mx-auto max-w-3xl px-6 py-10">{children}</div>
+      <footer className="mx-auto max-w-3xl px-6 pb-10 text-xs text-zinc-500">
+        Powered by{" "}
+        <Link href="/" className="font-medium text-zinc-600 underline-offset-2 hover:underline">
+          {PLATFORM_NAME}
+        </Link>
+      </footer>
     </div>
   );
 }
