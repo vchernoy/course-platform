@@ -1,11 +1,15 @@
 # Go-live checklist
 
+## Domains
+
+The platform is **ActivePress** at `https://activepress.app` (DNS in Cloudflare, records **DNS only**, served by Vercel). `activepress.net`, `activepress.dev` and the `www` variants are added in Vercel as **308 redirects** to `activepress.app` (add each one separately, without "Include apex and www variants"). The old `course-platform.vchernoy.xyz` still serves the site until Stripe and Clerk use the new address; then it becomes a 308 redirect too.
+
 Steps for the owner to take the site from test mode (Clerk development keys, Stripe sandbox) to real students and real payments. Keys go into **Vercel → Project → Settings → Environment Variables (Production)** only. Never put them in a repository, an issue or a chat. After changing variables, redeploy: Vercel → Deployments → ⋯ → Redeploy.
 
 ## 1. Clerk (sign-in) production instance
 
 1. Clerk dashboard: create the **production** instance for the app.
-2. Add the domain `course-platform.vchernoy.xyz` and the DNS records Clerk shows, at your DNS provider. Wait until Clerk shows them as verified.
+2. Add the domain `activepress.app` and the DNS records Clerk shows in Cloudflare (zone activepress.app), **DNS only** (grey cloud). Wait until Clerk shows them as verified.
 3. Turn on the sign-in methods you want (email code or link, Google, …), the same as in development.
 4. Vercel (Production):
    - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` = `pk_live_…`
@@ -20,7 +24,8 @@ Steps for the owner to take the site from test mode (Clerk development keys, Str
    - *Checkout Sessions*: **Write**. Write includes reading sessions, which refunds need to find the purchase.
    - Everything else: **None**.
 3. **Webhook** (Developers → Webhooks → Add endpoint), live mode:
-   - URL: `https://course-platform.vchernoy.xyz/api/stripe/webhook`
+   - URL: `https://activepress.app/api/stripe/webhook`
+   - Stripe does **not** follow redirects. An endpoint on the old `course-platform.vchernoy.xyz` stops receiving events once that address redirects, so add the new endpoint (and its secret) first, check a test payment, and only then turn on the redirect.
    - Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `charge.refunded`
 4. Vercel (Production):
    - `STRIPE_SECRET_KEY` = the live restricted key (`rk_live_…`)

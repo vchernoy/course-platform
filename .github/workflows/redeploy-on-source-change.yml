@@ -8,7 +8,7 @@ name: Redeploy when content sources change
 # Setup (repository Settings → Secrets and variables → Actions):
 #   VERCEL_DEPLOY_HOOK  secret: a Vercel deploy hook for branch main (it can only start a build)
 #   SOURCES_READ_TOKEN  secret: a read-only fine-grained token for the private source repositories
-#   SITE_URL            variable (optional): defaults to https://course-platform.vchernoy.xyz
+#   SITE_URL            variable (optional): defaults to https://activepress.app
 
 on:
   schedule:
@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      SITE_URL: ${{ vars.SITE_URL || 'https://course-platform.vchernoy.xyz' }}
+      SITE_URL: ${{ vars.SITE_URL || 'https://activepress.app' }}
       SOURCES_READ_TOKEN: ${{ secrets.SOURCES_READ_TOKEN }}
       HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
       DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
