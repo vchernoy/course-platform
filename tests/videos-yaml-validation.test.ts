@@ -42,10 +42,10 @@ describe("validateVideosContent", () => {
       () =>
         validateVideosContent({
           videos: {
-            x: { provider: "youtube", videoId: "1" },
+            x: { provider: "dailymotion", videoId: "1" },
           },
         }),
-      /provider must be "vimeo", "cloudflare" or "bunny"/
+      /provider must be "youtube", "vimeo", "cloudflare" or "bunny"/
     );
   });
 

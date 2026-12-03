@@ -160,7 +160,25 @@ Because the pages are rendered per request, a scheduled page opens at its time w
 
 Path: `content/offerings/<offeringSlug>/videos.yaml`
 
-Optional registry for `<VideoPlayer assetId="..." />`. Keys are asset ids (slug-like). Entries include `provider` (`bunny` \| `vimeo` \| `cloudflare`), provider-specific ids, optional `title`. For paid recordings use `provider: bunny` with `libraryId` and `videoId` ([Bunny Stream](./video-bunny.md)).
+Optional registry for `<VideoPlayer assetId="..." />`. Keys are asset ids (slug-like). Entries include `provider` (`bunny` \| `youtube` \| `vimeo` \| `cloudflare`), provider-specific ids, optional `title`. For paid recordings use `provider: bunny` with `libraryId` and `videoId` ([Bunny Stream](./video-bunny.md)). `youtube` takes the 11-character `videoId` and embeds through youtube-nocookie.com.
+
+`limited: true | false` says whether a video plays only until the student's recordings date (`access.recordings` in `offering.yaml`; see [Selling a course](./selling-a-course.md#lessons-forever-recordings-for-a-while)). Default: Bunny videos are limited, others are not.
+
+```yaml
+videos:
+  lesson-01-recording:
+    provider: bunny
+    libraryId: 123456
+    videoId: c5bf84e8-…          # limited by default
+  intro-to-roth:
+    provider: youtube
+    videoId: dQw4w9WgXcQ         # always open
+  bonus-qa:
+    provider: bunny
+    libraryId: 123456
+    videoId: 9f2e…
+    limited: false               # a Bunny video that never expires
+```
 
 See [MDX authoring](./mdx-authoring.md) for embed patterns and env vars.
 

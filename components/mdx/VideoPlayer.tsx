@@ -3,12 +3,21 @@ import { bunnyEmbedUrl, isValidBunnyLibraryId, isValidBunnyVideoId } from "@/lib
 import { logDevWarning, logProdDiagnostic } from "@/lib/logger";
 import { customerOfOffering } from "@/lib/content-roots";
 import { bunnyLibraryOwner } from "@/lib/sources";
+import { YOUTUBE_ID_RE } from "@/lib/offering-videos";
+import { formatRecordingsDate, isLimitedVideo } from "@/lib/recordings";
 
 /**
  * Who a video is being rendered for. Set only by server code from the lesson's offering, never from
  * MDX props. Bunny links are signed only when this customer owns the video's library.
  */
-type SigningScope = { customer: string | null };
+type SigningScope = {
+  customer: string | null;
+  /**
+   * The viewer's recordings date (#37). When `open` is false, limited videos show "available until"
+   * instead of a player, and no Bunny link is signed.
+   */
+  recordings?: { until: string | null; open: boolean };
+};
 
 /**
  * Direct iframe embed props (Vimeo, Cloudflare Stream or Bunny Stream). Not DRM — see README.
@@ -19,7 +28,13 @@ type SigningScope = { customer: string | null };
  * For MDX inside a lesson, the page wraps {@link createLessonVideoPlayer} so you can also pass
  * `{ assetId }` and resolve rows from `content/offerings/<slug>/videos.yaml`.
  */
-export type VideoPlayerProps =
+export type VideoPlayerProps = (
+  | {
+      provider: "youtube";
+      videoId: string;
+      title?: string;
+      poster?: string;
+    }
   | {
       provider: "vimeo";
       videoId: string;
@@ -41,7 +56,8 @@ export type VideoPlayerProps =
       videoId: string;
       title?: string;
       poster?: string;
-    };
+    }
+) & { limited?: boolean };
 
 /** Props MDX may pass: registry id or full direct {@link VideoPlayerProps}. */
 export type VideoPlayerMdxProps = { assetId: string } | VideoPlayerProps;
@@ -65,7 +81,30 @@ export function VideoPlayer(props: VideoPlayerProps) {
 function renderVideo(props: VideoPlayerProps, scope: SigningScope) {
   let iframeSrc: string | null = null;
 
-  if (props.provider === "vimeo") {
+  if (scope.recordings && !scope.recordings.open && isLimitedVideo(props)) {
+    return (
+      <figure className="my-8" data-recording-expired>
+        {props.title ? <figcaption className="mb-2 text-sm font-medium text-zinc-800">{props.title}</figcaption> : null}
+        <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-6 text-center text-sm text-zinc-600">
+          {scope.recordings.until
+            ? `This recording was available until ${formatRecordingsDate(scope.recordings.until)}.`
+            : "This recording is no longer available."}
+        </div>
+      </figure>
+    );
+  }
+
+  if (props.provider === "youtube") {
+    const id = String(props.videoId ?? "").trim();
+    if (!YOUTUBE_ID_RE.test(id)) {
+      return (
+        <div className="my-8 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          YouTube video needs the 11-character <code className="font-mono">videoId</code>.
+        </div>
+      );
+    }
+    iframeSrc = `https://www.youtube-nocookie.com/embed/${id}`;
+  } else if (props.provider === "vimeo") {
     const q = props.privacyHash ? `?h=${encodeURIComponent(props.privacyHash)}` : "";
     iframeSrc = `https://player.vimeo.com/video/${props.videoId}${q}`;
   } else if (props.provider === "cloudflare") {
@@ -148,8 +187,8 @@ function renderVideo(props: VideoPlayerProps, scope: SigningScope) {
  * `offeringSlug` sets the signing scope: Bunny videos are signed only for libraries that the
  * offering's customer lists under `bunnyLibraries` in config/sources.yaml.
  */
-export function createLessonVideoPlayer(videos: CourseVideoMap, offeringSlug?: string) {
-  const scope: SigningScope = { customer: offeringSlug ? customerOfOffering(offeringSlug) : null };
+export function createLessonVideoPlayer(videos: CourseVideoMap, offeringSlug?: string, recordings?: SigningScope["recordings"]) {
+  const scope: SigningScope = { customer: offeringSlug ? customerOfOffering(offeringSlug) : null, ...(recordings ? { recordings } : {}) };
   return function VideoPlayerMdx(props: VideoPlayerMdxProps) {
     const maybeAssetId = (props as { assetId?: unknown }).assetId;
     const assetId = typeof maybeAssetId === "string" ? maybeAssetId.trim() : "";

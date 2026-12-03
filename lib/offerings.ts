@@ -55,6 +55,9 @@ export type OfferingEnrollment = {
   /** Extra line under the button, e.g. "Includes recordings for 3 months". */
   note?: string;
 };
+export type RecordingsFrom = "end" | "joined" | "later-of-end-or-joined";
+const RECORDINGS_FROM = new Set<RecordingsFrom>(["end", "joined", "later-of-end-or-joined"]);
+
 export type OfferingVisibility = "private" | "public" | "unlisted";
 
 /** Loaded from `offering.yaml`. Same shape used by sidebar / lesson pages (formerly “course”). */
@@ -74,7 +77,13 @@ export type OfferingMeta = {
   /** Paid enrollment for the public page; omitted means no enrollment button. */
   enrollment?: OfferingEnrollment;
   /** How long access lasts, counted from the purchase date (e.g. `course: 3 months`). */
-  access?: { course?: Duration };
+  access?: {
+    course?: Duration;
+    /** How long limited recordings stay open (#37; lib/recordings.ts). None: not limited separately. */
+    recordings?: Duration;
+    /** What the recordings period counts from. Default later-of-end-or-joined. */
+    from?: RecordingsFrom;
+  };
   /** Email enrolled students the day before each live session (lib/session-reminders.ts). Off by default. */
   liveReminders?: boolean;
 };
@@ -377,11 +386,28 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
       throw new Error(prefix("access must be a mapping, e.g. access: { course: 3 months }"));
     }
     const a = o.access as Record<string, unknown>;
+    const access: NonNullable<OfferingMeta["access"]> = {};
     if (a.course !== undefined) {
       const course = parseDuration(a.course);
       if (!course) throw new Error(prefix('access.course must be a length like "3 months", "90 days" or "1 year"'));
-      out.access = { course };
+      access.course = course;
     }
+    if (a.recordings !== undefined) {
+      const recordings = parseDuration(a.recordings);
+      if (!recordings) throw new Error(prefix('access.recordings must be a length like "4 months", "90 days" or "6 weeks"'));
+      access.recordings = recordings;
+    }
+    if (a.from !== undefined) {
+      if (typeof a.from !== "string" || !RECORDINGS_FROM.has(a.from.trim() as RecordingsFrom)) {
+        throw new Error(prefix("access.from must be end, joined or later-of-end-or-joined"));
+      }
+      if (!access.recordings) throw new Error(prefix("access.from needs access.recordings (how long recordings stay open)"));
+      access.from = a.from.trim() as RecordingsFrom;
+    }
+    if (access.recordings && (access.from ?? "later-of-end-or-joined") !== "joined" && !(out.endDate && isIsoCalendarDate(out.endDate))) {
+      throw new Error(prefix(`access.recordings counted from the course's end needs endDate as YYYY-MM-DD (or access.from: joined)`));
+    }
+    if (Object.keys(access).length) out.access = access;
   }
 
   return out;

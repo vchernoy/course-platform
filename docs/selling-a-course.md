@@ -45,6 +45,30 @@ access:
 
 No Stripe product or payment link is needed. To close enrollment, set `status: closed`.
 
+### Lessons forever, recordings for a while
+
+To keep lesson pages open but limit the paid recordings, set `access.recordings` instead of (or as well as) `access.course`:
+
+```yaml
+access:
+  recordings: 4 months           # also "90 days", "6 weeks"
+  from: later-of-end-or-joined   # default; or `end` (everyone the same date), or `joined`
+```
+
+- **Limited videos:** Bunny videos are limited by default; YouTube, Vimeo and Cloudflare are not. Override any video with `limited: true` or `limited: false` in `videos.yaml`.
+- **Where the period counts from:**
+  - `end`: the course's `endDate`;
+  - `joined`: each student's join day (the payment day for checkouts);
+  - `later-of-end-or-joined` (default): early joiners get the period after the course ends, late joiners after they join.
+  `end` and the default need `endDate`.
+- **Per student**, in `students.yaml`: `joined: 2027-05-20` and/or `recordingsUntil: 2027-10-31`. A manual date wins over the rule, both to extend and to cut. A row without `joined` counts from `endDate`, so existing students need no changes.
+- **Precedence:** with several rows or files, the most generous date wins. `until` (the whole course) still caps everything.
+- **What students see:** after the date, lessons stay fully open. Where a limited video was, they see "This recording was available until Sep 20, 2027." Open videos keep playing. The dashboard shows "Recordings until …".
+- **Enforcement:** no signed Bunny link is issued after the date. Links issued earlier expire within hours (`BUNNY_STREAM_TOKEN_TTL_SECONDS`).
+- Owners and editors are never limited.
+
+Example: the course ends 2027-04-26 with `recordings: 4 months`. Someone who joined 2027-02-20 can watch until 2027-08-26; someone who joined 2027-05-20, until 2027-09-20.
+
 ### Once per platform (secrets go in Vercel only, never in a repository or chat)
 
 | What | Where |
