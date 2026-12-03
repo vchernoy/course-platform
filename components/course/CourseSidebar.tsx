@@ -11,6 +11,8 @@ import { CourseUserMenu } from "@/components/course/CourseUserMenu";
 type Props = {
   course: ViewerOffering;
   courseSlug: string;
+  /** Pages this person marked as done (#63). */
+  donePages?: readonly string[];
 };
 
 function isOfferingOverviewPath(pathname: string, offeringSlug: string): boolean {
@@ -32,7 +34,8 @@ function activeLessonSlug(pathname: string, offeringSlug: string): string | null
   return rest;
 }
 
-export function CourseSidebar({ course, courseSlug }: Props) {
+export function CourseSidebar({ course, courseSlug, donePages = [] }: Props) {
+  const done = useMemo(() => new Set(donePages), [donePages]);
   const pathname = usePathname();
   const current = useMemo(
     () => activeLessonSlug(pathname ?? "", courseSlug),
@@ -138,6 +141,12 @@ export function CourseSidebar({ course, courseSlug }: Props) {
                           }
                         >
                           {les.title}
+                          {done.has(les.slug) ? (
+                            <span className="ml-1.5 text-emerald-700" title="Done" data-done-page>
+                              <span aria-hidden="true">✓</span>
+                              <span className="sr-only">(done)</span>
+                            </span>
+                          ) : null}
                           <ReleaseBadge release={les.release} />
                         </Link>
                       </li>

@@ -89,6 +89,14 @@ lessons:
 - **Who sees the Zoom details:** enrolled students and the offering's editors only. They're read on the server after the access check and never sent to the browser otherwise. The public page shows only the date, time and topics, without the link. Keep Zoom details in a **private** content repository.
 - **Lesson 1 when you use `opensBeforeLive`:** give it `opensAt` with a past date so it's open from the start.
 
+### Student progress
+
+Every lesson page ends with **Mark as done**. Done pages get a ✓ in the course menu; the course page
+shows "5 of 44 pages done" and a **Continue** button to the first page not done yet; the dashboard card
+shows the same count. Nothing to configure: progress is kept in each person's Clerk account (private
+metadata, never sent to the browser), not in the content repositories. Renaming a page's slug drops
+its ✓.
+
 ### Announcements
 
 Short notes at the top of the course page, newest first, for example "Lesson 3 moves to Sunday" or "Homework for Saturday". The dashboard card shows the two newest titles. Only enrolled students and editors see them; keep the file in a **private** content repository.

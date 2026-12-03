@@ -5,6 +5,7 @@ import { DevStudentsYamlNote } from "@/components/DevStudentsYamlNote";
 import { PortalHeader } from "@/components/portal/PortalHeader";
 import { ViewAsBar } from "@/components/ViewAsBar";
 import { getCurrentUserEmail, loadOfferingForViewer, requireOfferingAccess } from "@/lib/authz";
+import { currentProgress } from "@/lib/progress-store";
 import { isSafeSlug } from "@/lib/slug";
 
 type Props = {
@@ -35,7 +36,7 @@ export default async function OfferingLayout({ children, params }: Props) {
       <PortalHeader email={email} activeNav="offering" />
       <ViewAsBar offeringSlug={offeringSlug} returnPath={`/offerings/${offeringSlug}`} />
       <div className="min-h-screen bg-zinc-50 lg:flex">
-        <CourseSidebar course={offering} courseSlug={offeringSlug} />
+        <CourseSidebar course={offering} courseSlug={offeringSlug} donePages={(await currentProgress())[offeringSlug] ?? []} />
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex-1">{children}</div>
           <DevStudentsYamlNote />
