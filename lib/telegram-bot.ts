@@ -160,9 +160,10 @@ export async function removeExpiredMembers(users: readonly BotUser[], deps: BotD
       const g = groups.get(chatId);
       const stillIn = Boolean(u.email && g && g.slug === offering && deps.hasAccess(u.email, offering));
       if (stillIn) continue;
-      // Keep the record until Telegram confirms the removal, so the next run retries.
-      if (g && !(await removeFromChat(deps, chatId, u.telegram.id))) {
-        await deps.notifyOwner(`Couldn't remove from ${g.title}: ${u.telegram.username ? `@${u.telegram.username}` : `id ${u.telegram.id}`} (${u.email ?? "no email"}); will retry tomorrow`);
+      // Also for a chat no offering points at any more (its chatId was changed or removed): the
+      // person may still be in it. Keep the record until Telegram confirms, so the next run retries.
+      if (!(await removeFromChat(deps, chatId, u.telegram.id))) {
+        await deps.notifyOwner(`Couldn't remove from ${g?.title ?? chatId}: ${u.telegram.username ? `@${u.telegram.username}` : `id ${u.telegram.id}`} (${u.email ?? "no email"}); will retry tomorrow`);
         continue;
       }
       await deps.saveTelegram(u.id, { chats: { [chatId]: null } });

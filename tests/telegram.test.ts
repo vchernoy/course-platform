@@ -146,6 +146,14 @@ describe("telegram bot (#97)", () => {
     assert.match(f.notes[0]!, /Removed from Investing basics: @gone/);
   });
 
+  it("members of a chat no offering uses any more are removed too", async () => {
+    const users: BotUser[] = [{ id: "user_b1234567890", email: "keep@mail.net", telegram: { id: 2, linkedAt: "x", chats: { "-1003333333333": "basics" } } }];
+    const f = fakeDeps({}, { "keep@mail.net": ["basics"] });
+    assert.equal(await removeExpiredMembers(users, f.deps), 1);
+    assert.deepEqual(f.calls.map((c) => [c.method, c.body.chat_id]), [["banChatMember", "-1003333333333"], ["unbanChatMember", "-1003333333333"]]);
+    assert.deepEqual(f.saved, [{ userId: "user_b1234567890", patch: { chats: { "-1003333333333": null } } }]);
+  });
+
   it("a removal Telegram refuses keeps the record, so the next run retries; relinking waits too", async () => {
     const users: BotUser[] = [{ id: "user_b1234567890", email: "gone@mail.net", telegram: { id: 2, linkedAt: "x", chats: { [CHAT]: "basics" } } }];
     const f = fakeDeps({}, {}, ["banChatMember"]);
