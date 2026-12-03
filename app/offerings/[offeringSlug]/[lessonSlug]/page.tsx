@@ -3,6 +3,7 @@ import type { ImgHTMLAttributes } from "react";
 import { notFound } from "next/navigation";
 import { LessonPager } from "@/components/course/LessonPager";
 import { MarkDoneButton } from "@/components/course/MarkDoneButton";
+import { pagesOf } from "@/lib/progress";
 import { currentProgress } from "@/lib/progress-store";
 import { createLessonVideoPlayer } from "@/components/mdx/VideoPlayer";
 import { LessonTableOfContents } from "@/components/course/LessonTableOfContents";
@@ -181,7 +182,7 @@ export default async function LessonPage({ params }: Props) {
             </section>
           ) : null}
           <article className="lesson-mdx mt-10">{content}</article>
-          <MarkDoneButton offering={offeringSlug} page={lessonSlug} done={(await currentProgress())[offeringSlug]?.includes(lessonSlug) ?? false} />
+          <MarkDoneButton offering={offeringSlug} page={lessonSlug} done={pagesOf(await currentProgress(), offeringSlug).includes(lessonSlug)} />
           <LessonPager courseSlug={offeringSlug} prev={prev} next={next} />
         </main>
         <aside className="hidden lg:block">

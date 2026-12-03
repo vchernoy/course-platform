@@ -1,6 +1,6 @@
 import { clerkClient, currentUser } from "@clerk/nextjs/server";
 import { cache } from "react";
-import { fullPatch, pagePatch, parseProgress, PROGRESS_BUDGET_BYTES, storedBytes, withPage, type Progress } from "@/lib/progress";
+import { fullPatch, pagePatch, pagesOf, parseProgress, PROGRESS_BUDGET_BYTES, storedBytes, withPage, type Progress } from "@/lib/progress";
 
 /** The signed-in person's progress (from the Clerk user the request already loads); {} when signed out. */
 export const currentProgress = cache(async (): Promise<Progress> => {
@@ -18,7 +18,7 @@ export async function savePageDone(userId: string, offering: string, page: strin
   const user = await clerk.users.getUser(userId);
   const stored = (user.privateMetadata as Record<string, unknown> | undefined)?.progress;
   const current = parseProgress(stored);
-  const grown = { ...current, [offering]: [...new Set([...(current[offering] ?? []), ...(done ? [page] : [])])] };
+  const grown = { ...current, [offering]: [...new Set([...pagesOf(current, offering), ...(done ? [page] : [])])] };
   const patch = !done || storedBytes(grown) <= PROGRESS_BUDGET_BYTES ? pagePatch(offering, page, done) : fullPatch(stored, withPage(current, offering, page, done, pageSlugs));
   await clerk.users.updateUserMetadata(userId, { privateMetadata: { progress: patch } });
 }

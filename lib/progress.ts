@@ -18,6 +18,11 @@ export const MAX_OFFERINGS = 40;
 export const MAX_PAGES_PER_OFFERING = 300;
 export const PROGRESS_BUDGET_BYTES = 6000;
 
+/** The done pages of one offering; own keys only, so a slug like "constructor" never hits Object's. */
+export function pagesOf(progress: Progress, offering: string): string[] {
+  return Object.hasOwn(progress, offering) && Array.isArray(progress[offering]) ? progress[offering]! : [];
+}
+
 export type StoredProgress = Record<string, Record<string, 1>>;
 
 /** The stored (object) form of progress. */
@@ -38,7 +43,7 @@ export function withinBudget(p: Progress, keep: string, budget = PROGRESS_BUDGET
     if (bytes(out) <= budget) return out;
     if (k !== keep) delete out[k];
   }
-  const pages = [...(out[keep] ?? [])];
+  const pages = [...pagesOf(out, keep)];
   while (pages.length && bytes({ ...out, [keep]: pages }) > budget) pages.pop();
   if (pages.length) out[keep] = pages;
   else delete out[keep];
@@ -65,7 +70,7 @@ export function parseProgress(raw: unknown): Progress {
  */
 export function withPage(progress: Progress, offering: string, page: string, done: boolean, pageSlugs: readonly string[]): Progress {
   const valid = new Set(pageSlugs);
-  const current = new Set((progress[offering] ?? []).filter((p) => valid.has(p)));
+  const current = new Set(pagesOf(progress, offering).filter((p) => valid.has(p)));
   if (done && valid.has(page)) current.add(page);
   else current.delete(page);
   const next: Progress = { ...progress };
@@ -80,7 +85,7 @@ export function withPage(progress: Progress, offering: string, page: string, don
 /** Done pages of an offering among the pages this viewer can open, and how many those are. */
 export function offeringProgress(progress: Progress, offering: string, pageSlugs: readonly string[]): { done: Set<string>; doneCount: number; total: number } {
   const open = new Set(pageSlugs);
-  const done = new Set((progress[offering] ?? []).filter((p) => open.has(p)));
+  const done = new Set(pagesOf(progress, offering).filter((p) => open.has(p)));
   return { done, doneCount: done.size, total: open.size };
 }
 
@@ -97,11 +102,11 @@ export function fullPatch(stored: unknown, next: Progress): Record<string, Recor
   const patch: Record<string, Record<string, 1 | null> | null> = toStored(next);
   const before = parseProgress(stored);
   for (const [o, pages] of Object.entries(before)) {
-    if (!(o in next)) {
+    if (!Object.hasOwn(next, o)) {
       patch[o] = null;
       continue;
     }
-    const keep = new Set(next[o]);
+    const keep = new Set(pagesOf(next, o));
     for (const pg of pages) if (!keep.has(pg)) (patch[o] as Record<string, 1 | null>)[pg] = null;
   }
   return patch;

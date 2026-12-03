@@ -45,6 +45,15 @@ describe("student progress", () => {
     assert.deepEqual(withinBudget({ a: ["x".repeat(50)], b: ["y"] }, "b", 30), { b: ["y"] });
   });
 
+  it("an offering slug like constructor or __proto__ never resolves to Object's members", () => {
+    for (const slug of ["constructor", "tostring", "hasownproperty", "valueof"]) {
+      assert.equal(offeringProgress({}, slug, PAGES).doneCount, 0);
+      assert.deepEqual(withPage({}, slug, "intro", true, PAGES), { [slug]: ["intro"] });
+    }
+    assert.equal(offeringProgress({}, "constructor", PAGES).total, 4);
+    assert.deepEqual(parseProgress(JSON.parse('{"__proto__": {"intro": 1}}')), {});
+  });
+
   it("counts only pages the viewer can open", () => {
     const r = offeringProgress({ basics: ["intro", "bonds", "draft-page"] }, "basics", PAGES);
     assert.equal(r.doneCount, 2);
