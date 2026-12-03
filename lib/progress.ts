@@ -1,8 +1,10 @@
 /**
  * Student progress (#63): which pages of an offering a person marked as done. Kept in the person's
- * Clerk account (privateMetadata.progress, server-only), so the platform needs no database:
+ * Clerk account (privateMetadata.progress, server-only), so the platform needs no database. Each
+ * page is its own key, so a save can send just that key: Clerk deep-merges metadata objects, and two
+ * saves from two tabs never overwrite each other.
  *
- *   { "investing-basics-next": ["lesson-01-intro", "lesson-01-etfs"], … }
+ *   { "investing-basics-next": { "lesson-01-intro": 1, "lesson-01-etfs": 1 }, … }
  *
  * Clerk allows 8 KB of metadata per user. Progress is kept under PROGRESS_BUDGET_BYTES (serialized),
  * leaving room for other metadata: when a save would go over, other offerings are dropped first
@@ -16,9 +18,18 @@ export const MAX_OFFERINGS = 40;
 export const MAX_PAGES_PER_OFFERING = 300;
 export const PROGRESS_BUDGET_BYTES = 6000;
 
-function bytes(p: Progress): number {
-  return Buffer.byteLength(JSON.stringify(p), "utf8");
+export type StoredProgress = Record<string, Record<string, 1>>;
+
+/** The stored (object) form of progress. */
+export function toStored(p: Progress): StoredProgress {
+  return Object.fromEntries(Object.entries(p).map(([o, pages]) => [o, Object.fromEntries(pages.map((pg) => [pg, 1 as const]))]));
 }
+
+/** Serialized size as stored in Clerk. */
+export function storedBytes(p: Progress): number {
+  return Buffer.byteLength(JSON.stringify(toStored(p)), "utf8");
+}
+const bytes = storedBytes;
 
 /** Progress trimmed to the byte budget, keeping `keep` (the offering just changed) as long as possible. */
 export function withinBudget(p: Progress, keep: string, budget = PROGRESS_BUDGET_BYTES): Progress {
@@ -38,8 +49,10 @@ export function withinBudget(p: Progress, keep: string, budget = PROGRESS_BUDGET
 export function parseProgress(raw: unknown): Progress {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const out: Progress = {};
-  for (const [offering, pages] of Object.entries(raw as Record<string, unknown>).slice(0, MAX_OFFERINGS)) {
-    if (!isSafeSlug(offering) || !Array.isArray(pages)) continue;
+  for (const [offering, value] of Object.entries(raw as Record<string, unknown>).slice(0, MAX_OFFERINGS)) {
+    if (!isSafeSlug(offering) || !value || typeof value !== "object") continue;
+    // The object form ({ page: 1 }); a plain list is read too.
+    const pages: unknown[] = Array.isArray(value) ? value : Object.entries(value as Record<string, unknown>).filter(([, v]) => v).map(([k]) => k);
     const clean = [...new Set(pages.filter((p): p is string => typeof p === "string" && isSafeSlug(p)))].slice(0, MAX_PAGES_PER_OFFERING);
     if (clean.length) out[offering] = clean;
   }
@@ -71,14 +84,25 @@ export function offeringProgress(progress: Progress, offering: string, pageSlugs
   return { done, doneCount: done.size, total: open.size };
 }
 
+/** The metadata patch for one page: only that key, so concurrent saves of other pages merge. */
+export function pagePatch(offering: string, page: string, done: boolean): Record<string, Record<string, 1 | null>> {
+  return { [offering]: { [page]: done ? 1 : null } };
+}
+
 /**
- * The `progress` value to send to Clerk's updateUserMetadata, which deep-merges objects: an offering
- * that is no longer there must be sent as null to be removed (arrays are replaced whole).
+ * A patch that turns what is stored into `next` (used when trimming to the byte budget): every stored
+ * page or offering that is not in `next` is sent as null, which is how Clerk's deep merge removes it.
  */
-export function progressPatch(stored: unknown, next: Progress): Record<string, string[] | null> {
-  const patch: Record<string, string[] | null> = { ...next };
-  if (stored && typeof stored === "object" && !Array.isArray(stored)) {
-    for (const k of Object.keys(stored)) if (!(k in next)) patch[k] = null;
+export function fullPatch(stored: unknown, next: Progress): Record<string, Record<string, 1 | null> | null> {
+  const patch: Record<string, Record<string, 1 | null> | null> = toStored(next);
+  const before = parseProgress(stored);
+  for (const [o, pages] of Object.entries(before)) {
+    if (!(o in next)) {
+      patch[o] = null;
+      continue;
+    }
+    const keep = new Set(next[o]);
+    for (const pg of pages) if (!keep.has(pg)) (patch[o] as Record<string, 1 | null>)[pg] = null;
   }
   return patch;
 }

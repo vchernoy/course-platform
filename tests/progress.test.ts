@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MarkDoneButton } from "../components/course/MarkDoneButton";
-import { MAX_PAGES_PER_OFFERING, PROGRESS_BUDGET_BYTES, offeringProgress, parseProgress, progressPatch, withPage, withinBudget } from "../lib/progress";
+import { MAX_PAGES_PER_OFFERING, PROGRESS_BUDGET_BYTES, fullPatch, offeringProgress, pagePatch, parseProgress, storedBytes, toStored, withPage, withinBudget } from "../lib/progress";
 
 const PAGES = ["intro", "etfs", "bonds", "taxes"];
 
@@ -53,9 +53,24 @@ describe("student progress", () => {
     assert.equal(offeringProgress({}, "basics", PAGES).doneCount, 0);
   });
 
-  it("the Clerk patch removes offerings with null (Clerk deep-merges metadata)", () => {
-    assert.deepEqual(progressPatch({ basics: ["intro"], gone: ["x"] }, { basics: ["intro", "etfs"] }), { basics: ["intro", "etfs"], gone: null });
-    assert.deepEqual(progressPatch(undefined, {}), {});
+  it("stores one key per page; a save sends only its page (Clerk deep-merges, so tabs don't race)", () => {
+    assert.deepEqual(toStored({ basics: ["intro", "etfs"] }), { basics: { intro: 1, etfs: 1 } });
+    assert.deepEqual(parseProgress({ basics: { intro: 1, etfs: 1, gone: null } }), { basics: ["intro", "etfs"] });
+    assert.deepEqual(pagePatch("basics", "intro", true), { basics: { intro: 1 } });
+    assert.deepEqual(pagePatch("basics", "intro", false), { basics: { intro: null } });
+    // Two saves from two tabs, merged the way Clerk merges them, keep both pages.
+    const merge = (a: Record<string, Record<string, 1 | null>>, b: Record<string, Record<string, 1 | null>>) => {
+      const out: Record<string, Record<string, 1 | null>> = structuredClone(a);
+      for (const [o, pages] of Object.entries(b)) out[o] = { ...(out[o] ?? {}), ...pages };
+      return out;
+    };
+    assert.deepEqual(parseProgress(merge(merge({}, pagePatch("basics", "intro", true)), pagePatch("basics", "etfs", true))), { basics: ["intro", "etfs"] });
+  });
+
+  it("a full rewrite (budget trim) removes what's gone with null", () => {
+    assert.deepEqual(fullPatch({ basics: { intro: 1, etfs: 1 }, gone: { x: 1 } }, { basics: ["intro"] }), { basics: { intro: 1, etfs: null }, gone: null });
+    assert.deepEqual(fullPatch(undefined, {}), {});
+    assert.ok(storedBytes({ basics: ["intro"] }) > 0);
   });
 
   it("the button toggles", () => {
