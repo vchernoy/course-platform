@@ -2,6 +2,7 @@
 
 import { auth } from "@clerk/nextjs/server";
 import { canViewOffering, getCurrentUserEmail, loadOfferingForViewer } from "@/lib/authz";
+import { prepareLessonMdxSource } from "@/lib/mdx-lesson-compile";
 import { selfTestsInSource } from "@/lib/mdx-self-test-blocks";
 import { loadLessonSource } from "@/lib/offerings";
 import { dayNumber, isSelfTestId } from "@/lib/self-test-results";
@@ -23,7 +24,7 @@ export async function saveSelfTestResultAction(input: { offering: string; page: 
     const { offering: viewer } = await loadOfferingForViewer(offering);
     const mod = viewer.modules.find((m) => m.lessons.some((l) => l.slug === page));
     if (!mod) return false;
-    const test = selfTestsInSource(loadLessonSource(offering, mod.slug, page)).find((t) => t.id === id);
+    const test = selfTestsInSource(prepareLessonMdxSource(loadLessonSource(offering, mod.slug, page), offering)).find((t) => t.id === id);
     if (!test || test.questions !== total) return false;
     await saveSelfTestResult(userId, offering, id, { score, total, day: dayNumber(Date.now()) });
     return true;

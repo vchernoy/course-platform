@@ -75,6 +75,9 @@ export function withResult(
 ): Record<string, Record<string, [number, number, number] | null> | null> {
   const next: SelfTestResults = parseSelfTestResults(stored);
   (next[offering] ??= {})[id] = result;
+  // Within budget: patch only this score, so a save from another tab (which read the same snapshot)
+  // can't be undone by this one. Only an eviction rewrites more.
+  if (JSON.stringify(toStored(next)).length <= budget) return { [offering]: { [id]: [result.score, result.total, result.day] } };
   const others = Object.entries(next)
     .flatMap(([o, tests]) => Object.entries(tests).map(([i, x]) => ({ o, i, x })))
     .filter((e) => !(e.o === offering && e.i === id))

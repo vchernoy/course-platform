@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
 import { canAdminMutateOffering } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
+import { prepareLessonMdxSource } from "@/lib/mdx-lesson-compile";
 import { selfTestsInSource } from "@/lib/mdx-self-test-blocks";
 import { loadLessonSource, loadOffering } from "@/lib/offerings";
 import { selfTestReport } from "@/lib/self-test-results";
@@ -28,7 +29,7 @@ export default async function AdminSelfTestsPage({ params }: Props) {
   const tests = offering.modules.flatMap((m) =>
     m.lessons.flatMap((l) => {
       try {
-        return selfTestsInSource(loadLessonSource(offeringSlug, m.slug, l.slug)).map((t) => ({ ...t, page: l.slug, pageTitle: l.title }));
+        return selfTestsInSource(prepareLessonMdxSource(loadLessonSource(offeringSlug, m.slug, l.slug), offeringSlug)).map((t) => ({ ...t, page: l.slug, pageTitle: l.title }));
       } catch {
         return [];
       }

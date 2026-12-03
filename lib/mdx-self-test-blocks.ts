@@ -1,5 +1,6 @@
 import type { Root } from "mdast";
 import type { MdxJsxFlowElement } from "mdast-util-mdx-jsx";
+import { createProcessor } from "@mdx-js/mdx";
 import { visit } from "unist-util-visit";
 import { parseSelfTest } from "@/lib/self-test";
 import { selfTestId } from "@/lib/self-test-results";
@@ -35,16 +36,27 @@ export function remarkSelfTestBlocks() {
   };
 }
 
-/** The valid self-tests of a lesson's MDX source, in order, with their ids (for the owners' report). */
+/**
+ * The valid self-tests of a lesson's MDX source (as prepared for rendering), in order, with their
+ * ids, for saving scores and the owners' report. Parsed with the same MDX parser the lesson uses,
+ * so any fence style that renders a self-test (```, ````, ~~~) is found here too.
+ */
 export function selfTestsInSource(source: string): { id: string; title: string; questions: number }[] {
+  let tree: Root;
+  try {
+    tree = createProcessor({ format: "mdx" }).parse(source) as Root;
+  } catch {
+    return [];
+  }
   const out: { id: string; title: string; questions: number }[] = [];
-  for (const m of source.matchAll(/^```selftest[^\n]*\n([\s\S]*?)^```\s*$/gm)) {
+  visit(tree, "code", (node) => {
+    if (node.lang !== "selftest") return;
     try {
-      const test = parseSelfTest(m[1]!);
+      const test = parseSelfTest(node.value);
       out.push({ id: selfTestId(JSON.stringify(test)), title: test.title ?? "Self-test", questions: test.questions.length });
     } catch {
       // Shown as an authoring error on the page itself.
     }
-  }
+  });
   return out;
 }

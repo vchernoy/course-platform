@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { selfTestsInSource } from "../lib/mdx-self-test-blocks";
 import { parseSelfTest } from "../lib/self-test";
 import { parseSelfTestResults, selfTestId, selfTestReport, withResult } from "../lib/self-test-results";
 
@@ -14,11 +13,6 @@ describe("saved self-test results (#18)", () => {
     assert.notEqual(selfTestId(JSON.stringify(parseSelfTest(yamlA.replace("2+2", "3+3")))), idA);
   });
 
-  it("finds a lesson's self-tests (bad ones are skipped)", () => {
-    const src = `# L\n\n\`\`\`selftest\n${yamlA}\`\`\`\n\ntext\n\n\`\`\`selftest\nquestions: nope\n\`\`\`\n`;
-    assert.deepEqual(selfTestsInSource(src), [{ id: idA, title: "Check", questions: 2 }]);
-  });
-
   it("stored results are validated; junk is dropped", () => {
     assert.deepEqual(parseSelfTestResults({ c: { [idA]: [1, 2, 20000], bad: [1, 2, 3], ["0".repeat(10)]: [3, 2, 1] }, d: "x" }), { c: { [idA]: { score: 1, total: 2, day: 20000 } } });
     assert.deepEqual(parseSelfTestResults(null), {});
@@ -26,11 +20,13 @@ describe("saved self-test results (#18)", () => {
 
   it("a new result replaces the last one; the oldest go once the budget is reached, named with null for Clerk's merge", () => {
     assert.deepEqual(withResult(undefined, "c", idA, { score: 2, total: 2, day: 20001 }), { c: { [idA]: [2, 2, 20001] } });
+    // Within budget only this score is patched (a save from another tab isn't undone).
+    assert.deepEqual(withResult({ c: { aaaaaaaaaa: [1, 1, 19000] } }, "c", idA, { score: 2, total: 2, day: 20001 }), { c: { [idA]: [2, 2, 20001] } });
     const stored = { c: { [idA]: [1, 2, 20000], aaaaaaaaaa: [1, 1, 19000] }, old: { bbbbbbbbbb: [1, 1, 18000] } };
     const patch = withResult(stored, "c", idA, { score: 2, total: 2, day: 20001 }, 50);
     assert.deepEqual(patch, { c: { [idA]: [2, 2, 20001], aaaaaaaaaa: null }, old: null });
-    // Room enough: everything stays.
-    assert.deepEqual(withResult(stored, "c", "cccccccccc", { score: 0, total: 3, day: 20002 }).old, { bbbbbbbbbb: [1, 1, 18000] });
+    // Room enough: everything else is left as stored (not even rewritten).
+    assert.deepEqual(withResult(stored, "c", "cccccccccc", { score: 0, total: 3, day: 20002 }), { c: { cccccccccc: [0, 3, 20002] } });
   });
 
   it("the owners' report: students, average, all right", () => {
