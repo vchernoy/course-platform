@@ -198,13 +198,16 @@ export const REFUND_FLAG_GRACE_MS = 2 * 3600_000;
  */
 export function zoomBlocked(
   flag: ZoomRefundFlag | null,
-  mine: readonly { stripeSession: string; refund?: unknown }[],
-  hasManualRow: boolean,
+  mine: readonly { stripeSession: string; refund?: unknown; until?: string }[],
+  hasManualAccess: boolean,
   nowMs: number = Date.now()
 ): boolean {
-  if (!flag || hasManualRow) return false;
-  if (mine.some((r) => !r.refund && r.stripeSession !== flag.session)) return false;
+  if (!flag || hasManualAccess) return false;
+  // Only grants that still give access count (an expired `until` restores nothing).
+  const today = new Date(nowMs).toISOString().slice(0, 10);
+  const live = (r: { refund?: unknown; until?: string }) => !r.refund && (!r.until || r.until >= today);
+  if (mine.some((r) => live(r) && r.stripeSession !== flag.session)) return false;
   const flagged = mine.find((r) => r.stripeSession === flag.session);
-  if (flagged && !flagged.refund && nowMs - Date.parse(flag.at) > REFUND_FLAG_GRACE_MS) return false;
+  if (flagged && live(flagged) && nowMs - Date.parse(flag.at) > REFUND_FLAG_GRACE_MS) return false;
   return true;
 }

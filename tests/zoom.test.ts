@@ -98,5 +98,8 @@ describe("zoom registration (#68)", () => {
     assert.equal(zoomBlocked(flag, [{ stripeSession: "cs_1" }], false, later), false);
     assert.equal(zoomBlocked(flag, [{ stripeSession: "cs_1", refund: {} }], true, later), false);
     assert.equal(zoomBlocked(flag, [{ stripeSession: "cs_1", refund: {} }, { stripeSession: "cs_2" }], false, later), false);
+    // An expired earlier purchase, or an expired restored one, restores nothing.
+    assert.equal(zoomBlocked(flag, [{ stripeSession: "cs_1", refund: {} }, { stripeSession: "cs_2", until: "2026-12-31" }], false, later), true);
+    assert.equal(zoomBlocked(flag, [{ stripeSession: "cs_1", until: "2026-12-31" }], false, later), true);
   });
 });

@@ -1,7 +1,7 @@
 import { clerkClient, currentUser } from "@clerk/nextjs/server";
 import { customerOfOffering } from "@/lib/content-roots";
 import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
-import { loadManualStudentsForCustomer, normalizeEmail } from "@/lib/students";
+import { loadManualStudentsForCustomer, normalizeEmail, studentAllowsOffering, todayUtc } from "@/lib/students";
 import { formatMeetingId, type LiveSession } from "@/lib/live-sessions";
 import { cancelRegistration, personalJoinUrl, ZoomClient, zoomBlocked, zoomCredentials, zoomRefundFlag, type ZoomRefundFlag } from "@/lib/zoom";
 
@@ -64,9 +64,11 @@ export async function liveForViewer(
 export function refundBlocks(customer: string, offeringSlug: string, email: string, flag: ZoomRefundFlag | null): boolean {
   const e = normalizeEmail(email);
   const mine = loadAllEnrollmentRecords(customer).filter((r) => r.offering === offeringSlug && normalizeEmail(r.email) === e);
-  const manual = loadManualStudentsForCustomer(customer).students.some((s) => normalizeEmail(s.email) === e && s.offerings.includes(offeringSlug));
+  // A hand-added row counts only while it still grants access (its `until`, if any, not passed).
+  const manual = studentAllowsOffering(loadManualStudentsForCustomer(customer), e, offeringSlug);
   if (zoomBlocked(flag, mine, manual)) return true;
-  return !manual && mine.some((r) => r.refund) && !mine.some((r) => !r.refund);
+  const today = todayUtc();
+  return !manual && mine.some((r) => r.refund) && !mine.some((r) => !r.refund && (!r.until || r.until >= today));
 }
 
 /**
