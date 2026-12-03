@@ -95,6 +95,11 @@ export default async function HomePage() {
           </ul>
         </section>
       ) : null}
+
+      <footer className="flex gap-4 border-t border-zinc-200 pt-6 text-sm text-zinc-500">
+        <Link href="/privacy" className="hover:text-zinc-800">Privacy</Link>
+        <Link href="/terms" className="hover:text-zinc-800">Terms</Link>
+      </footer>
     </main>
   );
 }

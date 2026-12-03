@@ -71,6 +71,10 @@ export default async function SiteLayout({ children, params }: Props) {
         <Link href="/" className="font-medium text-zinc-600 underline-offset-2 hover:underline">
           {PLATFORM_NAME}
         </Link>
+        {" · "}
+        <Link href="/privacy" className="underline-offset-2 hover:underline">Privacy</Link>
+        {" · "}
+        <Link href="/terms" className="underline-offset-2 hover:underline">Terms</Link>
       </footer>
     </div>
   );
