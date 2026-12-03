@@ -116,7 +116,7 @@ On `/p/<course>`, signed in and not yet enrolled:
 
 ## Referral links
 
-Any signed-in user can open **Dashboard → Share a course** and copy their own link to each course that's open for enrollment: `/p/<course>?ref=<code>`. The code names their account and is signed, so nobody can make one up for someone else (rotating `REFERRAL_SECRET` in Vercel invalidates every link; without it the Clerk secret key signs them).
+Any signed-in user can open **Dashboard → Share a course** and copy their own link to each **public** course that's open for enrollment **with platform checkout** (`enrollment.amount`; a `paymentUrl` course can't carry the referral to the payment): `/p/<course>?ref=<code>`. The code names their account and is signed, so nobody can make one up for someone else (rotating `REFERRAL_SECRET` in Vercel invalidates every link; without it the Clerk secret key signs them).
 
 - **Remembering:** whoever opens such a link keeps the code for 30 days in a cookie; the last link clicked wins.
 - **When they pay:** the enrollment record gets `referredBy: <referrer's user id>` (no email). Not counted: the referrer themselves (same account or email), and buyers who were this customer's students before.

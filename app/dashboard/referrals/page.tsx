@@ -29,7 +29,10 @@ export default async function ReferralsPage() {
   const courses = listOfferingSlugs().flatMap((slug) => {
     try {
       const o = loadOffering(slug);
-      return isPublicOfferingLanding(o) && offeringReleased(o) && o.enrollment?.status === "open" ? [{ slug, title: o.title }] : [];
+      // Listed publicly (not unlisted), released, and sold through platform checkout: the only flow
+      // that carries the referral to the payment.
+      const listed = o.visibility === "public" && isPublicOfferingLanding(o) && offeringReleased(o);
+      return listed && o.enrollment?.status === "open" && o.enrollment.amount !== undefined ? [{ slug, title: o.title }] : [];
     } catch {
       return [];
     }
