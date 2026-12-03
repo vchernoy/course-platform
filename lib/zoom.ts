@@ -178,36 +178,56 @@ export async function cancelRegistration(api: ZoomClient, meetingId: string, ema
   return found.length > 0;
 }
 
-/** Clerk privateMetadata.zoomRefunded[offering]: the refunded checkout and when (#68). */
-export type ZoomRefundFlag = { session: string; at: string };
+/**
+ * Live payment state per offering in Clerk privateMetadata.zoomPayments (#68), written by the Stripe
+ * webhook the moment it happens, because the deployed enrollment records lag by a deploy:
+ * `paid` (recent checkouts) and `refunded` (refunded checkouts, with when the last refund came).
+ */
+export type ZoomPayments = { paid: string[]; refunded: string[]; refundedAt?: string };
+const MAX_SESSIONS = 10;
 
-export function zoomRefundFlag(meta: unknown, offeringSlug: string): ZoomRefundFlag | null {
-  const m = meta && typeof meta === "object" ? (meta as Record<string, unknown>).zoomRefunded : undefined;
-  if (!m || typeof m !== "object" || !Object.hasOwn(m, offeringSlug)) return null;
-  const f = (m as Record<string, unknown>)[offeringSlug] as Record<string, unknown> | null;
-  return f && typeof f.session === "string" && typeof f.at === "string" ? { session: f.session, at: f.at } : null;
+export function zoomPayments(meta: unknown, offeringSlug: string): ZoomPayments {
+  const m = meta && typeof meta === "object" ? (meta as Record<string, unknown>).zoomPayments : undefined;
+  const f = m && typeof m === "object" && Object.hasOwn(m, offeringSlug) ? ((m as Record<string, unknown>)[offeringSlug] as Record<string, unknown> | null) : null;
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  return { paid: list(f?.paid), refunded: list(f?.refunded), ...(typeof f?.refundedAt === "string" ? { refundedAt: f.refundedAt } : {}) };
 }
 
-/** How long a refund flag outranks the deployed records (deploys land within ~15 minutes). */
+/** The state after one webhook event (idempotent: a retry changes nothing). */
+export function withPayment(state: ZoomPayments, event: { kind: "paid" | "refunded"; session: string; at: string }): ZoomPayments {
+  const add = (xs: string[]) => (xs.includes(event.session) ? xs : [...xs, event.session].slice(-MAX_SESSIONS));
+  if (event.kind === "paid") return { ...state, paid: add(state.paid) };
+  if (state.refunded.includes(event.session)) return state;
+  return { ...state, refunded: add(state.refunded), refundedAt: event.at };
+}
+
+/** How long the live refund state outranks the deployed records (deploys land within ~15 minutes). */
 export const REFUND_FLAG_GRACE_MS = 2 * 3600_000;
 
 /**
- * Whether a refund still blocks a new Zoom registration. It doesn't once access is restored: a
- * hand-added students.yaml row, another purchase still standing, or (after the deploy lag) the
- * refunded purchase itself showing as not refunded (the owner deleted its refund file).
+ * Whether a refund keeps this person from a new Zoom registration. Grants that still stand lift it:
+ * a live students.yaml row; a purchase (deployed record, or one the webhook just saw) that isn't
+ * refunded, by either source, and isn't past its `until`. A refunded purchase whose deployed record
+ * shows it as not refunded long after the refund (the owner deleted the refund file) counts again.
+ * Without any refund anywhere, nothing is blocked.
  */
 export function zoomBlocked(
-  flag: ZoomRefundFlag | null,
+  live: ZoomPayments,
   mine: readonly { stripeSession: string; refund?: unknown; until?: string }[],
   hasManualAccess: boolean,
   nowMs: number = Date.now()
 ): boolean {
-  if (!flag || hasManualAccess) return false;
-  // Only grants that still give access count (an expired `until` restores nothing).
+  const deployedRefunds = mine.filter((r) => r.refund).map((r) => r.stripeSession);
+  if (!live.refunded.length && !deployedRefunds.length) return false;
+  if (hasManualAccess) return false;
   const today = new Date(nowMs).toISOString().slice(0, 10);
-  const live = (r: { refund?: unknown; until?: string }) => !r.refund && (!r.until || r.until >= today);
-  if (mine.some((r) => live(r) && r.stripeSession !== flag.session)) return false;
-  const flagged = mine.find((r) => r.stripeSession === flag.session);
-  if (flagged && live(flagged) && nowMs - Date.parse(flag.at) > REFUND_FLAG_GRACE_MS) return false;
+  const pastGrace = live.refundedAt ? nowMs - Date.parse(live.refundedAt) > REFUND_FLAG_GRACE_MS : true;
+  const refundedNow = (session: string, deployed?: { refund?: unknown }) =>
+    Boolean(deployed?.refund) || (live.refunded.includes(session) && !(deployed && pastGrace));
+  for (const r of mine) {
+    if (!refundedNow(r.stripeSession, r) && (!r.until || r.until >= today)) return false;
+  }
+  // A fresh purchase the webhook saw, not deployed yet (its access length isn't known here; it's new).
+  for (const s of live.paid) if (!mine.some((r) => r.stripeSession === s) && !live.refunded.includes(s)) return false;
   return true;
 }

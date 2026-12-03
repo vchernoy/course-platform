@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
-import { cancelRegistration, clearZoomCache, personalJoinUrl, ZoomClient, zoomBlocked, zoomCredentials, zoomRefundFlag } from "../lib/zoom";
+import { cancelRegistration, clearZoomCache, personalJoinUrl, ZoomClient, withPayment, zoomBlocked, zoomCredentials, zoomPayments } from "../lib/zoom";
 
 type Reg = { id: string; email: string; join_url: string; status: "approved" | "pending" | "denied" | "cancelled" };
 
@@ -85,21 +85,30 @@ describe("zoom registration (#68)", () => {
   });
 
   it("a refund blocks new registrations until access is restored", () => {
-    const flag = zoomRefundFlag({ zoomRefunded: { spring: { session: "cs_1", at: "2027-01-01T00:00:00Z" } } }, "spring")!;
-    assert.deepEqual(flag, { session: "cs_1", at: "2027-01-01T00:00:00Z" });
-    assert.equal(zoomRefundFlag({ zoomRefunded: {} }, "constructor"), null);
+    const at = "2027-01-01T00:00:00Z";
     const t = Date.parse("2027-01-01T00:30:00Z");
     const later = Date.parse("2027-01-02T00:00:00Z");
-    assert.equal(zoomBlocked(null, [], false, t), false);
-    // Deploy lag: the refunded record still shows as paid, the flag wins.
-    assert.equal(zoomBlocked(flag, [{ stripeSession: "cs_1" }], false, t), true);
-    assert.equal(zoomBlocked(flag, [{ stripeSession: "cs_1", refund: {} }], false, later), true);
+    const none = { paid: [], refunded: [] };
+    const ref1 = withPayment(withPayment(none, { kind: "paid", session: "cs_1", at }), { kind: "refunded", session: "cs_1", at });
+    assert.deepEqual(zoomPayments({ zoomPayments: { spring: ref1 } }, "spring"), { paid: ["cs_1"], refunded: ["cs_1"], refundedAt: at });
+    assert.deepEqual(zoomPayments({ zoomPayments: {} }, "constructor"), none);
+    assert.equal(withPayment(ref1, { kind: "refunded", session: "cs_1", at: "2027-02-01T00:00:00Z" }), ref1, "a retry changes nothing");
+    assert.equal(zoomBlocked(none, [{ stripeSession: "cs_1" }], false, t), false);
+    // Deploy lag: the refunded record still shows as paid; the live state wins.
+    assert.equal(zoomBlocked(ref1, [{ stripeSession: "cs_1" }], false, t), true);
+    assert.equal(zoomBlocked(none, [{ stripeSession: "cs_1", refund: {} }], false, later), true);
+    // Two purchases, both refunded before the deploy: neither stands.
+    const ref2 = withPayment(withPayment(ref1, { kind: "paid", session: "cs_2", at }), { kind: "refunded", session: "cs_2", at });
+    assert.equal(zoomBlocked(ref2, [{ stripeSession: "cs_1" }, { stripeSession: "cs_2" }], false, t), true);
+    // Bought again: the new purchase stands before its record is deployed.
+    const again = withPayment(ref1, { kind: "paid", session: "cs_3", at });
+    assert.equal(zoomBlocked(again, [{ stripeSession: "cs_1", refund: {} }], false, t), false);
     // Restored: refund file deleted (after the lag), a manual row, or another purchase.
-    assert.equal(zoomBlocked(flag, [{ stripeSession: "cs_1" }], false, later), false);
-    assert.equal(zoomBlocked(flag, [{ stripeSession: "cs_1", refund: {} }], true, later), false);
-    assert.equal(zoomBlocked(flag, [{ stripeSession: "cs_1", refund: {} }, { stripeSession: "cs_2" }], false, later), false);
-    // An expired earlier purchase, or an expired restored one, restores nothing.
-    assert.equal(zoomBlocked(flag, [{ stripeSession: "cs_1", refund: {} }, { stripeSession: "cs_2", until: "2026-12-31" }], false, later), true);
-    assert.equal(zoomBlocked(flag, [{ stripeSession: "cs_1", until: "2026-12-31" }], false, later), true);
+    assert.equal(zoomBlocked(ref1, [{ stripeSession: "cs_1" }], false, later), false);
+    assert.equal(zoomBlocked(ref1, [{ stripeSession: "cs_1", refund: {} }], true, later), false);
+    assert.equal(zoomBlocked(ref1, [{ stripeSession: "cs_1", refund: {} }, { stripeSession: "cs_9" }], false, later), false);
+    // An expired grant restores nothing.
+    assert.equal(zoomBlocked(ref1, [{ stripeSession: "cs_1", refund: {} }, { stripeSession: "cs_9", until: "2026-12-31" }], false, later), true);
+    assert.equal(zoomBlocked(ref1, [{ stripeSession: "cs_1", until: "2026-12-31" }], false, later), true);
   });
 });
