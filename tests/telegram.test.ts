@@ -120,6 +120,13 @@ describe("telegram bot (#97)", () => {
     await handleUpdate(join(111), plain.deps);
     assert.equal(plain.calls[0]!.method, "declineChatJoinRequest");
 
+    // The offering is a draft or not open yet (#73): no new members.
+    const draft = fakeDeps(users, { "pat@mail.net": ["basics"] });
+    draft.deps.joinOpen = (o) => o !== "basics";
+    await handleUpdate(join(111, inviteName(UID)!), draft.deps);
+    assert.equal(draft.calls[0]!.method, "declineChatJoinRequest");
+    assert.equal(draft.saved.length, 0);
+
     // Not a course group: left alone.
     const other = fakeDeps(users, {});
     await handleUpdate(join(111, inviteName(UID)!, "-1005555555555"), other.deps);

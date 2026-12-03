@@ -14,6 +14,8 @@ export type BotDeps = {
   /** Deep-merges into privateMetadata.telegram (null removes a key, as in Clerk). */
   saveTelegram: (userId: string, patch: Record<string, unknown>) => Promise<void>;
   hasAccess: (email: string, offering: string) => boolean;
+  /** Whether new students may join now (a draft or not-yet-open offering: no, #73). Default yes. Members already in stay. */
+  joinOpen?: (offering: string) => boolean;
   groups: () => GroupOffering[];
   notifyOwner: (text: string) => Promise<void>;
   linkSecret: string;
@@ -92,7 +94,7 @@ async function onMessage(msg: NonNullable<Update["message"]>, deps: BotDeps): Pr
     ...(user.telegram && user.telegram.id !== msg.from.id ? { chats: null } : {}),
   });
   const name = inviteName(userId);
-  const mine = deps.groups().filter((g) => deps.hasAccess(user.email!, g.slug));
+  const mine = deps.groups().filter((g) => (deps.joinOpen?.(g.slug) ?? true) && deps.hasAccess(user.email!, g.slug));
   if (!name || !mine.length) {
     await deps.call("sendMessage", { chat_id: msg.chat.id, text: "Your Telegram is linked, but none of your courses has a Telegram group right now." });
     return;
@@ -121,7 +123,7 @@ async function onJoinRequest(req: NonNullable<Update["chat_join_request"]>, deps
   if (!group) return; // not a course group: leave it to the group's admins
   const userId = userFromInviteName(req.invite_link?.name);
   const user = userId ? await deps.getUser(userId) : null;
-  const ok = Boolean(user?.email && user.telegram?.id === req.from.id && deps.hasAccess(user.email, group.slug));
+  const ok = Boolean(user?.email && user.telegram?.id === req.from.id && deps.hasAccess(user.email, group.slug) && (deps.joinOpen?.(group.slug) ?? true));
   if (ok && user && userId) {
     // Record first, approve second: if the record can't be saved, nobody gets in untracked (the
     // request stays pending for another try). If approving fails, the record stays: the approval may

@@ -1,6 +1,6 @@
 import { clerkClient } from "@clerk/nextjs/server";
 import { sendAlert } from "@/lib/alerts";
-import { listOfferingSlugs, loadOffering } from "@/lib/offerings";
+import { listOfferingSlugs, loadOffering, offeringReleased } from "@/lib/offerings";
 import { emailHasOfferingAccess, normalizeEmail } from "@/lib/students";
 import { parseTelegramLink, TelegramApi, type TelegramConfig } from "@/lib/telegram";
 import type { BotDeps, BotUser, GroupOffering } from "@/lib/telegram-bot";
@@ -49,6 +49,13 @@ export async function botDeps(config: TelegramConfig): Promise<BotDeps> {
       await clerk.users.updateUserMetadata(userId, { privateMetadata: { telegram: patch } });
     },
     hasAccess: (email, offering) => emailHasOfferingAccess(email, offering),
+    joinOpen: (offering) => {
+      try {
+        return offeringReleased(loadOffering(offering));
+      } catch {
+        return false;
+      }
+    },
     groups: () => (groups ??= telegramGroups()),
     notifyOwner: async (text) => {
       if (config.ownerChatId) {
