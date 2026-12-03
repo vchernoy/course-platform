@@ -396,6 +396,12 @@ color across a course's charts. In investing-basics: US stocks (and "you keep") 
 bonds 3, cash 4, fees 6, lost growth 8, e.g. `::slice[Bonds]{value=bonds color=3}`.
 See ActiveMD's README for the details.
 
+**Readers' values are remembered.** On lesson and site pages, what a reader enters in a block
+(numbers, sliders, selects) is kept in their browser, per page and block, and comes back after a
+reload or the next visit. A **Reset values** button under the block brings the author's values back.
+Values that no longer fit after you edit a block (a removed input, a narrower range) are dropped, so
+editing is safe. Nothing is sent to the server, and admin previews don't remember values.
+
 Each fence is an independent ActiveMD document. Variables do not flow between
 fences, asset-backed documents or surrounding MDX. Inside it, write ActiveMD
 Markdown, controls and math; platform JSX components such as `VideoPlayer` stay

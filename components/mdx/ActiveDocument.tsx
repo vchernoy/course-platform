@@ -19,7 +19,7 @@ function renderDocument(source: string, preview: boolean) {
   if (preview) return <section aria-label="Interactive document preview">
     <div className="active-document" dangerouslySetInnerHTML={{ __html: rendered.html }} />
   </section>;
-  return <section aria-label="Interactive document"><ActiveDocumentClient html={rendered.html} /></section>;
+  return <section aria-label="Interactive document"><ActiveDocumentClient html={rendered.html} persist /></section>;
 }
 
 export function createActiveDocument(offeringSlug: string, preview = false) {
