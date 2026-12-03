@@ -84,15 +84,17 @@ async function findQaSession(stripe: Stripe, sinceSeconds: number): Promise<stri
   return hit?.id ?? null;
 }
 
-/** Vercel's protection bypass, on requests to the preview only: never to Clerk, Stripe or anyone else. */
-test.beforeEach(async ({ context }) => {
+/**
+ * Vercel's protection bypass as a cookie on the preview only: one request with the secret in the
+ * query sets it (the page's request context shares its cookies), so no header can follow a redirect
+ * to Clerk or Stripe.
+ */
+test.beforeEach(async ({ page }) => {
   const bypass = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
   if (!bypass || !env.base) return;
-  const origin = new URL(env.base).origin;
-  await context.route(
-    (url) => url.origin === origin,
-    (route) => route.continue({ headers: { ...route.request().headers(), "x-vercel-protection-bypass": bypass } })
-  );
+  const q = new URLSearchParams({ "x-vercel-protection-bypass": bypass, "x-vercel-set-bypass-cookie": "true" });
+  const res = await page.request.get(`${new URL(env.base).origin}/?${q}`, { maxRedirects: 0 });
+  expect(res.status(), "preview bypass").toBeLessThan(400);
 });
 
 test("pay with the test card, get the class, refund", async ({ page }) => {
