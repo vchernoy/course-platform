@@ -94,7 +94,8 @@ async function referrerFor(request: NextRequest, buyer: { customer: string; user
     const e = normalizeEmail(buyer.email);
     const buyerWasStudent =
       loadManualStudentsForCustomer(buyer.customer).students.some((s) => normalizeEmail(s.email) === e) ||
-      loadAllEnrollmentRecords(buyer.customer).some((r) => normalizeEmail(r.email) === e);
+      // By email or by account (an email can change; the Clerk user id doesn't).
+      loadAllEnrollmentRecords(buyer.customer).some((r) => normalizeEmail(r.email) === e || r.userId === buyer.userId);
     return referralCredit({
       referrerUserId: ref,
       referrerEmail: referrer.primaryEmailAddress?.emailAddress ?? null,
