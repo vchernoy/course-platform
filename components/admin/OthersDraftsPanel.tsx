@@ -5,7 +5,8 @@ import { useState, useTransition } from "react";
 import { publishLessonDraftLocally } from "@/lib/draft-lesson-actions";
 import { publishSitePageDraftLocally } from "@/lib/draft-site-actions";
 
-export type OthersDraft = { author: string; updatedAt: string; source: string; stale: boolean };
+/** `sourceHash`: what the owner reviews here; publishing refuses a newer save. */
+export type OthersDraft = { author: string; updatedAt: string; source: string; sourceHash: string; stale: boolean };
 
 /**
  * Drafts other admins saved for this lesson or page, for an owner to read and publish (#7): editors
@@ -22,14 +23,14 @@ export function OthersDraftsPanel(
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   if (props.drafts.length === 0) return null;
 
-  function publish(author: string) {
+  function publish(author: string, sourceHash: string) {
     if (!window.confirm(`Publish ${author}'s draft over the published file and delete that draft? This does not create a Git commit.`)) return;
     setNotice(null);
     startTransition(() => {
       const p =
         props.variant === "lesson"
-          ? publishLessonDraftLocally(props.offeringSlug, props.lessonSlug, author)
-          : publishSitePageDraftLocally(props.siteSlug, props.pageSlug, author);
+          ? publishLessonDraftLocally(props.offeringSlug, props.lessonSlug, author, sourceHash)
+          : publishSitePageDraftLocally(props.siteSlug, props.pageSlug, author, sourceHash);
       void p.then((r) => {
         setNotice(r.ok ? { ok: true, text: `Published ${author}'s draft.` } : { ok: false, text: r.error });
         if (r.ok) router.refresh();
@@ -52,7 +53,7 @@ export function OthersDraftsPanel(
               <button
                 type="button"
                 disabled={pending || props.publishDisabledReason !== null || d.stale}
-                onClick={() => publish(d.author)}
+                onClick={() => publish(d.author, d.sourceHash)}
                 className="rounded bg-zinc-900 px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
               >
                 Publish this draft

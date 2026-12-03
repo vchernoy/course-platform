@@ -9,6 +9,6 @@ export async function othersDrafts(repo: DraftRepository, target: DraftTarget, a
   const emails = [...new Set(authors.map(normalizeEmail))].filter((e) => e !== normalizeEmail(me));
   const found = await Promise.all(emails.map(async (author) => ({ author, draft: await repo.getDraft(target, author).catch(() => null) })));
   return found
-    .flatMap(({ author, draft }) => (draft ? [{ author, updatedAt: draft.updatedAt, source: draft.source, stale: draft.baseHash?.trim() !== current }] : []))
+    .flatMap(({ author, draft }) => (draft ? [{ author, updatedAt: draft.updatedAt, source: draft.source, sourceHash: hashPublishedMdxSource(draft.source), stale: draft.baseHash?.trim() !== current }] : []))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }

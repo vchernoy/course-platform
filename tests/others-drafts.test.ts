@@ -31,4 +31,5 @@ test("othersDrafts lists other authors' drafts, newest first, and flags stale on
       ["old@example.com", true],
     ]
   );
+  assert.equal(got[0]!.sourceHash, hashPublishedMdxSource("ed"));
 });

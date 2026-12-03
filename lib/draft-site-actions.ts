@@ -8,7 +8,7 @@ import {
   isVercelDeployment,
   vercelFilesystemDraftMutationBlockedReason,
 } from "@/lib/drafts/deployment-policy";
-import { createDraftRepository, tryPublishLocalDraft } from "@/lib/drafts";
+import { createDraftRepository, hashPublishedMdxSource, tryPublishLocalDraft } from "@/lib/drafts";
 import type { DraftMutationResult } from "@/lib/draft-action-result";
 import type { DraftRepository, DraftTarget } from "@/lib/drafts/types";
 import { listSitePageSlugs, loadSite, loadSitePageSource, sitePageFilePath } from "@/lib/sites";
@@ -92,7 +92,9 @@ export async function saveSitePageDraftAction(
 export async function publishSitePageDraftLocally(
   siteSlug: string,
   pageSlug: string,
-  author?: string
+  author?: string,
+  /** With `author`: hash of the draft source the owner reviewed; a newer save is not published. */
+  expectedSourceHash?: string
 ): Promise<DraftMutationResult> {
   if (isVercelDeployment()) {
     return { ok: false, error: LOCAL_PUBLISH_BLOCKED_ON_VERCEL_MESSAGE };
@@ -144,6 +146,11 @@ export async function publishSitePageDraftLocally(
   const { repo } = init;
 
   const draft = await repo.getDraft(target, from);
+  if (from !== email) {
+    if (typeof expectedSourceHash !== "string" || !draft || hashPublishedMdxSource(draft.source) !== expectedSourceHash) {
+      return { ok: false, error: "That draft changed since you opened this page. Reload to review the latest version." };
+    }
+  }
   const publishedFilePath = sitePageFilePath(siteSlug, pageSlug);
 
   return tryPublishLocalDraft({
