@@ -139,10 +139,12 @@ export async function personalJoinUrl(
   api: ZoomClient,
   meetingId: string,
   person: { email: string; firstName: string; lastName?: string },
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  /** Skip this server's cache (after a refund another server may have cancelled the cached link). */
+  opts: { fresh?: boolean } = {}
 ): Promise<string> {
   const key = person.email.trim().toLowerCase();
-  const known = (await approvedLinks(api, meetingId, nowMs)).get(key);
+  const known = opts.fresh ? undefined : (await approvedLinks(api, meetingId, nowMs)).get(key);
   if (known) return known;
   // Not in the (possibly cached) approved list: look again, then register.
   const fresh = (await approvedLinks(api, meetingId, nowMs, true)).get(key);

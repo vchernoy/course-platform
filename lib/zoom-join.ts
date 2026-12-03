@@ -42,12 +42,15 @@ export async function liveForViewer(
     const user = await currentUser().catch(() => null);
     // A refunded buyer may still open the lesson for a while (deploy lag, the post-payment grant):
     // registering them would undo the cancellation the refund made.
-    if (refundBlocks(customer!, offeringSlug, viewer.email, zoomPayments(user?.privateMetadata, offeringSlug))) {
+    const payments = zoomPayments(user?.privateMetadata, offeringSlug);
+    if (refundBlocks(customer!, offeringSlug, viewer.email, payments)) {
       return { live: rest, joinNote: "unavailable" };
     }
     const firstName = user?.firstName?.trim() || viewer.email.split("@")[0]!.slice(0, 60);
     const lastName = user?.lastName?.trim() || undefined;
-    const url = await personalJoinUrl(api, reg.meetingId, { email: viewer.email, firstName, lastName });
+    // Anyone with a refund on record (access since restored) gets a fresh look at Zoom: a cached
+    // link may have been cancelled by the refund webhook on another server.
+    const url = await personalJoinUrl(api, reg.meetingId, { email: viewer.email, firstName, lastName }, Date.now(), { fresh: payments.refunded.length > 0 });
     return { live: { ...rest, zoom: { url, meetingId: formatMeetingId(reg.meetingId) } } };
   } catch (e) {
     // Status and path only (lib/zoom.ts errors carry no email).
@@ -77,11 +80,26 @@ export async function cancelZoomForRefund(customer: string, offering: { modules:
   for (const id of meetings) await cancelRegistration(api, id, email);
 }
 
-/** Records a paid or refunded checkout in the buyer's live payment state (idempotent). */
+/**
+ * Records a paid or refunded checkout in the buyer's live payment state (idempotent). Clerk has no
+ * compare-and-set, so after writing it reads back and retries while its own event is missing (a
+ * concurrent webhook for the same buyer may have overwritten it); still missing after the retries,
+ * it throws, so Stripe retries the webhook.
+ */
 export async function recordZoomPayment(userId: string, offeringSlug: string, kind: "paid" | "refunded", session: string): Promise<void> {
   const clerk = await clerkClient();
-  const before = zoomPayments((await clerk.users.getUser(userId)).privateMetadata, offeringSlug);
-  const after = withPayment(before, { kind, session, at: new Date().toISOString() });
-  if (after === before || JSON.stringify(after) === JSON.stringify(before)) return;
-  await clerk.users.updateUserMetadata(userId, { privateMetadata: { zoomPayments: { [offeringSlug]: after } } });
+  const has = (p: ZoomPayments) => (kind === "paid" ? p.paid : p.refunded).includes(session);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const before = zoomPayments((await clerk.users.getUser(userId)).privateMetadata, offeringSlug);
+    if (has(before)) {
+      if (attempt === 0) return;
+      // Written; check once more after a moment that no concurrent write dropped it.
+      await new Promise((r) => setTimeout(r, 300 + Math.random() * 400));
+      if (has(zoomPayments((await clerk.users.getUser(userId)).privateMetadata, offeringSlug))) return;
+      continue;
+    }
+    const after = withPayment(before, { kind, session, at: new Date().toISOString() });
+    await clerk.users.updateUserMetadata(userId, { privateMetadata: { zoomPayments: { [offeringSlug]: after } } });
+  }
+  throw new Error(`zoom payment state for ${offeringSlug} could not be saved (concurrent updates)`);
 }

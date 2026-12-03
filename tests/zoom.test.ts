@@ -78,6 +78,16 @@ describe("zoom registration (#68)", () => {
     assert.equal(await cancelRegistration(z.api, "83212345678", "nobody@mail.net"), false);
   });
 
+  it("fresh: a link cancelled elsewhere (another server's refund) isn't served from the cache", async () => {
+    const z = fakeZoom();
+    const first = await personalJoinUrl(z.api, "83212345678", pat, 0);
+    z.regs[0]!.status = "cancelled"; // cancelled by the refund webhook on another server
+    assert.equal(await personalJoinUrl(z.api, "83212345678", pat, 1000), first, "the plain call trusts its cache");
+    const again = await personalJoinUrl(z.api, "83212345678", pat, 2000, { fresh: true });
+    assert.notEqual(again, first);
+    assert.equal(z.regs.at(-1)!.status, "approved");
+  });
+
   it("errors name the status and path, never the email", async () => {
     const api = new ZoomClient({ accountId: "a", clientId: "c", clientSecret: "s" }, (async (u: string | URL | Request) =>
       String(u).includes("oauth") ? new Response(JSON.stringify({ access_token: "t" })) : new Response("{}", { status: 500 })) as typeof fetch);
