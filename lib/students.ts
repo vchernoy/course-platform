@@ -20,6 +20,8 @@ export type StudentEntry = {
    * Present only when some row sets one of them.
    */
   recordings?: Record<string, RecordingGrant[]>;
+  /** `alumni: true`: this hand-added row counts toward user groups' `paidFor` (#47; lib/user-groups.ts). */
+  alumni?: boolean;
 };
 export type RecordingGrant = { joined?: string; recordingsUntil?: string };
 export type StudentsConfig = { students: StudentEntry[] };
@@ -150,6 +152,10 @@ export function validateStudentsContent(raw: unknown): StudentsConfig {
     const entry: StudentEntry = { email: s.email.trim(), offerings: parsed.slugs };
     if (Object.keys(parsed.until).length) entry.until = parsed.until;
     if (Object.keys(parsed.recordings).length) entry.recordings = parsed.recordings;
+    if (s.alumni !== undefined) {
+      if (typeof s.alumni !== "boolean") throw new Error(prefix(`students[${i}].alumni must be true or false`));
+      if (s.alumni) entry.alumni = true;
+    }
     students.push(entry);
   }
 

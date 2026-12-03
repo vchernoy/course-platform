@@ -1,5 +1,5 @@
 import { releaseState, type ReleaseState } from "@/lib/offering-release";
-import { effectiveSiteVisibility, VISIBILITY_RANK, type SiteMeta, type SiteVisibility } from "@/lib/sites";
+import { effectiveSiteVisibility, VISIBILITY_RANK, type SiteAccess, type SiteMeta, type SiteVisibility } from "@/lib/sites";
 
 /**
  * Who may open a site and its pages (#73). Two separate questions:
@@ -22,6 +22,8 @@ export type SiteViewer = {
   email?: string;
   /** Owner, editor or viewer of this site in admins.yaml. */
   isTeam: boolean;
+  /** User groups of the site's customer this viewer is in (#47); loaded only for pages that need them. */
+  groups?: ReadonlySet<string>;
 };
 
 export type SitePageView = {
@@ -29,9 +31,27 @@ export type SitePageView = {
   release: ReleaseState;
   /** Shown in the site menu for this viewer. */
   listed: boolean;
-  /** Search engines may index it (public and open). */
+  /** Search engines may index it (public, open, and readable by anyone). */
   indexable: boolean;
+  /**
+   * The viewer may see the page exists but not read it (#47): "sign-in" (members or groups, signed
+   * out) or "not-member" (signed in, not in the page's groups). Render the teaser, never the content.
+   */
+  locked?: "sign-in" | "not-member";
 };
+
+/** Who may read the page: its own `access`, else its site's, else public. */
+export function sitePageAccess(site: SiteMeta, pageSlug: string): SiteAccess {
+  return site.pages?.[pageSlug]?.access ?? site.access ?? { kind: "public" };
+}
+
+/** Whether this viewer may read a page with this access (the team always may). */
+export function accessLock(access: SiteAccess, viewer: SiteViewer): SitePageView["locked"] {
+  if (viewer.isTeam || access.kind === "public") return undefined;
+  if (!viewer.email) return "sign-in";
+  if (access.kind === "members") return undefined;
+  return access.groups.some((g) => viewer.groups?.has(g)) ? undefined : "not-member";
+}
 
 /** The page's own visibility, or its site's. */
 export function sitePageVisibility(site: SiteMeta, pageSlug: string): SiteVisibility {
@@ -71,11 +91,14 @@ export function sitePageView(site: SiteMeta, pageSlug: string, viewer: SiteViewe
   }
   // A page narrowed to unlisted inside a more open site stays out of the menu (link only).
   const linkOnly = visibility === "unlisted" && VISIBILITY_RANK[effectiveSiteVisibility(site)] > VISIBILITY_RANK.unlisted;
+  const access = sitePageAccess(site, pageSlug);
+  const locked = accessLock(access, viewer);
   return {
     visibility,
     release,
     listed: viewer.isTeam || !linkOnly,
-    indexable: open && visibility === "public",
+    indexable: open && visibility === "public" && access.kind === "public",
+    ...(locked ? { locked } : {}),
   };
 }
 

@@ -1,10 +1,19 @@
 import { loadSite, loadSitePageSource, type SiteMeta } from "@/lib/sites";
-import { sitePageOwnLabel, sitePageView, type SitePageView, type SiteViewer } from "@/lib/site-access";
+import { sitePageAccess, sitePageOwnLabel, sitePageView, type SitePageView, type SiteViewer } from "@/lib/site-access";
+import { customerOfSite } from "@/lib/content-roots";
+import { emailGroups, loadGroupsForCustomer, type UserGroup } from "@/lib/user-groups";
 import { currentSiteViewer } from "@/lib/site-viewer";
 import { isSafeSlug } from "@/lib/slug";
 
 /** `ownLabel`: what sets the page apart from its site (sitePageOwnLabel), for the team. */
-export type ViewerSitePage = { site: SiteMeta; view: SitePageView; viewer: SiteViewer; ownLabel: string | null };
+export type ViewerSitePage = {
+  site: SiteMeta;
+  view: SitePageView;
+  viewer: SiteViewer;
+  ownLabel: string | null;
+  /** The groups a locked page is for (#47), to tell the reader who may read it. */
+  lockedFor?: UserGroup[];
+};
 
 /**
  * A site page as the current viewer may see it, or null (render 404) when the site or page is
@@ -19,10 +28,28 @@ export async function loadSitePageForViewer(siteSlug: string, pageSlug: string):
   } catch {
     return null;
   }
-  const viewer = await currentSiteViewer(siteSlug);
+  let viewer = await currentSiteViewer(siteSlug);
   const now = Date.now();
+  // Group pages (#47): look up this reader's groups only when the page needs them.
+  const access = sitePageAccess(site, pageSlug);
+  let lockedFor: UserGroup[] | undefined;
+  if (access.kind === "groups") {
+    const customer = customerOfSite(siteSlug);
+    let groups: ReturnType<typeof loadGroupsForCustomer> = Object.create(null);
+    try {
+      groups = customer ? loadGroupsForCustomer(customer) : groups;
+      const unknown = access.groups.filter((g) => !Object.hasOwn(groups, g));
+      if (unknown.length) console.error(`[sites] ${siteSlug}/${pageSlug}: access names unknown groups: ${unknown.join(", ")}`);
+      if (viewer.email && !viewer.isTeam && customer) viewer = { ...viewer, groups: emailGroups(customer, viewer.email) };
+    } catch (e) {
+      // A broken groups.yaml locks the page (never opens it); the team still reads it.
+      console.error(`[sites] ${siteSlug}/${pageSlug}: groups: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    lockedFor = access.groups.flatMap((g) => (Object.hasOwn(groups, g) ? [groups[g]!] : []));
+  }
   const view = sitePageView(site, pageSlug, viewer, now);
-  return view ? { site, view, viewer, ownLabel: sitePageOwnLabel(site, view, now) } : null;
+  if (!view) return null;
+  return { site, view, viewer, ownLabel: sitePageOwnLabel(site, view, now), ...(view.locked && lockedFor ? { lockedFor } : {}) };
 }
 
 /** The page's MDX source, or null when the file is missing. */
