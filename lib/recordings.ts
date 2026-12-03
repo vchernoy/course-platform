@@ -72,10 +72,14 @@ export function viewerRecordings(
   opts: { canEdit: boolean; today: string; justPaid?: boolean }
 ): { until: string | null; open: boolean } | undefined {
   if (opts.canEdit || !offering.access?.recordings) return undefined;
-  const grants = email ? [...studentRecordingGrants(students, email, offeringSlug)] : [];
-  // Paid moments ago (the grant cookie), before the enrollment record is deployed: joined today.
-  if (opts.justPaid) grants.push({ joined: opts.today });
-  const until = recordingsUntil(offering, grants, email ? studentAccessUntil(students, email, offeringSlug) : null);
+  const grants = email ? studentRecordingGrants(students, email, offeringSlug) : [];
+  let until = recordingsUntil(offering, grants, email ? studentAccessUntil(students, email, offeringSlug) : null);
+  // Paid moments ago (the grant cookie), before the new enrollment record is deployed: a grant that
+  // joined today, capped only by the new purchase's own access period, never by an old, expired one.
+  if (opts.justPaid && until !== null) {
+    const fresh = recordingsUntil(offering, [{ joined: opts.today }], offering.access?.course ? addDuration(opts.today, offering.access.course) : null);
+    if (fresh === null || fresh > until) until = fresh;
+  }
   return { until, open: recordingsOpen(until, opts.today) };
 }
 

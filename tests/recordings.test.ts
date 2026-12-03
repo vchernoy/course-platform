@@ -110,5 +110,8 @@ describe("time-limited recordings (#37)", () => {
     // Bought an old course moments ago, before the record is deployed: counted from today.
     assert.deepEqual(viewerRecordings("new@x.com", c, students, "spring", { canEdit: false, today: "2028-01-10", justPaid: true }), { until: "2028-05-10", open: true });
     assert.deepEqual(viewerRecordings("new@x.com", c, students, "spring", { canEdit: false, today: "2028-01-10" }), { until: "2027-08-26", open: false });
+    // Buying again after the old access ran out: the old `until` doesn't cap the new purchase.
+    const expired = validateStudentsContent({ students: [{ email: "back@x.com", offerings: [{ offering: "spring", joined: "2027-02-01", until: "2027-06-01" }] }] });
+    assert.deepEqual(viewerRecordings("back@x.com", c, expired, "spring", { canEdit: false, today: "2028-01-10", justPaid: true }), { until: "2028-05-10", open: true });
   });
 });
