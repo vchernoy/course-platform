@@ -14,6 +14,7 @@ import {
   type AdminsConfig,
 } from "@/lib/admins";
 import { customerOfOffering, customerOfSite, listCustomerIds } from "@/lib/content-roots";
+import { listOfferingSlugs } from "@/lib/offerings";
 
 /*
  * Admin rights are per customer: an assignment in one customer's admins.yaml applies only to that
@@ -106,4 +107,10 @@ export function listAdminAllowedSiteSlugs(
     }
   }
   return allSiteSlugs.filter((s) => allowed.has(s));
+}
+
+/** Owns at least one offering (platform alerts are about payments, so they're for owners). */
+export function isAnyOfferingOwner(email: string | undefined): boolean {
+  if (!email) return false;
+  return listAdminAllowedOfferingSlugs(email, listOfferingSlugs()).some((s) => canAdminSeeEnrollments(email, s));
 }

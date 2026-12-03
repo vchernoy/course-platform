@@ -16,6 +16,7 @@ import { emailHasOfferingAccess, loadStudentsForCustomer } from "../lib/students
 import { canAdminAccessOffering } from "../lib/admin-auth";
 import { loadAdminsForCustomer } from "../lib/admins";
 import { assertWritablePublishedMdxPath } from "../lib/drafts/publish-local";
+import { loadWelcomeIntro } from "../lib/welcome-email";
 
 function write(file: string, body: string) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -97,6 +98,18 @@ describe("symlinks across sources (P0)", () => {
   it("does not serve files outside assets/ of the same source", () => {
     link(path.join(alpha, "config/students.yaml"), path.join(alpha, "content/offerings/alpha-course/assets/own.yaml"));
     assert.equal(safeAssetFilePath("alpha-course", ["own.yaml"]), null);
+  });
+
+  it("never emails another file through a welcome.txt symlink", () => {
+    const at = path.join(alpha, "content/offerings/alpha-course/welcome.txt");
+    link(path.join(beta, "config/students.yaml"), at);
+    assert.equal(loadWelcomeIntro("alpha-course"), undefined);
+    fs.rmSync(at);
+    link(path.join(alpha, "config/students.yaml"), at);
+    assert.equal(loadWelcomeIntro("alpha-course"), undefined);
+    fs.rmSync(at);
+    write(at, "  Hello, class!\n");
+    assert.equal(loadWelcomeIntro("alpha-course"), "Hello, class!");
   });
 
   it("still serves a regular asset", () => {

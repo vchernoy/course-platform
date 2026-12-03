@@ -1,6 +1,15 @@
 import Link from "next/link";
+import { isAnyOfferingOwner } from "@/lib/admin-auth";
+import { sendTestAlertAction } from "@/lib/alert-actions";
+import { alertChannels } from "@/lib/alerts";
+import { getCurrentUserEmail } from "@/lib/authz";
 
-export default function AdminHomePage() {
+const CHANNEL_LABEL = { slack: "Slack", email: "email" } as const;
+
+export default async function AdminHomePage({ searchParams }: { searchParams: Promise<{ alert?: string }> }) {
+  const owner = isAnyOfferingOwner(await getCurrentUserEmail());
+  const channels = alertChannels();
+  const { alert } = await searchParams;
   return (
     <main>
       <h1 className="text-2xl font-bold tracking-tight text-zinc-900">Admin</h1>
@@ -25,6 +34,31 @@ export default function AdminHomePage() {
           View sites
         </Link>
       </div>
+
+      {owner ? (
+        <section aria-labelledby="alerts" className="mt-10 max-w-xl rounded-xl border border-zinc-200 bg-white p-5 text-sm text-zinc-700" data-alerts>
+          <h2 id="alerts" className="text-base font-semibold text-zinc-900">
+            Alerts
+          </h2>
+          <p className="mt-1">
+            {channels.length
+              ? `If a payment can't be recorded you get an alert by ${channels.map((c) => CHANNEL_LABEL[c]).join(" and ")}.`
+              : "No alert channel is set up: a payment that can't be recorded only shows in the logs. See docs/alerts.md (Slack or email)."}
+          </p>
+          {alert ? (
+            <p className="mt-2 font-medium text-zinc-900" role="status">
+              {alert === "none" ? "Test alert: nothing was delivered." : `Test alert sent by ${alert.split("+").map((c) => CHANNEL_LABEL[c as keyof typeof CHANNEL_LABEL] ?? c).join(" and ")}.`}
+            </p>
+          ) : null}
+          {channels.length ? (
+            <form action={sendTestAlertAction} className="mt-3">
+              <button type="submit" className="rounded-lg border border-zinc-300 px-3 py-1.5 font-medium text-zinc-800 hover:bg-zinc-50">
+                Send a test alert
+              </button>
+            </form>
+          ) : null}
+        </section>
+      ) : null}
     </main>
   );
 }

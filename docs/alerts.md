@@ -1,0 +1,44 @@
+# Alerts: hear about problems before students do
+
+| What breaks | Who tells you | Setup |
+|---|---|---|
+| A payment went through but the enrollment wasn't recorded (or a refund wasn't) | The platform (`lib/alerts.ts`), on every failed attempt of Stripe's webhook | Slack and/or email, below |
+| A deploy failed (a content change or code didn't go live) | Vercel | Vercel → **Account Settings → Notifications** → turn on **Deployment Failed** (email and/or the Vercel mobile app). For Slack: install the **Vercel** app in Slack and subscribe the channel to the project's production deployments |
+| A GitHub Actions run failed (content sync, Kit import) | GitHub | On by default: GitHub emails whoever started or last changed the workflow. Check github.com → **Settings → Notifications → Actions** |
+
+Without any channel the platform still logs the alert (Vercel → project → **Logs**, search `[alert]`).
+Stripe keeps retrying a failed webhook for up to 3 days, so you get one alert per attempt until it
+succeeds or you fix the cause. What to do: [go-live.md](go-live.md) has the checks; the alert names
+the Stripe event and checkout ids to look up in the Stripe dashboard.
+
+Alerts never contain a student's email: they carry Stripe ids, the offering and the error, and
+anything that looks like an email address is masked.
+
+## Slack
+
+1. In Slack, create a channel, e.g. `#activepress-alerts`.
+2. Go to **api.slack.com/apps → Create New App → From scratch** (any name, your workspace) →
+   **Incoming Webhooks** → turn on → **Add New Webhook to Workspace** → pick the channel.
+3. Copy the webhook URL (`https://hooks.slack.com/services/…`) straight into **Vercel → Settings →
+   Environment Variables** as `ALERTS_SLACK_WEBHOOK_URL` (Production; Preview too if you want alerts
+   from test payments, marked "(preview)"). Redeploy.
+
+The URL is a secret: anyone who has it can post to the channel.
+
+## Email (Resend)
+
+[Resend](https://resend.com) sends email from the platform (free up to 3,000 emails a month). The same
+key also sends students the welcome email ([student-emails.md](student-emails.md)).
+
+1. Sign up at resend.com → **Domains → Add Domain** → `activepress.app`.
+2. Add the DNS records Resend shows in **Cloudflare** (DNS only, not proxied). They sit on
+   `send.activepress.app` and `resend._domainkey`, so they don't touch Email Routing (privacy@,
+   support@). Wait until Resend shows the domain as **Verified**.
+3. **API Keys → Create API Key** (permission: Sending access). Put it in Vercel as `RESEND_API_KEY`.
+4. In Vercel also set `ALERTS_EMAIL_TO` (your address; several separated by commas). Optional:
+   `ALERTS_EMAIL_FROM`, default `ActivePress alerts <alerts@activepress.app>`. Redeploy.
+
+## Checking it works
+
+Open **/admin** (as an owner of an offering). The **Alerts** box says which channels are set up;
+**Send a test alert** sends one to each of them and says which accepted it.
