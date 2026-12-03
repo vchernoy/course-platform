@@ -27,6 +27,10 @@ In Kit: **Send → Broadcasts → New broadcast**, choose the recipients by tag 
 `interested: all` + `group: xl-course-students`), write the email, send a test to yourself, then send
 or schedule it.
 
+Reminders for a class go to the tag `student: <offering>`. Link to the lesson page rather than to Zoom:
+students sign in there and get the Zoom link and **Add to calendar** buttons
+([content-layout.md](content-layout.md#live-sessions)).
+
 ## Setup (once)
 
 1. Create a free Kit account (kit.com). The free plan covers up to 10,000 subscribers.
