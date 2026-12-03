@@ -1,6 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
 import Link from "next/link";
-import { PLATFORM_NAME } from "@/lib/brand";
+import { PLATFORM_NAME, PLATFORM_TAGLINE } from "@/lib/brand";
 import { redirect } from "next/navigation";
 import { isPublicOfferingLanding, listOfferingSlugs, loadOffering, effectiveOfferingVisibility } from "@/lib/offerings";
 import { listSiteSlugs, loadSite } from "@/lib/sites";
@@ -52,7 +52,12 @@ export default async function HomePage() {
     <main className="mx-auto flex max-w-2xl flex-col gap-8 px-6 py-16">
       <header className="space-y-3">
         <h1 className="text-3xl font-semibold tracking-tight text-zinc-900">{PLATFORM_NAME}</h1>
-        <p className="text-zinc-600">Live classes, webinars and recordings. Sign in to open the classes you are enrolled in.</p>
+        <p className="text-lg text-zinc-700">{PLATFORM_TAGLINE}.</p>
+        <p className="text-zinc-600">
+          {PLATFORM_NAME} hosts online courses with live classes on Zoom, recordings, interactive lessons with calculators and
+          charts, and public pages and articles by course authors. Students sign in to open the courses they enrolled in; anyone
+          can read the public pages.
+        </p>
         <div className="flex flex-wrap items-center gap-4">
           <Link href="/sign-in" className="inline-flex rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800">
             Sign in
@@ -95,6 +100,15 @@ export default async function HomePage() {
           </ul>
         </section>
       ) : null}
+
+      <section aria-labelledby="home-about" className="space-y-2 text-sm text-zinc-600">
+        <h2 id="home-about" className="text-base font-semibold text-zinc-900">Signing in</h2>
+        <p>
+          You can sign in with your email or with your Google account. We use only your name and email address from Google, to
+          sign you in and give you access to your courses; we don&apos;t post anything or read other data. Details are in the{" "}
+          <Link href="/privacy" className="underline underline-offset-2">privacy policy</Link>.
+        </p>
+      </section>
 
       <footer className="flex gap-4 border-t border-zinc-200 pt-6 text-sm text-zinc-500">
         <Link href="/privacy" className="hover:text-zinc-800">Privacy</Link>
