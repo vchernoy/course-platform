@@ -8,8 +8,10 @@ import { loadStudentsForCustomer } from "@/lib/students";
 import { welcomeSender } from "@/lib/welcome-email";
 
 export const runtime = "nodejs";
-// Sends are paced (lib/session-reminders.ts): about 100 students a minute.
+// Sends are paced (lib/session-reminders.ts): about 100 emails a minute, so one run sends up to
+// ~450; past the time budget the rest are reported (alert) rather than cut off mid-send.
 export const maxDuration = 300;
+const BUDGET_MS = 270_000;
 
 /**
  * Daily job (vercel.json crons): reminder emails for tomorrow's live sessions (lib/session-reminders.ts).
@@ -30,6 +32,7 @@ export async function GET(request: Request) {
   if (!apiKey) return Response.json({ ok: true, skipped: "RESEND_API_KEY is not set", sessions: 0 });
 
   const nowMs = Date.now();
+  const deadlineMs = nowMs + BUDGET_MS;
   const offerings: ReminderOffering[] = [];
   for (const slug of listOfferingSlugs()) {
     try {
@@ -44,15 +47,22 @@ export async function GET(request: Request) {
   const siteOrigin = process.env.VERCEL_ENV === "production" ? PLATFORM_URL : new URL(request.url).origin;
   let sent = 0;
   let failed = 0;
+  let skipped = 0;
   for (const r of due) {
     const customer = customerOfOffering(r.offering);
     if (!customer) continue;
     const recipients = reminderRecipients(loadStudentsForCustomer(customer), r.offering, nowMs);
-    const result = await sendReminder(r, recipients, welcomeSender(customer), { apiKey, siteOrigin });
+    const result = await sendReminder(r, recipients, welcomeSender(customer), { apiKey, siteOrigin, deadlineMs });
     sent += result.sent;
     failed += result.failed;
-    console.info(`[reminders] ${r.offering}/${r.moduleSlug}: ${result.sent} sent, ${result.failed} failed`);
+    skipped += result.skipped;
+    console.info(`[reminders] ${r.offering}/${r.moduleSlug}: ${result.sent} sent, ${result.failed} failed, ${result.skipped} not sent (time limit)`);
   }
-  if (failed) await sendAlert({ title: "Session reminders not sent", details: { Failed: String(failed), Sent: String(sent), Sessions: due.map((d) => `${d.offering}/${d.moduleSlug}`).join(", ") } });
-  return Response.json({ ok: failed === 0, sessions: due.length, sent, failed });
+  if (failed || skipped) {
+    await sendAlert({
+      title: "Session reminders not sent",
+      details: { Failed: String(failed), "Not sent (time limit)": String(skipped), Sent: String(sent), Sessions: due.map((d) => `${d.offering}/${d.moduleSlug}`).join(", ") },
+    });
+  }
+  return Response.json({ ok: failed === 0 && skipped === 0, sessions: due.length, sent, failed, skipped });
 }

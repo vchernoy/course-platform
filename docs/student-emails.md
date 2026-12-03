@@ -44,6 +44,9 @@ page, where students sign in for the Zoom link (it's never in the email). One em
 sample addresses (example.com, .test) are skipped; drafts are skipped.
 Running the job again the same day is safe: Resend skips everyone who already got that exact email
 (one idempotency key per email, kept 24 h) and sends to people who enrolled since.
+Emails go out one at a time (Resend's rate limit), about 100 a minute, so one run covers up to about
+450 emails across that day's sessions. If a run hits that limit, the rest are not sent and you get
+an alert with the count. That's far above the class sizes here; bigger classes would need a queue.
 
 Setup, once, in Vercel (Production):
 - `RESEND_API_KEY`, as for the welcome email;

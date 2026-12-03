@@ -90,20 +90,23 @@ export function composeReminder(r: PlannedReminder, siteOrigin: string): { subje
  * Sends the reminder to each recipient, one email per person (nobody sees the others) and one request
  * each, paced under Resend's rate limit. Each request's idempotency key is a hash of exactly that
  * email, so a rerun within 24 h skips everyone already sent, still reaches people enrolled since, and
- * sends anew only when the email itself changed (e.g. its lesson link). Returns how many Resend
- * accepted. Never throws; logs no addresses.
+ * sends anew only when the email itself changed (e.g. its lesson link). Stops at `deadlineMs` (the
+ * function's time limit) and counts the rest as `skipped`, so the caller can alert. Returns how many
+ * Resend accepted. Never throws; logs no addresses.
  */
 export async function sendReminder(
   r: PlannedReminder,
   recipients: readonly string[],
   sender: { from: string; replyTo: string },
-  opts: { apiKey: string; siteOrigin: string; fetch?: Fetch; pauseMs?: number }
-): Promise<{ sent: number; failed: number }> {
+  opts: { apiKey: string; siteOrigin: string; fetch?: Fetch; pauseMs?: number; deadlineMs?: number; now?: () => number }
+): Promise<{ sent: number; failed: number; skipped: number }> {
   const mail = composeReminder(r, opts.siteOrigin);
   const pause = opts.pauseMs ?? PAUSE_MS;
   let sent = 0;
   let failed = 0;
+  const now = opts.now ?? Date.now;
   for (const [i, to] of recipients.entries()) {
+    if (opts.deadlineMs !== undefined && now() + pause >= opts.deadlineMs) return { sent, failed, skipped: recipients.length - i };
     if (i > 0 && pause > 0) await new Promise((res) => setTimeout(res, pause));
     const body = JSON.stringify({ from: sender.from, to: [to], reply_to: sender.replyTo, subject: mail.subject, text: mail.text, html: mail.html });
     try {
@@ -126,5 +129,5 @@ export async function sendReminder(
       console.error(`[reminders] ${r.offering}/${r.moduleSlug}: ${e instanceof Error ? e.name : "error"}`);
     }
   }
-  return { sent, failed };
+  return { sent, failed, skipped: 0 };
 }
