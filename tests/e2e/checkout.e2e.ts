@@ -71,6 +71,17 @@ async function findQaSession(stripe: Stripe, sinceSeconds: number): Promise<stri
   return hit?.id ?? null;
 }
 
+/** Vercel's protection bypass, on requests to the preview only: never to Clerk, Stripe or anyone else. */
+test.beforeEach(async ({ context }) => {
+  const bypass = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+  if (!bypass || !env.base) return;
+  const origin = new URL(env.base).origin;
+  await context.route(
+    (url) => url.origin === origin,
+    (route) => route.continue({ headers: { ...route.request().headers(), "x-vercel-protection-bypass": bypass } })
+  );
+});
+
 test("pay with the test card, get the class, refund", async ({ page }) => {
   expect(env.stripeKey!.startsWith("sk_test_") || env.stripeKey!.startsWith("rk_test_"), "E2E_STRIPE_SECRET_KEY must be a sandbox key").toBe(true);
   const stripe = new Stripe(env.stripeKey!);
