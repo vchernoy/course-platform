@@ -34,7 +34,7 @@ export type EnrollmentReport = {
   refunds: Record<string, number>;
   /** Average non-refunded payment by currency, in minor units (rounded). */
   average: Record<string, number>;
-  /** Non-refunded payments per discount id or promo code: how many, and the amount given off. */
+  /** Non-refunded payments per discount (or combination of stacked discounts): how many, and the amount given off. */
   byDiscount: { id: string; payments: number; off: Record<string, number> }[];
   counts: {
     active: number;
@@ -114,11 +114,15 @@ export function enrollmentReport(
       continue;
     }
     kept[c] = (kept[c] ?? 0) + 1;
-    for (const id of new Set([...r.discounts, ...r.codes])) {
-      const d = discountMap.get(id) ?? { payments: 0, off: {} };
+    // Records keep the total saving, not each rule's share, so stacked discounts are reported as
+    // their combination ("a + b"), never as each one getting the whole saving. Codes name the same
+    // discounts (the code the buyer typed), so they only label payments that have no discount ids.
+    const key = r.discounts.length ? [...r.discounts].sort().join(" + ") : r.codes.length ? [...r.codes].sort().join(" + ") : "";
+    if (key) {
+      const d = discountMap.get(key) ?? { payments: 0, off: {} };
       d.payments++;
       if (r.listAmount !== undefined) d.off[c] = (d.off[c] ?? 0) + Math.max(0, r.listAmount - r.amount);
-      discountMap.set(id, d);
+      discountMap.set(key, d);
     }
   }
   const average = Object.fromEntries(Object.entries(revenue).map(([c, m]) => [c, Math.round(m / (kept[c] || 1))]));

@@ -1,4 +1,3 @@
-import { createHash } from "crypto";
 import yaml from "yaml";
 import { isSafeSlug } from "@/lib/slug";
 
@@ -8,7 +7,7 @@ import { isSafeSlug } from "@/lib/slug";
  * of the payment revokes everyone.
  *
  * Stored as append-only events in the customer's private users source, next to the enrollments:
- * `config/household/<checkout session id>/<time>-<kind>-<hash>.yaml`. The platform never edits a file;
+ * `config/household/<checkout session id>/<seq>.yaml`. The platform never edits a file;
  * the current state is the events folded in time order (foldHousehold). An owner can also delete a
  * file by hand, which simply removes that event.
  */
@@ -68,11 +67,20 @@ export function validateHouseholdEvent(raw: unknown): HouseholdEvent {
   return { stripeSession, offering, kind, email, relation, at, by };
 }
 
-/** Where an event is stored: no email in the path (a hash keeps names unique). */
-export function householdEventPath(e: HouseholdEvent): string {
-  const stamp = e.at.replace(/[^0-9]/g, "").slice(0, 17);
-  const hash = createHash("sha256").update(`${e.kind}|${e.email}|${e.at}`).digest("hex").slice(0, 10);
-  return `${HOUSEHOLD_DIR}/${e.stripeSession}/${stamp}-${e.kind}-${hash}.yaml`;
+/**
+ * Where an event is stored: `<session>/<seq>.yaml`, numbered per payment. Writers never overwrite, so
+ * two changes made at the same moment can't both take the same number: the second is refused and
+ * asked to retry, which serializes every change to one household. No email in the path.
+ */
+export function householdEventPath(e: Pick<HouseholdEvent, "stripeSession">, seq: number): string {
+  if (!Number.isInteger(seq) || seq < 1 || seq > 9999) throw new Error("household event number out of range");
+  return `${HOUSEHOLD_DIR}/${e.stripeSession}/${String(seq).padStart(4, "0")}.yaml`;
+}
+
+/** The number of a stored event file, or null for any other name. */
+export function householdEventSeq(fileName: string): number | null {
+  const m = /^(\d{4})\.yaml$/.exec(fileName);
+  return m ? Number(m[1]) : null;
 }
 
 export function serializeHouseholdEvent(e: HouseholdEvent): string {

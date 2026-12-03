@@ -180,7 +180,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
           <table className="mt-3 text-sm" data-by-discount>
             <thead className="text-xs uppercase tracking-wide text-zinc-500">
               <tr>
-                {["Discount or code", "Payments", "Given off"].map((h) => (
+                {["Discount (stacked ones together)", "Payments", "Given off"].map((h) => (
                   <th key={h} className="px-3 py-1 text-left font-medium">{h}</th>
                 ))}
               </tr>

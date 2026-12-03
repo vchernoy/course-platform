@@ -26,7 +26,8 @@ householdSeats: 1   # people one payment may add (default 1); 0 turns this off
 ## Where it is stored
 
 Every step is one file in the customer's private users repository, next to the enrollments:
-`config/household/<checkout session id>/<time>-<kind>-<hash>.yaml`, with `request`, `approve`, `decline` or `remove`, the email, the relation, the time and who decided.
+`config/household/<checkout session id>/<number>.yaml` (0001, 0002, …), with `request`, `approve`, `decline` or `remove`, the email, the relation, the time and who decided.
+- Every change first re-reads the household from the repository (not from the deployed site), so seat limits hold between deploys. Steps are numbered per payment. If two changes happen at the same moment, the second can't take the same number; it is refused with "try again".
 - The platform never edits these files. The current state is all steps in time order.
 - To undo one step by hand, delete its file.
 - No email appears in file names or commit messages.

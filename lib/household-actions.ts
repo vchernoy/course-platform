@@ -6,9 +6,9 @@ import { sendAlert } from "@/lib/alerts";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { PLATFORM_URL } from "@/lib/brand";
 import { customerOfOffering } from "@/lib/content-roots";
-import { loadEnrollmentRecords, loadHouseholds } from "@/lib/enrollment-records";
-import { writeHouseholdEvent } from "@/lib/enrollment-writer";
-import { householdProblem, householdSeats, normalize, type HouseholdEvent, type Relation } from "@/lib/household";
+import { loadEnrollmentRecords } from "@/lib/enrollment-records";
+import { readHouseholdEvents, writeHouseholdEvent } from "@/lib/enrollment-writer";
+import { foldHousehold, householdProblem, householdSeats, normalize, type HouseholdEvent, type Relation } from "@/lib/household";
 import { payerRecord } from "@/lib/household-payer";
 import { kitSubscribe, kitTags } from "@/lib/kit";
 import { loadOffering } from "@/lib/offerings";
@@ -19,6 +19,17 @@ import { loadWelcomeIntro, sendWelcomeEmail } from "@/lib/welcome-email";
 
 function done(offering: string, result: string): never {
   redirect(`/admin/offerings/${offering}/enrollments?household=${encodeURIComponent(result)}#household`);
+}
+
+const BUSY = "problem:This household changed just now. Please reload the page and try again.";
+
+/**
+ * The household of one payment as stored right now (not as of the last deploy), so seat limits hold
+ * between deploys; plus the number the next change takes.
+ */
+async function liveHousehold(customer: string, session: string) {
+  const { events, nextSeq } = await readHouseholdEvents(customer, session);
+  return { household: foldHousehold(events).get(session), nextSeq };
 }
 
 function back(offering: string, result: string): never {
@@ -46,23 +57,32 @@ export async function requestHouseholdMemberAction(formData: FormData): Promise<
   } catch {
     back(offering, "error");
   }
+  let live: Awaited<ReturnType<typeof liveHousehold>>;
+  try {
+    live = await liveHousehold(customer, record.stripeSession);
+  } catch (e) {
+    console.error(`[household] ${offering}: could not read the household: ${e instanceof Error ? e.message : "error"}`);
+    back(offering, "error");
+  }
   const problem = householdProblem({
     payerEmail,
     email,
     relation,
-    household: loadHouseholds(customer).get(record.stripeSession),
+    household: live.household,
     seats,
     hasAccess: emailHasOfferingAccess(email, offering),
     countPending: true,
   });
   if (problem) back(offering, `problem:${problem}`);
   const event: HouseholdEvent = { stripeSession: record.stripeSession, offering, kind: "request", email, relation: relation as Relation, at: new Date().toISOString(), by: "payer" };
+  let written: "created" | "exists";
   try {
-    await writeHouseholdEvent(customer, event);
+    written = await writeHouseholdEvent(customer, event, live.nextSeq);
   } catch (e) {
     console.error(`[household] ${offering}: request not recorded: ${e instanceof Error ? e.message : "error"}`);
     back(offering, "error");
   }
+  if (written === "exists") back(offering, BUSY);
   // Alerts mask emails; the owner sees who on the enrollments page.
   await sendAlert({ title: "Household member requested", details: { Offering: offering, Payment: record.stripeSession, Relation: relation, Review: `${PLATFORM_URL}/admin/offerings/${offering}/enrollments` } });
   back(offering, "sent");
@@ -85,7 +105,14 @@ export async function decideHouseholdAction(formData: FormData): Promise<void> {
   const email = normalize(String(formData.get("email") ?? ""));
   const record = loadEnrollmentRecords(customer).find((r) => r.stripeSession === session && r.offering === offering);
   if (!record) done(offering, "problem:That payment isn't active (refunded or not found).");
-  const household = loadHouseholds(customer).get(session);
+  let live: Awaited<ReturnType<typeof liveHousehold>>;
+  try {
+    live = await liveHousehold(customer, session);
+  } catch (e) {
+    console.error(`[household] ${offering}: could not read the household: ${e instanceof Error ? e.message : "error"}`);
+    done(offering, "error");
+  }
+  const household = live.household;
   const pending = household?.pending.find((p) => p.email === email);
   const member = household?.members.find((m) => m.email === email);
 
@@ -114,12 +141,14 @@ export async function decideHouseholdAction(formData: FormData): Promise<void> {
   } else {
     done(offering, "error");
   }
+  let written: "created" | "exists";
   try {
-    await writeHouseholdEvent(customer, { stripeSession: session, offering, kind: eventKind, email, relation, at: new Date().toISOString(), by: normalize(admin) });
+    written = await writeHouseholdEvent(customer, { stripeSession: session, offering, kind: eventKind, email, relation, at: new Date().toISOString(), by: normalize(admin) }, live.nextSeq);
   } catch (e) {
     console.error(`[household] ${offering}: ${eventKind} not recorded: ${e instanceof Error ? e.message : "error"}`);
     done(offering, "error");
   }
+  if (written === "exists") done(offering, BUSY);
   if (eventKind === "approve") {
     const siteOrigin = process.env.VERCEL_ENV === "production" ? PLATFORM_URL : await requestOrigin();
     await Promise.allSettled([
