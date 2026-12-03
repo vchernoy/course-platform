@@ -145,6 +145,8 @@ export type WebhookDeps = {
   writeRefund?(customer: string, refund: RefundRecord): Promise<"created" | "exists">;
   /** After a new enrollment is written (e.g. add the buyer to the email list). Never fails the webhook. */
   afterRecorded?(customer: string, record: EnrollmentRecord): Promise<void>;
+  /** After a paid checkout is recorded (new or a retry): idempotent, access-critical; a failure makes Stripe retry. */
+  afterPaid?(customer: string, record: EnrollmentRecord): Promise<void>;
   /** After a full refund is recorded (new or a retry): idempotent revocations; a failure makes Stripe retry. */
   afterRefunded?(customer: string, refund: RefundRecord, buyer: { email: string; userId: string; stripeSession: string }): Promise<void>;
 };
@@ -205,6 +207,9 @@ export async function handleStripeEvent(event: Stripe.Event, deps: WebhookDeps):
       console.error(`[stripe] after-record step for ${session.id} failed: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
+  // After the one-time steps (so a failure here can't skip them on the retry): runs on every
+  // delivery, also when the record already exists, and fails the webhook on error.
+  if (deps.afterPaid) await deps.afterPaid(meta.customer, record);
   return {
     result: written === "created" ? "recorded" : "already-recorded",
     customer: meta.customer,

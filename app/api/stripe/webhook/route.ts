@@ -41,9 +41,12 @@ export async function POST(request: Request) {
       writeRefund: (customer, refund) => writeRefundRecord(customer, refund),
       // Buyers join the customer's Kit list, tagged with the course (no-op without a Kit key), and get
       // the welcome email (no-op without a Resend key). Independent: one failing doesn't skip the other.
+      // A new purchase stands against an earlier refund's Zoom block at once (#68). Retried by Stripe
+      // on failure; a no-op for buyers without a refund on record.
+      afterPaid: async (_customer, record) => {
+        if (record.userId) await recordZoomPayment(record.userId, record.offering, "paid", record.stripeSession);
+      },
       afterRecorded: async (customer, record) => {
-        // A new purchase stands against an earlier refund's Zoom block at once (#68).
-        if (record.userId) await recordZoomPayment(record.userId, record.offering, "paid", record.stripeSession).catch((e) => console.error(`[zoom] payment state failed: ${e instanceof Error ? e.message : String(e)}`));
         const [kit] = await Promise.allSettled([
           kitSubscribe(customer, record.email, [kitTags.student(record.offering)], { firstName: record.name?.split(/\s+/)[0] }),
           (async () => {

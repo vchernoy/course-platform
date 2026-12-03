@@ -267,6 +267,20 @@ describe("checkout session and webhook", () => {
     assert.equal(platformCheckoutMetadata({ metadata: { source: "course-platform" } }), null);
   });
 
+  it("runs the paid step on every delivery, and its failure makes Stripe retry", async () => {
+    const seen: string[] = [];
+    let fail = true;
+    const base = deps("acme");
+    const d = { ...base, afterPaid: async (_c: string, r: EnrollmentRecord) => {
+      seen.push(r.stripeSession);
+      if (fail) throw new Error("Clerk down");
+    } };
+    await assert.rejects(handleStripeEvent(event("checkout.session.completed", {}), d), /Clerk down/);
+    fail = false;
+    await handleStripeEvent(event("checkout.session.completed", {}), d);
+    assert.equal(seen.length, 2);
+  });
+
   it("fails loudly (so Stripe retries) when the offering's customer does not match", async () => {
     await assert.rejects(handleStripeEvent(event("checkout.session.completed", {}), deps("other")), /belongs to other/);
     await assert.rejects(handleStripeEvent(event("checkout.session.completed", {}), deps(null)), /no customer/);
