@@ -1,4 +1,5 @@
 import type Stripe from "stripe";
+import { sendAlert } from "@/lib/alerts";
 import { handleStripeEvent } from "@/lib/checkout";
 import { customerOfOffering } from "@/lib/content-roots";
 import { writeEnrollmentRecord, writeRefundRecord } from "@/lib/enrollment-writer";
@@ -12,7 +13,8 @@ export const runtime = "nodejs";
  * Stripe webhook (#21). Verifies the signature, then records paid checkouts created by this platform
  * as enrollment files in the customer's users repository, and full refunds of them (`charge.refunded`)
  * as refund files next to them. Answers 500 when a paid checkout of ours
- * could not be recorded, so Stripe retries (for up to 3 days) and the failure shows in the dashboard.
+ * could not be recorded, so Stripe retries (for up to 3 days) and the failure shows in the dashboard,
+ * and alerts the owner (Slack / email, lib/alerts.ts) on each failed attempt.
  */
 export async function POST(request: Request) {
   const stripe = stripeClient();
@@ -45,7 +47,19 @@ export async function POST(request: Request) {
     console.info(`[stripe] ${event.id} ${event.type}: ${outcome.result}${"session" in outcome ? ` ${outcome.offering} ${outcome.session}` : ` (${outcome.reason})`}`);
     return Response.json({ received: true, result: outcome.result });
   } catch (e) {
-    console.error(`[stripe] ${event.id} ${event.type} failed: ${e instanceof Error ? e.message : String(e)}`);
+    const reason = e instanceof Error ? e.message : String(e);
+    console.error(`[stripe] ${event.id} ${event.type} failed: ${reason}`);
+    const obj = event.data.object as { id?: string; metadata?: Record<string, string> | null };
+    await sendAlert({
+      title: event.type === "charge.refunded" ? "Refund not recorded" : "Payment not recorded",
+      details: {
+        "Stripe event": `${event.id} (${event.type})`,
+        Object: obj.id,
+        Offering: obj.metadata?.offering,
+        Error: reason,
+        "What happens": "Stripe retries for up to 3 days. Find the payment in the Stripe dashboard by this id; the buyer may not have access yet.",
+      },
+    });
     return new Response("Could not record the enrollment", { status: 500 });
   }
 }

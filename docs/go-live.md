@@ -31,6 +31,8 @@ Steps for the owner to take the site from test mode (Clerk development keys, Str
    - `STRIPE_SECRET_KEY` = the live restricted key (`rk_live_…`)
    - `STRIPE_WEBHOOK_SECRET` = the live endpoint's signing secret (`whsec_…`)
 5. Redeploy.
+6. Alerts: set up Slack and/or email ([alerts.md](alerts.md)) and press **Send a test alert** on /admin,
+   so a payment that can't be recorded reaches you right away, not days later from Stripe.
 
 Keep the sandbox keys for Preview deployments if you want to keep testing there.
 
