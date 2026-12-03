@@ -23,7 +23,7 @@ import { compileAnnouncementMarkdown } from "@/lib/mdx-lesson-compile";
 import { loadOfferingResources } from "@/lib/offering-resources";
 import { hasRuNotes } from "@/lib/ru-notes";
 import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
-import { getCurrentUserEmail, loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
+import { getCurrentUserEmail, hasPaidAccessGrant, loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
 import { loadStudentsForCustomer, todayUtc } from "@/lib/students";
 import { formatRecordingsDate, isLimitedVideo, viewerRecordings } from "@/lib/recordings";
@@ -79,7 +79,7 @@ export default async function OfferingOverviewPage({ params }: Props) {
   // Limited recordings (#37): an expired one is named as such instead of "available".
   const customer = customerOfOffering(offeringSlug);
   const recordings = customer
-    ? viewerRecordings(await getCurrentUserEmail(), offering, loadStudentsForCustomer(customer), offeringSlug, { canEdit, today: todayUtc() })
+    ? viewerRecordings(await getCurrentUserEmail(), offering, loadStudentsForCustomer(customer), offeringSlug, { canEdit, today: todayUtc(), justPaid: await hasPaidAccessGrant(offeringSlug) })
     : undefined;
   const recordingLabel = (assetId: string) => {
     const v = videos[assetId];

@@ -107,5 +107,8 @@ describe("time-limited recordings (#37)", () => {
     assert.equal(viewerRecordings("pat@x.com", c, students, "spring", { canEdit: true, today: "2030-01-01" }), undefined);
     assert.deepEqual(viewerRecordings("pat@x.com", c, students, "spring", { canEdit: false, today: "2027-09-21" }), { until: "2027-09-20", open: false });
     assert.equal(viewerRecordings("pat@x.com", course({}), students, "spring", { canEdit: false, today: "2030-01-01" }), undefined);
+    // Bought an old course moments ago, before the record is deployed: counted from today.
+    assert.deepEqual(viewerRecordings("new@x.com", c, students, "spring", { canEdit: false, today: "2028-01-10", justPaid: true }), { until: "2028-05-10", open: true });
+    assert.deepEqual(viewerRecordings("new@x.com", c, students, "spring", { canEdit: false, today: "2028-01-10" }), { until: "2027-08-26", open: false });
   });
 });

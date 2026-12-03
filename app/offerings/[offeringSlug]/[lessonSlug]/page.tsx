@@ -24,7 +24,7 @@ import { stripDuplicateTitleHeading } from "@/lib/mdx-lesson-title";
 import { isSafeSlug } from "@/lib/slug";
 import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
 import { hasRuNotes } from "@/lib/ru-notes";
-import { getCurrentUserEmail, loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
+import { getCurrentUserEmail, hasPaidAccessGrant, loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
 import { viewerRecordings } from "@/lib/recordings";
 import { loadStudentsForCustomer, todayUtc } from "@/lib/students";
@@ -114,7 +114,7 @@ export default async function LessonPage({ params }: Props) {
   // Limited recordings (#37): checked here, where Bunny links are signed, not only in the UI.
   const customer = customerOfOffering(offeringSlug);
   const recordings = customer
-    ? viewerRecordings(await getCurrentUserEmail(), offering, loadStudentsForCustomer(customer), offeringSlug, { canEdit, today: todayUtc() })
+    ? viewerRecordings(await getCurrentUserEmail(), offering, loadStudentsForCustomer(customer), offeringSlug, { canEdit, today: todayUtc(), justPaid: await hasPaidAccessGrant(offeringSlug) })
     : undefined;
 
   const content = await compileLessonMdxContent({

@@ -69,10 +69,12 @@ export function viewerRecordings(
   offering: Pick<OfferingMeta, "access" | "endDate">,
   students: StudentsConfig,
   offeringSlug: string,
-  opts: { canEdit: boolean; today: string }
+  opts: { canEdit: boolean; today: string; justPaid?: boolean }
 ): { until: string | null; open: boolean } | undefined {
   if (opts.canEdit || !offering.access?.recordings) return undefined;
-  const grants = email ? studentRecordingGrants(students, email, offeringSlug) : [];
+  const grants = email ? [...studentRecordingGrants(students, email, offeringSlug)] : [];
+  // Paid moments ago (the grant cookie), before the enrollment record is deployed: joined today.
+  if (opts.justPaid) grants.push({ joined: opts.today });
   const until = recordingsUntil(offering, grants, email ? studentAccessUntil(students, email, offeringSlug) : null);
   return { until, open: recordingsOpen(until, opts.today) };
 }
