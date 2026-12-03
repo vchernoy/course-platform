@@ -10,7 +10,8 @@ import { isSafeSlug } from "@/lib/slug";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { stripeCheckoutConfigured, stripeClient } from "@/lib/stripe";
 import { REF_COOKIE, referralCredit, referralSecret, verifyReferralCode } from "@/lib/referrals";
-import { loadStudentsForCustomer, normalizeEmail } from "@/lib/students";
+import { loadManualStudentsForCustomer, normalizeEmail } from "@/lib/students";
+import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
 
 /**
  * "Pay & enroll" (a form POST from /p/<slug>): creates a Stripe Checkout Session for the signed-in
@@ -89,7 +90,11 @@ async function referrerFor(request: NextRequest, buyer: { customer: string; user
   if (!ref || ref === buyer.userId) return null;
   try {
     const referrer = await (await clerkClient()).users.getUser(ref);
-    const buyerWasStudent = loadStudentsForCustomer(buyer.customer).students.some((s) => normalizeEmail(s.email) === normalizeEmail(buyer.email));
+    // Ever a student: hand-added rows, or any paid record, refunded ones included.
+    const e = normalizeEmail(buyer.email);
+    const buyerWasStudent =
+      loadManualStudentsForCustomer(buyer.customer).students.some((s) => normalizeEmail(s.email) === e) ||
+      loadAllEnrollmentRecords(buyer.customer).some((r) => normalizeEmail(r.email) === e);
     return referralCredit({
       referrerUserId: ref,
       referrerEmail: referrer.primaryEmailAddress?.emailAddress ?? null,
