@@ -185,20 +185,36 @@ export async function cancelRegistration(api: ZoomClient, meetingId: string, ema
  * webhook the moment it happens, because the deployed enrollment records lag by a deploy:
  * `paid` (recent checkouts) and `refunded` (refunded checkouts, with when the last refund came).
  */
-export type ZoomPayments = { paid: string[]; refunded: string[]; refundedAt?: string };
+export type ZoomPayments = { paid: string[]; refunded: string[]; refundedAt?: string; paidAt?: Record<string, string> };
 const MAX_SESSIONS = 10;
 
 export function zoomPayments(meta: unknown, offeringSlug: string): ZoomPayments {
   const m = meta && typeof meta === "object" ? (meta as Record<string, unknown>).zoomPayments : undefined;
   const f = m && typeof m === "object" && Object.hasOwn(m, offeringSlug) ? ((m as Record<string, unknown>)[offeringSlug] as Record<string, unknown> | null) : null;
   const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
-  return { paid: list(f?.paid), refunded: list(f?.refunded), ...(typeof f?.refundedAt === "string" ? { refundedAt: f.refundedAt } : {}) };
+  const paid = list(f?.paid);
+  const rawAt = f?.paidAt && typeof f.paidAt === "object" ? (f.paidAt as Record<string, unknown>) : null;
+  const paidAt: Record<string, string> = Object.create(null);
+  for (const s of paid) if (rawAt && Object.hasOwn(rawAt, s) && typeof rawAt[s] === "string") paidAt[s] = rawAt[s] as string;
+  return {
+    paid,
+    refunded: list(f?.refunded),
+    ...(typeof f?.refundedAt === "string" ? { refundedAt: f.refundedAt } : {}),
+    ...(Object.keys(paidAt).length ? { paidAt } : {}),
+  };
 }
 
 /** The state after one webhook event (idempotent: a retry changes nothing). */
 export function withPayment(state: ZoomPayments, event: { kind: "paid" | "refunded"; session: string; at: string }): ZoomPayments {
   const add = (xs: string[]) => (xs.includes(event.session) ? xs : [...xs, event.session].slice(-MAX_SESSIONS));
-  if (event.kind === "paid") return { ...state, paid: add(state.paid) };
+  if (event.kind === "paid") {
+    if (state.paid.includes(event.session)) return state;
+    const paid = add(state.paid);
+    const paidAt: Record<string, string> = Object.create(null);
+    for (const s of paid) if (state.paidAt && Object.hasOwn(state.paidAt, s)) paidAt[s] = state.paidAt[s]!;
+    paidAt[event.session] = event.at;
+    return { ...state, paid, paidAt };
+  }
   if (state.refunded.includes(event.session)) return state;
   return { ...state, refunded: add(state.refunded), refundedAt: event.at };
 }
@@ -209,7 +225,8 @@ export const REFUND_FLAG_GRACE_MS = 2 * 3600_000;
 /**
  * Whether a refund keeps this person from a new Zoom registration. Grants that still stand lift it:
  * a live students.yaml row; a purchase (deployed record, or one the webhook just saw) that isn't
- * refunded, by either source, and isn't past its `until`. A refunded purchase whose deployed record
+ * refunded, by either source, and isn't past its `until` (one only the webhook saw stands for the
+ * deploy grace: still undeployed after that, its record was deleted). A refunded purchase whose deployed record
  * shows it as not refunded long after the refund (the owner deleted the refund file) counts again.
  * Without any refund anywhere, nothing is blocked.
  */
@@ -230,6 +247,11 @@ export function zoomBlocked(
     if (!refundedNow(r.stripeSession, r) && (!r.until || r.until >= today)) return false;
   }
   // A fresh purchase the webhook saw, not deployed yet (its access length isn't known here; it's new).
-  for (const s of live.paid) if (!mine.some((r) => r.stripeSession === s) && !live.refunded.includes(s)) return false;
+  // Only within the deploy grace: a record still absent after that was removed by the owner.
+  for (const s of live.paid) {
+    if (mine.some((r) => r.stripeSession === s) || live.refunded.includes(s)) continue;
+    const at = live.paidAt && Object.hasOwn(live.paidAt, s) ? Date.parse(live.paidAt[s]!) : NaN;
+    if (Number.isFinite(at) && nowMs - at <= REFUND_FLAG_GRACE_MS) return false;
+  }
   return true;
 }

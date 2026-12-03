@@ -100,7 +100,8 @@ describe("zoom registration (#68)", () => {
     const later = Date.parse("2027-01-02T00:00:00Z");
     const none = { paid: [], refunded: [] };
     const ref1 = withPayment(withPayment(none, { kind: "paid", session: "cs_1", at }), { kind: "refunded", session: "cs_1", at });
-    assert.deepEqual(zoomPayments({ zoomPayments: { spring: ref1 } }, "spring"), { paid: ["cs_1"], refunded: ["cs_1"], refundedAt: at });
+    assert.deepEqual({ ...zoomPayments({ zoomPayments: { spring: ref1 } }, "spring") }, { paid: ["cs_1"], refunded: ["cs_1"], refundedAt: at, paidAt: ref1.paidAt });
+    assert.equal(zoomPayments({ zoomPayments: { spring: ref1 } }, "spring").paidAt?.cs_1, at);
     assert.deepEqual(zoomPayments({ zoomPayments: {} }, "constructor"), none);
     assert.equal(withPayment(ref1, { kind: "refunded", session: "cs_1", at: "2027-02-01T00:00:00Z" }), ref1, "a retry changes nothing");
     assert.equal(zoomBlocked(none, [{ stripeSession: "cs_1" }], false, t), false);
@@ -113,6 +114,11 @@ describe("zoom registration (#68)", () => {
     // Bought again: the new purchase stands before its record is deployed.
     const again = withPayment(ref1, { kind: "paid", session: "cs_3", at });
     assert.equal(zoomBlocked(again, [{ stripeSession: "cs_1", refund: {} }], false, t), false);
+    // ... but not once the deploy grace is over: a record still missing then was deleted.
+    assert.equal(zoomBlocked(again, [{ stripeSession: "cs_1", refund: {} }], false, later), true);
+    // An undeployed purchase with no time (older state) doesn't stand.
+    assert.equal(zoomBlocked({ ...again, paidAt: undefined }, [{ stripeSession: "cs_1", refund: {} }], false, t), true);
+    assert.equal(withPayment(again, { kind: "paid", session: "cs_3", at: "2027-03-01T00:00:00Z" }), again, "a paid retry keeps the first time");
     // Restored: refund file deleted (after the lag), a manual row, or another purchase.
     assert.equal(zoomBlocked(ref1, [{ stripeSession: "cs_1" }], false, later), false);
     assert.equal(zoomBlocked(ref1, [{ stripeSession: "cs_1", refund: {} }], true, later), false);
