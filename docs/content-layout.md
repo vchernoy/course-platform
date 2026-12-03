@@ -12,7 +12,8 @@ Optional fields:
 
 - **`description`**, **`startDate`**, **`endDate`** — strings
 - **`visibility`** — `private` \| `public` \| `unlisted` (omitted → private for `/p` routing; see [Auth and visibility](./auth-and-visibility.md))
-- **`published`** — boolean; metadata only, no runtime gate today
+- **`draft`**, **`opensAt`** — the whole offering unfinished, or opening at a set time (a date, or a date-time with an offset, like lessons). Until it opens, only the offering's owners and editors see its landing `/p/<slug>` (with a "Draft" or "Opens …" banner) and its course pages. For everyone else the landing is 404, checkout is off, it isn't listed on the home page, and enrolled students don't see it on their dashboard or in the course. `draft` wins over `opensAt`.
+- **`published`** — boolean; metadata only, no runtime gate today (use `draft`)
 - **`coverImage`** — path string under the offering folder; validated, not rendered in UI yet
 - **`enrollment`** — the call to action on the public page `/p/<slug>` (needs `visibility: public` or `unlisted`): `amount` for platform checkout, or `paymentUrl` for a payment link. **`access.course`** (e.g. `3 months`) sets how long paid access lasts. See [Selling a course](./selling-a-course.md).
 

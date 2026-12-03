@@ -5,7 +5,7 @@ import yaml from "yaml";
 import { listCollectionSlugs, offeringDir, readContentFile } from "@/lib/content-roots";
 import { isIsoCalendarDate, parseDuration, type Duration } from "./dates";
 import { assertSafeSlug, isSafeSlug } from "@/lib/slug";
-import { parseReleaseFields, type ReleaseFields } from "@/lib/offering-release";
+import { parseReleaseFields, releaseState, type ReleaseFields } from "@/lib/offering-release";
 import { parseHelpRouting, type HelpRouting } from "@/lib/help-routing";
 import { parseLiveSession, parseSessionDuration, type LiveSession } from "@/lib/live-sessions";
 
@@ -86,6 +86,12 @@ export type OfferingMeta = {
     /** What the recordings period counts from. Default later-of-end-or-joined. */
     from?: RecordingsFrom;
   };
+  /**
+   * The whole offering unfinished (`draft: true`) or not open yet (`opensAt`), #73: until then only
+   * owners and editors see its landing and its course; checkout is off and it isn't listed.
+   */
+  draft?: boolean;
+  opensAt?: string;
   /** Email enrolled students the day before each live session (lib/session-reminders.ts). Off by default. */
   liveReminders?: boolean;
   /** The stream's private Telegram group (#97); the bot lets only people with access in. */
@@ -383,6 +389,9 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
     out.published = o.published;
   }
   if (o.liveReminders === true) out.liveReminders = true;
+  const release = parseReleaseFields(o, "");
+  if (release.draft) out.draft = true;
+  if (release.opensAt) out.opensAt = release.opensAt;
   if (o.telegram !== undefined) out.telegram = { chatId: parseTelegramChatId((o.telegram as Record<string, unknown>).chatId)! };
   if (typeof o.visibility === "string" && VISIBILITIES.has(o.visibility.trim() as OfferingVisibility)) {
     out.visibility = o.visibility.trim() as OfferingVisibility;
@@ -442,10 +451,23 @@ export function effectiveOfferingVisibility(meta: OfferingMeta): OfferingVisibil
   return meta.visibility ?? "private";
 }
 
-/** Whether `/p/[offeringSlug]` may render a public landing page. */
-export function isPublicOfferingLanding(meta: OfferingMeta): boolean {
+/** Whether the offering as a whole is open now (not `draft`, past its `opensAt`), #73. */
+export function offeringReleased(meta: Pick<OfferingMeta, "draft" | "opensAt">, nowMs: number = Date.now()): boolean {
+  return releaseState({}, { draft: meta.draft, opensAt: meta.opensAt }, nowMs).state === "open";
+}
+
+/** The landing's visibility allows a page at all (public or unlisted), whether or not it's open yet. */
+export function hasOfferingLanding(meta: OfferingMeta): boolean {
   const v = effectiveOfferingVisibility(meta);
   return v === "public" || v === "unlisted";
+}
+
+/**
+ * Whether `/p/[offeringSlug]` renders for everyone: public or unlisted, and open. Owners and editors
+ * also see the landing of a draft or scheduled offering (see the page), never through this.
+ */
+export function isPublicOfferingLanding(meta: OfferingMeta, nowMs: number = Date.now()): boolean {
+  return hasOfferingLanding(meta) && offeringReleased(meta, nowMs);
 }
 
 /** Offering slugs (folders with `offering.yaml`) across the public and private content roots. */

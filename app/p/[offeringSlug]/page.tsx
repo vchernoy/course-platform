@@ -6,13 +6,14 @@ import { NotifyMe } from "@/components/NotifyMe";
 import {
   type OfferingFormat,
   effectiveOfferingVisibility,
+  hasOfferingLanding,
   isPublicOfferingLanding,
   loadOffering,
 } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
 import { groupModules } from "@/lib/module-groups";
 import { auth } from "@clerk/nextjs/server";
-import { canAccessOfferingNow, getCurrentUserEmail, viewAsFor } from "@/lib/authz";
+import { canAccessOfferingNow, canEditOffering, getCurrentUserEmail, viewAsFor } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
 import type { OfferingEnrollment } from "@/lib/offerings";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
@@ -80,7 +81,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     return { title: "Offering not found" };
   }
 
-  if (!isPublicOfferingLanding(offering)) {
+  if (!isPublicOfferingLanding(offering) && !(hasOfferingLanding(offering) && canEditOffering(await getCurrentUserEmail(), offeringSlug))) {
     return { title: "Not found" };
   }
 
@@ -112,17 +113,27 @@ export default async function PublicOfferingLandingPage({ params, searchParams }
     notFound();
   }
 
-  if (!isPublicOfferingLanding(offering)) {
+  const viewerEmail = await getCurrentUserEmail();
+  // Owners and editors also see the landing of a draft or not-yet-open offering (#73), marked.
+  const teamPreview = !isPublicOfferingLanding(offering) && hasOfferingLanding(offering) && canEditOffering(viewerEmail, offeringSlug);
+  if (!isPublicOfferingLanding(offering) && !teamPreview) {
     notFound();
   }
 
-  const viewAs = await viewAsFor(await getCurrentUserEmail(), offeringSlug);
+  const viewAs = await viewAsFor(viewerEmail, offeringSlug);
   const dateLine = [offering.startDate, offering.endDate].filter(Boolean).join(" → ");
 
   return (
     <>
     <ViewAsBar offeringSlug={offeringSlug} returnPath={`/p/${offeringSlug}`} />
     <main className="mx-auto max-w-3xl px-6 py-8 lg:py-12">
+      {teamPreview ? (
+        <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" data-offering-unreleased>
+          {offering.draft
+            ? "Draft: only owners and editors see this page and the course. Checkout is off. Remove draft: true from offering.yaml to open it."
+            : `Opens ${offering.opensAt}: until then only owners and editors see this page and the course, and checkout is off.`}
+        </p>
+      ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs font-semibold text-zinc-700">
           {formatBadgeLabel(offering.format)}
@@ -177,7 +188,7 @@ export default async function PublicOfferingLandingPage({ params, searchParams }
         enrollment={offering.enrollment}
         viewer={await enrollmentViewer(offeringSlug, offering, offering.enrollment, (await searchParams).code)}
         checkoutProblem={typeof checkoutParam === "string" ? checkoutParam : viewAs === "visitor" ? "preview" : undefined}
-        previewing={viewAs !== null}
+        previewing={viewAs !== null || teamPreview}
       />
       <NotifyMe offering={offeringSlug} />
     </main>
