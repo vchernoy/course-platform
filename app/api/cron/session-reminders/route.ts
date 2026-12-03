@@ -8,6 +8,8 @@ import { loadStudentsForCustomer } from "@/lib/students";
 import { welcomeSender } from "@/lib/welcome-email";
 
 export const runtime = "nodejs";
+// Sends are paced (lib/session-reminders.ts): about 100 students a minute.
+export const maxDuration = 300;
 
 /**
  * Daily job (vercel.json crons): reminder emails for tomorrow's live sessions (lib/session-reminders.ts).

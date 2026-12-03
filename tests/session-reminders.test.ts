@@ -63,21 +63,27 @@ describe("session reminders", () => {
     assert.doesNotMatch(m.text + m.html, /zoom\.us|pw\b/);
   });
 
-  it("one email per person, batches of 100, idempotent per session", async () => {
+  it("one email and one key per person; a rerun reuses the keys, a new student gets a new one", async () => {
     const [r] = remindersDue([offering(true)], NOW);
-    const calls: { body: { to: string[] }[]; key: string }[] = [];
-    const f = (async (_u: string, init: RequestInit) => {
-      calls.push({ body: JSON.parse(String(init.body)), key: (init.headers as Record<string, string>)["idempotency-key"]! });
+    const calls: { url: string; to: string[]; key: string }[] = [];
+    const f = (async (url: string, init: RequestInit) => {
+      calls.push({ url, to: JSON.parse(String(init.body)).to, key: (init.headers as Record<string, string>)["idempotency-key"]! });
       return new Response("{}", { status: 200 });
     }) as unknown as typeof fetch;
-    const people = Array.from({ length: 150 }, (_, i) => `p${i}@mail.net`);
-    const res = await sendReminder(r!, people, { from: "A <a@activepress.app>", replyTo: "s@activepress.app" }, { apiKey: "re_x", siteOrigin: "https://x", fetch: f });
-    assert.deepEqual(res, { sent: 150, failed: 0 });
-    assert.deepEqual(calls.map((c) => c.body.length), [100, 50]);
-    assert.ok(calls.every((c) => c.body.every((e) => e.to.length === 1)));
+    const sender = { from: "A <a@activepress.app>", replyTo: "s@activepress.app" };
+    const opts = { apiKey: "re_x", siteOrigin: "https://x", fetch: f, pauseMs: 0 };
+    assert.deepEqual(await sendReminder(r!, ["b@mail.net", "c@mail.net"], sender, opts), { sent: 2, failed: 0 });
+    assert.ok(calls.every((c) => c.url === "https://api.resend.com/emails" && c.to.length === 1));
     assert.notEqual(calls[0]!.key, calls[1]!.key);
+    assert.doesNotMatch(calls.map((c) => c.key).join(" "), /@/);
+    // Rerun after a new enrollment: the same keys for b and c (Resend skips them), a new one for a.
+    await sendReminder(r!, ["a@mail.net", "b@mail.net", "c@mail.net"], sender, opts);
+    const key = (to: string, from: number) => calls.slice(from).find((c) => c.to[0] === to)!.key;
+    assert.equal(key("b@mail.net", 2), calls[0]!.key);
+    assert.equal(key("c@mail.net", 2), calls[1]!.key);
+    assert.ok(![calls[0]!.key, calls[1]!.key].includes(key("a@mail.net", 2)));
     const bad = (async () => new Response("x", { status: 500 })) as unknown as typeof fetch;
-    assert.deepEqual(await sendReminder(r!, people.slice(0, 3), { from: "a", replyTo: "b" }, { apiKey: "k", siteOrigin: "https://x", fetch: bad }), { sent: 0, failed: 3 });
+    assert.deepEqual(await sendReminder(r!, ["a@mail.net", "b@mail.net", "c@mail.net"], sender, { ...opts, fetch: bad }), { sent: 0, failed: 3 });
   });
 
   it("offering.yaml: liveReminders is a boolean", () => {

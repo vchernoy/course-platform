@@ -42,6 +42,8 @@ Every day at 16:00 UTC (8 or 9 AM Pacific) the platform emails each enrolled stu
 the day before. The email has the date, the times in PT/MT/CT/ET, the topics and the link to the lesson
 page, where students sign in for the Zoom link (it's never in the email). One email per person; QA and
 sample addresses (example.com, .test) are skipped; drafts are skipped.
+Running the job again the same day is safe: Resend skips everyone who already got that exact email
+(one idempotency key per email, kept 24 h) and sends to people who enrolled since.
 
 Setup, once, in Vercel (Production):
 - `RESEND_API_KEY`, as for the welcome email;

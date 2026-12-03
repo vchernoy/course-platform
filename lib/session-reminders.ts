@@ -7,6 +7,7 @@
  * The email has the date and times, the topics and a link to the lesson page; never the Zoom link
  * (emails get forwarded): students sign in to see it there, next to "Add to calendar".
  */
+import { createHash } from "crypto";
 import { releaseState, type ReleaseFields } from "@/lib/offering-release";
 import { SESSION_ZONES, sessionDate, sessionTimeRange, type LiveSession } from "@/lib/live-sessions";
 import { normalizeEmail, studentAllowsOffering, todayUtc, type StudentsConfig } from "@/lib/students";
@@ -15,7 +16,8 @@ type Fetch = typeof fetch;
 
 export const WINDOW_START_MS = 12 * 3600_000;
 export const WINDOW_END_MS = 36 * 3600_000;
-const BATCH = 100; // Resend's batch limit
+/** Between sends: Resend allows a few requests a second by default. */
+const PAUSE_MS = 600;
 
 export type ReminderOffering = {
   slug: string;
@@ -85,39 +87,42 @@ export function composeReminder(r: PlannedReminder, siteOrigin: string): { subje
 }
 
 /**
- * Sends one reminder to each recipient (one email per person, so nobody sees the others), in
- * batches of 100. Returns how many emails Resend accepted. Never throws; logs no addresses.
+ * Sends the reminder to each recipient, one email per person (nobody sees the others) and one request
+ * each, paced under Resend's rate limit. Each request's idempotency key is a hash of exactly that
+ * email, so a rerun within 24 h skips everyone already sent, still reaches people enrolled since, and
+ * sends anew only when the email itself changed (e.g. its lesson link). Returns how many Resend
+ * accepted. Never throws; logs no addresses.
  */
 export async function sendReminder(
   r: PlannedReminder,
   recipients: readonly string[],
   sender: { from: string; replyTo: string },
-  opts: { apiKey: string; siteOrigin: string; fetch?: Fetch }
+  opts: { apiKey: string; siteOrigin: string; fetch?: Fetch; pauseMs?: number }
 ): Promise<{ sent: number; failed: number }> {
   const mail = composeReminder(r, opts.siteOrigin);
+  const pause = opts.pauseMs ?? PAUSE_MS;
   let sent = 0;
   let failed = 0;
-  for (let i = 0; i < recipients.length; i += BATCH) {
-    const chunk = recipients.slice(i, i + BATCH);
-    const body = chunk.map((to) => ({ from: sender.from, to: [to], reply_to: sender.replyTo, subject: mail.subject, text: mail.text, html: mail.html }));
+  for (const [i, to] of recipients.entries()) {
+    if (i > 0 && pause > 0) await new Promise((res) => setTimeout(res, pause));
+    const body = JSON.stringify({ from: sender.from, to: [to], reply_to: sender.replyTo, subject: mail.subject, text: mail.text, html: mail.html });
     try {
-      const res = await (opts.fetch ?? fetch)("https://api.resend.com/emails/batch", {
+      const res = await (opts.fetch ?? fetch)("https://api.resend.com/emails", {
         method: "POST",
         headers: {
           authorization: `Bearer ${opts.apiKey}`,
           "content-type": "application/json",
-          // Resend drops a repeated batch with the same key for 24 h: a retried run sends nothing twice.
-          "idempotency-key": `reminder-${r.offering}-${r.moduleSlug}-${r.live.startMs}-${i}`,
+          "idempotency-key": `reminder-${createHash("sha256").update(body).digest("hex").slice(0, 40)}`,
         },
-        body: JSON.stringify(body),
+        body,
       });
-      if (res.ok) sent += chunk.length;
+      if (res.ok) sent++;
       else {
-        failed += chunk.length;
+        failed++;
         console.error(`[reminders] ${r.offering}/${r.moduleSlug}: Resend answered HTTP ${res.status}`);
       }
     } catch (e) {
-      failed += chunk.length;
+      failed++;
       console.error(`[reminders] ${r.offering}/${r.moduleSlug}: ${e instanceof Error ? e.name : "error"}`);
     }
   }
