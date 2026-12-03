@@ -18,6 +18,8 @@ export const WINDOW_START_MS = 12 * 3600_000;
 export const WINDOW_END_MS = 36 * 3600_000;
 /** Between sends: Resend allows a few requests a second by default. */
 const PAUSE_MS = 600;
+/** One request at most this long, and never past the run's deadline. */
+const REQUEST_TIMEOUT_MS = 10_000;
 
 export type ReminderOffering = {
   slug: string;
@@ -109,9 +111,13 @@ export async function sendReminder(
     if (opts.deadlineMs !== undefined && now() + pause >= opts.deadlineMs) return { sent, failed, skipped: recipients.length - i };
     if (i > 0 && pause > 0) await new Promise((res) => setTimeout(res, pause));
     const body = JSON.stringify({ from: sender.from, to: [to], reply_to: sender.replyTo, subject: mail.subject, text: mail.text, html: mail.html });
+    const timeout = Math.max(1, Math.min(REQUEST_TIMEOUT_MS, opts.deadlineMs === undefined ? REQUEST_TIMEOUT_MS : opts.deadlineMs - now()));
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeout);
     try {
       const res = await (opts.fetch ?? fetch)("https://api.resend.com/emails", {
         method: "POST",
+        signal: ctrl.signal,
         headers: {
           authorization: `Bearer ${opts.apiKey}`,
           "content-type": "application/json",
@@ -127,6 +133,8 @@ export async function sendReminder(
     } catch (e) {
       failed++;
       console.error(`[reminders] ${r.offering}/${r.moduleSlug}: ${e instanceof Error ? e.name : "error"}`);
+    } finally {
+      clearTimeout(timer);
     }
   }
   return { sent, failed, skipped: 0 };

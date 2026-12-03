@@ -96,6 +96,13 @@ describe("session reminders", () => {
     const people = ["a@mail.net", "b@mail.net", "c@mail.net", "d@mail.net"];
     const res = await sendReminder(r!, people, { from: "a", replyTo: "b" }, { apiKey: "k", siteOrigin: "https://x", fetch: f, pauseMs: 0, deadlineMs: 2500, now: () => t });
     assert.deepEqual(res, { sent: 3, failed: 0, skipped: 1 });
+    // A request that hangs is aborted by the deadline, not left running past it.
+    const hang = ((_u: string, init: RequestInit) =>
+      new Promise((_, reject) => init.signal!.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))))) as unknown as typeof fetch;
+    const start = Date.now();
+    const stalled = await sendReminder(r!, ["a@mail.net"], { from: "a", replyTo: "b" }, { apiKey: "k", siteOrigin: "https://x", fetch: hang, pauseMs: 0, deadlineMs: start + 50 });
+    assert.deepEqual(stalled, { sent: 0, failed: 1, skipped: 0 });
+    assert.ok(Date.now() - start < 2000);
   });
 
   it("offering.yaml: liveReminders is a boolean", () => {
