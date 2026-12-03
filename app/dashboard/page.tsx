@@ -4,6 +4,8 @@ import { redirect } from "next/navigation";
 import { PortalHeader } from "@/components/portal/PortalHeader";
 import { canEditOfferingNow, getCurrentUserEmail, hasPaidAccessGrant } from "@/lib/authz";
 import { offeringForViewer } from "@/lib/offering-release";
+import { offeringProgress } from "@/lib/progress";
+import { currentProgress } from "@/lib/progress-store";
 import {
   type OfferingFormat,
   type OfferingMeta,
@@ -38,7 +40,7 @@ function formatBadgeLabel(format: OfferingFormat): string {
   return "Workshop";
 }
 
-function OfferingCard({ slug, offering, accessUntil, unlisted, nextLive, news }: { slug: string; offering: OfferingMeta; accessUntil: string | null; unlisted: boolean; nextLive?: string; news: string[] }) {
+function OfferingCard({ slug, offering, accessUntil, unlisted, nextLive, news, done }: { slug: string; offering: OfferingMeta; accessUntil: string | null; unlisted: boolean; nextLive?: string; news: string[]; done?: { doneCount: number; total: number } }) {
   const href = `/offerings/${slug}`;
 
   const dateLine = [offering.startDate, offering.endDate].filter(Boolean).join(" → ");
@@ -73,6 +75,12 @@ function OfferingCard({ slug, offering, accessUntil, unlisted, nextLive, news }:
               <span className="font-medium text-zinc-700">Lessons </span>
               {describeOfferingSize(offering)}
             </p>
+            {done?.doneCount ? (
+              <p className="mt-2 text-sm text-emerald-800" data-progress={`${done.doneCount}/${done.total}`}>
+                <span className="font-medium">Progress </span>
+                {done.doneCount} of {done.total} pages done
+              </p>
+            ) : null}
             {news.length ? (
               <ul className="mt-2 space-y-0.5 text-sm text-amber-900" data-announcements>
                 {news.map((t) => (
@@ -182,7 +190,8 @@ export default async function DashboardPage() {
   const available = await listedOfferings(email, new Set(accessible));
   const sites = await listedSites(email);
 
-  const grouped: Record<GroupKey, { slug: string; offering: OfferingMeta; unlisted: boolean; nextLive?: string; news: string[] }[]> = {
+  const progress = await currentProgress();
+  const grouped: Record<GroupKey, { slug: string; offering: OfferingMeta; unlisted: boolean; nextLive?: string; news: string[]; done: { doneCount: number; total: number } }[]> = {
     courses: [],
     webinars: [],
     workshops: [],
@@ -204,7 +213,8 @@ export default async function DashboardPage() {
     } catch {
       news = [];
     }
-    grouped[formatToGroup(offering.format)].push({ slug, offering, unlisted, nextLive, news });
+    const done = offeringProgress(progress, slug, offering.modules.flatMap((m) => m.lessons.map((l) => l.slug)));
+    grouped[formatToGroup(offering.format)].push({ slug, offering, unlisted, nextLive, news, done });
   }
 
   return (
@@ -243,9 +253,9 @@ export default async function DashboardPage() {
                     {GROUP_LABELS[key]}
                   </h2>
                   <ul className="mt-4 space-y-4">
-                    {items.map(({ slug, offering, unlisted, nextLive, news }) => (
+                    {items.map(({ slug, offering, unlisted, nextLive, news, done }) => (
                       <li key={slug}>
-                        <OfferingCard slug={slug} offering={offering} accessUntil={email ? emailAccessUntil(email, slug) : null} unlisted={unlisted} nextLive={nextLive} news={news} />
+                        <OfferingCard slug={slug} offering={offering} accessUntil={email ? emailAccessUntil(email, slug) : null} unlisted={unlisted} nextLive={nextLive} news={news} done={done} />
                       </li>
                     ))}
                   </ul>

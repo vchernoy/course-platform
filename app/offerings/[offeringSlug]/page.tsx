@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { auth } from "@clerk/nextjs/server";
 import { calendarFeedSecret, feedUrls, signFeedToken } from "@/lib/calendar-feed";
 import { requestOrigin } from "@/lib/request-origin";
+import { offeringProgress } from "@/lib/progress";
+import { currentProgress } from "@/lib/progress-store";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PortalBreadcrumbs } from "@/components/portal/PortalBreadcrumbs";
@@ -94,6 +96,10 @@ export default async function OfferingOverviewPage({ params }: Props) {
 
   const lessons = getOrderedLessons(offering);
   const first = lessons[0];
+  // Progress (#63): pages marked as done among those this viewer can open; "Continue" leads to the
+  // first page not done yet.
+  const progress = offeringProgress(await currentProgress(), offeringSlug, lessons.map((l) => l.lessonSlug));
+  const resume = progress.doneCount ? lessons.find((l) => !progress.done.has(l.lessonSlug)) : undefined;
   // The next session that has not ended, from the whole schedule (drafts excluded): a lesson that
   // opens shortly before its session is still announced here. Only text is rendered; no Zoom details.
   const upcoming = nextSession(loadOffering(offeringSlug).modules.filter((m) => !m.draft));
@@ -174,14 +180,33 @@ export default async function OfferingOverviewPage({ params }: Props) {
       {!first ? (
         <p className="mt-8 text-sm text-zinc-600">Lessons will appear here when they open.</p>
       ) : (
-      <div className="mt-8">
-        <Link
-          href={firstLessonHref}
-          className="inline-flex rounded-lg bg-zinc-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-zinc-800"
-          aria-label="Continue to first lesson"
-        >
-          Open first lesson
-        </Link>
+      <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3">
+        {resume ? (
+          <Link
+            href={`/offerings/${offeringSlug}/${resume.lessonSlug}`}
+            className="inline-flex rounded-lg bg-zinc-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-zinc-800"
+          >
+            Continue: {resume.title}
+          </Link>
+        ) : (
+          <Link
+            href={firstLessonHref}
+            className="inline-flex rounded-lg bg-zinc-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-zinc-800"
+            aria-label="Continue to first lesson"
+          >
+            Open first lesson
+          </Link>
+        )}
+        {progress.doneCount ? (
+          <div className="min-w-48 text-sm text-zinc-700" data-progress={`${progress.doneCount}/${progress.total}`}>
+            <p>
+              {progress.doneCount} of {progress.total} pages done
+            </p>
+            <div className="mt-1 h-1.5 w-48 overflow-hidden rounded-full bg-zinc-200" aria-hidden="true">
+              <div className="h-full rounded-full bg-emerald-600" style={{ width: `${Math.round((100 * progress.doneCount) / Math.max(progress.total, 1))}%` }} />
+            </div>
+          </div>
+        ) : null}
       </div>
       )}
 

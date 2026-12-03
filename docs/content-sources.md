@@ -87,27 +87,16 @@ Without `config/sources.yaml`, this repository is the only source (customer `def
    - Note the expiry date. When it expires, builds fail with a clear message, while the running site keeps working.
 3. **Store the token in Vercel** (Project → Settings → Environment Variables, Production and Preview, marked *Sensitive*), under the name you'll use in `tokenEnv`, e.g. `GITHUB_TOKEN_VCHERNOY`.
 4. **Add the source** to `config/sources.yaml` under the right customer, and commit (PR) to this repo. The deploy picks it up.
-5. **Redeploy when the content repo changes.**
-   - In Vercel, go to Project → Settings → Git → **Deploy Hooks** and create a hook for `main`.
-   - In each content repo, go to Settings → Secrets and variables → Actions and add a secret named `VERCEL_DEPLOY_HOOK` with the hook URL.
-   - Add this workflow to each content repo:
+5. **Nothing to set up for redeploys.** This repository's workflow
+   [`redeploy-on-source-change.yml`](../.github/workflows/redeploy-on-source-change.yml) checks every
+   15 minutes whether any source has new commits since the live build (`/build-info.json`) and, if so,
+   calls the Vercel deploy hook. Content repos need no workflow or secret of their own. If the new
+   repo is private, make sure the `SOURCES_READ_TOKEN` Actions secret of this repository can read it
+   (or update that token). To deploy at once, run **Actions → Redeploy when content sources change →
+   Run workflow**.
 
-   ```yaml
-   # .github/workflows/redeploy.yml (in the CONTENT repo)
-   name: Redeploy site
-   on:
-     push:
-       branches: [main]
-   jobs:
-     redeploy:
-       runs-on: ubuntu-latest
-       steps:
-         - run: curl -fsS -X POST "$HOOK" > /dev/null
-           env:
-             HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
-   ```
-
-   Granting a student access is then a one-line edit to a `students.yaml` in the private repo, live about a minute later.
+   Granting a student access is then a one-line edit to a `students.yaml` in the private repo, live
+   within about 15 minutes.
 
 ## Paid enrollments
 
