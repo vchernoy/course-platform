@@ -77,12 +77,20 @@ export default async function AdminOfferingDetailPage({ params }: Props) {
       <p className="mt-1 text-xs text-zinc-500">{offeringSlug}</p>
       <p className="mt-3 flex flex-wrap gap-2">
         {canAdminSeeEnrollments(email, offeringSlug) ? (
+          <>
           <Link
             href={`/admin/offerings/${offeringSlug}/enrollments`}
             className="inline-flex rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-50"
           >
             Enrollments and payments
           </Link>
+          <Link
+            href={`/admin/offerings/${offeringSlug}/telegram`}
+            className="inline-flex rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-50"
+          >
+            Telegram group
+          </Link>
+          </>
         ) : null}
         {canAdminMutateOffering(email, offeringSlug) ? (
           <Link
