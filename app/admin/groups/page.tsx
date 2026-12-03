@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { forbidden } from "next/navigation";
-import { canAdminSeeEnrollments, listAdminAllowedOfferingSlugs } from "@/lib/admin-auth";
+import { canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
 import { loadEnrollmentRecords } from "@/lib/enrollment-records";
@@ -13,18 +13,22 @@ export const metadata: Metadata = { title: "Groups · Admin", robots: { index: f
 const VIA: Record<GroupMember["via"], string> = { email: "Listed", paid: "Paid", alumni: "students.yaml (alumni)" };
 
 /**
- * Owners: the user groups of their customers (#47, config/groups.yaml in the users source) and who
+ * Owners of all of a customer's offerings: the user groups of their customers (#47, config/groups.yaml in the users source) and who
  * is in each, with why (listed, a paid course, an alumni row).
  */
 export default async function AdminGroupsPage() {
   const email = await getCurrentUserEmail();
-  const customers = [
-    ...new Set(
-      listAdminAllowedOfferingSlugs(email, listOfferingSlugs())
-        .filter((s) => canAdminSeeEnrollments(email, s))
-        .flatMap((s) => customerOfOffering(s) ?? [])
-    ),
-  ].sort();
+  // Groups span a customer's courses (paidFor shows who paid for what), so only someone who may see
+  // the enrollments of every offering of that customer sees its groups.
+  const byCustomer = new Map<string, string[]>();
+  for (const slug of listOfferingSlugs()) {
+    const c = customerOfOffering(slug);
+    if (c) byCustomer.set(c, [...(byCustomer.get(c) ?? []), slug]);
+  }
+  const customers = [...byCustomer]
+    .filter(([, slugs]) => slugs.every((s) => canAdminSeeEnrollments(email, s)))
+    .map(([c]) => c)
+    .sort();
   if (!customers.length) forbidden();
 
   const sections = customers.map((customer) => {
