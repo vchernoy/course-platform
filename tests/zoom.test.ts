@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
-import { cancelRegistration, clearZoomCache, personalJoinUrl, ZoomClient, withPayment, zoomBlocked, zoomCredentials, zoomPayments } from "../lib/zoom";
+import { cancelRegistration, clearZoomCache, personalJoin, personalJoinUrl, ZoomClient, withPayment, zoomBlocked, zoomCredentials, zoomPayments } from "../lib/zoom";
 
 type Reg = { id: string; email: string; join_url: string; status: "approved" | "pending" | "denied" | "cancelled" };
 
@@ -55,6 +55,9 @@ describe("zoom registration (#68)", () => {
     const before = z.calls.length;
     assert.equal(await personalJoinUrl(z.api, "83212345678", { ...pat, email: "PAT@mail.net" }, 1000), url);
     assert.equal(z.calls.length, before, "no Zoom call for a cached link");
+    assert.deepEqual(await personalJoin(z.api, "83212345678", pat, 2000), { url, approved: false });
+    clearZoomCache();
+    assert.deepEqual(await personalJoin(fakeZoom().api, "83212345678", pat, 0), { url, approved: true }, "a new approval is reported");
   });
 
   it("an already-approved student gets their link without a new registration", async () => {

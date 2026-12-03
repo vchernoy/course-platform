@@ -3,7 +3,7 @@ import { customerOfOffering } from "@/lib/content-roots";
 import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
 import { loadManualStudentsForCustomer, normalizeEmail, studentAllowsOffering, todayUtc } from "@/lib/students";
 import { formatMeetingId, type LiveSession } from "@/lib/live-sessions";
-import { cancelRegistration, personalJoinUrl, ZoomClient, withPayment, zoomBlocked, zoomCredentials, zoomPayments, type ZoomPayments } from "@/lib/zoom";
+import { cancelRegistration, personalJoin, ZoomClient, withPayment, zoomBlocked, zoomCredentials, zoomPayments, type ZoomPayments } from "@/lib/zoom";
 
 const clients = new Map<string, ZoomClient>();
 
@@ -50,7 +50,16 @@ export async function liveForViewer(
     const lastName = user?.lastName?.trim() || undefined;
     // Anyone with a refund on record (access since restored) gets a fresh look at Zoom: a cached
     // link may have been cancelled by the refund webhook on another server.
-    const url = await personalJoinUrl(api, reg.meetingId, { email: viewer.email, firstName, lastName }, Date.now(), { fresh: payments.refunded.length > 0 });
+    const { url, approved } = await personalJoin(api, reg.meetingId, { email: viewer.email, firstName, lastName }, Date.now(), { fresh: payments.refunded.length > 0 });
+    // A refund may have landed (and cancelled) while this request was registering: look again and
+    // undo the approval if access ended. The webhook records the refund before it cancels.
+    if (approved && user) {
+      const now = zoomPayments((await (await clerkClient()).users.getUser(user.id)).privateMetadata, offeringSlug);
+      if (refundBlocks(customer!, offeringSlug, viewer.email, now)) {
+        await cancelRegistration(api, reg.meetingId, viewer.email);
+        return { live: rest, joinNote: "unavailable" };
+      }
+    }
     return { live: { ...rest, zoom: { url, meetingId: formatMeetingId(reg.meetingId) } } };
   } catch (e) {
     // Status and path only (lib/zoom.ts errors carry no email).

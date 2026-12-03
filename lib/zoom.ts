@@ -143,12 +143,23 @@ export async function personalJoinUrl(
   /** Skip this server's cache (after a refund another server may have cancelled the cached link). */
   opts: { fresh?: boolean } = {}
 ): Promise<string> {
+  return (await personalJoin(api, meetingId, person, nowMs, opts)).url;
+}
+
+/** personalJoinUrl, also saying whether this call approved a registration (vs. an existing link). */
+export async function personalJoin(
+  api: ZoomClient,
+  meetingId: string,
+  person: { email: string; firstName: string; lastName?: string },
+  nowMs: number = Date.now(),
+  opts: { fresh?: boolean } = {}
+): Promise<{ url: string; approved: boolean }> {
   const key = person.email.trim().toLowerCase();
   const known = opts.fresh ? undefined : (await approvedLinks(api, meetingId, nowMs)).get(key);
-  if (known) return known;
+  if (known) return { url: known, approved: false };
   // Not in the (possibly cached) approved list: look again, then register.
   const fresh = (await approvedLinks(api, meetingId, nowMs, true)).get(key);
-  if (fresh) return fresh;
+  if (fresh) return { url: fresh, approved: false };
 
   let mine: Registrant | undefined;
   try {
@@ -166,7 +177,7 @@ export async function personalJoinUrl(
   const url = mine.join_url ?? (await approvedLinks(api, meetingId, nowMs, true)).get(key);
   if (!url) throw new Error(`Zoom registrant for meeting ${meetingId} has no join link`);
   cache.get(meetingId)?.links.set(key, url);
-  return url;
+  return { url, approved: true };
 }
 
 /** Cancels this person's registration (their link stops working). True when one was cancelled. */
