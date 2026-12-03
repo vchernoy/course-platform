@@ -7,7 +7,14 @@ import { assertSafeSlug, isSafeSlug } from "@/lib/slug";
 
 
 /** Row shape matches {@link VideoPlayer} direct props (keep in sync manually). */
-export type OfferingVideoEntry =
+/** `limited`: plays only until the student's recordings date (#37). Default: Bunny yes, others no. */
+export type OfferingVideoEntry = (
+  | {
+      provider: "youtube";
+      videoId: string;
+      title?: string;
+      poster?: string;
+    }
   | {
       provider: "vimeo";
       videoId: string;
@@ -29,7 +36,8 @@ export type OfferingVideoEntry =
       videoId: string;
       title?: string;
       poster?: string;
-    };
+    }
+) & { limited?: boolean };
 
 /** @deprecated use OfferingVideoMap — alias for existing imports */
 export type CourseVideoEntry = OfferingVideoEntry;
@@ -40,12 +48,35 @@ function prefix(msg: string) {
   return `videos.yaml: ${msg}`;
 }
 
+export const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+
 function parseOneEntry(assetId: string, raw: unknown): OfferingVideoEntry {
+  const row = parseProviderEntry(assetId, raw);
+  const limited = (raw as Record<string, unknown>).limited;
+  if (limited !== undefined) {
+    if (typeof limited !== "boolean") throw new Error(prefix(`videos["${assetId}"].limited must be true or false`));
+    row.limited = limited;
+  }
+  return row;
+}
+
+function parseProviderEntry(assetId: string, raw: unknown): OfferingVideoEntry {
   if (raw === null || typeof raw !== "object") {
     throw new Error(prefix(`videos["${assetId}"] must be an object`));
   }
   const o = raw as Record<string, unknown>;
   const provider = o.provider;
+
+  if (provider === "youtube") {
+    const videoId = typeof o.videoId === "string" ? o.videoId.trim() : "";
+    if (!YOUTUBE_ID_RE.test(videoId)) {
+      throw new Error(prefix(`videos["${assetId}"].videoId must be the 11-character YouTube video id`));
+    }
+    const row: OfferingVideoEntry = { provider: "youtube", videoId };
+    if (typeof o.title === "string" && o.title.trim()) row.title = o.title.trim();
+    if (typeof o.poster === "string" && o.poster.trim()) row.poster = o.poster.trim();
+    return row;
+  }
 
   if (provider === "vimeo") {
     if (typeof o.videoId !== "string" || !o.videoId.trim()) {
@@ -98,7 +129,7 @@ function parseOneEntry(assetId: string, raw: unknown): OfferingVideoEntry {
   }
 
   throw new Error(
-    prefix(`videos["${assetId}"].provider must be "vimeo", "cloudflare" or "bunny"`)
+    prefix(`videos["${assetId}"].provider must be "youtube", "vimeo", "cloudflare" or "bunny"`)
   );
 }
 

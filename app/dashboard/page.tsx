@@ -14,7 +14,8 @@ import {
   loadOffering,
   offeringReleased,
 } from "@/lib/offerings";
-import { emailAccessUntil, emailHasOfferingAccess } from "@/lib/students";
+import { emailAccessUntil, emailHasOfferingAccess, todayUtc } from "@/lib/students";
+import { emailRecordingsUntil, formatRecordingsDate } from "@/lib/recordings";
 import { listedOfferings, listedSites, type ListedOffering, type ListedSite } from "@/lib/listings";
 import { nextSession, sessionDate, sessionTimeRange, SESSION_ZONES } from "@/lib/live-sessions";
 import { announcementsForViewer, loadOfferingAnnouncements } from "@/lib/announcements";
@@ -41,7 +42,7 @@ function formatBadgeLabel(format: OfferingFormat): string {
   return "Workshop";
 }
 
-function OfferingCard({ slug, offering, accessUntil, unlisted, nextLive, news, done }: { slug: string; offering: OfferingMeta; accessUntil: string | null; unlisted: boolean; nextLive?: string; news: string[]; done?: { doneCount: number; total: number } }) {
+function OfferingCard({ slug, offering, accessUntil, recordingsUntil, unlisted, nextLive, news, done }: { slug: string; offering: OfferingMeta; accessUntil: string | null; recordingsUntil?: string | null; unlisted: boolean; nextLive?: string; news: string[]; done?: { doneCount: number; total: number } }) {
   const href = `/offerings/${slug}`;
 
   const dateLine = [offering.startDate, offering.endDate].filter(Boolean).join(" → ");
@@ -99,6 +100,12 @@ function OfferingCard({ slug, offering, accessUntil, unlisted, nextLive, news, d
               <p className="mt-2 text-sm text-zinc-600">
                 <span className="font-medium text-zinc-700">Access until </span>
                 {accessUntil}
+              </p>
+            ) : null}
+            {recordingsUntil ? (
+              <p className="mt-2 text-sm text-zinc-600" data-recordings-until>
+                <span className="font-medium text-zinc-700">{recordingsUntil < todayUtc() ? "Recordings were available until " : "Recordings until "}</span>
+                {formatRecordingsDate(recordingsUntil)}
               </p>
             ) : null}
           </div>
@@ -267,7 +274,7 @@ export default async function DashboardPage() {
                   <ul className="mt-4 space-y-4">
                     {items.map(({ slug, offering, unlisted, nextLive, news, done }) => (
                       <li key={slug}>
-                        <OfferingCard slug={slug} offering={offering} accessUntil={email ? emailAccessUntil(email, slug) : null} unlisted={unlisted} nextLive={nextLive} news={news} done={done} />
+                        <OfferingCard slug={slug} offering={offering} accessUntil={email ? emailAccessUntil(email, slug) : null} recordingsUntil={email ? emailRecordingsUntil(email, slug, offering) : null} unlisted={unlisted} nextLive={nextLive} news={news} done={done} />
                       </li>
                     ))}
                   </ul>
