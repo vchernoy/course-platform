@@ -192,7 +192,8 @@ export default async function LessonPage({ params }: Props) {
                   offeringSlug,
                   offeringTitle: offering.title,
                   siteOrigin: await requestOrigin(),
-                  session: { moduleSlug: where.module.slug, title: where.module.title, firstPage: lessonSlug, live: session.live },
+                  // The raw session: a personal Zoom link (#68) must never go into a calendar event.
+                  session: { moduleSlug: where.module.slug, title: where.module.title, firstPage: lessonSlug, live: rawSession!.live },
                   withZoom: true,
                 }),
                 icsUrl: `/offerings/${offeringSlug}/calendar?lesson=${where.module.slug}`,

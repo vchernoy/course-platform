@@ -177,3 +177,9 @@ export async function cancelRegistration(api: ZoomClient, meetingId: string, ema
   cache.get(meetingId)?.links.delete(email.trim().toLowerCase());
   return found.length > 0;
 }
+
+/** Clerk privateMetadata.zoomRefunded: offerings this user was refunded for (no new Zoom registration). */
+export function zoomRefundedIn(meta: unknown, offeringSlug: string): boolean {
+  const m = meta && typeof meta === "object" ? (meta as Record<string, unknown>).zoomRefunded : undefined;
+  return Boolean(m && typeof m === "object" && Object.hasOwn(m, offeringSlug) && (m as Record<string, unknown>)[offeringSlug]);
+}

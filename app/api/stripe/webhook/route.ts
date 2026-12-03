@@ -7,7 +7,7 @@ import { kitSubscribe, kitTags } from "@/lib/kit";
 import { loadOffering } from "@/lib/offerings";
 import { loadWelcomeIntro, sendWelcomeEmail } from "@/lib/welcome-email";
 import { stripeClient, stripeWebhookSecret } from "@/lib/stripe";
-import { cancelZoomForRefund } from "@/lib/zoom-join";
+import { cancelZoomForRefund, markZoomRefunded } from "@/lib/zoom-join";
 
 export const runtime = "nodejs";
 
@@ -42,6 +42,8 @@ export async function POST(request: Request) {
       // Buyers join the customer's Kit list, tagged with the course (no-op without a Kit key), and get
       // the welcome email (no-op without a Resend key). Independent: one failing doesn't skip the other.
       afterRecorded: async (customer, record) => {
+        // A new purchase lifts an earlier refund's Zoom block for this offering.
+        if (record.userId) await markZoomRefunded(record.userId, record.offering, false).catch((e) => console.error(`[zoom] unblock failed: ${e instanceof Error ? e.message : String(e)}`));
         const [kit] = await Promise.allSettled([
           kitSubscribe(customer, record.email, [kitTags.student(record.offering)], { firstName: record.name?.split(/\s+/)[0] }),
           (async () => {
@@ -58,7 +60,15 @@ export async function POST(request: Request) {
         if (kit.status === "rejected") throw kit.reason;
       },
       // The buyer's personal Zoom link stops working (#68; no-op without Zoom registration).
-      afterRefunded: (customer, refund, email) => cancelZoomForRefund(customer, loadOffering(refund.offering), email),
+      afterRefunded: async (customer, refund, buyer) => {
+        // Durable at once (the deployed records lag): no new Zoom registration for this offering (#68).
+        const steps = await Promise.allSettled([
+          markZoomRefunded(buyer.userId, refund.offering, true),
+          cancelZoomForRefund(customer, loadOffering(refund.offering), buyer.email),
+        ]);
+        const failed = steps.find((x) => x.status === "rejected");
+        if (failed) throw (failed as PromiseRejectedResult).reason;
+      },
       findCheckoutSession: async (paymentIntent) => (await stripe.checkout.sessions.list({ payment_intent: paymentIntent, limit: 1 })).data[0] ?? null,
     });
     // No PII in logs: event, outcome, offering and checkout ids only.

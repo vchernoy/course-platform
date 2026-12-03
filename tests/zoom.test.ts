@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
-import { cancelRegistration, clearZoomCache, personalJoinUrl, ZoomClient, zoomCredentials } from "../lib/zoom";
+import { cancelRegistration, clearZoomCache, personalJoinUrl, ZoomClient, zoomCredentials, zoomRefundedIn } from "../lib/zoom";
 
 type Reg = { id: string; email: string; join_url: string; status: "approved" | "pending" | "denied" | "cancelled" };
 
@@ -82,5 +82,12 @@ describe("zoom registration (#68)", () => {
     const api = new ZoomClient({ accountId: "a", clientId: "c", clientSecret: "s" }, (async (u: string | URL | Request) =>
       String(u).includes("oauth") ? new Response(JSON.stringify({ access_token: "t" })) : new Response("{}", { status: 500 })) as typeof fetch);
     await assert.rejects(personalJoinUrl(api, "83212345678", pat), (e: Error) => /HTTP 500/.test(e.message) && !e.message.includes("pat@"));
+  });
+
+  it("the refund block in Clerk metadata is per offering, own keys only", () => {
+    assert.equal(zoomRefundedIn({ zoomRefunded: { spring: true } }, "spring"), true);
+    assert.equal(zoomRefundedIn({ zoomRefunded: { spring: true } }, "fall"), false);
+    assert.equal(zoomRefundedIn({ zoomRefunded: {} }, "constructor"), false);
+    assert.equal(zoomRefundedIn(undefined, "spring"), false);
   });
 });

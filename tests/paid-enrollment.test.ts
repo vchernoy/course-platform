@@ -327,13 +327,13 @@ describe("refunds (charge.refunded)", () => {
 
   it("runs the after-refund step once, with the buyer's email, and never fails the webhook for it", async () => {
     const calls: string[] = [];
-    const d = { ...deps(), afterRefunded: async (customer: string, refund: RefundRecord, email: string) => {
-      calls.push(`${customer} ${refund.offering} ${email}`);
+    const d = { ...deps(), afterRefunded: async (customer: string, refund: RefundRecord, buyer: { email: string; userId: string }) => {
+      calls.push(`${customer} ${refund.offering} ${buyer.email} ${buyer.userId}`);
       throw new Error("Zoom down");
     } };
     assert.equal((await handleStripeEvent(refundEvent({}), d)).result, "refunded");
     assert.equal((await handleStripeEvent(refundEvent({}), d)).result, "already-refunded");
-    assert.deepEqual(calls, ["acme spring-2027 buyer@example.com"]);
+    assert.deepEqual(calls, ["acme spring-2027 buyer@example.com user_123"]);
   });
 
   it("keeps access on a partial refund and ignores payments that aren't our checkouts", async () => {
