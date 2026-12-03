@@ -298,7 +298,7 @@ Escape literal dollar signs when needed (e.g. `\$100`) to avoid accidental math 
 - [Auth and visibility](./auth-and-visibility.md)
 - [Content layout](./content-layout.md)
 
-## Optional ActiveMD document (0.16.0)
+## Optional ActiveMD document (0.16.1)
 
 In a lesson or on a site page, use a **literal string** attribute:
 
