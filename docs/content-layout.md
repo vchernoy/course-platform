@@ -81,6 +81,11 @@ lessons:
   - the course overview shows each session's date and time, and a **Next live session** banner;
   - the dashboard shows the next session on the course card;
   - **Add all sessions to calendar** downloads `/offerings/<slug>/calendar`.
+- **Calendars for students:**
+  - **One session:** before it starts, the lesson's block has **Add to calendar: Google Calendar · Apple / Outlook (.ics)**. Google opens with the event filled in; the .ics is `/offerings/<slug>/calendar?lesson=<lesson folder>`.
+  - **Subscribe to all of them:** under the **Next live session** banner each signed-in student gets a personal subscription link (Google Calendar, or `webcal://` for Apple and Outlook). Calendar apps fetch it every few hours, so a moved session moves in their calendar too. The link carries no email; each fetch checks that the person may still open the course, so it stops working after a refund. To revoke every link at once, set or change `CALENDAR_FEED_SECRET` in Vercel (without it the links are signed with the Clerk secret key).
+  - **In emails:** link to the lesson page (`https://activepress.app/offerings/<slug>/<first page>`), where students sign in and see the buttons. Don't put the Zoom link in an email: emails get forwarded.
+- Every calendar entry has the topics, the Zoom details and a link back to the lesson.
 - **Who sees the Zoom details:** enrolled students and the offering's editors only. They're read on the server after the access check and never sent to the browser otherwise. The public page shows only the date, time and topics, without the link. Keep Zoom details in a **private** content repository.
 - **Lesson 1 when you use `opensBeforeLive`:** give it `opensAt` with a past date so it's open from the start.
 

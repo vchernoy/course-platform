@@ -1,4 +1,4 @@
-import { liveState, type LiveSession, type LiveState } from "@/lib/live-sessions";
+import { liveState, sessionsCalendar, type LiveSession, type LiveState } from "@/lib/live-sessions";
 import { loadOffering } from "@/lib/offerings";
 
 /**
@@ -18,4 +18,23 @@ export function offeringSessions(offeringSlug: string): { moduleSlug: string; ti
   return loadOffering(offeringSlug).modules.flatMap((m) =>
     m.live ? [{ moduleSlug: m.slug, title: m.title, firstPage: m.lessons[0]?.slug, live: m.live }] : []
   );
+}
+
+/**
+ * The .ics of an offering's sessions with Zoom details, drafts left out; `moduleSlug` narrows it to
+ * one session (null when that lesson has none). Server-only, after an access check.
+ */
+export function offeringCalendar(
+  offeringSlug: string,
+  siteOrigin: string,
+  opts: { moduleSlug?: string; refreshHours?: number } = {}
+): string | null {
+  const offering = loadOffering(offeringSlug);
+  const drafts = new Set(offering.modules.filter((m) => m.draft).map((m) => m.slug));
+  let sessions = offeringSessions(offeringSlug).filter((s) => !drafts.has(s.moduleSlug));
+  if (opts.moduleSlug !== undefined) {
+    sessions = sessions.filter((s) => s.moduleSlug === opts.moduleSlug);
+    if (!sessions.length) return null;
+  }
+  return sessionsCalendar({ offeringSlug, offeringTitle: offering.title, siteOrigin, sessions, withZoom: true, refreshHours: opts.refreshHours });
 }

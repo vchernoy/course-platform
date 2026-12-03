@@ -166,6 +166,45 @@ function fold(line: string): string {
   return out.join("\r\n");
 }
 
+export type CalendarSession = { moduleSlug: string; title: string; firstPage?: string; live: LiveSession };
+
+/** The lesson page a session's calendar entry links back to. */
+export function sessionPageUrl(siteOrigin: string, offeringSlug: string, s: Pick<CalendarSession, "firstPage">): string {
+  return `${siteOrigin}/offerings/${offeringSlug}${s.firstPage ? `/${s.firstPage}` : ""}`;
+}
+
+/** The text of a calendar entry: topics, the Zoom details when given, the lesson link. */
+export function sessionDescription(live: LiveSession, pageUrl: string, withZoom: boolean): string {
+  const zoom = withZoom ? live.zoom : undefined;
+  return [
+    live.topics.length ? `Topics: ${live.topics.join(", ")}` : "",
+    zoom ? `Zoom: ${zoom.url}` : "",
+    zoom?.meetingId ? `Meeting ID: ${zoom.meetingId}` : "",
+    zoom?.passcode ? `Passcode: ${zoom.passcode}` : "",
+    `Lesson: ${pageUrl}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/**
+ * "Add to Google Calendar": a link that opens Google Calendar with the event filled in (nothing is
+ * stored until the person saves it). Zoom details only when `withZoom`, as in the .ics.
+ */
+export function googleCalendarUrl(input: { offeringSlug: string; offeringTitle: string; siteOrigin: string; session: CalendarSession; withZoom: boolean }): string {
+  const { live } = input.session;
+  const page = sessionPageUrl(input.siteOrigin, input.offeringSlug, input.session);
+  const zoom = input.withZoom ? live.zoom : undefined;
+  const q = new URLSearchParams({
+    action: "TEMPLATE",
+    text: `${input.offeringTitle}: ${input.session.title}`,
+    dates: `${icsDate(live.startMs)}/${icsDate(live.endMs)}`,
+    details: sessionDescription(live, page, input.withZoom),
+    location: zoom ? zoom.url : page,
+  });
+  return `https://calendar.google.com/calendar/render?${q.toString()}`;
+}
+
 /**
  * An .ics calendar with every session of an offering. Zoom details only when `withZoom` (enrolled
  * students and editors); the link back to the lesson always.
@@ -174,22 +213,18 @@ export function sessionsCalendar(input: {
   offeringSlug: string;
   offeringTitle: string;
   siteOrigin: string;
-  sessions: readonly { moduleSlug: string; title: string; firstPage?: string; live: LiveSession }[];
+  sessions: readonly CalendarSession[];
   withZoom: boolean;
   nowMs?: number;
+  /** For a subscribed feed: how often calendar apps should fetch it again. */
+  refreshHours?: number;
 }): string {
   const stamp = icsDate(input.nowMs ?? Date.now());
   const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//course-platform//live sessions//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", `X-WR-CALNAME:${icsText(input.offeringTitle)}`];
+  if (input.refreshHours) lines.push(`REFRESH-INTERVAL;VALUE=DURATION:PT${input.refreshHours}H`, `X-PUBLISHED-TTL:PT${input.refreshHours}H`);
   for (const s of input.sessions) {
-    const page = `${input.siteOrigin}/offerings/${input.offeringSlug}${s.firstPage ? `/${s.firstPage}` : ""}`;
+    const page = sessionPageUrl(input.siteOrigin, input.offeringSlug, s);
     const zoom = input.withZoom ? s.live.zoom : undefined;
-    const desc = [
-      s.live.topics.length ? `Topics: ${s.live.topics.join(", ")}` : "",
-      zoom ? `Zoom: ${zoom.url}` : "",
-      zoom?.meetingId ? `Meeting ID: ${zoom.meetingId}` : "",
-      zoom?.passcode ? `Passcode: ${zoom.passcode}` : "",
-      `Lesson: ${page}`,
-    ].filter(Boolean);
     lines.push(
       "BEGIN:VEVENT",
       `UID:${input.offeringSlug}-${s.moduleSlug}@course-platform`,
@@ -197,7 +232,7 @@ export function sessionsCalendar(input: {
       `DTSTART:${icsDate(s.live.startMs)}`,
       `DTEND:${icsDate(s.live.endMs)}`,
       `SUMMARY:${icsText(`${input.offeringTitle}: ${s.title}`)}`,
-      `DESCRIPTION:${icsText(desc.join("\n"))}`,
+      `DESCRIPTION:${icsText(sessionDescription(s.live, page, input.withZoom))}`,
       `URL:${zoom ? zoom.url : page}`,
       ...(zoom ? [`LOCATION:${icsText(zoom.url)}`] : []),
       "END:VEVENT"

@@ -25,6 +25,8 @@ import type { ViewerLesson } from "@/lib/offering-release";
 import { releaseLabel } from "@/components/course/ReleaseBadge";
 import { LiveSessionCard } from "@/components/course/LiveSessionCard";
 import { currentLiveSession } from "@/lib/live-sessions-load";
+import { googleCalendarUrl } from "@/lib/live-sessions";
+import { requestOrigin } from "@/lib/request-origin";
 import { loadLessonSource as loadLiveNoteSource } from "@/lib/offerings";
 
 type Props = {
@@ -154,7 +156,23 @@ export default async function LessonPage({ params }: Props) {
             </p>
           ) : null}
           {hasRuNotes(source) || (noteSource && hasRuNotes(noteSource)) ? <RuNotesToggle className="mt-3" /> : null}
-          {session ? <LiveSessionCard live={session.live} state={session.state} note={liveNote} /> : null}
+          {session && where ? (
+            <LiveSessionCard
+              live={session.live}
+              state={session.state}
+              note={liveNote}
+              calendar={{
+                googleUrl: googleCalendarUrl({
+                  offeringSlug,
+                  offeringTitle: offering.title,
+                  siteOrigin: await requestOrigin(),
+                  session: { moduleSlug: where.module.slug, title: where.module.title, firstPage: lessonSlug, live: session.live },
+                  withZoom: true,
+                }),
+                icsUrl: `/offerings/${offeringSlug}/calendar?lesson=${where.module.slug}`,
+              }}
+            />
+          ) : null}
           {recording ? (
             <section aria-label="Session recording" className="mt-6" data-session-recording={recordingId}>
               {recording}

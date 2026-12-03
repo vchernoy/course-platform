@@ -1,4 +1,7 @@
 import type { Metadata } from "next";
+import { auth } from "@clerk/nextjs/server";
+import { calendarFeedSecret, feedUrls, signFeedToken } from "@/lib/calendar-feed";
+import { requestOrigin } from "@/lib/request-origin";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PortalBreadcrumbs } from "@/components/portal/PortalBreadcrumbs";
@@ -94,6 +97,11 @@ export default async function OfferingOverviewPage({ params }: Props) {
   // The next session that has not ended, from the whole schedule (drafts excluded): a lesson that
   // opens shortly before its session is still announced here. Only text is rendered; no Zoom details.
   const upcoming = nextSession(loadOffering(offeringSlug).modules.filter((m) => !m.draft));
+  // A personal subscription link (lib/calendar-feed.ts) for the signed-in viewer, when sessions are ahead.
+  const { userId } = await auth();
+  const feedSecret = calendarFeedSecret();
+  const feedToken = upcoming && userId && feedSecret ? signFeedToken(feedSecret, offeringSlug, userId) : null;
+  const feed = feedToken ? feedUrls(await requestOrigin(), offeringSlug, feedToken) : null;
   const upcomingOpenPage = upcoming ? offering.modules.find((m) => m.slug === upcoming.module.slug)?.lessons[0]?.slug : undefined;
   const firstLessonHref = first
     ? `/offerings/${offeringSlug}/${first.lessonSlug}`
@@ -147,6 +155,19 @@ export default async function OfferingOverviewPage({ params }: Props) {
               Add all sessions to calendar
             </a>
           </span>
+          {feed ? (
+            <p className="w-full text-xs text-zinc-600" data-calendar-feed>
+              Or subscribe, so changes reach your calendar on their own:{" "}
+              <a href={feed.google} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-zinc-900">
+                Google Calendar
+              </a>
+              {" · "}
+              <a href={feed.webcal} className="underline underline-offset-2 hover:text-zinc-900">
+                Apple / Outlook
+              </a>
+              . The link is personal: don&apos;t share it.
+            </p>
+          ) : null}
         </div>
       ) : null}
 

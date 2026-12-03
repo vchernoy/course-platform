@@ -7,7 +7,18 @@ import { SESSION_ZONES, sessionDate, sessionTimeRange, type LiveSession, type Li
  * Gone once it has ended (the recording takes its place). Zoom details only when given: the lesson
  * page passes them for enrolled students and editors.
  */
-export function LiveSessionCard({ live, state, note }: { live: LiveSession; state: Exclude<LiveState, "ended">; note?: ReactNode }) {
+export function LiveSessionCard({
+  live,
+  state,
+  note,
+  calendar,
+}: {
+  live: LiveSession;
+  state: Exclude<LiveState, "ended">;
+  note?: ReactNode;
+  /** "Add to calendar" links for this session: Google Calendar, and an .ics for Apple / Outlook. */
+  calendar?: { googleUrl: string; icsUrl: string };
+}) {
   const zoom = live.zoom;
   return (
     <section
@@ -62,6 +73,17 @@ export function LiveSessionCard({ live, state, note }: { live: LiveSession; stat
             </span>
           ) : null}
         </div>
+      ) : null}
+      {calendar && state === "upcoming" ? (
+        <p className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1" data-add-to-calendar>
+          <span className="font-medium text-zinc-900">Add to calendar:</span>
+          <a href={calendar.googleUrl} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-zinc-950">
+            Google Calendar
+          </a>
+          <a href={calendar.icsUrl} className="underline underline-offset-2 hover:text-zinc-950">
+            Apple / Outlook (.ics)
+          </a>
+        </p>
       ) : null}
       {note ? <div className="lesson-mdx mt-4 max-w-none text-sm">{note}</div> : null}
     </section>
