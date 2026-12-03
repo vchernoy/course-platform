@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { auth } from "@clerk/nextjs/server";
 import { calendarFeedSecret, feedUrls, signFeedToken } from "@/lib/calendar-feed";
 import { requestOrigin } from "@/lib/request-origin";
+import { telegramConfig } from "@/lib/telegram";
 import { offeringProgress } from "@/lib/progress";
 import { currentProgress } from "@/lib/progress-store";
 import Link from "next/link";
@@ -112,6 +113,10 @@ export default async function OfferingOverviewPage({ params }: Props) {
   const firstLessonHref = first
     ? `/offerings/${offeringSlug}/${first.lessonSlug}`
     : `/offerings/${offeringSlug}/lesson-1`;
+
+  // Telegram group (#97): shown when the offering has one and the bot is configured; the route
+  // checks access again on click.
+  const telegramGroup = Boolean(loadOffering(offeringSlug).telegram && telegramConfig());
 
   const dateLine = [offering.startDate, offering.endDate].filter(Boolean).join(" → ");
 
@@ -267,9 +272,23 @@ export default async function OfferingOverviewPage({ params }: Props) {
           <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">
             Community
           </h3>
-          <p className="mt-2 text-sm text-zinc-600">
-            Telegram or community link coming soon.
-          </p>
+          {telegramGroup ? (
+            <>
+              <p className="mt-2 text-sm text-zinc-600">
+                Questions and discussion happen in the course&apos;s private Telegram group. Only students can join: the button opens our bot, which
+                checks your enrollment and sends you a personal invite link.
+              </p>
+              <a
+                href={`/offerings/${offeringSlug}/telegram`}
+                className="mt-3 inline-flex rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700"
+                data-telegram-join
+              >
+                Join the Telegram group
+              </a>
+            </>
+          ) : (
+            <p className="mt-2 text-sm text-zinc-600">Telegram or community link coming soon.</p>
+          )}
         </div>
       </section>
     </main>

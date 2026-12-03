@@ -83,6 +83,12 @@ export default async function AdminOfferingDetailPage({ params }: Props) {
           >
             Enrollments and payments
           </Link>
+          <Link
+            href={`/admin/offerings/${offeringSlug}/telegram`}
+            className="ml-2 inline-flex rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-50"
+          >
+            Telegram group
+          </Link>
         </p>
       ) : null}
 

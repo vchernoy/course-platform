@@ -1,4 +1,5 @@
 import fs from "fs";
+import { parseTelegramChatId } from "@/lib/telegram";
 import path from "path";
 import yaml from "yaml";
 import { listCollectionSlugs, offeringDir, readContentFile } from "@/lib/content-roots";
@@ -77,6 +78,8 @@ export type OfferingMeta = {
   access?: { course?: Duration };
   /** Email enrolled students the day before each live session (lib/session-reminders.ts). Off by default. */
   liveReminders?: boolean;
+  /** The stream's private Telegram group (#97); the bot lets only people with access in. */
+  telegram?: { chatId: string };
 };
 
 /** Alias kept so existing components can import `CourseMeta` without renaming files. */
@@ -204,6 +207,12 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
 
   if ("published" in o && o.published !== undefined && typeof o.published !== "boolean") {
     throw new Error(prefix('"published" must be a boolean when set'));
+  }
+  if (o.telegram !== undefined) {
+    const t = o.telegram as Record<string, unknown> | null;
+    if (!t || typeof t !== "object" || Array.isArray(t) || !parseTelegramChatId(t.chatId)) {
+      throw new Error(prefix('"telegram" must be { chatId: -100… } (the group id the bot posts when it is made an admin)'));
+    }
   }
   if ("liveReminders" in o && o.liveReminders !== undefined && typeof o.liveReminders !== "boolean") {
     throw new Error(prefix('"liveReminders" must be true or false'));
@@ -362,6 +371,7 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
     out.published = o.published;
   }
   if (o.liveReminders === true) out.liveReminders = true;
+  if (o.telegram !== undefined) out.telegram = { chatId: parseTelegramChatId((o.telegram as Record<string, unknown>).chatId)! };
   if (typeof o.visibility === "string" && VISIBILITIES.has(o.visibility.trim() as OfferingVisibility)) {
     out.visibility = o.visibility.trim() as OfferingVisibility;
   }
