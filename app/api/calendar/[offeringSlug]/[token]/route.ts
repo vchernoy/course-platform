@@ -3,7 +3,7 @@ import { canAccessOffering, canEditOffering } from "@/lib/authz";
 import { calendarFeedSecret, verifyFeedToken } from "@/lib/calendar-feed";
 import { offeringCalendar } from "@/lib/live-sessions-load";
 import { isSafeSlug } from "@/lib/slug";
-import { normalizeEmail } from "@/lib/students";
+import { verifiedAccountEmail } from "@/lib/verified-email";
 
 /**
  * A student's subscribed calendar of an offering's live sessions (lib/calendar-feed.ts). Calendar
@@ -20,8 +20,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ offe
   let email: string | undefined;
   try {
     const user = await (await clerkClient()).users.getUser(userId);
-    const primary = user.primaryEmailAddress?.emailAddress ?? user.emailAddresses.find((a) => a.verification?.status === "verified")?.emailAddress;
-    email = primary ? normalizeEmail(primary) : undefined;
+    email = verifiedAccountEmail(user);
   } catch {
     return notFound(); // deleted user, or Clerk unreachable (the calendar app tries again later)
   }

@@ -45,7 +45,7 @@ Restart `npm run dev` after changing `.env.local`.
   ```
 - Legacy **`courses`** array is accepted and normalized to **`offerings`**.
 - Emails are trimmed and compared case-insensitively.
-- [`getCurrentUserEmail`](../lib/authz.ts) prefers Clerk primary email, else first verified email.
+- [`getCurrentUserEmail`](../lib/authz.ts) uses the Clerk primary email when it is verified, else the first verified email; an unverified address never grants access ([`lib/verified-email.ts`](../lib/verified-email.ts), also used by the calendar feed).
 - [`canAccessOffering`](../lib/authz.ts) gates `/offerings/*` layouts and asset API access.
 
 No database sync: edit YAML and reload.

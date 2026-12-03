@@ -4,7 +4,7 @@ const state = vi.hoisted(() => ({ email: "", cookie: undefined as string | undef
 
 vi.mock("@clerk/nextjs/server", () => ({
   auth: async () => ({ userId: state.email ? "user_1" : null }),
-  currentUser: async () => (state.email ? { primaryEmailAddress: { emailAddress: state.email }, emailAddresses: [] } : null),
+  currentUser: async () => (state.email ? { primaryEmailAddress: { emailAddress: state.email, verification: { status: "verified" } }, emailAddresses: [] } : null),
 }));
 vi.mock("next/headers", () => ({
   cookies: async () => ({ get: (name: string) => (name === "cp_view_as" && state.cookie ? { value: state.cookie } : undefined) }),

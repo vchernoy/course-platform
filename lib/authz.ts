@@ -4,28 +4,20 @@ import { forbidden, redirect } from "next/navigation";
 import { grantCookieName, verifyGrant } from "@/lib/paid-access-grant";
 import { isSafeSlug } from "@/lib/slug";
 import { stripeWebhookSecret } from "@/lib/stripe";
-import { emailHasOfferingAccess, normalizeEmail } from "@/lib/students";
+import { emailHasOfferingAccess } from "@/lib/students";
+import { verifiedAccountEmail } from "@/lib/verified-email";
 import { canAdminMutateOffering } from "@/lib/admin-auth";
 import { isPublicOfferingLanding, loadOffering } from "@/lib/offerings";
 import { offeringForViewer, type ViewerOffering } from "@/lib/offering-release";
 import { VIEW_AS_COOKIE, parseViewAs, type ViewAs } from "@/lib/view-as";
 
 /**
- * Primary Clerk email used for allowlist matching.
- * Uses primary email when set; otherwise first verified email address.
+ * Clerk email used for allowlist matching: the primary address when verified, otherwise the first
+ * verified address ({@link verifiedAccountEmail}).
  */
 export async function getCurrentUserEmail(): Promise<string | undefined> {
   const user = await currentUser();
-  if (!user) return undefined;
-
-  const primary = user.primaryEmailAddress?.emailAddress;
-  if (primary) return normalizeEmail(primary);
-
-  const verified = user.emailAddresses.find(
-    (addr) => addr.verification?.status === "verified"
-  );
-  const fallback = verified?.emailAddress;
-  return fallback ? normalizeEmail(fallback) : undefined;
+  return user ? verifiedAccountEmail(user) : undefined;
 }
 
 /** Authorize against config/students.yaml (server-side file read). */
