@@ -17,7 +17,9 @@ vi.mock("@/lib/offerings", () => ({
   listOfferingSlugs: () => Object.keys(state.offerings),
   loadOffering: (slug: string) => ({ ...state.offerings[slug], format: "course" }),
   effectiveOfferingVisibility: (o: { visibility?: string }) => o.visibility ?? "private",
-  isPublicOfferingLanding: (o: { visibility?: string }) => o.visibility === "public" || o.visibility === "unlisted",
+  hasOfferingLanding: (o: { visibility?: string }) => o.visibility === "public" || o.visibility === "unlisted",
+  isPublicOfferingLanding: (o: { visibility?: string; draft?: boolean; opensAt?: string }) =>
+    (o.visibility === "public" || o.visibility === "unlisted") && !o.draft && !(o.opensAt && Date.parse(o.opensAt) > Date.now()),
 }));
 vi.mock("@/lib/sites", () => ({
   listSiteSlugs: () => Object.keys(state.sites),
@@ -60,6 +62,15 @@ describe("listings: unlisted works like a draft", () => {
     const list = await listedOfferings("e@x.com");
     expect(list.map((o) => [o.slug, o.unlisted])).toEqual([["course-public", false], ["course-unlisted", true]]);
     expect((await listedSites("e@x.com")).map((s) => [s.slug, s.unlisted])).toEqual([["site-public", false], ["site-unlisted", true]]);
+  });
+
+  it("a draft or scheduled offering is listed only for its editors, marked (#73)", async () => {
+    state.offerings["course-draft"] = { visibility: "public", title: "D", draft: true };
+    state.offerings["course-soon"] = { visibility: "public", title: "S", opensAt: "2999-01-01" };
+    state.editorOf = new Set(["course-draft", "course-soon"]);
+    expect((await listedOfferings("e@x.com")).map((o) => [o.slug, o.label])).toEqual([["course-public", undefined], ["course-draft", "Draft"], ["course-soon", "Opens 2999-01-01"]]);
+    state.editorOf = new Set();
+    expect((await listedOfferings("s@x.com")).map((o) => o.slug)).toEqual(["course-public"]);
   });
 
   it("previewing as a student hides the unlisted ones again; enrolled courses are excluded", async () => {

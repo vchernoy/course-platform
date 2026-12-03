@@ -188,7 +188,7 @@ export default async function PublicOfferingLandingPage({ params, searchParams }
         enrollment={offering.enrollment}
         viewer={await enrollmentViewer(offeringSlug, offering, offering.enrollment, (await searchParams).code)}
         checkoutProblem={typeof checkoutParam === "string" ? checkoutParam : viewAs === "visitor" ? "preview" : undefined}
-        previewing={viewAs !== null}
+        previewing={viewAs !== null || teamPreview}
       />
       <NotifyMe offering={offeringSlug} />
     </main>

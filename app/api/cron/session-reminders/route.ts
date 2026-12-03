@@ -2,7 +2,7 @@ import { timingSafeEqual } from "crypto";
 import { sendAlert } from "@/lib/alerts";
 import { PLATFORM_URL } from "@/lib/brand";
 import { customerOfOffering } from "@/lib/content-roots";
-import { listOfferingSlugs, loadOffering } from "@/lib/offerings";
+import { listOfferingSlugs, loadOffering, offeringReleased } from "@/lib/offerings";
 import { reminderRecipients, remindersDue, sendReminder, type ReminderOffering } from "@/lib/session-reminders";
 import { loadStudentsForCustomer } from "@/lib/students";
 import { welcomeSender } from "@/lib/welcome-email";
@@ -37,7 +37,8 @@ export async function GET(request: Request) {
   for (const slug of listOfferingSlugs()) {
     try {
       const o = loadOffering(slug);
-      if (o.liveReminders) offerings.push({ slug, title: o.title, liveReminders: true, modules: o.modules });
+      // A draft or not-yet-open offering (#73) sends nothing: students can't open it.
+      if (o.liveReminders && offeringReleased(o)) offerings.push({ slug, title: o.title, liveReminders: true, modules: o.modules });
     } catch (e) {
       console.error(`[reminders] ${slug}: ${e instanceof Error ? e.message : "could not load"}`);
     }

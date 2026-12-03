@@ -135,13 +135,13 @@ function AvailableSection({ offerings, sites }: { offerings: ListedOffering[]; s
         More classes and pages
       </h2>
       <ul className="mt-4 grid gap-4 sm:grid-cols-2">
-        {offerings.map(({ slug, offering, unlisted }) => (
+        {offerings.map(({ slug, offering, unlisted, label }) => (
           <li key={slug} className="flex flex-col rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs font-semibold text-zinc-700">
                 {formatBadgeLabel(offering.format)}
               </span>
-              {unlisted ? <UnlistedBadge /> : null}
+              {label ? <UnlistedBadge label={label} /> : unlisted ? <UnlistedBadge /> : null}
             </div>
             <h3 className="mt-3 text-base font-semibold text-zinc-900">{offering.title}</h3>
             {offering.description ? <p className="mt-1 line-clamp-3 text-sm text-zinc-600">{offering.description}</p> : null}
