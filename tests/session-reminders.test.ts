@@ -26,6 +26,19 @@ describe("session reminders", () => {
     assert.deepEqual(remindersDue([offering(true)], NOW + 24 * 3600_000).map((r) => r.moduleSlug), ["l3"]);
   });
 
+  it("links to a page students can open, else the offering overview", () => {
+    const mod = (lessons: { slug: string; draft?: boolean; opensAt?: string }[]) => ({
+      slug: "basics",
+      title: "Investing",
+      liveReminders: true,
+      modules: [{ slug: "l1", title: "Lesson 1", live: at("2027-06-20T09:00:00-07:00"), lessons }],
+    });
+    assert.equal(remindersDue([mod([{ slug: "wip", draft: true }, { slug: "intro" }])], NOW)[0]!.firstPage, "intro");
+    const later = remindersDue([mod([{ slug: "intro", opensAt: "2027-06-20T15:00:00Z" }])], NOW)[0]!;
+    assert.equal(later.firstPage, undefined);
+    assert.match(composeReminder(later, "https://activepress.app").text, /https:\/\/activepress\.app\/offerings\/basics\n/);
+  });
+
   it("recipients: enrolled today, deliverable, each once", () => {
     const config = {
       students: [

@@ -7,6 +7,7 @@
  * The email has the date and times, the topics and a link to the lesson page; never the Zoom link
  * (emails get forwarded): students sign in to see it there, next to "Add to calendar".
  */
+import { releaseState, type ReleaseFields } from "@/lib/offering-release";
 import { SESSION_ZONES, sessionDate, sessionTimeRange, type LiveSession } from "@/lib/live-sessions";
 import { normalizeEmail, studentAllowsOffering, todayUtc, type StudentsConfig } from "@/lib/students";
 
@@ -20,9 +21,10 @@ export type ReminderOffering = {
   slug: string;
   title: string;
   liveReminders?: boolean;
-  modules: readonly { slug: string; title: string; draft?: boolean; live?: LiveSession; lessons: readonly { slug: string }[] }[];
+  modules: readonly (ReleaseFields & { slug: string; title: string; live?: LiveSession; lessons: readonly (ReleaseFields & { slug: string })[] })[];
 };
 
+/** `firstPage`: the module's first page a student can open now; none means the link goes to the offering overview. */
 export type PlannedReminder = { offering: string; offeringTitle: string; moduleSlug: string; title: string; firstPage?: string; live: LiveSession };
 
 /** Sessions of opted-in offerings that start 12–36 h after `nowMs` (drafts left out). */
@@ -34,7 +36,7 @@ export function remindersDue(offerings: readonly ReminderOffering[], nowMs: numb
       if (m.draft || !m.live) continue;
       const lead = m.live.startMs - nowMs;
       if (lead >= WINDOW_START_MS && lead < WINDOW_END_MS) {
-        out.push({ offering: o.slug, offeringTitle: o.title, moduleSlug: m.slug, title: m.title, firstPage: m.lessons[0]?.slug, live: m.live });
+        out.push({ offering: o.slug, offeringTitle: o.title, moduleSlug: m.slug, title: m.title, firstPage: m.lessons.find((l) => releaseState(m, l, nowMs).state === "open")?.slug, live: m.live });
       }
     }
   }
@@ -69,7 +71,9 @@ export function composeReminder(r: PlannedReminder, siteOrigin: string): { subje
     `Reminder: the live session "${r.title}" of ${r.offeringTitle} is tomorrow, ${sessionDate(r.live)}.`,
     times,
     ...(r.live.topics.length ? [`Topics: ${r.live.topics.join(", ")}`] : []),
-    `The Zoom link is on the lesson page (sign in with the email you enrolled with):\n${page}`,
+    r.firstPage
+      ? `The Zoom link is on the lesson page (sign in with the email you enrolled with):\n${page}`
+      : `The Zoom link will be on the lesson page once it opens. The course (sign in with the email you enrolled with):\n${page}`,
     "See you there!",
   ];
   const text = paragraphs.join("\n\n") + "\n";
