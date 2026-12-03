@@ -4,13 +4,15 @@ import { forbidden, notFound } from "next/navigation";
 import { canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
-import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
+import { loadAllEnrollmentRecords, loadHouseholds } from "@/lib/enrollment-records";
 import { enrollmentReport, type EnrollmentStatus } from "@/lib/enrollments-report";
 import { formatMoney, loadOffering } from "@/lib/offerings";
+import { AdminHousehold } from "@/components/admin/AdminHousehold";
+import { householdSeats, RELATION_LABEL, RELATIONS } from "@/lib/household";
 import { isSafeSlug } from "@/lib/slug";
 import { loadManualStudentsForCustomer, todayUtc } from "@/lib/students";
 
-type Props = { params: Promise<{ offeringSlug: string }> };
+type Props = { params: Promise<{ offeringSlug: string }>; searchParams?: Promise<{ household?: string | string[] }> };
 
 export const metadata: Metadata = { title: "Enrollments · Admin", robots: { index: false, follow: false } };
 
@@ -26,8 +28,9 @@ function Badge({ status }: { status: EnrollmentStatus }) {
 }
 
 /** Owners only: who bought this offering, for how much, with which discounts; refunds; manual students. */
-export default async function AdminEnrollmentsPage({ params }: Props) {
+export default async function AdminEnrollmentsPage({ params, searchParams }: Props) {
   const { offeringSlug } = await params;
+  const householdResult = (await searchParams)?.household;
   if (!isSafeSlug(offeringSlug)) notFound();
   if (!canAdminSeeEnrollments(await getCurrentUserEmail(), offeringSlug)) forbidden();
   let offering;
@@ -39,9 +42,18 @@ export default async function AdminEnrollmentsPage({ params }: Props) {
   const customer = customerOfOffering(offeringSlug);
   if (!customer) notFound();
 
-  const report = enrollmentReport(offeringSlug, loadAllEnrollmentRecords(customer), loadManualStudentsForCustomer(customer), todayUtc());
+  const report = enrollmentReport(offeringSlug, loadAllEnrollmentRecords(customer), loadManualStudentsForCustomer(customer), todayUtc(), loadHouseholds(customer));
   const money = (minor: number | undefined, currency = "usd") => (minor === undefined ? "—" : formatMoney(minor / 100, currency));
   const revenue = Object.entries(report.revenue).map(([c, m]) => money(m, c)).join(" + ") || "—";
+  const sum = (by: Record<string, number>) => Object.entries(by).map(([c, m]) => money(m, c)).join(" + ") || "—";
+  const seats = householdSeats(offering);
+  const result = typeof householdResult === "string" ? householdResult : undefined;
+  const resultText =
+    result === "approve" ? "Approved. They get access with the next deploy (about 15 minutes) and a welcome email."
+    : result === "decline" ? "Declined."
+    : result === "remove" ? "Removed. Their access ends with the next deploy."
+    : result?.startsWith("problem:") ? result.slice(8).slice(0, 200)
+    : result ? "Something went wrong; nothing was changed." : null;
 
   return (
     <main>
@@ -64,7 +76,12 @@ export default async function AdminEnrollmentsPage({ params }: Props) {
           ["Paid, expired", report.counts.expired],
           ["Refunded", report.counts.refunded],
           ["Added by hand", report.counts.manualActive],
+          ["Household members", report.counts.householdMembers],
+          ["Participants (paid + household)", report.counts.participants],
+          ["Received (all payments)", sum(report.gross)],
+          ["Refunded", sum(report.refunds)],
           ["Revenue (net of refunds)", revenue],
+          ["Average payment", sum(report.average)],
         ].map(([label, value]) => (
           <div key={String(label)} className="rounded-xl border border-zinc-200 bg-white p-4">
             <dt className="text-xs font-medium text-zinc-500">{label}</dt>
@@ -102,6 +119,7 @@ export default async function AdminEnrollmentsPage({ params }: Props) {
                     <td className="px-3 py-2">
                       <div className="font-medium text-zinc-900">{r.email}</div>
                       {r.name ? <div className="text-xs text-zinc-500">{r.name}</div> : null}
+                      <AdminHousehold offering={offeringSlug} row={r} seats={seats} />
                     </td>
                     <td className="whitespace-nowrap px-3 py-2">{r.paidAt.slice(0, 10)}</td>
                     <td className="whitespace-nowrap px-3 py-2">
@@ -126,6 +144,59 @@ export default async function AdminEnrollmentsPage({ params }: Props) {
           </div>
         )}
       </section>
+
+      <section className="mt-10" id="household">
+        <h2 className="text-lg font-semibold text-zinc-900">Household members</h2>
+        {resultText ? <p role="status" className="mt-2 rounded-lg bg-zinc-100 px-3 py-2 text-sm text-zinc-800">{resultText}</p> : null}
+        <p className="mt-2 max-w-3xl text-sm text-zinc-600">
+          {seats > 0
+            ? `One payment covers ${seats === 1 ? "one household member" : `${seats} household members`} (householdSeats in offering.yaml). Payers ask on the course page; approve or add them under each payment above. Members get the payer's access and lose it with a refund.`
+            : "Household members are off for this offering (householdSeats: 0)."}
+        </p>
+        <table className="mt-3 text-sm" data-household-stats>
+          <thead className="text-xs uppercase tracking-wide text-zinc-500">
+            <tr>
+              {["", "Asked", "Approved", "Declined", "Pending"].map((h) => (
+                <th key={h} className="px-3 py-1 text-left font-medium">{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {RELATIONS.map((rel) => (
+              <tr key={rel}>
+                <td className="px-3 py-1 text-zinc-700">{RELATION_LABEL[rel]}</td>
+                {(["asked", "approved", "declined", "pending"] as const).map((k) => (
+                  <td key={k} className="px-3 py-1 text-zinc-900">{report.householdRequests[rel][k]}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+
+      {report.byDiscount.length ? (
+        <section className="mt-10">
+          <h2 className="text-lg font-semibold text-zinc-900">By discount</h2>
+          <table className="mt-3 text-sm" data-by-discount>
+            <thead className="text-xs uppercase tracking-wide text-zinc-500">
+              <tr>
+                {["Discount or code", "Payments", "Given off"].map((h) => (
+                  <th key={h} className="px-3 py-1 text-left font-medium">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {report.byDiscount.map((d) => (
+                <tr key={d.id}>
+                  <td className="px-3 py-1 text-zinc-900">{d.id}</td>
+                  <td className="px-3 py-1">{d.payments}</td>
+                  <td className="px-3 py-1">{sum(d.off)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ) : null}
 
       <section className="mt-10">
         <h2 className="text-lg font-semibold text-zinc-900">Added by hand ({report.manual.length})</h2>

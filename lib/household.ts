@@ -1,0 +1,153 @@
+import { createHash } from "crypto";
+import yaml from "yaml";
+import { isSafeSlug } from "@/lib/slug";
+
+/**
+ * Household members (#96): one payment covers one household (spouse, child, parent). The payer asks,
+ * an owner approves, and the member gets the payer's access to that offering (same `until`); a refund
+ * of the payment revokes everyone.
+ *
+ * Stored as append-only events in the customer's private users source, next to the enrollments:
+ * `config/household/<checkout session id>/<time>-<kind>-<hash>.yaml`. The platform never edits a file;
+ * the current state is the events folded in time order (foldHousehold). An owner can also delete a
+ * file by hand, which simply removes that event.
+ */
+
+export const HOUSEHOLD_DIR = "config/household";
+export const RELATIONS = ["spouse", "child", "parent", "other"] as const;
+export type Relation = (typeof RELATIONS)[number];
+export const RELATION_LABEL: Record<Relation, string> = { spouse: "Spouse or partner", child: "Child", parent: "Parent", other: "Other household member" };
+export const KINDS = ["request", "approve", "decline", "remove"] as const;
+export type HouseholdKind = (typeof KINDS)[number];
+
+export type HouseholdEvent = {
+  stripeSession: string;
+  offering: string;
+  kind: HouseholdKind;
+  email: string;
+  relation: Relation;
+  /** ISO timestamp. */
+  at: string;
+  /** "payer" for a request; the deciding admin's email for approve / decline / remove. */
+  by: string;
+};
+
+const SESSION = /^cs_(test|live)_[A-Za-z0-9]{10,200}$/;
+const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
+
+export function normalize(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export function isEmail(email: string): boolean {
+  return email.length <= 254 && EMAIL.test(email);
+}
+
+export function validateHouseholdEvent(raw: unknown): HouseholdEvent {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("household event must be a mapping");
+  const r = raw as Record<string, unknown>;
+  const str = (k: string) => {
+    const v = r[k];
+    if (typeof v !== "string" || !v.trim()) throw new Error(`${k} must be a non-empty string`);
+    return v.trim();
+  };
+  const stripeSession = str("stripeSession");
+  if (!SESSION.test(stripeSession)) throw new Error("stripeSession must be a Checkout Session id");
+  const offering = str("offering");
+  if (!isSafeSlug(offering)) throw new Error("offering must be a slug");
+  const kind = str("kind") as HouseholdKind;
+  if (!KINDS.includes(kind)) throw new Error(`kind must be one of ${KINDS.join(", ")}`);
+  const email = normalize(str("email"));
+  if (!isEmail(email)) throw new Error("email must be an email address");
+  const relation = str("relation") as Relation;
+  if (!RELATIONS.includes(relation)) throw new Error(`relation must be one of ${RELATIONS.join(", ")}`);
+  const at = str("at");
+  if (Number.isNaN(Date.parse(at))) throw new Error("at must be an ISO timestamp");
+  const by = normalize(str("by"));
+  if (by !== "payer" && !isEmail(by)) throw new Error('by must be "payer" or an email');
+  return { stripeSession, offering, kind, email, relation, at, by };
+}
+
+/** Where an event is stored: no email in the path (a hash keeps names unique). */
+export function householdEventPath(e: HouseholdEvent): string {
+  const stamp = e.at.replace(/[^0-9]/g, "").slice(0, 17);
+  const hash = createHash("sha256").update(`${e.kind}|${e.email}|${e.at}`).digest("hex").slice(0, 10);
+  return `${HOUSEHOLD_DIR}/${e.stripeSession}/${stamp}-${e.kind}-${hash}.yaml`;
+}
+
+export function serializeHouseholdEvent(e: HouseholdEvent): string {
+  return "# Written by the course platform (household members, #96). Delete this file to undo this one step.\n" + yaml.stringify(validateHouseholdEvent(e), { lineWidth: 0 });
+}
+
+export type HouseholdMember = { email: string; relation: Relation; requestedAt?: string; approvedAt: string; approvedBy: string };
+export type HouseholdRequest = { email: string; relation: Relation; requestedAt: string; decidedAt?: string; decidedBy?: string };
+export type Household = { stripeSession: string; offering: string; members: HouseholdMember[]; pending: HouseholdRequest[]; declined: HouseholdRequest[] };
+
+/** The current household of every payment, from its events in time order. */
+export function foldHousehold(events: readonly HouseholdEvent[]): Map<string, Household> {
+  const out = new Map<string, Household>();
+  const sorted = [...events].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind)));
+  for (const e of sorted) {
+    let h = out.get(e.stripeSession);
+    if (!h) {
+      h = { stripeSession: e.stripeSession, offering: e.offering, members: [], pending: [], declined: [] };
+      out.set(e.stripeSession, h);
+    }
+    if (h.offering !== e.offering) continue; // an event can't move a payment to another offering
+    const requested = h.pending.find((p) => p.email === e.email);
+    const drop = (list: HouseholdRequest[]) => list.filter((p) => p.email !== e.email);
+    if (e.kind === "request") {
+      if (requested || h.members.some((m) => m.email === e.email)) continue;
+      h.declined = drop(h.declined);
+      h.pending.push({ email: e.email, relation: e.relation, requestedAt: e.at });
+    } else if (e.kind === "approve") {
+      h.pending = drop(h.pending);
+      h.declined = drop(h.declined);
+      if (!h.members.some((m) => m.email === e.email)) {
+        h.members.push({ email: e.email, relation: e.relation, ...(requested ? { requestedAt: requested.requestedAt } : {}), approvedAt: e.at, approvedBy: e.by });
+      }
+    } else if (e.kind === "decline") {
+      if (!requested) continue;
+      h.pending = drop(h.pending);
+      h.declined.push({ ...requested, decidedAt: e.at, decidedBy: e.by });
+    } else {
+      h.members = h.members.filter((m) => m.email !== e.email);
+      h.pending = drop(h.pending);
+    }
+  }
+  return out;
+}
+
+/** Seats per payment from offering.yaml `householdSeats` (default 1; 0 turns household members off). */
+export function householdSeats(offering: { householdSeats?: number }): number {
+  return offering.householdSeats ?? 1;
+}
+
+/**
+ * Why a household request (or an owner's direct add) can't go ahead, or null when it can.
+ * `hasAccess` says whether the email already has access to the offering by any other route.
+ */
+export function householdProblem(input: {
+  payerEmail: string;
+  email: string;
+  relation: string;
+  household: Household | undefined;
+  seats: number;
+  hasAccess: boolean;
+  /** For a payer's request: pending requests use seats too. For an owner's approval: only members. */
+  countPending: boolean;
+}): string | null {
+  const email = normalize(input.email);
+  if (input.seats <= 0) return "This course doesn't include household members.";
+  if (!RELATIONS.includes(input.relation as Relation)) return "Choose who this person is.";
+  if (!isEmail(email)) return "Enter a valid email address.";
+  if (email === normalize(input.payerEmail)) return "That's your own email.";
+  if (/(^|\.)(example\.(com|org|net)|test|invalid|localhost)$/.test(email.split("@")[1] ?? "")) return "Enter a real email address.";
+  const h = input.household;
+  if (h?.members.some((m) => m.email === email)) return "This person is already in your household.";
+  if (input.countPending && h?.pending.some((p) => p.email === email)) return "You've already asked to add this person.";
+  if (input.hasAccess) return "This email already has access to the course.";
+  const used = (h?.members.length ?? 0) + (input.countPending ? h?.pending.filter((p) => p.email !== email).length ?? 0 : 0);
+  if (used >= input.seats) return input.seats === 1 ? "Your payment already covers one household member." : `Your payment already covers ${input.seats} household members.`;
+  return null;
+}

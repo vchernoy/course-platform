@@ -1,7 +1,7 @@
 import fs from "fs";
 import yaml from "yaml";
 import { customerConfigFiles, customerOfOffering, readContentFile } from "@/lib/content-roots";
-import { loadEnrollmentRecords, type EnrollmentRecord } from "@/lib/enrollment-records";
+import { householdAccessRows, loadEnrollmentRecords, loadHouseholds, type EnrollmentRecord } from "@/lib/enrollment-records";
 import { isIsoCalendarDate } from "./dates";
 import { isSafeSlug } from "@/lib/slug";
 
@@ -226,9 +226,18 @@ export function loadManualStudentsForCustomer(customer: string): StudentsConfig 
  * Stripe webhook wrote (`config/enrollments/**`), merged: the most generous access wins.
  */
 export function loadStudentsForCustomer(customer: string): StudentsConfig {
+  const records = loadEnrollmentRecords(customer);
   return mergeStudentsConfigs([
     ...customerConfigFiles(customer, "students.yaml").map(readStudentsFile),
-    studentsFromEnrollmentRecords(loadEnrollmentRecords(customer)),
+    studentsFromEnrollmentRecords(records),
+    // Household members (#96): the payer's access, same offering and `until`.
+    {
+      students: householdAccessRows(records, loadHouseholds(customer)).map((m) => ({
+        email: m.email,
+        offerings: [m.offering],
+        ...(m.until ? { until: { [m.offering]: m.until } } : {}),
+      })),
+    },
   ]);
 }
 

@@ -1,0 +1,43 @@
+# Household members
+
+One payment covers one household: a spouse or partner, a child, a parent. Only the payer can ask to add someone; the owner approves; the platform does the rest. A member never sees the form, so they can't add anyone else.
+
+## Setting
+
+`offering.yaml`:
+
+```yaml
+householdSeats: 1   # people one payment may add (default 1); 0 turns this off
+```
+
+## How it works
+
+1. **The payer asks.** On the course page, the payer of a paid, non-refunded enrollment sees **Household members**. They choose who it is, give the email, and confirm "we live in one household".
+   - Not allowed: their own email, someone who already has access, sample addresses, or more people than `householdSeats`.
+2. **You're notified.** The alert channels ([alerts.md](alerts.md)) get "Household member requested", with emails masked and a link to the review page.
+3. **You decide** on `/admin/offerings/<slug>/enrollments`. Under each payment you can **Approve** or **Decline** a request, **Remove** a member, or **Add a household member** directly, e.g. when someone asked you in a chat.
+4. **When you approve**, the platform:
+   - gives the member the payer's access, with the same course and the same end date;
+   - sends them a welcome email saying who added them (needs `RESEND_API_KEY`);
+   - tags them `student: <offering>` in Kit.
+
+   A refund of the payment removes everyone in that household. Changes go live with the next deploy, about 15 minutes.
+
+## Where it is stored
+
+Every step is one file in the customer's private users repository, next to the enrollments:
+`config/household/<checkout session id>/<time>-<kind>-<hash>.yaml`, with `request`, `approve`, `decline` or `remove`, the email, the relation, the time and who decided.
+- The platform never edits these files. The current state is all steps in time order.
+- To undo one step by hand, delete its file.
+- No email appears in file names or commit messages.
+
+## Reports
+
+The enrollments page and its CSV show:
+- each payment with its household members and their relation;
+- participants: payers plus members;
+- received, refunded, net and the average payment;
+- totals by discount or promo code;
+- household requests by relation: asked, approved, declined and pending.
+
+The CSV has one row per participant (`role` = `payer` or `household`, `relation`, `payer_email`).

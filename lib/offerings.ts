@@ -77,6 +77,8 @@ export type OfferingMeta = {
   access?: { course?: Duration };
   /** Email enrolled students the day before each live session (lib/session-reminders.ts). Off by default. */
   liveReminders?: boolean;
+  /** Household members one payment covers (#96); default 1, 0 turns them off. */
+  householdSeats?: number;
 };
 
 /** Alias kept so existing components can import `CourseMeta` without renaming files. */
@@ -204,6 +206,9 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
 
   if ("published" in o && o.published !== undefined && typeof o.published !== "boolean") {
     throw new Error(prefix('"published" must be a boolean when set'));
+  }
+  if (o.householdSeats !== undefined && (typeof o.householdSeats !== "number" || !Number.isInteger(o.householdSeats) || o.householdSeats < 0 || o.householdSeats > 10)) {
+    throw new Error(prefix('"householdSeats" must be a whole number from 0 to 10'));
   }
   if ("liveReminders" in o && o.liveReminders !== undefined && typeof o.liveReminders !== "boolean") {
     throw new Error(prefix('"liveReminders" must be true or false'));
@@ -362,6 +367,7 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
     out.published = o.published;
   }
   if (o.liveReminders === true) out.liveReminders = true;
+  if (typeof o.householdSeats === "number") out.householdSeats = o.householdSeats;
   if (typeof o.visibility === "string" && VISIBILITIES.has(o.visibility.trim() as OfferingVisibility)) {
     out.visibility = o.visibility.trim() as OfferingVisibility;
   }

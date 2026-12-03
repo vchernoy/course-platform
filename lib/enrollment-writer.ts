@@ -12,6 +12,7 @@ import {
   type EnrollmentRecord,
   type RefundRecord,
 } from "@/lib/enrollment-records";
+import { householdEventPath, serializeHouseholdEvent, type HouseholdEvent } from "@/lib/household";
 import { enrollmentsSource, sourceRootDir, type SourceSpec } from "@/lib/sources";
 
 type Fetch = typeof fetch;
@@ -55,6 +56,11 @@ export async function writeEnrollmentRecord(
 export async function writeRefundRecord(customer: string, refund: RefundRecord, deps: WriteDeps = {}): Promise<"created" | "exists"> {
   validateRefundRecord(refund);
   return writeNewFile(customer, refundRecordPath(refund), serializeRefundRecord(refund), `Refund ${refund.offering} (Stripe ${refund.stripeSession})`, deps);
+}
+
+/** Writes one household event (#96) next to the enrollments; never overwrites. No email in the commit message. */
+export async function writeHouseholdEvent(customer: string, event: HouseholdEvent, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  return writeNewFile(customer, householdEventPath(event), serializeHouseholdEvent(event), `Household ${event.kind} for ${event.offering} (Stripe ${event.stripeSession})`, deps);
 }
 
 /**
