@@ -18,6 +18,7 @@ import { SiteImage } from "@/components/mdx/SiteImage";
 import { remarkCalloutDirectives } from "@/lib/mdx-callouts";
 import { remarkRuNotes } from "@/lib/mdx-ru-notes";
 import { rehypeScrollableTables } from "@/lib/mdx-tables";
+import { rehypeMdxHtmlAllowlist } from "@/lib/mdx-html-allowlist";
 import { remarkActiveBlocks } from "@/lib/mdx-active-blocks";
 import { rewriteSiteAssetUrls } from "@/lib/site-assets";
 
@@ -45,6 +46,8 @@ function siteMdxOptions(): NonNullable<MDXRemoteProps["options"]> {
       // Fenced ```active-md blocks become ActiveDocumentInline before MDX parses their braces.
       remarkPlugins: [[remarkGfm, { singleTilde: false }], remarkActiveBlocks, remarkDirective, remarkColonText, remarkRuNotes, remarkCalloutDirectives, remarkMath],
       rehypePlugins: [
+        // First: HTML typed into MDX is limited before other plugins add their own markup (#88).
+        rehypeMdxHtmlAllowlist,
         rehypeScrollableTables,
         rehypeKatex,
         rehypeSlug,

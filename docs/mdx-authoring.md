@@ -24,7 +24,8 @@ If someone obtains a **direct** `/api/site-assets/...` URL: for **public/unliste
 
 Configured in [`app/offerings/[offeringSlug]/[lessonSlug]/page.tsx`](../app/offerings/%5BofferingSlug%5D/%5BlessonSlug%5D/page.tsx):
 
-- **`next-mdx-remote/rsc`** — `compileMDX`, default **`blockJS: true`**
+- **`next-mdx-remote/rsc`** — `compileMDX`, default **`blockJS: true`** (removes `{…}` expressions only; it does not remove HTML tags)
+- **HTML allowlist** ([`lib/mdx-html-allowlist.ts`](../lib/mdx-html-allowlist.ts), first rehype step, lessons and sites, #88) — HTML tags typed into MDX are limited to safe formatting tags (`kbd`, `mark`, `sub`, `sup`, `details`/`summary`, `span`, tables, …). Others (`script`, `iframe`, `form`, `input`, `button`, `style`, `svg`, `meta`, `object`, `embed`, …) are removed with their contents. Allowed tags keep only plain-text `title`/`lang`/`dir` and a few per-tag attributes (`href`, `src`, `alt`, `colSpan`…); no `className`, `id`, `style` or event handlers. Links and images take only same-site, `http(s)` and (links) `mailto` URLs. Components (`<Quiz>`, `<VideoPlayer>`…) are unaffected.
 - **remark-gfm** — tables, strikethrough (`~~x~~`; a single `~` stays text, e.g. `~5%`), autolinked URLs, footnotes. Tables are wrapped in a focusable scroll region ([`lib/mdx-tables.ts`](../lib/mdx-tables.ts)), see [Tables](#tables)
 - **remark-directive** + custom remark step for callouts/details ([`lib/mdx-callouts.ts`](../lib/mdx-callouts.ts))
 - **remark-math** / **rehype-katex** for LaTeX

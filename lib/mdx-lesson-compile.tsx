@@ -25,6 +25,7 @@ import { rewriteLessonAssetUrls } from "@/lib/offering-assets";
 import { remarkCalloutDirectives } from "@/lib/mdx-callouts";
 import { remarkRuNotes } from "@/lib/mdx-ru-notes";
 import { rehypeScrollableTables } from "@/lib/mdx-tables";
+import { rehypeMdxHtmlAllowlist } from "@/lib/mdx-html-allowlist";
 import { remarkActiveBlocks } from "@/lib/mdx-active-blocks";
 import { remarkSelfTestBlocks } from "@/lib/mdx-self-test-blocks";
 import type { OfferingResourceMap } from "@/lib/offering-resources";
@@ -72,6 +73,8 @@ function lessonMdxOptions(): NonNullable<MDXRemoteProps["options"]> {
     mdxOptions: {
       remarkPlugins: [[remarkGfm, { singleTilde: false }], remarkActiveBlocks, remarkSelfTestBlocks, remarkDirective, remarkColonText, remarkRuNotes, remarkCalloutDirectives, remarkMath],
       rehypePlugins: [
+        // First: HTML typed into MDX is limited before other plugins add their own markup (#88).
+        rehypeMdxHtmlAllowlist,
         rehypeScrollableTables,
         rehypeKatex,
         rehypeSlug,
