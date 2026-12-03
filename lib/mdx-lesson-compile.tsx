@@ -69,10 +69,15 @@ export type CompileLessonMdxParams = {
  * ---------------------------------------------------------------------------
  */
 
+/** The lesson's remark plugins: also used to parse a lesson the same way outside rendering (#18). */
+export function lessonRemarkPlugins() {
+  return [[remarkGfm, { singleTilde: false }], remarkActiveBlocks, remarkSelfTestBlocks, remarkDirective, remarkColonText, remarkRuNotes, remarkCalloutDirectives, remarkMath] as const;
+}
+
 function lessonMdxOptions(): NonNullable<MDXRemoteProps["options"]> {
   return {
     mdxOptions: {
-      remarkPlugins: [[remarkGfm, { singleTilde: false }], remarkActiveBlocks, remarkSelfTestBlocks, remarkDirective, remarkColonText, remarkRuNotes, remarkCalloutDirectives, remarkMath],
+      remarkPlugins: [...lessonRemarkPlugins()] as NonNullable<NonNullable<MDXRemoteProps["options"]>["mdxOptions"]>["remarkPlugins"],
       rehypePlugins: [
         rehypeScrollableTables,
         rehypeKatex,
