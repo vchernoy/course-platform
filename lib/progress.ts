@@ -101,6 +101,10 @@ export function pagePatch(offering: string, page: string, done: boolean): Record
 export function fullPatch(stored: unknown, next: Progress): Record<string, Record<string, 1 | null> | null> {
   const patch: Record<string, Record<string, 1 | null> | null> = toStored(next);
   const before = parseProgress(stored);
+  // Offerings stored past what parseProgress reads (the offering cap, bad slugs) are cleared too.
+  if (stored && typeof stored === "object" && !Array.isArray(stored)) {
+    for (const o of Object.keys(stored)) if (!Object.hasOwn(next, o) && !Object.hasOwn(before, o)) patch[o] = null;
+  }
   for (const [o, pages] of Object.entries(before)) {
     if (!Object.hasOwn(next, o)) {
       patch[o] = null;
@@ -110,4 +114,25 @@ export function fullPatch(stored: unknown, next: Progress): Record<string, Recor
     for (const pg of pages) if (!keep.has(pg)) (patch[o] as Record<string, 1 | null>)[pg] = null;
   }
   return patch;
+}
+
+/**
+ * The patch that marks one page done or not. Normally just that page's key (pagePatch), which Clerk
+ * deep-merges, so saves from two tabs can't erase each other. A full, trimmed rewrite (fullPatch of
+ * withPage) instead whenever the merged result would not read back with the page in it: over the
+ * byte budget, past the offering cap or past the page cap.
+ */
+export function progressPatch(stored: unknown, offering: string, page: string, done: boolean, pageSlugs: readonly string[]): Record<string, Record<string, 1 | null> | null> {
+  if (!done) return pagePatch(offering, page, false);
+  const current = parseProgress(stored);
+  const pages = pagesOf(current, offering);
+  const isNewOffering = !Object.hasOwn(current, offering);
+  const rawOfferings = stored && typeof stored === "object" && !Array.isArray(stored) ? Object.keys(stored).length : 0;
+  const grown = { ...current, [offering]: [...new Set([...pages, page])] };
+  const fits =
+    storedBytes(grown) <= PROGRESS_BUDGET_BYTES &&
+    (!isNewOffering || rawOfferings < MAX_OFFERINGS) &&
+    grown[offering]!.length <= MAX_PAGES_PER_OFFERING &&
+    parseProgress({ ...(stored as object), ...toStored(grown) })[offering]?.includes(page) === true;
+  return fits ? pagePatch(offering, page, true) : fullPatch(stored, withPage(current, offering, page, true, pageSlugs));
 }

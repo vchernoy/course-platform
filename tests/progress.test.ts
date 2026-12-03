@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MarkDoneButton } from "../components/course/MarkDoneButton";
-import { MAX_PAGES_PER_OFFERING, PROGRESS_BUDGET_BYTES, fullPatch, offeringProgress, pagePatch, parseProgress, storedBytes, toStored, withPage, withinBudget } from "../lib/progress";
+import { MAX_OFFERINGS, MAX_PAGES_PER_OFFERING, progressPatch, PROGRESS_BUDGET_BYTES, fullPatch, offeringProgress, pagePatch, parseProgress, storedBytes, toStored, withPage, withinBudget } from "../lib/progress";
 
 const PAGES = ["intro", "etfs", "bonds", "taxes"];
 
@@ -80,6 +80,30 @@ describe("student progress", () => {
     assert.deepEqual(fullPatch({ basics: { intro: 1, etfs: 1 }, gone: { x: 1 } }, { basics: ["intro"] }), { basics: { intro: 1, etfs: null }, gone: null });
     assert.deepEqual(fullPatch(undefined, {}), {});
     assert.ok(storedBytes({ basics: ["intro"] }) > 0);
+  });
+
+  it("a page in one offering too many is still saved (the oldest offering makes room)", () => {
+    // Clerk's deep merge: null removes a key, objects merge, new keys go last.
+    const apply = (stored: Record<string, Record<string, 1>>, patch: Record<string, Record<string, 1 | null> | null>) => {
+      const out: Record<string, Record<string, 1 | null>> = structuredClone(stored);
+      for (const [o, pages] of Object.entries(patch)) {
+        if (pages === null) delete out[o];
+        else {
+          const merged = { ...(out[o] ?? {}), ...pages };
+          for (const [k, v] of Object.entries(merged)) if (v === null) delete merged[k];
+          out[o] = merged;
+        }
+      }
+      return out;
+    };
+    const stored = Object.fromEntries(Array.from({ length: MAX_OFFERINGS }, (_, i) => [`course-${i}`, { intro: 1 as const }]));
+    const after = parseProgress(apply(stored, progressPatch(stored, "new-course", "intro", true, ["intro"])));
+    assert.deepEqual(after["new-course"], ["intro"]);
+    assert.equal(Object.keys(after).length, MAX_OFFERINGS);
+    assert.equal(after["course-0"], undefined);
+    // An ordinary save stays a one-key patch.
+    assert.deepEqual(progressPatch({ basics: { intro: 1 } }, "basics", "etfs", true, ["intro", "etfs"]), { basics: { etfs: 1 } });
+    assert.deepEqual(progressPatch(stored, "course-3", "intro", false, ["intro"]), { "course-3": { intro: null } });
   });
 
   it("the button toggles", () => {
