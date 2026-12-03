@@ -1,3 +1,16 @@
+/**
+ * Vercel's protection bypass as a cookie on the preview only: one request with the secret in the
+ * query sets it, so no header can follow a redirect to Clerk or Stripe.
+ */
+test.beforeEach(async ({ page }) => {
+  const bypass = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+  if (!bypass || !env.base) return;
+  const q = new URLSearchParams({ "x-vercel-protection-bypass": bypass, "x-vercel-set-bypass-cookie": "true" });
+  const res = await page.request.get(`${new URL(env.base).origin}/?${q}`, { maxRedirects: 0 });
+  expect(res.status(), "preview bypass").toBeLessThan(400);
+  // APIRequestContext shares the page's cookie store, so the bypass cookie is now set for the preview.
+});
+
 import { expect, test, type Page } from "@playwright/test";
 import Stripe from "stripe";
 
@@ -130,7 +143,7 @@ test("pay with the test card, get the class, refund", async ({ page }) => {
     await page.getByRole("link", { name: "Open the class" }).click();
     await page.waitForURL((u) => u.pathname === `/offerings/${env.offering}`);
     // Something only the class overview has (an access-denied page at this URL has none).
-    await expect(page.locator("[data-progress]")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Lessons", level: 2 })).toBeVisible();
 
     if (env.recordsRepo && env.recordsToken) {
       await expect.poll(() => recordExists("enrollments", session!), { timeout: 120_000, intervals: [5_000] }).toBe(true);
