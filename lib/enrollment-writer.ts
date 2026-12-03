@@ -12,6 +12,16 @@ import {
   type EnrollmentRecord,
   type RefundRecord,
 } from "@/lib/enrollment-records";
+import {
+  DAILY_LIMIT,
+  questionId,
+  questionPath,
+  questionStatusPath,
+  serializeQuestion,
+  serializeQuestionStatus,
+  type Question,
+  type QuestionStatusEvent,
+} from "@/lib/questions";
 import { enrollmentsSource, sourceRootDir, type SourceSpec } from "@/lib/sources";
 
 type Fetch = typeof fetch;
@@ -73,6 +83,28 @@ export async function writeSubscriberRecord(
     "# Written by the course platform when someone asked to hear about new classes. Delete to forget them here (also remove them in Kit).\n" +
     yaml.stringify({ email: sub.email, topic: sub.topic, source: sub.source, subscribedAt: sub.subscribedAt }, { lineWidth: 0 });
   return writeNewFile(customer, `config/subscribers/${sub.topic}/${hash}.yaml`, body, `Subscriber for ${sub.topic}`, deps);
+}
+
+/**
+ * Writes a Help-page question (#98) under the first free id of today (n = 1..DAILY_LIMIT), so the
+ * daily limit holds without a read. "limit" when all of today's ids are taken.
+ */
+export async function writeQuestion(
+  customer: string,
+  q: Omit<Question, "id">,
+  deps: WriteDeps = {}
+): Promise<{ result: "created"; question: Question } | { result: "limit" }> {
+  for (let n = 1; n <= DAILY_LIMIT; n++) {
+    const question: Question = { ...q, id: questionId(q.email, q.at, n) };
+    const body = serializeQuestion(question);
+    if ((await writeNewFile(customer, questionPath(question), body, `Question about ${q.offering}`, deps)) === "created") return { result: "created", question };
+  }
+  return { result: "limit" };
+}
+
+/** Records a status change of a question (new / answered / closed). */
+export async function writeQuestionStatus(customer: string, e: QuestionStatusEvent, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  return writeNewFile(customer, questionStatusPath(e), serializeQuestionStatus(e), `Question ${e.id} ${e.status}`, deps);
 }
 
 type WriteDeps = { fetch?: Fetch; env?: Record<string, string | undefined>; projectRoot?: string };
