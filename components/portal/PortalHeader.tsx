@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PLATFORM_NAME } from "@/lib/brand";
 import { DashboardSignOutButton } from "@/components/dashboard/DashboardSignOutButton";
 import { StylePicker } from "@/components/theme/StylePicker";
 
@@ -18,7 +19,7 @@ export function PortalHeader({ email, activeNav }: Props) {
             href="/"
             className="whitespace-nowrap text-base font-semibold sm:text-lg tracking-tight text-zinc-900 hover:text-zinc-700"
           >
-            Course Platform
+            {PLATFORM_NAME}
           </Link>
           <span className="hidden truncate text-sm text-zinc-600 sm:inline" title={email ?? undefined}>
             {email ?? "—"}

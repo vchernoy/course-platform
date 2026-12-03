@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PLATFORM_NAME } from "@/lib/brand";
 import { DashboardSignOutButton } from "@/components/dashboard/DashboardSignOutButton";
 
 /** Retained during portal navigation rollout; prefer `@/components/portal/PortalHeader` for new wiring. */
@@ -11,7 +12,7 @@ export function DashboardHeader({ email }: { email: string | null | undefined })
             href="/"
             className="text-lg font-semibold tracking-tight text-zinc-900 hover:text-zinc-700"
           >
-            Course Platform
+            {PLATFORM_NAME}
           </Link>
           <span className="truncate text-sm text-zinc-600" title={email ?? undefined}>
             {email ?? "—"}
