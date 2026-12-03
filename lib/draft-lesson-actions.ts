@@ -1,7 +1,7 @@
 "use server";
 
 import { forbidden } from "next/navigation";
-import { canAdminMutateOffering } from "@/lib/admin-auth";
+import { canAdminMutateOffering, canAdminPublishOffering } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import {
   LOCAL_PUBLISH_BLOCKED_ON_VERCEL_MESSAGE,
@@ -96,7 +96,7 @@ export async function publishLessonDraftLocally(
   }
 
   const email = await getCurrentUserEmail();
-  if (!email || !canAdminMutateOffering(email, offeringSlug)) {
+  if (!email || !canAdminPublishOffering(email, offeringSlug)) {
     forbidden();
   }
 

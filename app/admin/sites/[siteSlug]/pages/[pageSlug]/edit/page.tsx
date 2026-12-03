@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
 import { AdminMdxDraftEditor } from "@/components/admin/AdminMdxDraftEditor";
-import { canAdminMutateSite } from "@/lib/admin-auth";
+import { canAdminMutateSite, canAdminPublishSite } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { createDraftRepository, getDraftStatus } from "@/lib/drafts";
 import {
@@ -81,7 +81,8 @@ export default async function AdminSitePageDraftEditPage({ params }: Props) {
 
   const draftStatus = await getDraftStatus(draftTarget, email, publishedSource, repo);
 
-  const publishBlockedReason = localPublishDisabledReason();
+  // Editors save and discard drafts; only owners publish (#7).
+  const publishBlockedReason = localPublishDisabledReason() ?? (canAdminPublishSite(email, siteSlug) ? null : "Only owners can publish. Save your draft and ask an owner to publish it.");
   const storagePhrase = draftSaveStoragePhrase();
 
   const editorSource = draft?.source ?? publishedSource;

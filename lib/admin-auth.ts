@@ -7,6 +7,8 @@ import {
   canAdminAccessSiteFromConfig,
   canAdminMutateOfferingFromConfig,
   canAdminMutateSiteFromConfig,
+  canAdminPublishOfferingFromConfig,
+  canAdminPublishSiteFromConfig,
   canAdminSeeEnrollmentsFromConfig,
   listAdminAllowedOfferingSlugsFromConfig,
   listAdminAllowedSiteSlugsFromConfig,
@@ -62,6 +64,12 @@ export function canAdminMutateOffering(email: string | undefined, offeringSlug: 
 }
 
 /** Enrollments and payments of an offering: owners only (lib/admins.ts). */
+/** Publish a lesson draft: owners of the offering only (#7); editors save and discard drafts. */
+export function canAdminPublishOffering(email: string | undefined, offeringSlug: string): boolean {
+  const config = adminsForOffering(offeringSlug);
+  return config ? canAdminPublishOfferingFromConfig(config, email, offeringSlug) : false;
+}
+
 export function canAdminSeeEnrollments(email: string | undefined, offeringSlug: string): boolean {
   const config = adminsForOffering(offeringSlug);
   return config ? canAdminSeeEnrollmentsFromConfig(config, email, offeringSlug) : false;
@@ -92,6 +100,12 @@ export function canAdminAccessSite(email: string | undefined, siteSlug: string):
 export function canAdminMutateSite(email: string | undefined, siteSlug: string): boolean {
   const config = adminsForSite(siteSlug);
   return config ? canAdminMutateSiteFromConfig(config, email, siteSlug) : false;
+}
+
+/** Publish a site page draft: owners of the site only (#7). */
+export function canAdminPublishSite(email: string | undefined, siteSlug: string): boolean {
+  const config = adminsForSite(siteSlug);
+  return config ? canAdminPublishSiteFromConfig(config, email, siteSlug) : false;
 }
 
 export function listAdminAllowedSiteSlugs(

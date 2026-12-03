@@ -1,7 +1,7 @@
 "use server";
 
 import { forbidden } from "next/navigation";
-import { canAdminMutateSite } from "@/lib/admin-auth";
+import { canAdminMutateSite, canAdminPublishSite } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import {
   LOCAL_PUBLISH_BLOCKED_ON_VERCEL_MESSAGE,
@@ -93,7 +93,7 @@ export async function publishSitePageDraftLocally(
   }
 
   const email = await getCurrentUserEmail();
-  if (!email || !canAdminMutateSite(email, siteSlug)) {
+  if (!email || !canAdminPublishSite(email, siteSlug)) {
     forbidden();
   }
 
