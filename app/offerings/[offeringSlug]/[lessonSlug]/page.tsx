@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { Metadata } from "next";
 import type { ImgHTMLAttributes } from "react";
 import { notFound } from "next/navigation";
@@ -194,6 +195,12 @@ export default async function LessonPage({ params }: Props) {
           ) : null}
           <article className="lesson-mdx mt-10">{content}</article>
           <MarkDoneButton offering={offeringSlug} page={lessonSlug} done={pagesOf(await currentProgress(), offeringSlug).includes(lessonSlug)} />
+          <p className="mt-8 text-sm text-zinc-600">
+            Questions about this lesson?{" "}
+            <Link href={`/offerings/${offeringSlug}/help?page=${lessonSlug}#ask`} className="font-medium text-zinc-900 underline underline-offset-2" data-ask-about-lesson>
+              Ask the course team
+            </Link>
+          </p>
           <LessonPager courseSlug={offeringSlug} prev={prev} next={next} />
         </main>
         <aside className="hidden lg:block">
