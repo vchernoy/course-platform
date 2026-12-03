@@ -27,7 +27,8 @@ The URL is a secret: anyone who has it can post to the channel.
 
 ## Email (Resend)
 
-[Resend](https://resend.com) sends email from the platform (free up to 3,000 emails a month).
+[Resend](https://resend.com) sends email from the platform (free up to 3,000 emails a month). The same
+key also sends students the welcome email ([student-emails.md](student-emails.md)).
 
 1. Sign up at resend.com → **Domains → Add Domain** → `activepress.app`.
 2. Add the DNS records Resend shows in **Cloudflare** (DNS only, not proxied). They sit on

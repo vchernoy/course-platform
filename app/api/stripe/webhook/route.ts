@@ -5,6 +5,7 @@ import { customerOfOffering } from "@/lib/content-roots";
 import { writeEnrollmentRecord, writeRefundRecord } from "@/lib/enrollment-writer";
 import { kitSubscribe, kitTags } from "@/lib/kit";
 import { loadOffering } from "@/lib/offerings";
+import { loadWelcomeIntro, sendWelcomeEmail } from "@/lib/welcome-email";
 import { stripeClient, stripeWebhookSecret } from "@/lib/stripe";
 
 export const runtime = "nodejs";
@@ -37,9 +38,23 @@ export async function POST(request: Request) {
       customerOfOffering,
       writeRecord: (customer, record) => writeEnrollmentRecord(customer, record),
       writeRefund: (customer, refund) => writeRefundRecord(customer, refund),
-      // Buyers join the customer's Kit list, tagged with the course (no-op without a Kit key).
+      // Buyers join the customer's Kit list, tagged with the course (no-op without a Kit key), and get
+      // the welcome email (no-op without a Resend key). Independent: one failing doesn't skip the other.
       afterRecorded: async (customer, record) => {
-        await kitSubscribe(customer, record.email, [kitTags.student(record.offering)], { firstName: record.name?.split(/\s+/)[0] });
+        const [kit] = await Promise.allSettled([
+          kitSubscribe(customer, record.email, [kitTags.student(record.offering)], { firstName: record.name?.split(/\s+/)[0] }),
+          (async () => {
+            const offering = loadOffering(record.offering);
+            await sendWelcomeEmail(customer, {
+              record,
+              offeringTitle: offering.title,
+              siteOrigin: new URL(request.url).origin,
+              modules: offering.modules.filter((m) => !m.draft),
+              intro: loadWelcomeIntro(record.offering),
+            });
+          })(),
+        ]);
+        if (kit.status === "rejected") throw kit.reason;
       },
       findCheckoutSession: async (paymentIntent) => (await stripe.checkout.sessions.list({ payment_intent: paymentIntent, limit: 1 })).data[0] ?? null,
     });
