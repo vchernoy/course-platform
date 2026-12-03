@@ -2,7 +2,9 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
 import { AdminMdxDraftEditor } from "@/components/admin/AdminMdxDraftEditor";
-import { canAdminMutateSite, canAdminPublishSite } from "@/lib/admin-auth";
+import { OthersDraftsPanel } from "@/components/admin/OthersDraftsPanel";
+import { othersDrafts } from "@/lib/others-drafts";
+import { canAdminMutateSite, canAdminPublishSite, siteDraftAuthors } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { createDraftRepository, getDraftStatus } from "@/lib/drafts";
 import {
@@ -80,6 +82,8 @@ export default async function AdminSitePageDraftEditPage({ params }: Props) {
   const draft = await repo.getDraft(draftTarget, email);
 
   const draftStatus = await getDraftStatus(draftTarget, email, publishedSource, repo);
+  // Owners see and publish what editors saved (#7).
+  const others = canAdminPublishSite(email, siteSlug) ? await othersDrafts(repo, draftTarget, siteDraftAuthors(siteSlug), email, publishedSource) : [];
 
   // Editors save and discard drafts; only owners publish (#7).
   const publishBlockedReason = localPublishDisabledReason() ?? (canAdminPublishSite(email, siteSlug) ? null : "Only owners can publish. Save your draft and ask an owner to publish it.");
@@ -171,6 +175,7 @@ export default async function AdminSitePageDraftEditPage({ params }: Props) {
           }
         />
       </div>
+      <OthersDraftsPanel variant="site" siteSlug={siteSlug} pageSlug={pageSlug} drafts={others} publishDisabledReason={localPublishDisabledReason()} />
     </main>
   );
 }

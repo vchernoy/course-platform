@@ -13,6 +13,7 @@ import type { DraftMutationResult } from "@/lib/draft-action-result";
 import type { DraftRepository, DraftTarget } from "@/lib/drafts/types";
 import { listSitePageSlugs, loadSite, loadSitePageSource, sitePageFilePath } from "@/lib/sites";
 import { isSafeSlug } from "@/lib/slug";
+import { normalizeEmail } from "@/lib/students";
 
 type DraftRepoInit =
   | { kind: "ok"; repo: DraftRepository }
@@ -84,9 +85,14 @@ export async function saveSitePageDraftAction(
   return { ok: true };
 }
 
+/**
+ * Publish a draft: the owner's own, or (with `author`) the draft another admin of this item saved,
+ * so editors hand their work to an owner (#7).
+ */
 export async function publishSitePageDraftLocally(
   siteSlug: string,
-  pageSlug: string
+  pageSlug: string,
+  author?: string
 ): Promise<DraftMutationResult> {
   if (isVercelDeployment()) {
     return { ok: false, error: LOCAL_PUBLISH_BLOCKED_ON_VERCEL_MESSAGE };
@@ -95,6 +101,11 @@ export async function publishSitePageDraftLocally(
   const email = await getCurrentUserEmail();
   if (!email || !canAdminPublishSite(email, siteSlug)) {
     forbidden();
+  }
+  if (author !== undefined && typeof author !== "string") return { ok: false, error: "Invalid author." };
+  const from = author === undefined ? email : normalizeEmail(author);
+  if (from !== email && !canAdminMutateSite(from, siteSlug)) {
+    return { ok: false, error: "That person can't edit drafts here." };
   }
 
   if (!isSafeSlug(siteSlug)) {
@@ -132,14 +143,14 @@ export async function publishSitePageDraftLocally(
   if (init.kind === "err") return { ok: false, error: init.error };
   const { repo } = init;
 
-  const draft = await repo.getDraft(target, email);
+  const draft = await repo.getDraft(target, from);
   const publishedFilePath = sitePageFilePath(siteSlug, pageSlug);
 
   return tryPublishLocalDraft({
     draft,
     publishedSource,
     publishedFilePath,
-    onDeleteDraft: () => repo.deleteDraft(target, email),
+    onDeleteDraft: () => repo.deleteDraft(target, from),
   });
 }
 

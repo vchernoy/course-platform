@@ -128,3 +128,15 @@ export function isAnyOfferingOwner(email: string | undefined): boolean {
   if (!email) return false;
   return listAdminAllowedOfferingSlugs(email, listOfferingSlugs()).some((s) => canAdminSeeEnrollments(email, s));
 }
+
+/** Admins who may save drafts of this offering: whose drafts an owner may publish (#7). */
+export function offeringDraftAuthors(offeringSlug: string): string[] {
+  const config = adminsForOffering(offeringSlug);
+  return config ? config.admins.map((a) => a.email).filter((e) => canAdminMutateOfferingFromConfig(config, e, offeringSlug)) : [];
+}
+
+/** Admins who may save drafts of this site's pages. */
+export function siteDraftAuthors(siteSlug: string): string[] {
+  const config = adminsForSite(siteSlug);
+  return config ? config.admins.map((a) => a.email).filter((e) => canAdminMutateSiteFromConfig(config, e, siteSlug)) : [];
+}
