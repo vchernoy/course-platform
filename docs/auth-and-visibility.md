@@ -139,7 +139,7 @@ friends:
 
 - **`paidFor`:** anyone with a paid, **non-refunded** enrollment in one of these offerings, **for life** (the course's own access end date doesn't matter; a refund removes them). Hand-added `students.yaml` rows count only with `alumni: true` on the row, so a free guest seat doesn't become lifetime access by accident.
 - **`emails`:** listed people, each with an optional `until`.
-- **Admin → Groups** lists every group's members and why each is in, to owners of **all** of the customer's offerings (a group can show who paid for any of them).
+- **Admin → Groups** lists every group's members and why each is in, to the customer's **platform-wide owners** (`role: owner`, `scope: { type: platform }` in its admins.yaml): a group can show who paid for any course.
 - A page naming a group that doesn't exist stays locked for everyone but the team (the server logs it).
 
 ## Middleware

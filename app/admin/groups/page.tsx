@@ -1,11 +1,10 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { forbidden } from "next/navigation";
-import { canAdminSeeEnrollments } from "@/lib/admin-auth";
+import { isCustomerOwnerFromConfig, loadAdminsForCustomer } from "@/lib/admins";
 import { getCurrentUserEmail } from "@/lib/authz";
-import { customerOfOffering } from "@/lib/content-roots";
+import { listCustomerIds } from "@/lib/content-roots";
 import { loadEnrollmentRecords } from "@/lib/enrollment-records";
-import { listOfferingSlugs } from "@/lib/offerings";
 import { groupMembers, loadGroupsForCustomer, manualStudentRows, type GroupMember } from "@/lib/user-groups";
 
 export const metadata: Metadata = { title: "Groups · Admin", robots: { index: false, follow: false } };
@@ -13,21 +12,15 @@ export const metadata: Metadata = { title: "Groups · Admin", robots: { index: f
 const VIA: Record<GroupMember["via"], string> = { email: "Listed", paid: "Paid", alumni: "students.yaml (alumni)" };
 
 /**
- * Owners of all of a customer's offerings: the user groups of their customers (#47, config/groups.yaml in the users source) and who
+ * Customer-wide owners (platform scope): the user groups of their customers (#47, config/groups.yaml in the users source) and who
  * is in each, with why (listed, a paid course, an alumni row).
  */
 export default async function AdminGroupsPage() {
   const email = await getCurrentUserEmail();
-  // Groups span a customer's courses (paidFor shows who paid for what), so only someone who may see
-  // the enrollments of every offering of that customer sees its groups.
-  const byCustomer = new Map<string, string[]>();
-  for (const slug of listOfferingSlugs()) {
-    const c = customerOfOffering(slug);
-    if (c) byCustomer.set(c, [...(byCustomer.get(c) ?? []), slug]);
-  }
-  const customers = [...byCustomer]
-    .filter(([, slugs]) => slugs.every((s) => canAdminSeeEnrollments(email, s)))
-    .map(([c]) => c)
+  // Groups span a customer (paidFor shows who paid for which course, emails list people): only a
+  // customer-wide owner (owner with a platform scope in that customer's admins.yaml) sees them.
+  const customers = listCustomerIds()
+    .filter((c) => isCustomerOwnerFromConfig(loadAdminsForCustomer(c), email))
     .sort();
   if (!customers.length) forbidden();
 

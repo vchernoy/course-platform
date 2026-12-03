@@ -4,6 +4,7 @@ import type { EnrollmentRecord } from "../lib/enrollment-records";
 import { accessLock, sitePageView } from "../lib/site-access";
 import { parseSiteAccess, validateSiteContent } from "../lib/sites";
 import { validateStudentsContent } from "../lib/students";
+import { isCustomerOwnerFromConfig, validateAdminsContent } from "../lib/admins";
 import { groupMembers, groupsOf, validateGroupsContent } from "../lib/user-groups";
 
 const groups = validateGroupsContent({
@@ -77,5 +78,19 @@ describe("user groups (#47)", () => {
     assert.equal(sitePageView(site, "dictionary", member, now)!.locked, undefined);
     assert.equal(sitePageView(site, "dictionary", { isTeam: true }, now)!.locked, undefined);
     assert.equal(accessLock({ kind: "groups", groups: ["x"] }, anon), "sign-in");
+  });
+
+  it("the groups report is for platform-wide owners of the customer only", () => {
+    const admins = validateAdminsContent({
+      admins: [
+        { email: "boss@mail.net", assignments: [{ role: "owner", scope: { type: "platform" } }] },
+        { email: "one@mail.net", assignments: [{ role: "owner", scope: { type: "offering", slug: "basics" } }] },
+        { email: "ed@mail.net", assignments: [{ role: "editor", scope: { type: "platform" } }] },
+      ],
+    });
+    assert.equal(isCustomerOwnerFromConfig(admins, "Boss@mail.net"), true);
+    assert.equal(isCustomerOwnerFromConfig(admins, "one@mail.net"), false);
+    assert.equal(isCustomerOwnerFromConfig(admins, "ed@mail.net"), false);
+    assert.equal(isCustomerOwnerFromConfig(admins, undefined), false);
   });
 });

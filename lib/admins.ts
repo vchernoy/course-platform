@@ -583,3 +583,13 @@ export function canAdminSeeEnrollmentsFromConfig(config: AdminsConfig, email: st
   if (!access || !isSafeSlug(offeringSlug)) return false;
   return access.assignments.some((a) => a.role === "owner" && assignmentGrantsOfferingSlug(a, offeringSlug));
 }
+
+/**
+ * Customer-wide owner: `owner` with a `platform` scope in this customer's admins.yaml. Needed for
+ * reports that span the whole customer (user groups, #47).
+ */
+export function isCustomerOwnerFromConfig(config: AdminsConfig, email: string | undefined): boolean {
+  if (!email) return false;
+  const e = email.trim().toLowerCase();
+  return config.admins.some((a) => a.email.trim().toLowerCase() === e && a.assignments.some((x) => x.role === "owner" && x.scope.type === "platform"));
+}
