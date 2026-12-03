@@ -7,7 +7,7 @@ import { kitSubscribe, kitTags } from "@/lib/kit";
 import { loadOffering } from "@/lib/offerings";
 import { loadWelcomeIntro, sendWelcomeEmail } from "@/lib/welcome-email";
 import { stripeClient, stripeWebhookSecret } from "@/lib/stripe";
-import { cancelZoomForRefund, recordZoomPayment } from "@/lib/zoom-join";
+import { recordZoomPayment, zoomAfterRefund } from "@/lib/zoom-join";
 
 export const runtime = "nodejs";
 
@@ -64,13 +64,8 @@ export async function POST(request: Request) {
       },
       // The buyer's personal Zoom link stops working (#68; no-op without Zoom registration).
       afterRefunded: async (customer, refund, buyer) => {
-        // Durable at once (the deployed records lag): no new Zoom registration for this offering (#68).
-        const steps = await Promise.allSettled([
-          recordZoomPayment(buyer.userId, refund.offering, "refunded", buyer.stripeSession),
-          cancelZoomForRefund(customer, loadOffering(refund.offering), buyer.email),
-        ]);
-        const failed = steps.find((x) => x.status === "rejected");
-        if (failed) throw (failed as PromiseRejectedResult).reason;
+        // Durable at once (the deployed records lag); the link is cancelled only if access ended (#68).
+        await zoomAfterRefund(customer, refund.offering, loadOffering(refund.offering), buyer);
       },
       findCheckoutSession: async (paymentIntent) => (await stripe.checkout.sessions.list({ payment_intent: paymentIntent, limit: 1 })).data[0] ?? null,
     });

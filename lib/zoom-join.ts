@@ -84,22 +84,44 @@ export async function cancelZoomForRefund(customer: string, offering: { modules:
  * Records a paid or refunded checkout in the buyer's live payment state (idempotent). Clerk has no
  * compare-and-set, so after writing it reads back and retries while its own event is missing (a
  * concurrent webhook for the same buyer may have overwritten it); still missing after the retries,
- * it throws, so Stripe retries the webhook.
+ * it throws, so Stripe retries the webhook. Returns the saved state.
  */
-export async function recordZoomPayment(userId: string, offeringSlug: string, kind: "paid" | "refunded", session: string): Promise<void> {
+export async function recordZoomPayment(userId: string, offeringSlug: string, kind: "paid" | "refunded", session: string): Promise<ZoomPayments> {
   const clerk = await clerkClient();
   const has = (p: ZoomPayments) => (kind === "paid" ? p.paid : p.refunded).includes(session);
   for (let attempt = 0; attempt < 4; attempt++) {
     const before = zoomPayments((await clerk.users.getUser(userId)).privateMetadata, offeringSlug);
     if (has(before)) {
-      if (attempt === 0) return;
+      if (attempt === 0) return before;
       // Written; check once more after a moment that no concurrent write dropped it.
       await new Promise((r) => setTimeout(r, 300 + Math.random() * 400));
-      if (has(zoomPayments((await clerk.users.getUser(userId)).privateMetadata, offeringSlug))) return;
+      const check = zoomPayments((await clerk.users.getUser(userId)).privateMetadata, offeringSlug);
+      if (has(check)) return check;
       continue;
     }
     const after = withPayment(before, { kind, session, at: new Date().toISOString() });
     await clerk.users.updateUserMetadata(userId, { privateMetadata: { zoomPayments: { [offeringSlug]: after } } });
   }
   throw new Error(`zoom payment state for ${offeringSlug} could not be saved (concurrent updates)`);
+}
+
+/**
+ * A full refund (#68): record it, then cancel the buyer's Zoom registration only if no other grant
+ * still stands (another purchase, a students.yaml row, a repurchase after an older refund). When the
+ * state can't be saved, cancel anyway (fail closed) and throw so Stripe retries.
+ */
+export async function zoomAfterRefund(
+  customer: string,
+  offeringSlug: string,
+  offering: { modules: readonly { live?: LiveSession }[] },
+  buyer: { email: string; userId: string; stripeSession: string }
+): Promise<void> {
+  let state: ZoomPayments;
+  try {
+    state = await recordZoomPayment(buyer.userId, offeringSlug, "refunded", buyer.stripeSession);
+  } catch (e) {
+    await cancelZoomForRefund(customer, offering, buyer.email).catch(() => undefined);
+    throw e;
+  }
+  if (refundBlocks(customer, offeringSlug, buyer.email, state)) await cancelZoomForRefund(customer, offering, buyer.email);
 }
