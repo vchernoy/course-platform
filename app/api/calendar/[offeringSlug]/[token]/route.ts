@@ -1,5 +1,5 @@
 import { clerkClient } from "@clerk/nextjs/server";
-import { canAccessOffering, canEditOffering } from "@/lib/authz";
+import { canAccessOffering, canEditOffering, offeringOpenNow } from "@/lib/authz";
 import { calendarFeedSecret, verifyFeedToken } from "@/lib/calendar-feed";
 import { offeringCalendar } from "@/lib/live-sessions-load";
 import { isSafeSlug } from "@/lib/slug";
@@ -8,7 +8,7 @@ import { normalizeEmail } from "@/lib/students";
 /**
  * A student's subscribed calendar of an offering's live sessions (lib/calendar-feed.ts). Calendar
  * apps fetch it without a sign-in: the token names the Clerk user, and every fetch checks that this
- * user may still open the offering (enrolled, or its owner or editor). Anything else is a plain 404.
+ * user may still open the offering (enrolled and the offering released, or its owner or editor). Anything else is a plain 404.
  */
 export async function GET(request: Request, { params }: { params: Promise<{ offeringSlug: string; token: string }> }) {
   const notFound = () => new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
@@ -25,7 +25,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ offe
   } catch {
     return notFound(); // deleted user, or Clerk unreachable (the calendar app tries again later)
   }
-  if (!email || !(canAccessOffering(email, offeringSlug) || canEditOffering(email, offeringSlug))) return notFound();
+  if (!email) return notFound();
+  // Owners and editors always; students only while the offering is released (#73).
+  if (!canEditOffering(email, offeringSlug) && !(offeringOpenNow(offeringSlug) && canAccessOffering(email, offeringSlug))) return notFound();
 
   let body;
   try {

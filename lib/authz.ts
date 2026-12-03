@@ -123,7 +123,8 @@ export async function canViewOffering(email: string | undefined, offeringSlug: s
   return canAccessOfferingNow(email, offeringSlug);
 }
 
-function offeringOpenNow(offeringSlug: string): boolean {
+/** Released (not a draft, opening date passed); false when it can't be loaded. */
+export function offeringOpenNow(offeringSlug: string): boolean {
   try {
     return offeringReleased(loadOffering(offeringSlug));
   } catch {
