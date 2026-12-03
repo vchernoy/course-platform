@@ -9,17 +9,19 @@ const UID = "user_2abcDEF0123456789xyzABCDEFg";
 const NOW = 1_800_000_000;
 const CHAT = "-1001234567890";
 
-function fakeDeps(users: Record<string, BotUser>, access: Record<string, string[]>) {
+function fakeDeps(users: Record<string, BotUser>, access: Record<string, string[]>, failing: string[] = [], failSave = false) {
   const calls: { method: string; body: Record<string, unknown> }[] = [];
   const saved: { userId: string; patch: Record<string, unknown> }[] = [];
   const notes: string[] = [];
   const deps: BotDeps = {
     call: async (method, body) => {
       calls.push({ method, body });
+      if (failing.includes(method)) throw new Error(`Telegram ${method}: Bad Request`);
       return method === "createChatInviteLink" ? { invite_link: "https://t.me/+personal" } : true;
     },
     getUser: async (id) => users[id] ?? null,
     saveTelegram: async (userId, patch) => {
+      if (failSave) throw new Error("Clerk down");
       saved.push({ userId, patch });
     },
     hasAccess: (email, offering) => (access[email] ?? []).includes(offering),
@@ -142,6 +144,30 @@ describe("telegram bot (#97)", () => {
     assert.deepEqual(f.calls.map((c) => [c.method, c.body.user_id]), [["banChatMember", 2], ["unbanChatMember", 2]]);
     assert.deepEqual(f.saved, [{ userId: "user_b1234567890", patch: { chats: { [CHAT]: null } } }]);
     assert.match(f.notes[0]!, /Removed from Investing basics: @gone/);
+  });
+
+  it("a removal Telegram refuses keeps the record, so the next run retries; relinking waits too", async () => {
+    const users: BotUser[] = [{ id: "user_b1234567890", email: "gone@mail.net", telegram: { id: 2, linkedAt: "x", chats: { [CHAT]: "basics" } } }];
+    const f = fakeDeps({}, {}, ["banChatMember"]);
+    assert.equal(await removeExpiredMembers(users, f.deps), 0);
+    assert.deepEqual(f.saved, []);
+    assert.match(f.notes[0]!, /Couldn't remove .* will retry/);
+
+    const r = fakeDeps({ [UID]: { id: UID, email: "pat@mail.net", telegram: { id: 999, linkedAt: "x", chats: { [CHAT]: "basics" } } } }, { "pat@mail.net": ["basics"] }, ["banChatMember"]);
+    await handleUpdate(start(`/start ${signStartToken(SECRET, UID, NOW)}`), r.deps);
+    assert.deepEqual(r.saved, []);
+    assert.ok(!r.calls.some((c) => c.method === "createChatInviteLink"));
+  });
+
+  it("membership is recorded before approval: no record, no approval; a failed approval takes the record back", async () => {
+    const users = { [UID]: { id: UID, email: "pat@mail.net", telegram: { id: 111, linkedAt: "x" } } };
+    const noSave = fakeDeps(users, { "pat@mail.net": ["basics"] }, [], true);
+    await assert.rejects(handleUpdate(join(111, inviteName(UID)!), noSave.deps));
+    assert.ok(!noSave.calls.some((c) => c.method === "approveChatJoinRequest"));
+
+    const noApprove = fakeDeps(users, { "pat@mail.net": ["basics"] }, ["approveChatJoinRequest"]);
+    await assert.rejects(handleUpdate(join(111, inviteName(UID)!), noApprove.deps));
+    assert.deepEqual(noApprove.saved.map((x) => x.patch), [{ chats: { [CHAT]: "basics" } }, { chats: { [CHAT]: null } }]);
   });
 
   it("when made an admin of a group, the bot posts the group's id there", async () => {

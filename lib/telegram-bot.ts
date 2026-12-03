@@ -55,9 +55,15 @@ async function onMessage(msg: NonNullable<Update["message"]>, deps: BotDeps): Pr
     await deps.call("sendMessage", { chat_id: msg.chat.id, text: "We couldn't find your account. Sign in on the site and try again." });
     return;
   }
-  // Linking another Telegram account replaces the old one; the old one leaves the groups.
+  // Linking another Telegram account replaces the old one; the old one leaves the groups first. If
+  // that fails, the old link (and its memberships) stays, so nothing is lost track of: try again later.
   if (user.telegram && user.telegram.id !== msg.from.id && user.telegram.chats) {
-    for (const chatId of Object.keys(user.telegram.chats)) await removeFromChat(deps, chatId, user.telegram.id);
+    for (const chatId of Object.keys(user.telegram.chats)) {
+      if (!(await removeFromChat(deps, chatId, user.telegram.id))) {
+        await deps.call("sendMessage", { chat_id: msg.chat.id, text: "Your account is linked to another Telegram account, and we couldn't switch it just now. Please try again in a few minutes." });
+        return;
+      }
+    }
   }
   await deps.saveTelegram(userId, {
     id: msg.from.id,
@@ -97,8 +103,15 @@ async function onJoinRequest(req: NonNullable<Update["chat_join_request"]>, deps
   const user = userId ? await deps.getUser(userId) : null;
   const ok = Boolean(user?.email && user.telegram?.id === req.from.id && deps.hasAccess(user.email, group.slug));
   if (ok && user && userId) {
-    await deps.call("approveChatJoinRequest", { chat_id: chatId, user_id: req.from.id });
+    // Record first, approve second: if the record can't be saved, nobody gets in untracked (the
+    // request stays pending for another try); if approving fails, the record is taken back.
     await deps.saveTelegram(userId, { chats: { [chatId]: group.slug } });
+    try {
+      await deps.call("approveChatJoinRequest", { chat_id: chatId, user_id: req.from.id });
+    } catch (e) {
+      await deps.saveTelegram(userId, { chats: { [chatId]: null } }).catch(() => undefined);
+      throw e;
+    }
     await deps.notifyOwner(`Joined ${group.title}: ${who(req.from)} (${user.email})`);
     return;
   }
@@ -119,13 +132,17 @@ async function onBotMembership(m: NonNullable<Update["my_chat_member"]>, deps: B
   });
 }
 
-async function removeFromChat(deps: BotDeps, chatId: string, telegramId: number): Promise<void> {
+/** True once the person is out of the group; false when Telegram refused or didn't answer (retry later). */
+async function removeFromChat(deps: BotDeps, chatId: string, telegramId: number): Promise<boolean> {
   try {
     await deps.call("banChatMember", { chat_id: chatId, user_id: telegramId, revoke_messages: false });
-    await deps.call("unbanChatMember", { chat_id: chatId, user_id: telegramId, only_if_banned: true });
   } catch (e) {
     console.error(`[telegram] remove from ${chatId} failed: ${e instanceof Error ? e.message : "error"}`);
+    return false;
   }
+  // Out of the group already; lifting the ban only lets them come back through the site later.
+  await deps.call("unbanChatMember", { chat_id: chatId, user_id: telegramId, only_if_banned: true }).catch(() => undefined);
+  return true;
 }
 
 /**
@@ -143,7 +160,11 @@ export async function removeExpiredMembers(users: readonly BotUser[], deps: BotD
       const g = groups.get(chatId);
       const stillIn = Boolean(u.email && g && g.slug === offering && deps.hasAccess(u.email, offering));
       if (stillIn) continue;
-      if (g) await removeFromChat(deps, chatId, u.telegram.id);
+      // Keep the record until Telegram confirms the removal, so the next run retries.
+      if (g && !(await removeFromChat(deps, chatId, u.telegram.id))) {
+        await deps.notifyOwner(`Couldn't remove from ${g.title}: ${u.telegram.username ? `@${u.telegram.username}` : `id ${u.telegram.id}`} (${u.email ?? "no email"}); will retry tomorrow`);
+        continue;
+      }
       await deps.saveTelegram(u.id, { chats: { [chatId]: null } });
       removed++;
       await deps.notifyOwner(`Removed from ${g?.title ?? chatId}: ${u.telegram.username ? `@${u.telegram.username}` : `id ${u.telegram.id}`} (${u.email ?? "no email"}): no access any more`);
