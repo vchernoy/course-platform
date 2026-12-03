@@ -75,6 +75,8 @@ export type OfferingMeta = {
   enrollment?: OfferingEnrollment;
   /** How long access lasts, counted from the purchase date (e.g. `course: 3 months`). */
   access?: { course?: Duration };
+  /** Email enrolled students the day before each live session (lib/session-reminders.ts). Off by default. */
+  liveReminders?: boolean;
 };
 
 /** Alias kept so existing components can import `CourseMeta` without renaming files. */
@@ -202,6 +204,9 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
 
   if ("published" in o && o.published !== undefined && typeof o.published !== "boolean") {
     throw new Error(prefix('"published" must be a boolean when set'));
+  }
+  if ("liveReminders" in o && o.liveReminders !== undefined && typeof o.liveReminders !== "boolean") {
+    throw new Error(prefix('"liveReminders" must be true or false'));
   }
 
   if ("visibility" in o && o.visibility !== undefined) {
@@ -356,6 +361,7 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
   if (typeof o.published === "boolean") {
     out.published = o.published;
   }
+  if (o.liveReminders === true) out.liveReminders = true;
   if (typeof o.visibility === "string" && VISIBILITIES.has(o.visibility.trim() as OfferingVisibility)) {
     out.visibility = o.visibility.trim() as OfferingVisibility;
   }

@@ -1,0 +1,56 @@
+import { timingSafeEqual } from "crypto";
+import { sendAlert } from "@/lib/alerts";
+import { PLATFORM_URL } from "@/lib/brand";
+import { customerOfOffering } from "@/lib/content-roots";
+import { listOfferingSlugs, loadOffering } from "@/lib/offerings";
+import { reminderRecipients, remindersDue, sendReminder, type ReminderOffering } from "@/lib/session-reminders";
+import { loadStudentsForCustomer } from "@/lib/students";
+import { welcomeSender } from "@/lib/welcome-email";
+
+export const runtime = "nodejs";
+
+/**
+ * Daily job (vercel.json crons): reminder emails for tomorrow's live sessions (lib/session-reminders.ts).
+ * Vercel Cron calls it with `Authorization: Bearer $CRON_SECRET`; anything else gets 401. Without
+ * CRON_SECRET or RESEND_API_KEY it does nothing. Answers with counts only.
+ */
+function authorized(request: Request, secret: string): boolean {
+  const given = Buffer.from(request.headers.get("authorization") ?? "");
+  const expected = Buffer.from(`Bearer ${secret}`);
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
+
+export async function GET(request: Request) {
+  const secret = process.env.CRON_SECRET?.trim();
+  if (!secret) return Response.json({ ok: false, reason: "CRON_SECRET is not set" }, { status: 503 });
+  if (!authorized(request, secret)) return new Response("Unauthorized", { status: 401 });
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  if (!apiKey) return Response.json({ ok: true, skipped: "RESEND_API_KEY is not set", sessions: 0 });
+
+  const nowMs = Date.now();
+  const offerings: ReminderOffering[] = [];
+  for (const slug of listOfferingSlugs()) {
+    try {
+      const o = loadOffering(slug);
+      if (o.liveReminders) offerings.push({ slug, title: o.title, liveReminders: true, modules: o.modules });
+    } catch (e) {
+      console.error(`[reminders] ${slug}: ${e instanceof Error ? e.message : "could not load"}`);
+    }
+  }
+  const due = remindersDue(offerings, nowMs);
+  // Links in emails point at the platform's address in production, the request's elsewhere.
+  const siteOrigin = process.env.VERCEL_ENV === "production" ? PLATFORM_URL : new URL(request.url).origin;
+  let sent = 0;
+  let failed = 0;
+  for (const r of due) {
+    const customer = customerOfOffering(r.offering);
+    if (!customer) continue;
+    const recipients = reminderRecipients(loadStudentsForCustomer(customer), r.offering, nowMs);
+    const result = await sendReminder(r, recipients, welcomeSender(customer), { apiKey, siteOrigin });
+    sent += result.sent;
+    failed += result.failed;
+    console.info(`[reminders] ${r.offering}/${r.moduleSlug}: ${result.sent} sent, ${result.failed} failed`);
+  }
+  if (failed) await sendAlert({ title: "Session reminders not sent", details: { Failed: String(failed), Sent: String(sent), Sessions: due.map((d) => `${d.offering}/${d.moduleSlug}`).join(", ") } });
+  return Response.json({ ok: failed === 0, sessions: due.length, sent, failed });
+}
