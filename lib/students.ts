@@ -56,7 +56,8 @@ function normalizeOfferingSlugs(
   }
   const slugs: string[] = [];
   const until: Record<string, string> = {};
-  const grants: Record<string, RecordingGrant[]> = {};
+  // Keyed by slug: no prototype, so a slug like "constructor" is just a key.
+  const grants: Record<string, RecordingGrant[]> = Object.create(null);
   for (let ci = 0; ci < raw.length; ci++) {
     const c = raw[ci];
     const where = `${studentIndex}.${arrayLabel}[${ci}]`;
@@ -211,7 +212,7 @@ export function mergeStudentsConfigs(configs: readonly StudentsConfig[]): Studen
         if (!acc.offerings.includes(slug)) acc.offerings.push(slug);
         // A row without dates is a grant too: its recordings count from the course's end.
         const list = acc.grants.get(slug) ?? [];
-        list.push(...(row.recordings?.[slug] ?? [{}]));
+        list.push(...ownGrants(row.recordings, slug));
         acc.grants.set(slug, list);
         const date = row.until?.[slug] ?? null;
         const prev = acc.until.get(slug);
@@ -301,7 +302,12 @@ export function studentRecordingGrants(config: StudentsConfig, email: string, of
   const e = normalizeEmail(email);
   const row = config.students.find((s) => normalizeEmail(s.email) === e);
   if (!row?.offerings.includes(offeringSlug)) return [];
-  return row.recordings?.[offeringSlug] ?? [{}];
+  return ownGrants(row.recordings, offeringSlug);
+}
+
+/** The grants stored for a slug (own keys only), or one plain grant when none are. */
+function ownGrants(recordings: Record<string, RecordingGrant[]> | undefined, slug: string): RecordingGrant[] {
+  return recordings && Object.hasOwn(recordings, slug) ? recordings[slug]! : [{}];
 }
 
 /** Access end date for the signed-in student's enrollment, or null (none / not enrolled). */

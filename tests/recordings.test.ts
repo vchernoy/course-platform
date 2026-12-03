@@ -66,6 +66,12 @@ describe("time-limited recordings (#37)", () => {
     const merged = mergeStudentsConfigs([manual, paid]);
     assert.deepEqual(studentRecordingGrants(merged, "pat@x.com", "spring"), [{ joined: "2027-02-20" }, { joined: "2027-05-20" }]);
     assert.equal(recordingsUntil(course({ recordings: "4 months" }), studentRecordingGrants(merged, "pat@x.com", "spring"), null), "2027-09-20");
+    // Slugs that are also Object property names are just slugs.
+    const odd = mergeStudentsConfigs([
+      validateStudentsContent({ students: [{ email: "a@x.com", offerings: ["constructor"] }, { email: "b@x.com", offerings: [{ offering: "constructor", joined: "2027-05-20" }] }] }),
+    ]);
+    assert.deepEqual(studentRecordingGrants(odd, "a@x.com", "constructor"), [{}]);
+    assert.deepEqual(studentRecordingGrants(odd, "b@x.com", "constructor"), [{ joined: "2027-05-20" }]);
     // Plain rows stay plain (nothing extra in the merged config).
     assert.equal(mergeStudentsConfigs([validateStudentsContent({ students: [{ email: "a@x.com", offerings: ["spring"] }] })]).students[0]!.recordings, undefined);
   });
