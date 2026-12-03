@@ -142,7 +142,7 @@ The live site is the source of truth. A failed deploy is retried on a later run,
 |------|------|------|
 | `VERCEL_DEPLOY_HOOK` | secret | Vercel → project Settings → Git → Deploy Hooks, branch `main`. It can only start a build. |
 | `SOURCES_READ_TOKEN` | secret | A fine-grained token with **Contents: Read-only** (and Metadata) on the private source repositories. It only reads commit ids. A source's own `tokenEnv` variable is used instead when the workflow has one. |
-| `SITE_URL` | variable, optional | Defaults to `https://course-platform.vchernoy.xyz` |
+| `SITE_URL` | variable, optional | Defaults to `https://activepress.app` |
 
 Run it by hand from the Actions tab: **dry run** reports without deploying, and **force** deploys right away (for example after merging content).
 

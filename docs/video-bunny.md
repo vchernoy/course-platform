@@ -9,7 +9,7 @@ Lesson recordings (Zoom, 200–400 MB, 2–4 h) are hosted on [Bunny Stream](htt
 3. **Security** (library → Security). **Enable direct play: off** (it lets anyone with the video id watch on Bunny's play page).
    - **Embed view token authentication: on.** Without a valid `token` + `expires`, the player shows 403.
    - **CDN token authentication: on.** This protects the stream files themselves (HLS playlists and segments), so a stream URL copied from the browser can't be shared.
-   - **Allowed domains:** `course-platform.vchernoy.xyz` (plus `localhost` while testing locally).
+   - **Allowed domains:** `activepress.app` (and, while it still serves the site, the old `course-platform.vchernoy.xyz`; plus `localhost` while testing locally). Add every domain an author site is served on, too.
    - **Block direct url file access: on**, so files only load when referred from an allowed domain.
    - In **Encoding**, turn **MP4 fallback** and **Serve MP4 fallback files** off, so there's no downloadable MP4. Keep **Early-Play** and **Serve original files** off: both expose the original upload.
 4. **Copy the token key.** In the same Security page, "Token authentication key": add it in Vercel (Project → Settings → Environment Variables, Production + Preview, *Sensitive*) as:
