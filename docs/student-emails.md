@@ -4,7 +4,8 @@
 |---|---|---|
 | Payment receipt | **Stripe** | Right after paying. Turn it on in Stripe → **Settings → Customer emails → Successful payments** (separately in Sandbox and in live mode). |
 | **You're enrolled** (welcome) | The platform, through [Resend](https://resend.com) | Once, right after the payment is recorded |
-| Reminders, class news | You, in **Kit** (tag `student: <offering>`) | When you send them ([email-list.md](email-list.md)) |
+| **Live session reminder** ("Tomorrow: …", or "Today: …" for an evening session) | The platform, through Resend, if the offering opts in | The day before each live session |
+| Class news, anything else | You, in **Kit** (tag `student: <offering>`) | When you send them ([email-list.md](email-list.md)) |
 
 ## The welcome email
 
@@ -27,3 +28,30 @@ for invest4every1):
   forwards to you).
 
 Without `RESEND_API_KEY` nothing is sent; buyers still get Stripe's receipt and the thanks page.
+
+## Reminders the day before a live session
+
+Off by default. Turn them on per offering in `offering.yaml`:
+
+```yaml
+liveReminders: true
+```
+
+Every day at 16:00 UTC (8 or 9 AM Pacific) the platform emails each enrolled student about every
+`live:` session of that offering that starts 12–36 hours later, so each session gets one reminder,
+the day before. The email has the date, the times in PT/MT/CT/ET, the topics and the link to the lesson
+page, where students sign in for the Zoom link (it's never in the email). One email per person; QA and
+sample addresses (example.com, .test) are skipped; drafts are skipped.
+Running the job again the same day is safe: Resend skips everyone who already got that exact email
+(one idempotency key per email, kept 24 h) and sends to people who enrolled since.
+Emails go out one at a time (Resend's rate limit), about 100 a minute, so one run covers up to about
+450 emails across that day's sessions. If a run hits that limit, the rest are not sent and you get
+an alert with the count. That's far above the class sizes here; bigger classes would need a queue.
+
+Setup, once, in Vercel (Production):
+- `RESEND_API_KEY`, as for the welcome email;
+- `CRON_SECRET`: any long random string (e.g. from a password manager). Vercel Cron sends it with each
+  run; without it the job does nothing. The schedule is in `vercel.json`.
+
+If sending fails, you get an alert ([alerts.md](alerts.md)). Vercel → project → **Cron Jobs** shows
+the runs and lets you run it by hand.
