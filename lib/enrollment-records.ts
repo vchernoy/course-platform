@@ -1,4 +1,5 @@
 import fs from "fs";
+import { foldQuestions, QUESTION_STATUS_DIR, QUESTIONS_DIR, validateQuestion, validateQuestionStatus, type QuestionWithStatus } from "@/lib/questions";
 import path from "path";
 import yaml from "yaml";
 import { contentRoots, readContentFile } from "@/lib/content-roots";
@@ -213,4 +214,12 @@ export function loadEnrollmentRecords(customer: string): EnrollmentRecord[] {
   return loadAllEnrollmentRecords(customer)
     .filter((r) => !r.refund)
     .map(({ refund: _refund, ...r }) => r);
+}
+
+/** Help-page questions (#98) of one offering, with their latest status, newest first. */
+export function loadQuestions(customer: string, offering: string): QuestionWithStatus[] {
+  if (!isSafeSlug(offering)) return [];
+  const questions = loadValidated(customer, path.join(QUESTIONS_DIR, offering), validateQuestion, "questions").filter((q) => q.offering === offering);
+  const events = loadValidated(customer, path.join(QUESTION_STATUS_DIR, offering), validateQuestionStatus, "question-status").filter((e) => e.offering === offering);
+  return foldQuestions(questions, events);
 }

@@ -6,6 +6,7 @@ import { listCollectionSlugs, offeringDir, readContentFile } from "@/lib/content
 import { isIsoCalendarDate, parseDuration, type Duration } from "./dates";
 import { assertSafeSlug, isSafeSlug } from "@/lib/slug";
 import { parseReleaseFields, type ReleaseFields } from "@/lib/offering-release";
+import { parseHelpRouting, type HelpRouting } from "@/lib/help-routing";
 import { parseLiveSession, parseSessionDuration, type LiveSession } from "@/lib/live-sessions";
 
 export type LessonMeta = { slug: string; title: string } & ReleaseFields;
@@ -80,6 +81,8 @@ export type OfferingMeta = {
   liveReminders?: boolean;
   /** The stream's private Telegram group (#97); the bot lets only people with access in. */
   telegram?: { chatId: string };
+  /** Who gets questions from the Help page, per topic (lib/questions.ts). Default: the owners. */
+  help?: HelpRouting;
 };
 
 /** Alias kept so existing components can import `CourseMeta` without renaming files. */
@@ -382,6 +385,7 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
   if (o.enrollment !== undefined) {
     out.enrollment = parseEnrollment(o.enrollment);
   }
+  if (o.help !== undefined && o.help !== null) out.help = parseHelpRouting(o.help, prefix);
   if (o.access !== undefined) {
     if (o.access === null || typeof o.access !== "object" || Array.isArray(o.access)) {
       throw new Error(prefix("access must be a mapping, e.g. access: { course: 3 months }"));

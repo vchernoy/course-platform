@@ -75,8 +75,9 @@ export default async function AdminOfferingDetailPage({ params }: Props) {
 
       <h1 className="mt-4 text-2xl font-bold tracking-tight text-zinc-900">{offering.title}</h1>
       <p className="mt-1 text-xs text-zinc-500">{offeringSlug}</p>
-      {canAdminSeeEnrollments(email, offeringSlug) ? (
-        <p className="mt-3">
+      <p className="mt-3 flex flex-wrap gap-2">
+        {canAdminSeeEnrollments(email, offeringSlug) ? (
+          <>
           <Link
             href={`/admin/offerings/${offeringSlug}/enrollments`}
             className="inline-flex rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-50"
@@ -85,12 +86,21 @@ export default async function AdminOfferingDetailPage({ params }: Props) {
           </Link>
           <Link
             href={`/admin/offerings/${offeringSlug}/telegram`}
-            className="ml-2 inline-flex rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-50"
+            className="inline-flex rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-50"
           >
             Telegram group
           </Link>
-        </p>
-      ) : null}
+          </>
+        ) : null}
+        {canAdminMutateOffering(email, offeringSlug) ? (
+          <Link
+            href={`/admin/offerings/${offeringSlug}/questions`}
+            className="inline-flex rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-50"
+          >
+            Questions
+          </Link>
+        ) : null}
+      </p>
 
       <dl className="mt-6 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
         <div className="rounded-lg border border-zinc-200 bg-white p-4 shadow-sm">
