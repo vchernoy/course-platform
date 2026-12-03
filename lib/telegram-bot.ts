@@ -32,9 +32,29 @@ const who = (u: TgUser) => (u.username ? `@${u.username}` : u.first_name ? u.fir
 
 export async function handleUpdate(raw: unknown, deps: BotDeps): Promise<void> {
   const update = (raw && typeof raw === "object" ? raw : {}) as Update;
-  if (update.message) return onMessage(update.message, deps);
-  if (update.chat_join_request) return onJoinRequest(update.chat_join_request, deps);
-  if (update.my_chat_member) return onBotMembership(update.my_chat_member, deps);
+  try {
+    if (update.message) return await onMessage(update.message, deps);
+    if (update.chat_join_request) return await onJoinRequest(update.chat_join_request, deps);
+    if (update.my_chat_member) return await onBotMembership(update.my_chat_member, deps);
+  } catch (e) {
+    // The webhook acknowledges every update (Telegram's retries would hold the queue), so a failure
+    // must leave the person a way to try again: a declined request can be made again with the same
+    // personal link, and /start again from the course page.
+    await recoverFromFailure(update, deps);
+    throw e;
+  }
+}
+
+async function recoverFromFailure(update: Update, deps: BotDeps): Promise<void> {
+  const again = "Something went wrong on our side. Please try again in a minute: open the course page and press “Join the Telegram group”.";
+  const req = update.chat_join_request;
+  if (req) {
+    await deps.call("declineChatJoinRequest", { chat_id: String(req.chat.id), user_id: req.from.id }).catch(() => undefined);
+    if (req.user_chat_id) await deps.call("sendMessage", { chat_id: req.user_chat_id, text: again }).catch(() => undefined);
+    await deps.notifyOwner(`A join request to ${req.chat.id} failed for ${who(req.from)}; they were asked to try again`).catch(() => undefined);
+  } else if (update.message?.chat.type === "private") {
+    await deps.call("sendMessage", { chat_id: update.message.chat.id, text: again }).catch(() => undefined);
+  }
 }
 
 async function onMessage(msg: NonNullable<Update["message"]>, deps: BotDeps): Promise<void> {
@@ -109,6 +129,14 @@ async function onJoinRequest(req: NonNullable<Update["chat_join_request"]>, deps
     // costs a harmless ban + unban when their access ends.
     await deps.saveTelegram(userId, { chats: { [chatId]: group.slug } });
     await deps.call("approveChatJoinRequest", { chat_id: chatId, user_id: req.from.id });
+    // A /start from another Telegram account may have relinked the student meanwhile (and taken the
+    // old account out of the groups): then this account must not stay in untracked.
+    const now = await deps.getUser(userId);
+    if (now?.telegram?.id !== req.from.id) {
+      const out = await removeFromChat(deps, chatId, req.from.id);
+      await deps.notifyOwner(`${out ? "Removed" : "Couldn't remove"} ${who(req.from)} from ${group.title}: the student linked another Telegram account while joining`);
+      return;
+    }
     await deps.notifyOwner(`Joined ${group.title}: ${who(req.from)} (${user.email})`);
     return;
   }

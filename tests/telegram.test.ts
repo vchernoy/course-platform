@@ -183,6 +183,32 @@ describe("telegram bot (#97)", () => {
     assert.deepEqual(noApprove.saved.map((x) => x.patch), [{ chats: { [CHAT]: "basics" } }]);
   });
 
+  it("a relink that lands while a join is approved takes the joining account back out", async () => {
+    const users: Record<string, BotUser> = { [UID]: { id: UID, email: "pat@mail.net", telegram: { id: 111, linkedAt: "x" } } };
+    const f = fakeDeps(users, { "pat@mail.net": ["basics"] });
+    const call = f.deps.call;
+    f.deps.call = async (method, body) => {
+      // The other account's /start finishes between the record and the approval.
+      if (method === "approveChatJoinRequest") users[UID] = { id: UID, email: "pat@mail.net", telegram: { id: 222, linkedAt: "y" } };
+      return call(method, body);
+    };
+    await handleUpdate(join(111, inviteName(UID)!), f.deps);
+    assert.deepEqual(f.calls.map((c) => [c.method, c.body.user_id]), [["approveChatJoinRequest", 111], ["banChatMember", 111], ["unbanChatMember", 111]]);
+    assert.match(f.notes[0]!, /Removed @pat .* linked another Telegram account/);
+  });
+
+  it("a failed update leaves a way to retry: the join request is declined with a note; /start gets a reply", async () => {
+    const users = { [UID]: { id: UID, email: "pat@mail.net", telegram: { id: 111, linkedAt: "x" } } };
+    const f = fakeDeps(users, { "pat@mail.net": ["basics"] }, [], true);
+    await assert.rejects(handleUpdate(join(111, inviteName(UID)!), f.deps));
+    assert.deepEqual(f.calls.map((c) => c.method), ["declineChatJoinRequest", "sendMessage"]);
+    assert.match(String(f.calls[1]!.body.text), /try again/);
+
+    const g = fakeDeps({ [UID]: { id: UID, email: "pat@mail.net", telegram: null } }, {}, [], true);
+    await assert.rejects(handleUpdate(start(`/start ${signStartToken(SECRET, UID, NOW)}`), g.deps));
+    assert.match(String(g.calls.at(-1)!.body.text), /try again/);
+  });
+
   it("when made an admin of a group, the bot posts the group's id there", async () => {
     const f = fakeDeps({}, {});
     await handleUpdate({ my_chat_member: { chat: { id: -1007777777777, type: "supergroup" }, new_chat_member: { status: "administrator", user: { id: 1, is_bot: true } } } }, f.deps);
