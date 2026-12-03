@@ -1,21 +1,162 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { mount } from "@vchernoy/active-runtime";
+import { mount, type Mounted } from "@vchernoy/active-runtime";
+import { inputsKey, parseSnapshot, sameInputs, serializeSnapshot } from "../../lib/active-inputs";
 
-/** Server-rendered HTML; activate only the nested sanitized ActiveMD roots. */
-export function ActiveDocumentClient({ html, className = "active-document" }: { html: string; className?: string }) {
+const SAVE_DELAY_MS = 500;
+/** Roots whose blocks remember reader inputs; their order on the page numbers the blocks. */
+const PERSIST_ATTR = "data-active-persist";
+
+function storage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function read(key: string): Map<string, number> | null {
+  try {
+    return parseSnapshot(storage()?.getItem(key));
+  } catch {
+    return null;
+  }
+}
+
+function write(key: string, values: ReadonlyMap<string, number> | null): void {
+  try {
+    const s = storage();
+    if (!s) return;
+    const text = values ? serializeSnapshot(values) : null;
+    if (text) s.setItem(key, text);
+    else s.removeItem(key);
+  } catch {
+    // Private mode, quota, blocked storage: the values stay usable in this page.
+  }
+}
+
+/** Authored defaults, read from a detached copy so the visible block is mounted only once. */
+function authoredDefaults(doc: HTMLElement): ReadonlyMap<string, number> {
+  const copy = doc.cloneNode(true) as HTMLElement;
+  const probe = mount(copy, { locale: "en-US" });
+  try {
+    return new Map(probe.session.inputValues());
+  } finally {
+    probe.destroy();
+  }
+}
+
+/**
+ * One remembered block: restores saved values, saves changes (debounced, and at once when the page is
+ * hidden), follows other tabs, and adds a Reset button while the values differ from the author's.
+ */
+function remember(doc: HTMLElement, key: string): () => void {
+  const defaults = authoredDefaults(doc);
+  const saved = read(key);
+  const live: Mounted = mount(doc, { locale: "en-US", ...(saved ? { initialInputs: saved } : {}) });
+  if (defaults.size === 0) return () => live.destroy();
+
+  const reset = document.createElement("button");
+  reset.type = "button";
+  reset.className = "active-inputs-reset";
+  reset.textContent = "Reset values";
+  reset.setAttribute("data-active-reset", "");
+  doc.after(reset);
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let applying = false;
+  const current = () => new Map(live.session.inputValues());
+  const sync = () => {
+    reset.hidden = sameInputs(current(), defaults);
+  };
+  const flush = () => {
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    timer = undefined;
+    const values = current();
+    write(key, sameInputs(values, defaults) ? null : values);
+  };
+  sync();
+  // What was saved but rejected by the runtime is dropped from storage too.
+  if (saved && !sameInputs(saved, current())) write(key, sameInputs(current(), defaults) ? null : current());
+
+  const unsubscribe = live.session.subscribe(() => {
+    sync();
+    if (applying) return;
+    if (timer !== undefined) clearTimeout(timer);
+    timer = setTimeout(flush, SAVE_DELAY_MS);
+    // Keep the pending write armed for flush().
+  });
+  const onReset = () => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    applying = true;
+    live.resetInputs();
+    applying = false;
+    write(key, null);
+    sync();
+  };
+  reset.addEventListener("click", onReset);
+
+  const onHidden = () => {
+    if (document.visibilityState === "hidden") flush();
+  };
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== key && e.key !== null) return;
+    // Don't rewrite a block the reader is typing in.
+    if (doc.contains(document.activeElement)) return;
+    const next = e.key === null ? null : parseSnapshot(e.newValue);
+    applying = true;
+    try {
+      if (!next) live.resetInputs();
+      else for (const [name, value] of next) live.session.set(name, value);
+    } finally {
+      applying = false;
+    }
+    sync();
+  };
+  document.addEventListener("visibilitychange", onHidden);
+  window.addEventListener("pagehide", flush);
+  window.addEventListener("storage", onStorage);
+
+  return () => {
+    flush();
+    unsubscribe();
+    reset.removeEventListener("click", onReset);
+    document.removeEventListener("visibilitychange", onHidden);
+    window.removeEventListener("pagehide", flush);
+    window.removeEventListener("storage", onStorage);
+    reset.remove();
+    live.destroy();
+  };
+}
+
+/**
+ * Server-rendered HTML; activate only the nested sanitized ActiveMD roots. With `persist`, reader
+ * inputs are remembered in this browser per page and block (#95); admin previews leave it off.
+ */
+export function ActiveDocumentClient({ html, className = "active-document", persist = false }: { html: string; className?: string; persist?: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const element = root.current;
     if (!element) return;
     element.innerHTML = html;
-    const mounted = [...element.querySelectorAll<HTMLElement>(".active-doc")]
-      .map(document => mount(document, { locale: "en-US" }));
+    const docs = [...element.querySelectorAll<HTMLElement>(".active-doc")];
+    let cleanups: (() => void)[];
+    if (persist) {
+      const all = [...document.querySelectorAll<HTMLElement>(`[${PERSIST_ATTR}] .active-doc`)];
+      cleanups = docs.map((doc) => remember(doc, inputsKey(window.location.pathname, all.indexOf(doc))));
+    } else {
+      cleanups = docs.map((doc) => {
+        const live = mount(doc, { locale: "en-US" });
+        return () => live.destroy();
+      });
+    }
     return () => {
-      mounted.forEach(document => document.destroy());
+      cleanups.forEach((done) => done());
       element.innerHTML = html;
     };
-  }, [html]);
-  return <div className={className} ref={root} dangerouslySetInnerHTML={{ __html: html }} />;
+  }, [html, persist]);
+  return <div className={className} ref={root} {...(persist ? { [PERSIST_ATTR]: "" } : {})} dangerouslySetInnerHTML={{ __html: html }} />;
 }
