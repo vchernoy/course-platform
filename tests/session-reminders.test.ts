@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseLiveSession } from "../lib/live-sessions";
-import { composeReminder, isUndeliverable, reminderRecipients, remindersDue, sendReminder } from "../lib/session-reminders";
+import { composeReminder, relativeDay, isUndeliverable, reminderRecipients, remindersDue, sendReminder } from "../lib/session-reminders";
 import { validateOfferingContent } from "../lib/offerings";
 
 const NOW = Date.parse("2027-06-19T16:00:00Z");
@@ -24,6 +24,17 @@ describe("session reminders", () => {
     assert.deepEqual(remindersDue([offering(false)], NOW), []);
     // A daily run covers each session once: the next day's run has l3, not l1.
     assert.deepEqual(remindersDue([offering(true)], NOW + 24 * 3600_000).map((r) => r.moduleSlug), ["l3"]);
+  });
+
+  it("says today or tomorrow by the calendar date in PT", () => {
+    // The run at 16:00 UTC is 9 AM PDT on Jun 19.
+    assert.equal(relativeDay(Date.parse("2027-06-20T04:00:00Z"), NOW), "today"); // 9 PM PDT Jun 19
+    assert.equal(relativeDay(Date.parse("2027-06-20T16:00:00Z"), NOW), "tomorrow");
+    assert.equal(relativeDay(Date.parse("2027-06-21T08:00:00Z"), NOW), "later"); // 1 AM PDT Jun 21
+    const tonight = remindersDue([{ slug: "b", title: "B", liveReminders: true, modules: [{ slug: "m", title: "M", live: at("2027-06-19T21:00:00-07:00"), lessons: [{ slug: "p" }] }] }], NOW)[0]!;
+    const m = composeReminder(tonight, "https://x");
+    assert.match(m.subject, /^Today: /);
+    assert.match(m.text, /is today, Sat, Jun 19\./);
   });
 
   it("links to a page students can open, else the offering overview", () => {

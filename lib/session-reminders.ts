@@ -29,7 +29,19 @@ export type ReminderOffering = {
 };
 
 /** `firstPage`: the module's first page a student can open now; none means the link goes to the offering overview. */
-export type PlannedReminder = { offering: string; offeringTitle: string; moduleSlug: string; title: string; firstPage?: string; live: LiveSession };
+/** `day`: the session's day relative to the run, by calendar date in the course's zone (PT). */
+export type PlannedReminder = { offering: string; offeringTitle: string; moduleSlug: string; title: string; firstPage?: string; live: LiveSession; day: "today" | "tomorrow" | "later" };
+
+function zoneDay(ms: number): number {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: SESSION_ZONES[0]!.timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(ms);
+  return Date.parse(`${parts}T00:00:00Z`) / 86_400_000;
+}
+
+/** "today" / "tomorrow" / "later" for a session, by calendar date in the course's zone. */
+export function relativeDay(startMs: number, nowMs: number): PlannedReminder["day"] {
+  const d = zoneDay(startMs) - zoneDay(nowMs);
+  return d <= 0 ? "today" : d === 1 ? "tomorrow" : "later";
+}
 
 /** Sessions of opted-in offerings that start 12–36 h after `nowMs` (drafts left out). */
 export function remindersDue(offerings: readonly ReminderOffering[], nowMs: number): PlannedReminder[] {
@@ -40,7 +52,7 @@ export function remindersDue(offerings: readonly ReminderOffering[], nowMs: numb
       if (m.draft || !m.live) continue;
       const lead = m.live.startMs - nowMs;
       if (lead >= WINDOW_START_MS && lead < WINDOW_END_MS) {
-        out.push({ offering: o.slug, offeringTitle: o.title, moduleSlug: m.slug, title: m.title, firstPage: m.lessons.find((l) => releaseState(m, l, nowMs).state === "open")?.slug, live: m.live });
+        out.push({ offering: o.slug, offeringTitle: o.title, moduleSlug: m.slug, title: m.title, firstPage: m.lessons.find((l) => releaseState(m, l, nowMs).state === "open")?.slug, live: m.live, day: relativeDay(m.live.startMs, nowMs) });
       }
     }
   }
@@ -72,7 +84,7 @@ export function composeReminder(r: PlannedReminder, siteOrigin: string): { subje
   const page = `${siteOrigin}/offerings/${r.offering}${r.firstPage ? `/${r.firstPage}` : ""}`;
   const times = SESSION_ZONES.map((z) => `${sessionTimeRange(r.live, z.timeZone)} ${z.label}`).join(" · ");
   const paragraphs = [
-    `Reminder: the live session "${r.title}" of ${r.offeringTitle} is tomorrow, ${sessionDate(r.live)}.`,
+    `Reminder: the live session "${r.title}" of ${r.offeringTitle} is ${r.day === "later" ? "on" : `${r.day},`} ${sessionDate(r.live)}.`,
     times,
     ...(r.live.topics.length ? [`Topics: ${r.live.topics.join(", ")}`] : []),
     r.firstPage
@@ -85,7 +97,7 @@ export function composeReminder(r: PlannedReminder, siteOrigin: string): { subje
     `<div style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:15px;line-height:1.5;color:#18181b;max-width:560px">` +
     paragraphs.map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br>").replace(escapeHtml(page), `<a href="${escapeHtml(page)}">${escapeHtml(page)}</a>`)}</p>`).join("") +
     `</div>`;
-  return { subject: `Tomorrow: ${r.title} · ${r.offeringTitle}`, text, html };
+  return { subject: `${r.day === "today" ? "Today" : r.day === "tomorrow" ? "Tomorrow" : sessionDate(r.live)}: ${r.title} · ${r.offeringTitle}`, text, html };
 }
 
 /**

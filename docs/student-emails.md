@@ -4,7 +4,7 @@
 |---|---|---|
 | Payment receipt | **Stripe** | Right after paying. Turn it on in Stripe → **Settings → Customer emails → Successful payments** (separately in Sandbox and in live mode). |
 | **You're enrolled** (welcome) | The platform, through [Resend](https://resend.com) | Once, right after the payment is recorded |
-| **Tomorrow: live session** (reminder) | The platform, through Resend, if the offering opts in | The day before each live session |
+| **Live session reminder** ("Tomorrow: …", or "Today: …" for an evening session) | The platform, through Resend, if the offering opts in | The day before each live session |
 | Class news, anything else | You, in **Kit** (tag `student: <offering>`) | When you send them ([email-list.md](email-list.md)) |
 
 ## The welcome email
