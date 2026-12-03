@@ -1,0 +1,34 @@
+"use server";
+
+import { auth } from "@clerk/nextjs/server";
+import { canViewOffering, getCurrentUserEmail, loadOfferingForViewer } from "@/lib/authz";
+import { selfTestsInSource } from "@/lib/mdx-self-test-blocks";
+import { loadLessonSource } from "@/lib/offerings";
+import { dayNumber, isSelfTestId } from "@/lib/self-test-results";
+import { saveSelfTestResult } from "@/lib/self-test-store";
+import { isSafeSlug } from "@/lib/slug";
+
+/**
+ * Saves a student's score after "Check answers" (#18). Only for a signed-in person who may open the
+ * offering, a page they can see, and a self-test that is on that page with that many questions.
+ * The score is what the browser computed: these are self-tests, not exams.
+ */
+export async function saveSelfTestResultAction(input: { offering: string; page: string; id: string; score: number; total: number }): Promise<boolean> {
+  const { offering, page, id, score, total } = input ?? ({} as typeof input);
+  if (!isSafeSlug(offering) || !isSafeSlug(page) || !isSelfTestId(id)) return false;
+  if (!Number.isInteger(score) || !Number.isInteger(total) || score < 0 || score > total || total < 1 || total > 50) return false;
+  const { userId } = await auth();
+  if (!userId || !(await canViewOffering(await getCurrentUserEmail(), offering))) return false;
+  try {
+    const { offering: viewer } = await loadOfferingForViewer(offering);
+    const mod = viewer.modules.find((m) => m.lessons.some((l) => l.slug === page));
+    if (!mod) return false;
+    const test = selfTestsInSource(loadLessonSource(offering, mod.slug, page)).find((t) => t.id === id);
+    if (!test || test.questions !== total) return false;
+    await saveSelfTestResult(userId, offering, id, { score, total, day: dayNumber(Date.now()) });
+    return true;
+  } catch (e) {
+    console.error(`[selftest] ${offering}: ${e instanceof Error ? e.message : "save failed"}`);
+    return false;
+  }
+}

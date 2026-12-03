@@ -92,6 +92,14 @@ export default async function AdminOfferingDetailPage({ params }: Props) {
             Questions
           </Link>
         ) : null}
+        {canAdminMutateOffering(email, offeringSlug) ? (
+          <Link
+            href={`/admin/offerings/${offeringSlug}/selftests`}
+            className="inline-flex rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-50"
+          >
+            Self-test results
+          </Link>
+        ) : null}
       </p>
 
       <dl className="mt-6 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">

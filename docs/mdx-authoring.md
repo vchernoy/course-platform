@@ -168,7 +168,9 @@ Lessons and site pages are written in English. Russian help for readers who want
 
 ## Self-tests (several questions with a score)
 
-For a lesson check with several questions, use a ```` ```selftest ```` fenced block written in YAML. Learners answer, press **Check answers**, and see a score, which answers were right, the correct answer and an optional explanation. **Try again** clears it. Nothing is saved yet: answers reset when the page reloads.
+For a lesson check with several questions, use a ```` ```selftest ```` fenced block written in YAML. Learners answer, press **Check answers**, and see a score, which answers were right, the correct answer and an optional explanation. **Try again** clears it.
+
+**Saved scores:** when a signed-in student presses **Check answers**, their score is saved (the last one per self-test, not the answers), and the self-test shows "Last time: 4 of 5 (Mar 3)". Owners and editors see per-self-test results (how many students, the average, how many got everything right) under **Self-test results** on the offering's admin page. Editing a self-test's questions starts it afresh: old scores belong to the old questions.
 
 ````mdx
 ```selftest

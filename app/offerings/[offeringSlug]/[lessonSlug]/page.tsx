@@ -4,6 +4,9 @@ import type { ImgHTMLAttributes } from "react";
 import { notFound } from "next/navigation";
 import { LessonPager } from "@/components/course/LessonPager";
 import { MarkDoneButton } from "@/components/course/MarkDoneButton";
+import { SelfTestResultsProvider } from "@/components/mdx/SelfTestResultsContext";
+import { currentSelfTestResults } from "@/lib/self-test-store";
+import { saveSelfTestResultAction } from "@/lib/self-test-actions";
 import { pagesOf } from "@/lib/progress";
 import { currentProgress } from "@/lib/progress-store";
 import { createLessonVideoPlayer } from "@/components/mdx/VideoPlayer";
@@ -182,7 +185,9 @@ export default async function LessonPage({ params }: Props) {
               {recording}
             </section>
           ) : null}
-          <article className="lesson-mdx mt-10">{content}</article>
+          <SelfTestResultsProvider value={{ offering: offeringSlug, page: lessonSlug, results: (await currentSelfTestResults())[offeringSlug] ?? {}, save: saveSelfTestResultAction }}>
+            <article className="lesson-mdx mt-10">{content}</article>
+          </SelfTestResultsProvider>
           <MarkDoneButton offering={offeringSlug} page={lessonSlug} done={pagesOf(await currentProgress(), offeringSlug).includes(lessonSlug)} />
           <p className="mt-8 text-sm text-zinc-600">
             Questions about this lesson?{" "}
