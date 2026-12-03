@@ -14,7 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { PLATFORM_DOMAIN, PLATFORM_NAME } from "@/lib/brand";
-import { offeringDir } from "@/lib/content-roots";
+import { containedFileRealPath, offeringDir } from "@/lib/content-roots";
 import type { EnrollmentRecord } from "@/lib/enrollment-records";
 import { nextSession, SESSION_ZONES, sessionDate, sessionTimeRange, type LiveSession } from "@/lib/live-sessions";
 
@@ -42,12 +42,18 @@ export function welcomeSender(customer: string, env: Env = process.env): { from:
   };
 }
 
-/** The owner's welcome.txt for an offering, or undefined. Capped at 4,000 characters. */
+/**
+ * The owner's welcome.txt for an offering, or undefined. Capped at 4,000 characters. It must be a
+ * regular file inside the offering's folder and its source (no symlink out of them): its text is
+ * emailed to buyers, so it must never pull in another file.
+ */
 export function loadWelcomeIntro(offeringSlug: string): string | undefined {
   const dir = offeringDir(offeringSlug);
   if (!dir) return undefined;
   try {
-    const text = fs.readFileSync(path.join(dir, "welcome.txt"), "utf8").trim();
+    const real = containedFileRealPath(path.join(dir, "welcome.txt"), dir);
+    if (!real) return undefined;
+    const text = fs.readFileSync(real, "utf8").trim();
     return text ? text.slice(0, 4000) : undefined;
   } catch {
     return undefined;
