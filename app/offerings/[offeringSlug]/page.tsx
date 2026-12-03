@@ -24,7 +24,10 @@ import { compileAnnouncementMarkdown } from "@/lib/mdx-lesson-compile";
 import { loadOfferingResources } from "@/lib/offering-resources";
 import { hasRuNotes } from "@/lib/ru-notes";
 import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
-import { loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
+import { getCurrentUserEmail, hasPaidAccessGrant, loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
+import { customerOfOffering } from "@/lib/content-roots";
+import { loadStudentsForCustomer, todayUtc } from "@/lib/students";
+import { formatRecordingsDate, isLimitedVideo, viewerRecordings } from "@/lib/recordings";
 
 type Props = {
   params: Promise<{ offeringSlug: string }>;
@@ -73,6 +76,20 @@ export default async function OfferingOverviewPage({ params }: Props) {
   } catch {
     videos = {};
   }
+
+  // Limited recordings (#37): an expired one is named as such instead of "available".
+  const customer = customerOfOffering(offeringSlug);
+  const recordings = customer
+    ? viewerRecordings(await getCurrentUserEmail(), offering, loadStudentsForCustomer(customer), offeringSlug, { canEdit, today: todayUtc(), justPaid: await hasPaidAccessGrant(offeringSlug) })
+    : undefined;
+  const recordingLabel = (assetId: string) => {
+    const v = videos[assetId];
+    if (!v) return null;
+    if (recordings && !recordings.open && isLimitedVideo(v)) {
+      return recordings.until ? `Recording was available until ${formatRecordingsDate(recordings.until)}` : "Recording no longer available";
+    }
+    return "Recording available";
+  };
 
   // Announcements (#60): an invalid announcements.yaml never takes the course page down.
   let announcements: RenderedAnnouncement[] = [];
@@ -233,7 +250,7 @@ export default async function OfferingOverviewPage({ params }: Props) {
                             : mod.date
                               ? `Live session ${mod.date}`
                               : null,
-                          mod.video && videos[mod.video] ? "Recording available" : null,
+                          mod.video ? recordingLabel(mod.video) : null,
                         ]
                           .filter(Boolean)
                           .join(" · ")}
