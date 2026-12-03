@@ -104,14 +104,11 @@ async function onJoinRequest(req: NonNullable<Update["chat_join_request"]>, deps
   const ok = Boolean(user?.email && user.telegram?.id === req.from.id && deps.hasAccess(user.email, group.slug));
   if (ok && user && userId) {
     // Record first, approve second: if the record can't be saved, nobody gets in untracked (the
-    // request stays pending for another try); if approving fails, the record is taken back.
+    // request stays pending for another try). If approving fails, the record stays: the approval may
+    // have gone through with the answer lost, and a record of someone who isn't in the group only
+    // costs a harmless ban + unban when their access ends.
     await deps.saveTelegram(userId, { chats: { [chatId]: group.slug } });
-    try {
-      await deps.call("approveChatJoinRequest", { chat_id: chatId, user_id: req.from.id });
-    } catch (e) {
-      await deps.saveTelegram(userId, { chats: { [chatId]: null } }).catch(() => undefined);
-      throw e;
-    }
+    await deps.call("approveChatJoinRequest", { chat_id: chatId, user_id: req.from.id });
     await deps.notifyOwner(`Joined ${group.title}: ${who(req.from)} (${user.email})`);
     return;
   }
@@ -132,17 +129,20 @@ async function onBotMembership(m: NonNullable<Update["my_chat_member"]>, deps: B
   });
 }
 
-/** True once the person is out of the group; false when Telegram refused or didn't answer (retry later). */
+/**
+ * Ban + unban: out of the group, yet free to come back through the site if access returns. True only
+ * when both went through; otherwise the caller keeps the record and the next run repeats both (a
+ * second ban of someone already out is harmless, and the unban must not be lost).
+ */
 async function removeFromChat(deps: BotDeps, chatId: string, telegramId: number): Promise<boolean> {
   try {
     await deps.call("banChatMember", { chat_id: chatId, user_id: telegramId, revoke_messages: false });
+    await deps.call("unbanChatMember", { chat_id: chatId, user_id: telegramId, only_if_banned: true });
+    return true;
   } catch (e) {
     console.error(`[telegram] remove from ${chatId} failed: ${e instanceof Error ? e.message : "error"}`);
     return false;
   }
-  // Out of the group already; lifting the ban only lets them come back through the site later.
-  await deps.call("unbanChatMember", { chat_id: chatId, user_id: telegramId, only_if_banned: true }).catch(() => undefined);
-  return true;
 }
 
 /**
@@ -163,7 +163,7 @@ export async function removeExpiredMembers(users: readonly BotUser[], deps: BotD
       // Also for a chat no offering points at any more (its chatId was changed or removed): the
       // person may still be in it. Keep the record until Telegram confirms, so the next run retries.
       if (!(await removeFromChat(deps, chatId, u.telegram.id))) {
-        await deps.notifyOwner(`Couldn't remove from ${g?.title ?? chatId}: ${u.telegram.username ? `@${u.telegram.username}` : `id ${u.telegram.id}`} (${u.email ?? "no email"}); will retry tomorrow`);
+        await deps.notifyOwner(`Couldn't remove (or unban) from ${g?.title ?? chatId}: ${u.telegram.username ? `@${u.telegram.username}` : `id ${u.telegram.id}`} (${u.email ?? "no email"}); will retry tomorrow`);
         continue;
       }
       await deps.saveTelegram(u.id, { chats: { [chatId]: null } });

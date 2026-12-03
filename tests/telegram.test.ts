@@ -161,13 +161,18 @@ describe("telegram bot (#97)", () => {
     assert.deepEqual(f.saved, []);
     assert.match(f.notes[0]!, /Couldn't remove .* will retry/);
 
+    // A failed unban counts as not done: the record stays and the next run repeats ban + unban.
+    const u = fakeDeps({}, {}, ["unbanChatMember"]);
+    assert.equal(await removeExpiredMembers(users, u.deps), 0);
+    assert.deepEqual(u.saved, []);
+
     const r = fakeDeps({ [UID]: { id: UID, email: "pat@mail.net", telegram: { id: 999, linkedAt: "x", chats: { [CHAT]: "basics" } } } }, { "pat@mail.net": ["basics"] }, ["banChatMember"]);
     await handleUpdate(start(`/start ${signStartToken(SECRET, UID, NOW)}`), r.deps);
     assert.deepEqual(r.saved, []);
     assert.ok(!r.calls.some((c) => c.method === "createChatInviteLink"));
   });
 
-  it("membership is recorded before approval: no record, no approval; a failed approval takes the record back", async () => {
+  it("membership is recorded before approval: no record, no approval; a failed approval keeps the record", async () => {
     const users = { [UID]: { id: UID, email: "pat@mail.net", telegram: { id: 111, linkedAt: "x" } } };
     const noSave = fakeDeps(users, { "pat@mail.net": ["basics"] }, [], true);
     await assert.rejects(handleUpdate(join(111, inviteName(UID)!), noSave.deps));
@@ -175,7 +180,7 @@ describe("telegram bot (#97)", () => {
 
     const noApprove = fakeDeps(users, { "pat@mail.net": ["basics"] }, ["approveChatJoinRequest"]);
     await assert.rejects(handleUpdate(join(111, inviteName(UID)!), noApprove.deps));
-    assert.deepEqual(noApprove.saved.map((x) => x.patch), [{ chats: { [CHAT]: "basics" } }, { chats: { [CHAT]: null } }]);
+    assert.deepEqual(noApprove.saved.map((x) => x.patch), [{ chats: { [CHAT]: "basics" } }]);
   });
 
   it("when made an admin of a group, the bot posts the group's id there", async () => {
