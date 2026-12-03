@@ -49,8 +49,10 @@ export function buildCheckoutSessionParams(input: {
   nowSeconds?: number;
   /** This buyer's price after discounts (lib/discounts-load.ts); omitted means the list price. */
   quote?: Quote;
+  /** Who referred this buyer (already checked: lib/referrals.ts referralCredit). */
+  referredBy?: string | null;
 }): Stripe.Checkout.SessionCreateParams {
-  const { offeringSlug, offering, customer, userId, email, origin, quote } = input;
+  const { offeringSlug, offering, customer, userId, email, origin, quote, referredBy } = input;
   const now = input.nowSeconds ?? Math.floor(Date.now() / 1000);
   const amount = offering.enrollment?.amount;
   if (offering.enrollment?.status !== "open" || amount === undefined) {
@@ -67,6 +69,7 @@ export function buildCheckoutSessionParams(input: {
     user_id: userId,
     email,
     access_course: course ? `${course.count} ${course.unit}` : "unlimited",
+    ...(referredBy ? { referred_by: referredBy } : {}),
     // What was discounted, for the enrollment record (counting uses, reports). Ids and codes only.
     ...(quote && quote.applied.length
       ? {
@@ -114,6 +117,7 @@ export function platformCheckoutMetadata(session: Pick<Stripe.Checkout.Session, 
   listAmount?: number;
   discounts?: string[];
   codes?: string[];
+  referredBy?: string;
 } | null {
   const m = session.metadata ?? {};
   if (m.source !== CHECKOUT_SOURCE || !m.offering || !m.customer || !m.user_id || !m.email) return null;
@@ -133,6 +137,7 @@ export function platformCheckoutMetadata(session: Pick<Stripe.Checkout.Session, 
     ...(listAmount !== undefined ? { listAmount } : {}),
     ...(list("discounts").length ? { discounts: list("discounts") } : {}),
     ...(list("codes").length ? { codes: list("codes") } : {}),
+    ...(m.referred_by && /^user_[A-Za-z0-9]{10,64}$/.test(m.referred_by) ? { referredBy: m.referred_by } : {}),
   };
 }
 
@@ -188,6 +193,7 @@ export async function handleStripeEvent(event: Stripe.Event, deps: WebhookDeps):
   if (session.customer_details?.name) record.name = session.customer_details.name;
   if (typeof session.amount_total === "number") record.amount = session.amount_total;
   if (session.currency) record.currency = session.currency;
+  if (meta.referredBy) record.referredBy = meta.referredBy;
   if (meta.discounts) {
     record.discounts = meta.discounts;
     if (meta.listAmount !== undefined) record.listAmount = meta.listAmount;

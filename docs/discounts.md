@@ -112,4 +112,13 @@ On `/p/<course>`, signed in and not yet enrolled:
 ## Not covered (yet)
 
 - **Free enrollment (100% off):** the minimum price is $1. Add the person to `students.yaml` instead.
-- **Referral links** that credit the referrer: planned. A personal code per student (`who: everyone`, `code: REF-ANNA`) works today, without automatic rewards.
+- **Rewards for referrals** and a discount for referred buyers: decide the amounts first (see below). Referral links already record who referred whom.
+
+## Referral links
+
+Any signed-in user can open **Dashboard → Share a course** and copy their own link to each course that's open for enrollment: `/p/<course>?ref=<code>`. The code names their account and is signed, so nobody can make one up for someone else (rotating `REFERRAL_SECRET` in Vercel invalidates every link; without it the Clerk secret key signs them).
+
+- **Remembering:** whoever opens such a link keeps the code for 30 days in a cookie; the last link clicked wins.
+- **When they pay:** the enrollment record gets `referredBy: <referrer's user id>` (no email). Not counted: the referrer themselves (same account or email), and buyers who were this customer's students before.
+- **Reports:** the referrer sees counts on their Share a course page (never who bought). Owners see **Admin → the course → Referrals**: per referrer, paid and refunded purchases, what was paid, and what is **settled** (past the 14-day refund window).
+- **Rewards:** worked out and paid by hand from that report for now. Promoters must disclose that they may earn a reward; the page reminds them.

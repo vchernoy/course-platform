@@ -31,6 +31,8 @@ export type EnrollmentRecord = {
   discounts?: string[];
   /** Discount codes the buyer entered that applied. */
   codes?: string[];
+  /** Clerk user id of who referred this buyer with a referral link (#24; lib/referrals.ts). */
+  referredBy?: string;
   stripeSession: string;
   source: "stripe";
 };
@@ -152,6 +154,10 @@ export function validateEnrollmentRecord(raw: unknown): EnrollmentRecord {
       throw new Error(`${key} must be a list of ids`);
     }
     if (v.length) out[key] = v as string[];
+  }
+  if (r.referredBy !== undefined) {
+    if (typeof r.referredBy !== "string" || !/^user_[A-Za-z0-9]{10,64}$/.test(r.referredBy)) throw new Error("referredBy must be a user id");
+    out.referredBy = r.referredBy;
   }
   return out;
 }
