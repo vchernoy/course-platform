@@ -12,6 +12,7 @@ import {
   describeOfferingSize,
   listOfferingSlugs,
   loadOffering,
+  offeringReleased,
 } from "@/lib/offerings";
 import { emailAccessUntil, emailHasOfferingAccess } from "@/lib/students";
 import { listedOfferings, listedSites, type ListedOffering, type ListedSite } from "@/lib/listings";
@@ -174,6 +175,14 @@ function AvailableSection({ offerings, sites }: { offerings: ListedOffering[]; s
   );
 }
 
+function offeringReleasedSafe(slug: string): boolean {
+  try {
+    return offeringReleased(loadOffering(slug));
+  } catch {
+    return false;
+  }
+}
+
 export default async function DashboardPage() {
   const { userId } = await auth();
   if (!userId) {
@@ -184,7 +193,10 @@ export default async function DashboardPage() {
   const allSlugs = listOfferingSlugs();
   const accessible: string[] = [];
   for (const slug of allSlugs) {
-    if ((email && emailHasOfferingAccess(email, slug)) || (await hasPaidAccessGrant(slug))) accessible.push(slug);
+    if (!(email && emailHasOfferingAccess(email, slug)) && !(await hasPaidAccessGrant(slug))) continue;
+    // A draft or not-yet-open offering (#73) is listed only for its owners and editors.
+    if (!(await canEditOfferingNow(email, slug)) && !offeringReleasedSafe(slug)) continue;
+    accessible.push(slug);
   }
 
   const available = await listedOfferings(email, new Set(accessible));

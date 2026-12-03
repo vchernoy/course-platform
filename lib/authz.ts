@@ -6,7 +6,7 @@ import { isSafeSlug } from "@/lib/slug";
 import { stripeWebhookSecret } from "@/lib/stripe";
 import { emailHasOfferingAccess, normalizeEmail } from "@/lib/students";
 import { canAdminMutateOffering } from "@/lib/admin-auth";
-import { isPublicOfferingLanding, loadOffering } from "@/lib/offerings";
+import { isPublicOfferingLanding, loadOffering, offeringReleased } from "@/lib/offerings";
 import { offeringForViewer, type ViewerOffering } from "@/lib/offering-release";
 import { VIEW_AS_COOKIE, parseViewAs, type ViewAs } from "@/lib/view-as";
 
@@ -118,7 +118,17 @@ export async function canEditOfferingNow(email: string | undefined, offeringSlug
  */
 export async function canViewOffering(email: string | undefined, offeringSlug: string): Promise<boolean> {
   if (canEditOffering(email, offeringSlug)) return (await viewAsFor(email, offeringSlug)) !== "visitor";
+  // A draft or not-yet-open offering (#73) is for its owners and editors only.
+  if (!offeringOpenNow(offeringSlug)) return false;
   return canAccessOfferingNow(email, offeringSlug);
+}
+
+function offeringOpenNow(offeringSlug: string): boolean {
+  try {
+    return offeringReleased(loadOffering(offeringSlug));
+  } catch {
+    return false;
+  }
 }
 
 /** For generateMetadata: titles of lessons are only shown to people who may open them. */
