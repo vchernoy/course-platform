@@ -16,6 +16,9 @@ describe("saved self-test results (#18)", () => {
   it("stored results are validated; junk is dropped", () => {
     assert.deepEqual(parseSelfTestResults({ c: { [idA]: [1, 2, 20000], bad: [1, 2, 3], ["0".repeat(10)]: [3, 2, 1] }, d: "x" }), { c: { [idA]: { score: 1, total: 2, day: 20000 } } });
     assert.deepEqual(parseSelfTestResults(null), {});
+    // A slug that is also an Object property name round-trips.
+    assert.deepEqual(parseSelfTestResults({ constructor: { aaaaaaaaaa: [1, 1, 20000] } }), { constructor: { aaaaaaaaaa: { score: 1, total: 1, day: 20000 } } });
+    assert.deepEqual(withResult({}, "constructor", idA, { score: 1, total: 2, day: 3 }), { constructor: { [idA]: [1, 2, 3] } });
   });
 
   it("a new result replaces the last one; the oldest go once the budget is reached, named with null for Clerk's merge", () => {

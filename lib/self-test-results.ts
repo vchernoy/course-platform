@@ -51,7 +51,8 @@ export function parseSelfTestResults(raw: unknown): SelfTestResults {
     if (!tests || typeof tests !== "object" || Array.isArray(tests)) continue;
     for (const [id, v] of Object.entries(tests as Record<string, unknown>)) {
       if (!ID_RE.test(id) || !validResult(v)) continue;
-      (out[offering] ??= {})[id] = { score: v[0], total: v[1], day: v[2] };
+      if (!Object.hasOwn(out, offering)) out[offering] = {};
+      out[offering]![id] = { score: v[0], total: v[1], day: v[2] };
     }
   }
   return out;
@@ -74,7 +75,9 @@ export function withResult(
   budget = SELFTEST_BUDGET_BYTES
 ): Record<string, Record<string, [number, number, number] | null> | null> {
   const next: SelfTestResults = parseSelfTestResults(stored);
-  (next[offering] ??= {})[id] = result;
+  // Own keys only: an offering slug like "constructor" is just a key.
+  if (!Object.hasOwn(next, offering)) next[offering] = {};
+  next[offering]![id] = result;
   // Within budget: patch only this score, so a save from another tab (which read the same snapshot)
   // can't be undone by this one. Only an eviction rewrites more.
   if (JSON.stringify(toStored(next)).length <= budget) return { [offering]: { [id]: [result.score, result.total, result.day] } };
@@ -90,12 +93,12 @@ export function withResult(
   const patch: Record<string, Record<string, [number, number, number] | null> | null> = toStored(next);
   const raw = stored && typeof stored === "object" && !Array.isArray(stored) ? (stored as Record<string, unknown>) : {};
   for (const [o, tests] of Object.entries(raw)) {
-    if (!(o in patch)) {
+    if (!Object.hasOwn(patch, o)) {
       patch[o] = null;
       continue;
     }
     if (tests && typeof tests === "object" && !Array.isArray(tests)) {
-      for (const i of Object.keys(tests)) if (!(i in patch[o]!)) patch[o]![i] = null;
+      for (const i of Object.keys(tests)) if (!Object.hasOwn(patch[o]!, i)) patch[o]![i] = null;
     }
   }
   return patch;
@@ -107,7 +110,7 @@ export type SelfTestReportRow = { id: string; students: number; averagePercent: 
 export function selfTestReport(perStudent: readonly SelfTestResults[], offering: string): Map<string, SelfTestReportRow> {
   const acc = new Map<string, { n: number; pct: number; perfect: number; last: number }>();
   for (const r of perStudent) {
-    for (const [id, x] of Object.entries(r[offering] ?? {})) {
+    for (const [id, x] of Object.entries(Object.hasOwn(r, offering) ? r[offering]! : {})) {
       const a = acc.get(id) ?? { n: 0, pct: 0, perfect: 0, last: 0 };
       a.n++;
       a.pct += x.score / x.total;
@@ -117,4 +120,9 @@ export function selfTestReport(perStudent: readonly SelfTestResults[], offering:
     }
   }
   return new Map([...acc].map(([id, a]) => [id, { id, students: a.n, averagePercent: Math.round((a.pct / a.n) * 100), perfect: a.perfect, lastDay: a.last }]));
+}
+
+/** One offering's results, own keys only (a slug like "constructor" is just a key). */
+export function resultsFor(results: SelfTestResults, offering: string): Record<string, SelfTestResult> {
+  return Object.hasOwn(results, offering) ? results[offering]! : {};
 }
