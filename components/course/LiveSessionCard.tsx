@@ -12,12 +12,15 @@ export function LiveSessionCard({
   state,
   note,
   calendar,
+  joinNote,
 }: {
   live: LiveSession;
   state: Exclude<LiveState, "ended">;
   note?: ReactNode;
   /** "Add to calendar" links for this session: Google Calendar, and an .ics for Apple / Outlook. */
   calendar?: { googleUrl: string; icsUrl: string };
+  /** Zoom registration (#68) without a link to show: the team's note, or "try again". */
+  joinNote?: "team" | "unavailable";
 }) {
   const zoom = live.zoom;
   return (
@@ -73,6 +76,16 @@ export function LiveSessionCard({
             </span>
           ) : null}
         </div>
+      ) : null}
+      {!zoom && joinNote === "team" ? (
+        <p className="mt-4 text-zinc-700" data-zoom-note="team">
+          Each student sees their own <span className="font-medium">Join on Zoom</span> link here (Zoom registration). Start the meeting from your Zoom app.
+        </p>
+      ) : null}
+      {!zoom && joinNote === "unavailable" ? (
+        <p className="mt-4 text-zinc-700" data-zoom-note="unavailable">
+          Your personal Zoom link isn&apos;t ready. Refresh this page in a minute; if it still isn&apos;t here, use <span className="font-medium">Ask the course team</span> below.
+        </p>
       ) : null}
       {calendar && state === "upcoming" ? (
         <p className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1" data-add-to-calendar>

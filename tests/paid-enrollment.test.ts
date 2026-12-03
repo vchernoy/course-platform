@@ -325,6 +325,17 @@ describe("refunds (charge.refunded)", () => {
     assert.equal(refundRecordPath(d.refunds[0]!.refund), `config/refunds/2027-03/${SESSION}.yaml`);
   });
 
+  it("runs the after-refund step once, with the buyer's email, and never fails the webhook for it", async () => {
+    const calls: string[] = [];
+    const d = { ...deps(), afterRefunded: async (customer: string, refund: RefundRecord, email: string) => {
+      calls.push(`${customer} ${refund.offering} ${email}`);
+      throw new Error("Zoom down");
+    } };
+    assert.equal((await handleStripeEvent(refundEvent({}), d)).result, "refunded");
+    assert.equal((await handleStripeEvent(refundEvent({}), d)).result, "already-refunded");
+    assert.deepEqual(calls, ["acme spring-2027 buyer@example.com"]);
+  });
+
   it("keeps access on a partial refund and ignores payments that aren't our checkouts", async () => {
     const d = deps();
     assert.deepEqual(await handleStripeEvent(refundEvent({ refunded: false, amount_refunded: 10000 }), d), { result: "ignored", reason: "partial refund" });

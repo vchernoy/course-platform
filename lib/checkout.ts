@@ -145,6 +145,8 @@ export type WebhookDeps = {
   writeRefund?(customer: string, refund: RefundRecord): Promise<"created" | "exists">;
   /** After a new enrollment is written (e.g. add the buyer to the email list). Never fails the webhook. */
   afterRecorded?(customer: string, record: EnrollmentRecord): Promise<void>;
+  /** After a new full refund is written (e.g. cancel the buyer's Zoom registration). Never fails the webhook. */
+  afterRefunded?(customer: string, refund: RefundRecord, email: string): Promise<void>;
 };
 
 export type WebhookOutcome =
@@ -240,5 +242,12 @@ async function handleRefund(event: Stripe.Event, deps: WebhookDeps): Promise<Web
   };
   if (charge.currency) refund.currency = charge.currency;
   const written = await deps.writeRefund(meta.customer, refund);
+  if (written === "created" && deps.afterRefunded) {
+    try {
+      await deps.afterRefunded(meta.customer, refund, meta.email);
+    } catch (e) {
+      console.error(`[stripe] after-refund step for ${session.id} failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
   return { result: written === "created" ? "refunded" : "already-refunded", customer: meta.customer, offering: meta.offering, session: session.id };
 }

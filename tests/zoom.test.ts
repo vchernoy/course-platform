@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import { beforeEach, describe, it } from "node:test";
+import { cancelRegistration, clearZoomCache, personalJoinUrl, ZoomClient, zoomCredentials } from "../lib/zoom";
+
+type Reg = { id: string; email: string; join_url: string; status: "approved" | "pending" | "denied" | "cancelled" };
+
+/** A fake Zoom: token endpoint, registrant list/create/status. Records each call (method + path). */
+function fakeZoom(initial: Reg[] = [], opts: { duplicateIs400?: boolean } = {}) {
+  const regs = [...initial];
+  const calls: string[] = [];
+  let n = 0;
+  const f = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    calls.push(`${method} ${url.pathname}${url.searchParams.get("status") ? `?${url.searchParams.get("status")}` : ""}`);
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    if (url.hostname === "zoom.us") return json({ access_token: "tok", expires_in: 3600 });
+    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer tok");
+    const m = /^\/v2\/meetings\/(\d+)\/registrants(\/status)?$/.exec(url.pathname);
+    assert.ok(m, url.pathname);
+    if (method === "GET") return json({ registrants: regs.filter((r) => r.status === url.searchParams.get("status")), next_page_token: "" });
+    const body = JSON.parse(String(init?.body));
+    if (m[2]) {
+      for (const x of body.registrants) {
+        const r = regs.find((y) => y.id === x.id)!;
+        r.status = body.action === "approve" ? "approved" : body.action === "cancel" ? "cancelled" : "denied";
+      }
+      return new Response(null, { status: 204 });
+    }
+    const dup = regs.find((r) => r.email === body.email && r.status !== "cancelled");
+    if (dup && opts.duplicateIs400) return json({ code: 3027, message: "already registered" }, 400);
+    const r: Reg = dup ?? { id: `r${++n}`, email: body.email, join_url: `https://zoom.us/w/1?tk=${n}`, status: "pending" };
+    if (!dup) regs.push(r);
+    return json({ registrant_id: r.id, join_url: r.join_url }, 201);
+  }) as typeof fetch;
+  return { regs, calls, api: new ZoomClient({ accountId: "a", clientId: "c", clientSecret: "s" }, f) };
+}
+
+const pat = { email: "pat@mail.net", firstName: "Pat" };
+
+describe("zoom registration (#68)", () => {
+  beforeEach(() => clearZoomCache());
+
+  it("credentials come from per-customer env, all three or none", () => {
+    assert.equal(zoomCredentials("vchernoy", {}), null);
+    assert.equal(zoomCredentials("vchernoy", { ZOOM_ACCOUNT_ID_VCHERNOY: "a", ZOOM_CLIENT_ID_VCHERNOY: "c" }), null);
+    assert.deepEqual(zoomCredentials("my-co", { ZOOM_ACCOUNT_ID_MY_CO: "a", ZOOM_CLIENT_ID_MY_CO: "c", ZOOM_CLIENT_SECRET_MY_CO: "s" }), { accountId: "a", clientId: "c", clientSecret: "s" });
+  });
+
+  it("registers and approves a new student once, then serves the link from the cache", async () => {
+    const z = fakeZoom();
+    const url = await personalJoinUrl(z.api, "83212345678", pat, 0);
+    assert.equal(url, "https://zoom.us/w/1?tk=1");
+    assert.equal(z.regs[0]!.status, "approved");
+    const before = z.calls.length;
+    assert.equal(await personalJoinUrl(z.api, "83212345678", { ...pat, email: "PAT@mail.net" }, 1000), url);
+    assert.equal(z.calls.length, before, "no Zoom call for a cached link");
+  });
+
+  it("an already-approved student gets their link without a new registration", async () => {
+    const z = fakeZoom([{ id: "r9", email: "pat@mail.net", join_url: "https://zoom.us/w/1?tk=9", status: "approved" }]);
+    assert.equal(await personalJoinUrl(z.api, "83212345678", pat), "https://zoom.us/w/1?tk=9");
+    assert.ok(!z.calls.some((c) => c.startsWith("POST /v2")));
+  });
+
+  it("someone who registered themselves (pending) is approved, not registered twice", async () => {
+    const z = fakeZoom([{ id: "r7", email: "pat@mail.net", join_url: "https://zoom.us/w/1?tk=7", status: "pending" }], { duplicateIs400: true });
+    assert.equal(await personalJoinUrl(z.api, "83212345678", pat), "https://zoom.us/w/1?tk=7");
+    assert.equal(z.regs.length, 1);
+    assert.equal(z.regs[0]!.status, "approved");
+  });
+
+  it("a refund cancels the registration and drops the cached link", async () => {
+    const z = fakeZoom();
+    await personalJoinUrl(z.api, "83212345678", pat);
+    assert.equal(await cancelRegistration(z.api, "83212345678", "Pat@mail.net"), true);
+    assert.equal(z.regs[0]!.status, "cancelled");
+    assert.equal(await cancelRegistration(z.api, "83212345678", "nobody@mail.net"), false);
+  });
+
+  it("errors name the status and path, never the email", async () => {
+    const api = new ZoomClient({ accountId: "a", clientId: "c", clientSecret: "s" }, (async (u: string | URL | Request) =>
+      String(u).includes("oauth") ? new Response(JSON.stringify({ access_token: "t" })) : new Response("{}", { status: 500 })) as typeof fetch);
+    await assert.rejects(personalJoinUrl(api, "83212345678", pat), (e: Error) => /HTTP 500/.test(e.message) && !e.message.includes("pat@"));
+  });
+});

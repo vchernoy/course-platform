@@ -88,6 +88,33 @@ lessons:
 - Every calendar entry has the topics, the Zoom details and a link back to the lesson.
 - **Reminder emails the day before:** add `liveReminders: true` to `offering.yaml` ([student-emails.md](student-emails.md#reminders-the-day-before-a-live-session)).
 - **Who sees the Zoom details:** enrolled students and the offering's editors only. They're read on the server after the access check and never sent to the browser otherwise. The public page shows only the date, time and topics, without the link. Keep Zoom details in a **private** content repository.
+- **A personal Zoom link per student (Zoom registration, #68):** instead of one shared link, write
+
+  ```yaml
+  zoom: { registration: true, meetingId: "832 1234 5678" }   # no url, no passcode
+  ```
+
+  Each enrolled student then sees **their own** Join on Zoom link on the lesson page. The first time
+  they open it, the platform registers them in that meeting and approves them; a full refund cancels
+  the registration, so the link stops working. The course team sees a note instead (start the
+  meeting from your Zoom app). Calendar entries and emails carry the lesson link only.
+
+  One-time setup in Zoom (owner):
+  1. One **recurring meeting** for the cohort, **Registration: required**, "attendees register once
+     and can attend any of the occurrences". Use the same `meetingId` for every session.
+  2. Registration **approval: manual**, so people who register with the meeting ID on their own stay
+     pending. Turn off "Allow attendees to join from multiple devices", and keep the waiting room on.
+  3. In the Zoom App Marketplace, a **Server-to-Server OAuth** app with the scopes
+     `meeting:read:list_registrants:admin`, `meeting:write:registrant:admin` and
+     `meeting:update:registrant_status:admin` (names as of 2026; older apps: `meeting:read:admin`,
+     `meeting:write:admin`). Put its credentials in **Vercel** (never in a repo or chat):
+     `ZOOM_ACCOUNT_ID_<CUSTOMER>`, `ZOOM_CLIENT_ID_<CUSTOMER>`, `ZOOM_CLIENT_SECRET_<CUSTOMER>`
+     (e.g. `ZOOM_ACCOUNT_ID_VCHERNOY`).
+  4. Optionally turn off Zoom's own confirmation emails: the link is on the lesson page.
+
+  Without the credentials students see "Your personal Zoom link isn't ready" (and the server logs
+  why). A forwarded personal link still lets one person in under the student's name, but only one at
+  a time, and it stops working after a refund.
 - **Lesson 1 when you use `opensBeforeLive`:** give it `opensAt` with a past date so it's open from the start.
 
 ### Student progress

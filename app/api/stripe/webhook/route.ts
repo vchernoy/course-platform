@@ -7,6 +7,7 @@ import { kitSubscribe, kitTags } from "@/lib/kit";
 import { loadOffering } from "@/lib/offerings";
 import { loadWelcomeIntro, sendWelcomeEmail } from "@/lib/welcome-email";
 import { stripeClient, stripeWebhookSecret } from "@/lib/stripe";
+import { cancelZoomForRefund } from "@/lib/zoom-join";
 
 export const runtime = "nodejs";
 
@@ -56,6 +57,8 @@ export async function POST(request: Request) {
         ]);
         if (kit.status === "rejected") throw kit.reason;
       },
+      // The buyer's personal Zoom link stops working (#68; no-op without Zoom registration).
+      afterRefunded: (customer, refund, email) => cancelZoomForRefund(customer, loadOffering(refund.offering), email),
       findCheckoutSession: async (paymentIntent) => (await stripe.checkout.sessions.list({ payment_intent: paymentIntent, limit: 1 })).data[0] ?? null,
     });
     // No PII in logs: event, outcome, offering and checkout ids only.
