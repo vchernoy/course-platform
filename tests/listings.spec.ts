@@ -4,7 +4,7 @@ const state = vi.hoisted(() => ({
   editorOf: new Set<string>(),
   siteEditorOf: new Set<string>(),
   previewing: false,
-  offerings: {} as Record<string, { visibility?: string; title: string }>,
+  offerings: {} as Record<string, { visibility?: string; title: string; draft?: boolean; opensAt?: string }>,
   sites: {} as Record<string, { visibility?: string; title: string; draft?: boolean; opensAt?: string }>,
 }));
 
