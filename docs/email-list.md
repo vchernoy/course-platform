@@ -17,9 +17,10 @@ automatically; the owner writes and sends announcements in Kit. Nobody exports o
 - **Every Kit email has an unsubscribe link.** People who unsubscribed (or bounced) are left alone by
   purchases, the import and the form: Kit's API can't reactivate a subscriber, so the form tells them
   so instead of pretending, and the owner can restore them in Kit by hand if they ask.
-- **A copy stays with you:** each sign-up is also written to the users repository as
-  `config/subscribers/<topic>/<hash>.yaml` (email, topic, page, time), so the list doesn't depend on
-  Kit alone.
+- **A copy stays with you:** each sign-up by a **signed-in** visitor is also written to the users
+  repository as `config/subscribers/<topic>/<hash>.yaml` (email, topic, page, time), so the list
+  doesn't depend on Kit alone. Anonymous sign-ups are in Kit only: the form is open to anyone, and a
+  script posting it in a loop must not use up the GitHub token that records payments (#89).
 
 ## Sending an announcement
 
