@@ -4,23 +4,43 @@
  *
  *   { "investing-basics-next": ["lesson-01-intro", "lesson-01-etfs"], … }
  *
- * Clerk allows 8 KB of metadata per user; a few hundred page slugs fit easily, and the caps below keep
- * one account from growing past that.
+ * Clerk allows 8 KB of metadata per user. Progress is kept under PROGRESS_BUDGET_BYTES (serialized),
+ * leaving room for other metadata: when a save would go over, other offerings are dropped first
+ * (oldest first), then the latest pages of this one.
  */
+import { isSafeSlug } from "@/lib/slug";
 
 export type Progress = Record<string, string[]>;
 
-const SLUG = /^[a-z0-9][a-z0-9-]{0,80}$/;
 export const MAX_OFFERINGS = 40;
 export const MAX_PAGES_PER_OFFERING = 300;
+export const PROGRESS_BUDGET_BYTES = 6000;
+
+function bytes(p: Progress): number {
+  return Buffer.byteLength(JSON.stringify(p), "utf8");
+}
+
+/** Progress trimmed to the byte budget, keeping `keep` (the offering just changed) as long as possible. */
+export function withinBudget(p: Progress, keep: string, budget = PROGRESS_BUDGET_BYTES): Progress {
+  const out: Progress = { ...p };
+  for (const k of Object.keys(out)) {
+    if (bytes(out) <= budget) return out;
+    if (k !== keep) delete out[k];
+  }
+  const pages = [...(out[keep] ?? [])];
+  while (pages.length && bytes({ ...out, [keep]: pages }) > budget) pages.pop();
+  if (pages.length) out[keep] = pages;
+  else delete out[keep];
+  return out;
+}
 
 /** Whatever is stored, as clean Progress (unknown shapes and bad slugs dropped). */
 export function parseProgress(raw: unknown): Progress {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const out: Progress = {};
   for (const [offering, pages] of Object.entries(raw as Record<string, unknown>).slice(0, MAX_OFFERINGS)) {
-    if (!SLUG.test(offering) || !Array.isArray(pages)) continue;
-    const clean = [...new Set(pages.filter((p): p is string => typeof p === "string" && SLUG.test(p)))].slice(0, MAX_PAGES_PER_OFFERING);
+    if (!isSafeSlug(offering) || !Array.isArray(pages)) continue;
+    const clean = [...new Set(pages.filter((p): p is string => typeof p === "string" && isSafeSlug(p)))].slice(0, MAX_PAGES_PER_OFFERING);
     if (clean.length) out[offering] = clean;
   }
   return out;
@@ -41,7 +61,7 @@ export function withPage(progress: Progress, offering: string, page: string, don
   if (ordered.length) next[offering] = ordered;
   else delete next[offering];
   if (Object.keys(next).length > MAX_OFFERINGS) delete next[Object.keys(next).find((k) => k !== offering)!];
-  return next;
+  return withinBudget(next, offering);
 }
 
 /** Done pages of an offering among the pages this viewer can open, and how many those are. */

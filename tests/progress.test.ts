@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MarkDoneButton } from "../components/course/MarkDoneButton";
-import { MAX_PAGES_PER_OFFERING, offeringProgress, parseProgress, progressPatch, withPage } from "../lib/progress";
+import { MAX_PAGES_PER_OFFERING, PROGRESS_BUDGET_BYTES, offeringProgress, parseProgress, progressPatch, withPage, withinBudget } from "../lib/progress";
 
 const PAGES = ["intro", "etfs", "bonds", "taxes"];
 
@@ -26,6 +26,23 @@ describe("student progress", () => {
     p = withPage(withPage(p, "basics", "intro", false, PAGES), "basics", "etfs", false, PAGES);
     assert.deepEqual(p, {});
     assert.deepEqual(withPage({ other: ["a"] }, "basics", "intro", true, PAGES), { other: ["a"], basics: ["intro"] });
+  });
+
+  it("keeps any slug the routes accept (up to 120 characters)", () => {
+    const long = "a".repeat(120);
+    assert.deepEqual(parseProgress(withPage({}, "basics", long, true, [long])), { basics: [long] });
+    assert.deepEqual(parseProgress({ basics: ["a".repeat(121)] }), {});
+  });
+
+  it("stays under the Clerk byte budget: other offerings go first, then this one's latest pages", () => {
+    const slugs = Array.from({ length: 300 }, (_, i) => `lesson-${String(i).padStart(3, "0")}-${"x".repeat(30)}`);
+    let p: ReturnType<typeof withPage> = { older: ["a", "b"] };
+    for (const s of slugs) p = withPage(p, "basics", s, true, slugs);
+    assert.ok(Buffer.byteLength(JSON.stringify(p)) <= PROGRESS_BUDGET_BYTES);
+    assert.equal(p.older, undefined);
+    assert.equal(p.basics![0], slugs[0]);
+    assert.deepEqual(withinBudget({ a: ["x"], b: ["y"] }, "b"), { a: ["x"], b: ["y"] });
+    assert.deepEqual(withinBudget({ a: ["x".repeat(50)], b: ["y"] }, "b", 30), { b: ["y"] });
   });
 
   it("counts only pages the viewer can open", () => {
