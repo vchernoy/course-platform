@@ -64,6 +64,13 @@ async function recordExists(dir: "enrollments" | "refunds", session: string): Pr
   return false;
 }
 
+/** The QA account's paid checkout of this run, when the return URL wasn't seen. */
+async function findQaSession(stripe: Stripe, sinceSeconds: number): Promise<string | null> {
+  const list = await stripe.checkout.sessions.list({ created: { gte: sinceSeconds }, limit: 20 });
+  const hit = list.data.find((c) => c.metadata?.email?.toLowerCase() === env.email!.toLowerCase() && c.metadata?.offering === env.offering && c.payment_status === "paid");
+  return hit?.id ?? null;
+}
+
 test("pay with the test card, get the class, refund", async ({ page }) => {
   expect(env.stripeKey!.startsWith("sk_test_") || env.stripeKey!.startsWith("rk_test_"), "E2E_STRIPE_SECRET_KEY must be a sandbox key").toBe(true);
   const stripe = new Stripe(env.stripeKey!);
@@ -84,28 +91,43 @@ test("pay with the test card, get the class, refund", async ({ page }) => {
     if (m) session = m[1];
   });
 
+  const startedAt = Math.floor(Date.now() / 1000) - 60;
   await pay.click();
   await page.waitForURL(/checkout\.stripe\.com/, { timeout: 60_000 });
   expect(page.url(), "the deployment must use Stripe sandbox keys").toContain("cs_test_");
   await payWithTestCard(page);
 
-  await page.waitForURL((u) => u.pathname === `/p/${env.offering}/thanks`, { timeout: 120_000 });
-  expect(session, "return route saw the checkout session").toBeTruthy();
-  await expect(page.getByRole("heading", { name: "You're enrolled!" })).toBeVisible();
-  await page.getByRole("link", { name: "Open the class" }).click();
-  await page.waitForURL((u) => u.pathname === `/offerings/${env.offering}`);
-  await expect(page.getByRole("button", { name: /^Pay & enroll/ })).toHaveCount(0);
+  // From here on a payment may exist: whatever fails below, refund it, so the QA account doesn't
+  // keep the class and later runs don't skip.
+  let refunded = false;
+  const refund = async () => {
+    const id = session ?? (await findQaSession(stripe, startedAt));
+    if (!id || refunded) return null;
+    const checkout = await stripe.checkout.sessions.retrieve(id);
+    expect(checkout.livemode).toBe(false);
+    const intent = typeof checkout.payment_intent === "string" ? checkout.payment_intent : checkout.payment_intent?.id;
+    if (!intent || checkout.payment_status !== "paid") return null;
+    await stripe.refunds.create({ payment_intent: intent });
+    refunded = true;
+    return id;
+  };
 
-  const checkout = await stripe.checkout.sessions.retrieve(session!);
-  expect(checkout.livemode).toBe(false);
-  const intent = typeof checkout.payment_intent === "string" ? checkout.payment_intent : checkout.payment_intent?.id;
-  expect(intent).toBeTruthy();
+  try {
+    await page.waitForURL((u) => u.pathname === `/p/${env.offering}/thanks`, { timeout: 120_000 });
+    expect(session, "return route saw the checkout session").toBeTruthy();
+    await expect(page.getByRole("heading", { name: "You're enrolled!" })).toBeVisible();
+    await page.getByRole("link", { name: "Open the class" }).click();
+    await page.waitForURL((u) => u.pathname === `/offerings/${env.offering}`);
+    // Something only the class overview has (an access-denied page at this URL has none).
+    await expect(page.locator("[data-progress]")).toBeVisible();
 
-  if (env.recordsRepo && env.recordsToken) {
-    await expect.poll(() => recordExists("enrollments", session!), { timeout: 120_000, intervals: [5_000] }).toBe(true);
+    if (env.recordsRepo && env.recordsToken) {
+      await expect.poll(() => recordExists("enrollments", session!), { timeout: 120_000, intervals: [5_000] }).toBe(true);
+    }
+  } finally {
+    await refund();
   }
-
-  await stripe.refunds.create({ payment_intent: intent! });
+  expect(refunded, "the payment was refunded").toBe(true);
 
   if (env.recordsRepo && env.recordsToken) {
     await expect.poll(() => recordExists("refunds", session!), { timeout: 120_000, intervals: [5_000] }).toBe(true);
