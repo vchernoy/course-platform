@@ -178,8 +178,33 @@ export async function cancelRegistration(api: ZoomClient, meetingId: string, ema
   return found.length > 0;
 }
 
-/** Clerk privateMetadata.zoomRefunded: offerings this user was refunded for (no new Zoom registration). */
-export function zoomRefundedIn(meta: unknown, offeringSlug: string): boolean {
+/** Clerk privateMetadata.zoomRefunded[offering]: the refunded checkout and when (#68). */
+export type ZoomRefundFlag = { session: string; at: string };
+
+export function zoomRefundFlag(meta: unknown, offeringSlug: string): ZoomRefundFlag | null {
   const m = meta && typeof meta === "object" ? (meta as Record<string, unknown>).zoomRefunded : undefined;
-  return Boolean(m && typeof m === "object" && Object.hasOwn(m, offeringSlug) && (m as Record<string, unknown>)[offeringSlug]);
+  if (!m || typeof m !== "object" || !Object.hasOwn(m, offeringSlug)) return null;
+  const f = (m as Record<string, unknown>)[offeringSlug] as Record<string, unknown> | null;
+  return f && typeof f.session === "string" && typeof f.at === "string" ? { session: f.session, at: f.at } : null;
+}
+
+/** How long a refund flag outranks the deployed records (deploys land within ~15 minutes). */
+export const REFUND_FLAG_GRACE_MS = 2 * 3600_000;
+
+/**
+ * Whether a refund still blocks a new Zoom registration. It doesn't once access is restored: a
+ * hand-added students.yaml row, another purchase still standing, or (after the deploy lag) the
+ * refunded purchase itself showing as not refunded (the owner deleted its refund file).
+ */
+export function zoomBlocked(
+  flag: ZoomRefundFlag | null,
+  mine: readonly { stripeSession: string; refund?: unknown }[],
+  hasManualRow: boolean,
+  nowMs: number = Date.now()
+): boolean {
+  if (!flag || hasManualRow) return false;
+  if (mine.some((r) => !r.refund && r.stripeSession !== flag.session)) return false;
+  const flagged = mine.find((r) => r.stripeSession === flag.session);
+  if (flagged && !flagged.refund && nowMs - Date.parse(flag.at) > REFUND_FLAG_GRACE_MS) return false;
+  return true;
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
-import { cancelRegistration, clearZoomCache, personalJoinUrl, ZoomClient, zoomCredentials, zoomRefundedIn } from "../lib/zoom";
+import { cancelRegistration, clearZoomCache, personalJoinUrl, ZoomClient, zoomBlocked, zoomCredentials, zoomRefundFlag } from "../lib/zoom";
 
 type Reg = { id: string; email: string; join_url: string; status: "approved" | "pending" | "denied" | "cancelled" };
 
@@ -84,10 +84,19 @@ describe("zoom registration (#68)", () => {
     await assert.rejects(personalJoinUrl(api, "83212345678", pat), (e: Error) => /HTTP 500/.test(e.message) && !e.message.includes("pat@"));
   });
 
-  it("the refund block in Clerk metadata is per offering, own keys only", () => {
-    assert.equal(zoomRefundedIn({ zoomRefunded: { spring: true } }, "spring"), true);
-    assert.equal(zoomRefundedIn({ zoomRefunded: { spring: true } }, "fall"), false);
-    assert.equal(zoomRefundedIn({ zoomRefunded: {} }, "constructor"), false);
-    assert.equal(zoomRefundedIn(undefined, "spring"), false);
+  it("a refund blocks new registrations until access is restored", () => {
+    const flag = zoomRefundFlag({ zoomRefunded: { spring: { session: "cs_1", at: "2027-01-01T00:00:00Z" } } }, "spring")!;
+    assert.deepEqual(flag, { session: "cs_1", at: "2027-01-01T00:00:00Z" });
+    assert.equal(zoomRefundFlag({ zoomRefunded: {} }, "constructor"), null);
+    const t = Date.parse("2027-01-01T00:30:00Z");
+    const later = Date.parse("2027-01-02T00:00:00Z");
+    assert.equal(zoomBlocked(null, [], false, t), false);
+    // Deploy lag: the refunded record still shows as paid, the flag wins.
+    assert.equal(zoomBlocked(flag, [{ stripeSession: "cs_1" }], false, t), true);
+    assert.equal(zoomBlocked(flag, [{ stripeSession: "cs_1", refund: {} }], false, later), true);
+    // Restored: refund file deleted (after the lag), a manual row, or another purchase.
+    assert.equal(zoomBlocked(flag, [{ stripeSession: "cs_1" }], false, later), false);
+    assert.equal(zoomBlocked(flag, [{ stripeSession: "cs_1", refund: {} }], true, later), false);
+    assert.equal(zoomBlocked(flag, [{ stripeSession: "cs_1", refund: {} }, { stripeSession: "cs_2" }], false, later), false);
   });
 });

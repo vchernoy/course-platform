@@ -3,7 +3,7 @@ import { customerOfOffering } from "@/lib/content-roots";
 import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
 import { loadManualStudentsForCustomer, normalizeEmail } from "@/lib/students";
 import { formatMeetingId, type LiveSession } from "@/lib/live-sessions";
-import { cancelRegistration, personalJoinUrl, ZoomClient, zoomCredentials, zoomRefundedIn } from "@/lib/zoom";
+import { cancelRegistration, personalJoinUrl, ZoomClient, zoomBlocked, zoomCredentials, zoomRefundFlag, type ZoomRefundFlag } from "@/lib/zoom";
 
 const clients = new Map<string, ZoomClient>();
 
@@ -38,14 +38,13 @@ export async function liveForViewer(
     console.error(`[zoom] ${offeringSlug}: registration is on but Zoom credentials are not set`);
     return { live: rest, joinNote: "unavailable" };
   }
-  if (refundedBuyer(customer!, offeringSlug, viewer.email)) {
-    // A refunded buyer may still open the lesson for a while (deploy lag, the post-payment grant);
-    // registering them would undo the cancellation the refund made.
-    return { live: rest, joinNote: "unavailable" };
-  }
   try {
     const user = await currentUser().catch(() => null);
-    if (zoomRefundedIn(user?.privateMetadata, offeringSlug)) return { live: rest, joinNote: "unavailable" };
+    // A refunded buyer may still open the lesson for a while (deploy lag, the post-payment grant):
+    // registering them would undo the cancellation the refund made.
+    if (refundBlocks(customer!, offeringSlug, viewer.email, zoomRefundFlag(user?.privateMetadata, offeringSlug))) {
+      return { live: rest, joinNote: "unavailable" };
+    }
     const firstName = user?.firstName?.trim() || viewer.email.split("@")[0]!.slice(0, 60);
     const lastName = user?.lastName?.trim() || undefined;
     const url = await personalJoinUrl(api, reg.meetingId, { email: viewer.email, firstName, lastName });
@@ -58,14 +57,16 @@ export async function liveForViewer(
 }
 
 /**
- * Whether this person's only claim to the offering is a refunded purchase: a refund record for them,
- * no paid record still standing, and no hand-added students.yaml row for it.
+ * Whether a refund keeps this person from a new registration: the Clerk flag (live, set by the
+ * refund webhook), or deployed records showing only a refunded purchase. Restored access (a
+ * students.yaml row, another purchase, a deleted refund file) lifts it.
  */
-export function refundedBuyer(customer: string, offeringSlug: string, email: string): boolean {
+export function refundBlocks(customer: string, offeringSlug: string, email: string, flag: ZoomRefundFlag | null): boolean {
   const e = normalizeEmail(email);
   const mine = loadAllEnrollmentRecords(customer).filter((r) => r.offering === offeringSlug && normalizeEmail(r.email) === e);
-  if (!mine.some((r) => r.refund) || mine.some((r) => !r.refund)) return false;
-  return !loadManualStudentsForCustomer(customer).students.some((s) => normalizeEmail(s.email) === e && s.offerings.includes(offeringSlug));
+  const manual = loadManualStudentsForCustomer(customer).students.some((s) => normalizeEmail(s.email) === e && s.offerings.includes(offeringSlug));
+  if (zoomBlocked(flag, mine, manual)) return true;
+  return !manual && mine.some((r) => r.refund) && !mine.some((r) => !r.refund);
 }
 
 /**
@@ -80,9 +81,11 @@ export async function cancelZoomForRefund(customer: string, offering: { modules:
   for (const id of meetings) await cancelRegistration(api, id, email);
 }
 
-/** Sets or clears the refund block for one offering (deep-merged; null removes the key). */
-export async function markZoomRefunded(userId: string, offeringSlug: string, refunded: boolean): Promise<void> {
-  const user = await (await clerkClient()).users.getUser(userId);
-  if (!refunded && !zoomRefundedIn(user.privateMetadata, offeringSlug)) return;
-  await (await clerkClient()).users.updateUserMetadata(userId, { privateMetadata: { zoomRefunded: { [offeringSlug]: refunded ? true : null } } });
+/** Sets (with the refunded checkout) or clears the refund block for one offering; idempotent. */
+export async function markZoomRefunded(userId: string, offeringSlug: string, session: string | null): Promise<void> {
+  const clerk = await clerkClient();
+  const current = zoomRefundFlag((await clerk.users.getUser(userId)).privateMetadata, offeringSlug);
+  if (session ? current?.session === session : !current) return; // keep the first `at`
+  const value = session ? { session, at: new Date().toISOString() } : null;
+  await clerk.users.updateUserMetadata(userId, { privateMetadata: { zoomRefunded: { [offeringSlug]: value } } });
 }

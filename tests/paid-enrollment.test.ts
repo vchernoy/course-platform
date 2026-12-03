@@ -325,15 +325,17 @@ describe("refunds (charge.refunded)", () => {
     assert.equal(refundRecordPath(d.refunds[0]!.refund), `config/refunds/2027-03/${SESSION}.yaml`);
   });
 
-  it("runs the after-refund step once, with the buyer's email, and never fails the webhook for it", async () => {
+  it("runs the after-refund step on every delivery, and its failure makes Stripe retry", async () => {
     const calls: string[] = [];
-    const d = { ...deps(), afterRefunded: async (customer: string, refund: RefundRecord, buyer: { email: string; userId: string }) => {
-      calls.push(`${customer} ${refund.offering} ${buyer.email} ${buyer.userId}`);
-      throw new Error("Zoom down");
+    let fail = true;
+    const d = { ...deps(), afterRefunded: async (customer: string, refund: RefundRecord, buyer: { email: string; userId: string; stripeSession: string }) => {
+      calls.push(`${customer} ${refund.offering} ${buyer.email} ${buyer.userId} ${buyer.stripeSession}`);
+      if (fail) throw new Error("Zoom down");
     } };
-    assert.equal((await handleStripeEvent(refundEvent({}), d)).result, "refunded");
+    await assert.rejects(handleStripeEvent(refundEvent({}), d), /Zoom down/);
+    fail = false;
     assert.equal((await handleStripeEvent(refundEvent({}), d)).result, "already-refunded");
-    assert.deepEqual(calls, ["acme spring-2027 buyer@example.com user_123"]);
+    assert.deepEqual(calls, [`acme spring-2027 buyer@example.com user_123 ${SESSION}`, `acme spring-2027 buyer@example.com user_123 ${SESSION}`]);
   });
 
   it("keeps access on a partial refund and ignores payments that aren't our checkouts", async () => {

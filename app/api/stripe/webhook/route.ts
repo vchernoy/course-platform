@@ -43,7 +43,7 @@ export async function POST(request: Request) {
       // the welcome email (no-op without a Resend key). Independent: one failing doesn't skip the other.
       afterRecorded: async (customer, record) => {
         // A new purchase lifts an earlier refund's Zoom block for this offering.
-        if (record.userId) await markZoomRefunded(record.userId, record.offering, false).catch((e) => console.error(`[zoom] unblock failed: ${e instanceof Error ? e.message : String(e)}`));
+        if (record.userId) await markZoomRefunded(record.userId, record.offering, null).catch((e) => console.error(`[zoom] unblock failed: ${e instanceof Error ? e.message : String(e)}`));
         const [kit] = await Promise.allSettled([
           kitSubscribe(customer, record.email, [kitTags.student(record.offering)], { firstName: record.name?.split(/\s+/)[0] }),
           (async () => {
@@ -63,7 +63,7 @@ export async function POST(request: Request) {
       afterRefunded: async (customer, refund, buyer) => {
         // Durable at once (the deployed records lag): no new Zoom registration for this offering (#68).
         const steps = await Promise.allSettled([
-          markZoomRefunded(buyer.userId, refund.offering, true),
+          markZoomRefunded(buyer.userId, refund.offering, buyer.stripeSession),
           cancelZoomForRefund(customer, loadOffering(refund.offering), buyer.email),
         ]);
         const failed = steps.find((x) => x.status === "rejected");
