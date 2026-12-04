@@ -7,6 +7,7 @@ import { markRewardPaidManually, payRewardAsCashback, REWARD_REFUND_KIND } from 
 import { referralDiscountRule } from "../lib/referral-profile";
 import {
   cashbackCandidates,
+  courseStartMs,
   cashbackRoom,
   rateAt,
   referralPayoutPath,
@@ -134,7 +135,46 @@ describe("the reward ledger", () => {
     assert.equal(by.get(voided.stripeSession)!.status, "void");
     assert.equal(by.get(paidThenRefunded.stripeSession)!.status, "paid");
     assert.equal(by.get(paidThenRefunded.stripeSession)!.refundedAfterPayout, true);
-    assert.deepEqual(rewardTotals(rows), { holding: { usd: 2000 }, due: { usd: 2000 }, paid: { usd: 2000 } });
+    // The reward paid for the refunded purchase is taken off the next due one.
+    assert.equal(by.get(due.stripeSession)!.offsetMinor, 2000);
+    assert.deepEqual(rewardTotals(rows), { holding: { usd: 2000 }, due: { usd: 0 }, paid: { usd: 2000 } });
+  });
+  it("is due holdDays after the course starts, or after the payment for late joiners; waits without a start", () => {
+    const start = Date.parse("2027-02-06T00:00:00Z"); // a Saturday
+    const early = rec({ referredBy: REF, offering: "spring", paidAt: "2027-01-10T10:00:00Z" });
+    const late = rec({ referredBy: REF, offering: "spring", paidAt: "2027-02-20T10:00:00Z" });
+    const noDate = rec({ referredBy: REF, offering: "someday", paidAt: "2027-01-10T10:00:00Z" });
+    const startOf = (o: string) => (o === "spring" ? start : null);
+    const rows = referralRewards([early, late, noDate], new Map(), rulesFor, Date.parse("2027-02-21T00:00:00Z"), startOf);
+    const by = new Map(rows.map((r) => [r.referredSession, r]));
+    assert.equal(by.get(early.stripeSession)!.dueAtMs, Date.parse("2027-02-20T00:00:00Z"));
+    assert.equal(by.get(early.stripeSession)!.status, "due");
+    assert.equal(by.get(late.stripeSession)!.dueAtMs, Date.parse("2027-03-06T10:00:00Z"));
+    assert.equal(by.get(late.stripeSession)!.status, "holding");
+    assert.equal(by.get(noDate.stripeSession)!.dueAtMs, null);
+    assert.equal(by.get(noDate.stripeSession)!.status, "holding");
+    assert.equal(courseStartMs("2027-02-06"), start);
+    assert.equal(courseStartMs("soon"), null);
+  });
+  it("takes a refunded paid reward off later rewards until it is made up, then pays in full", () => {
+    const paidAt = new Date(T0 - 60 * DAY).toISOString();
+    const refunded = rec({ referredBy: REF, paidAt, amount: 3000, refund: { stripeSession: "y", offering: "course-a", refundedAt: new Date(T0).toISOString(), source: "stripe" } });
+    const pay = (session: string, amount: number, offset?: number): ReferralPayout => ({
+      referredSession: session, offering: "course-a", referrer: REF, amount, currency: "usd", method: amount ? "manual" : "offset", paidAt, source: "platform", ...(offset ? { offset } : {}),
+    });
+    const a = rec({ referredBy: REF, paidAt: new Date(T0 - 40 * DAY).toISOString() });
+    const b = rec({ referredBy: REF, paidAt: new Date(T0 - 30 * DAY).toISOString() });
+    const c = rec({ referredBy: REF, paidAt: new Date(T0 - 20 * DAY).toISOString() });
+    const payouts = new Map([[refunded.stripeSession, pay(refunded.stripeSession, 2000)]]);
+    let rows = referralRewards([refunded, a, b, c], payouts, rulesFor, T0);
+    const amt = (rs: typeof rows, r: Rec) => rs.find((x) => x.referredSession === r.stripeSession)!;
+    assert.deepEqual([amt(rows, a).amountMinor, amt(rows, b).amountMinor, amt(rows, c).amountMinor], [0, 2000, 2000]);
+    // `a` settled by offset: the debt is made up, `b` and `c` are paid in full.
+    payouts.set(a.stripeSession, pay(a.stripeSession, 0, 2000));
+    rows = referralRewards([refunded, a, b, c], payouts, rulesFor, T0);
+    assert.equal(amt(rows, a).status, "paid");
+    assert.deepEqual([amt(rows, b).amountMinor, amt(rows, c).amountMinor], [2000, 2000]);
+    assert.throws(() => validateReferralPayout({ ...pay("cs_test_ABCDEFGHIJKL", 0), method: "offset" }), /offset/);
   });
   it("uses the rate of the referred payment's day, at most what was paid", () => {
     const late = rec({ referredBy: REF, paidAt: "2027-07-01T00:00:00Z" });
@@ -366,6 +406,16 @@ describe("cashback", () => {
     const r = await markRewardPaidManually("c", referred.stripeSession, { ...deps, stripe });
     assert.equal(r.result, "unavailable");
     assert.equal(written.length, 0);
+  });
+  it("records an offset instead of paying when the whole reward is owed back", async () => {
+    const { referred, fake, written, deps } = setup();
+    const refundedPaid = rec({ referredBy: REF, paidAt: new Date(T0 - 60 * DAY).toISOString(), refund: { stripeSession: "y", offering: "course-a", refundedAt: new Date(T0).toISOString(), source: "stripe" } });
+    const earlier: ReferralPayout = { referredSession: refundedPaid.stripeSession, offering: "course-a", referrer: REF, amount: 2000, currency: "usd", method: "manual", paidAt: new Date(T0 - 40 * DAY).toISOString(), source: "platform" };
+    const records = [...deps.records, refundedPaid];
+    const rewards = referralRewards(records, new Map([[earlier.referredSession, earlier]]), (o) => rewardsFor(settings, o), T0);
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, { ...deps, records, rewards }), { result: "paid", method: "offset" });
+    assert.equal(fake.calls.refunds, 0);
+    assert.deepEqual([written[0]!.method, written[0]!.amount, written[0]!.offset], ["offset", 0, 2000]);
   });
   it("doesn't pay rewards still in the hold", async () => {
     const { deps } = setup();
