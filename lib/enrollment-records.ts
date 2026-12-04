@@ -250,15 +250,16 @@ export function loadHouseholds(customer: string): Map<string, Household> {
 
 /**
  * Household members who have access: members of a payment that still counts (not refunded), with the
- * payer's offering and `until`. A household whose payment record is missing or for another offering
+ * payer's offering, `until` and payment day
+ * (`joined`, for limited recordings). A household whose payment record is missing or for another offering
  * grants nothing.
  */
-export function householdAccessRows(records: readonly EnrollmentRecord[], households: ReadonlyMap<string, Household>): { email: string; offering: string; until?: string; payer: string }[] {
-  const out: { email: string; offering: string; until?: string; payer: string }[] = [];
+export function householdAccessRows(records: readonly EnrollmentRecord[], households: ReadonlyMap<string, Household>): { email: string; offering: string; until?: string; joined: string; payer: string }[] {
+  const out: { email: string; offering: string; until?: string; joined: string; payer: string }[] = [];
   for (const r of records) {
     const h = households.get(r.stripeSession);
     if (!h || h.offering !== r.offering) continue;
-    for (const m of h.members) out.push({ email: m.email, offering: r.offering, ...(r.until ? { until: r.until } : {}), payer: r.email });
+    for (const m of h.members) out.push({ email: m.email, offering: r.offering, ...(r.until ? { until: r.until } : {}), joined: r.paidAt.slice(0, 10), payer: r.email });
   }
   return out;
 }

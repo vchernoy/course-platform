@@ -290,12 +290,13 @@ export function loadStudentsForCustomer(customer: string, opts: { household?: bo
   return mergeStudentsConfigs([
     ...customerConfigFiles(customer, "students.yaml").map(readStudentsFile),
     studentsFromEnrollmentRecords(records),
-    // Household members (#96): the payer's access, same offering and `until`.
+    // Household members (#96): the payer's access, same offering, `until` and recordings window.
     {
       students: (opts.household === false ? [] : householdAccessRows(records, loadHouseholds(customer))).map((m) => ({
         email: m.email,
         offerings: [m.offering],
         ...(m.until ? { until: { [m.offering]: m.until } } : {}),
+        recordings: { [m.offering]: [{ joined: m.joined }] },
       })),
     },
     studentsFromCreditEnrollments(loadCreditEnrollments(customer)),

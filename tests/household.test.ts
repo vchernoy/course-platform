@@ -67,7 +67,7 @@ describe("household members (#96)", () => {
 
   it("access: members get the payer's offering and until; a refunded or missing payment grants nothing", () => {
     const households = foldHousehold([ev({ kind: "approve", by: "owner@x.com" })]);
-    assert.deepEqual(householdAccessRows([rec()], households), [{ email: "pat@mail.net", offering: "c", until: "2027-07-01", payer: "payer@mail.net" }]);
+    assert.deepEqual(householdAccessRows([rec()], households), [{ email: "pat@mail.net", offering: "c", until: "2027-07-01", joined: "2027-03-01", payer: "payer@mail.net" }]);
     assert.deepEqual(householdAccessRows([], households), []); // refunded records aren't passed in
     assert.deepEqual(householdAccessRows([rec({ offering: "other" })], households), []);
   });
@@ -184,6 +184,8 @@ describe("household events in a folder source: live state, serialized writes, ac
     put(path.join(tmp, "acme-users/config/discounts.yaml"), "groups:\n  past:\n    offerings: [c]\ndiscounts: []\n");
     assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), true);
     assert.ok(loadStudentsForCustomer("acme").students.some((x) => x.email === "pat@mail.net"));
+    // Same recordings window as the payer: joined on the payment day.
+    assert.deepEqual(loadStudentsForCustomer("acme").students.find((x) => x.email === "pat@mail.net")?.recordings, { c: [{ joined: "2027-03-01" }] });
     assert.ok(!loadStudentsForCustomer("acme", { household: false }).students.some((x) => x.email === "pat@mail.net"));
     assert.ok(!kitSyncPlan("acme").has("pat@mail.net"));
   });
