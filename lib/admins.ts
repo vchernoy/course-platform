@@ -583,3 +583,17 @@ export function canAdminSeeEnrollmentsFromConfig(config: AdminsConfig, email: st
   if (!access || !isSafeSlug(offeringSlug)) return false;
   return access.assignments.some((a) => a.role === "owner" && assignmentGrantsOfferingSlug(a, offeringSlug));
 }
+
+/** Publishing a lesson or page draft (#7): owners only, on an assignment that grants this offering. */
+export function canAdminPublishOfferingFromConfig(config: AdminsConfig, email: string | undefined, offeringSlug: string): boolean {
+  const access = getAdminAccessFromConfig(config, email);
+  if (!access || !isSafeSlug(offeringSlug)) return false;
+  return access.assignments.some((a) => a.role === "owner" && assignmentGrantsOfferingSlug(a, offeringSlug));
+}
+
+/** Publishing a site page draft (#7): owners only, on an assignment that grants this site. */
+export function canAdminPublishSiteFromConfig(config: AdminsConfig, email: string | undefined, siteSlug: string): boolean {
+  const access = getAdminAccessFromConfig(config, email);
+  if (!access || !isSafeSlug(siteSlug)) return false;
+  return access.assignments.some((a) => a.role === "owner" && assignmentGrantsSiteSlug(a, siteSlug));
+}

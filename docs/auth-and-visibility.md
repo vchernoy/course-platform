@@ -87,6 +87,22 @@ Require a signed-in Clerk user; authorization uses **[`config/admins.yaml`](../c
 
 See [Admin authoring](./admin-authoring.md) for validation rules and helpers.
 
+### Authorization matrix (#7)
+
+Every check runs on the server, in the page or server action itself, and is scoped to the exact offering or site. A role on one assignment never applies to another: an owner of course B who edits course A can't publish A. The default is deny.
+
+| Action | Offering: owner | Offering: editor | Offering: viewer | Check |
+|---|:-:|:-:|:-:|---|
+| `content.read`: admin pages, preview | ✓ | ✓ | ✓ | `canAdminAccessOffering` |
+| `content.edit`: save and discard drafts | ✓ | ✓ | — | `canAdminMutateOffering` |
+| `content.publish`: publish a draft (local) | ✓ | — | — | `canAdminPublishOffering` |
+| `enrollment.read`: enrollments, payments, household, Telegram setup | ✓ | — | — | `canAdminSeeEnrollments` |
+| Help questions inbox, self-test results | ✓ | ✓ | — | `canAdminMutateOffering` |
+
+Sites work the same way with `canAdminAccessSite`, `canAdminMutateSite` and `canAdminPublishSite`. A `platform` assignment grants every offering and site of that customer, with its role.
+
+The table is tested in [`tests/rbac-matrix.test.ts`](../tests/rbac-matrix.test.ts), together with forged slugs, mixed assignments and signed-out callers. The same file fails if any exported server action in a `"use server"` file makes no policy check.
+
 ## Owners and editors on course pages
 
 Owners and editors of an offering (`config/admins.yaml`) can open `/offerings/<slug>/…` without a `students.yaml` row, and they also see draft and scheduled pages ([Draft and scheduled pages](./content-layout.md#draft-and-scheduled-pages)). Viewers and students see only released pages. Checks: `canViewOffering` and `loadOfferingForViewer` in [`lib/authz.ts`](../lib/authz.ts).

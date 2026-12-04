@@ -47,11 +47,12 @@ A **reference copy** of an all-legacy admins file (same shape as an earlier `con
 - `emailIsAdmin` / `canAccessAdmin` — any configured admin row.
 - `getAdminAccess` — returned **`AdminAccess`** has **`role`** (max across assignments: viewer &lt; editor &lt; owner) plus **`assignments`** (normalized list).
 - `canAdminAccessOffering(email, offeringSlug)` — gate **`/admin/offerings/[slug]`** and lesson preview.
-- `canAdminMutateOffering(email, offeringSlug)` — lesson draft edit page and save/discard/publish actions; requires **`owner`** or **`editor`** on an assignment that **grants this offering** (`platform` / **`wildcard_offerings`** / scoped **`offering`**). **viewer** never qualifies.
+- `canAdminPublishOffering(email, offeringSlug)` / `canAdminPublishSite(email, siteSlug)` — **Publish locally**: **`owner`** only, on an assignment that grants this offering or site (#7). Editors save and discard; the editor shows them "Only owners can publish". Owners see a **Drafts by other admins** panel on the same edit page (each draft's author, time and source) and publish one from there; a draft whose published file changed since it was started can't be published until its author saves it again.
+- `canAdminMutateOffering(email, offeringSlug)` — lesson draft edit page and save/discard actions; requires **`owner`** or **`editor`** on an assignment that **grants this offering** (`platform` / **`wildcard_offerings`** / scoped **`offering`**). **viewer** never qualifies.
 - `listAdminAllowedOfferingSlugs(email, allOfferingSlugs)` — drives **`/admin/offerings`**.
 - `canAdminAccessSite(email, siteSlug)` — gate **`/admin/sites/[siteSlug]`**.
 - `listAdminAllowedSiteSlugs(email, allSiteSlugs)` — drives **`/admin/sites`**.
-- `canAdminMutateSite(email, siteSlug)` — site page draft edit page and save/discard/publish actions, plus **Phase 4A** published site page create/delete on disk; requires **`owner`** or **`editor`** on an assignment that **grants this site** (`platform` / **`wildcard_sites`** / scoped **`site`**). **Offering-only** editors do not qualify; **viewer** never qualifies.
+- `canAdminMutateSite(email, siteSlug)` — site page draft edit page and save/discard actions, plus **Phase 4A** published site page create/delete on disk; requires **`owner`** or **`editor`** on an assignment that **grants this site** (`platform` / **`wildcard_sites`** / scoped **`site`**). **Offering-only** editors do not qualify; **viewer** never qualifies.
 
 [`lib/admins.ts`](../lib/admins.ts) holds pure parsers plus **`…FromConfig`** helpers — useful for tests and offline validation; route handlers and server actions should prefer **`admin-auth`** wrappers above.
 

@@ -2,7 +2,9 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
 import { AdminMdxDraftEditor } from "@/components/admin/AdminMdxDraftEditor";
-import { canAdminMutateOffering } from "@/lib/admin-auth";
+import { OthersDraftsPanel } from "@/components/admin/OthersDraftsPanel";
+import { othersDrafts } from "@/lib/others-drafts";
+import { canAdminMutateOffering, canAdminPublishOffering, offeringDraftAuthors } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { createDraftRepository, getDraftStatus } from "@/lib/drafts";
 import {
@@ -98,8 +100,11 @@ export default async function AdminLessonDraftEditPage({ params }: Props) {
   const draft = await repo.getDraft(draftTarget, email);
 
   const draftStatus = await getDraftStatus(draftTarget, email, publishedSource, repo);
+  // Owners see and publish what editors saved (#7).
+  const others = canAdminPublishOffering(email, offeringSlug) ? await othersDrafts(repo, draftTarget, offeringDraftAuthors(offeringSlug), email, publishedSource) : [];
 
-  const publishBlockedReason = localPublishDisabledReason();
+  // Editors save and discard drafts; only owners publish (#7).
+  const publishBlockedReason = localPublishDisabledReason() ?? (canAdminPublishOffering(email, offeringSlug) ? null : "Only owners can publish. Save your draft and ask an owner to publish it.");
   const storagePhrase = draftSaveStoragePhrase();
 
   const editorSource = draft?.source ?? publishedSource;
@@ -206,6 +211,7 @@ export default async function AdminLessonDraftEditPage({ params }: Props) {
           }
         />
       </div>
+      <OthersDraftsPanel variant="lesson" offeringSlug={offeringSlug} lessonSlug={lessonSlug} drafts={others} publishDisabledReason={localPublishDisabledReason()} />
     </main>
   );
 }
