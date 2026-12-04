@@ -216,6 +216,29 @@ describe("telegram bot (#97)", () => {
     assert.match(String(g.calls.at(-1)!.body.text), /try again/);
   });
 
+  it("a group chat named by two offerings (another customer copied its id) is paused: no invites, approvals or removals", async () => {
+    const shared = (f: ReturnType<typeof fakeDeps>) => {
+      f.deps.groups = () => [
+        { slug: "intruder", title: "Copied", chatId: CHAT },
+        { slug: "basics", title: "Investing basics", chatId: CHAT },
+      ];
+      return f;
+    };
+    const users = { [UID]: { id: UID, email: "pat@mail.net", telegram: { id: 111, linkedAt: "x" } } };
+    const j = shared(fakeDeps(users, { "pat@mail.net": ["intruder"] }));
+    await handleUpdate(join(111, inviteName(UID)!), j.deps);
+    assert.ok(!j.calls.some((c) => c.method === "approveChatJoinRequest"));
+
+    const s = shared(fakeDeps({ [UID]: { id: UID, email: "pat@mail.net", telegram: null } }, { "pat@mail.net": ["intruder"] }));
+    await handleUpdate(start(`/start ${signStartToken(SECRET, UID, NOW)}`), s.deps);
+    assert.ok(!s.calls.some((c) => c.method === "createChatInviteLink"));
+
+    const members: BotUser[] = [{ id: "user_a1234567890", email: "real@mail.net", telegram: { id: 1, linkedAt: "x", chats: { [CHAT]: "basics" } } }];
+    const c = shared(fakeDeps({}, { "real@mail.net": ["basics"] }));
+    assert.equal(await removeExpiredMembers(members, c.deps), 0);
+    assert.deepEqual(c.calls, []);
+  });
+
   it("when made an admin of a group, the bot posts the group's id there", async () => {
     const f = fakeDeps({}, {});
     await handleUpdate({ my_chat_member: { chat: { id: -1007777777777, type: "supergroup" }, new_chat_member: { status: "administrator", user: { id: 1, is_bot: true } } } }, f.deps);

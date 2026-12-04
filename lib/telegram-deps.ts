@@ -1,20 +1,16 @@
 import { clerkClient } from "@clerk/nextjs/server";
 import { sendAlert } from "@/lib/alerts";
 import { listOfferingSlugs, loadOffering, offeringReleased } from "@/lib/offerings";
-import { emailHasOfferingAccess, normalizeEmail } from "@/lib/students";
+import { emailHasOfferingAccess } from "@/lib/students";
 import { parseTelegramLink, TelegramApi, type TelegramConfig } from "@/lib/telegram";
-import type { BotDeps, BotUser, GroupOffering } from "@/lib/telegram-bot";
+import { sharedChats, type BotDeps, type BotUser, type GroupOffering } from "@/lib/telegram-bot";
+import { verifiedAccountEmail } from "@/lib/verified-email";
 
 type ClerkUser = Awaited<ReturnType<Awaited<ReturnType<typeof clerkClient>>["users"]["getUser"]>>;
 
-/** Same choice as getCurrentUserEmail: the primary email, else the first verified one. */
-function emailOf(user: ClerkUser): string | undefined {
-  const primary = user.primaryEmailAddress?.emailAddress ?? user.emailAddresses.find((a) => a.verification?.status === "verified")?.emailAddress;
-  return primary ? normalizeEmail(primary) : undefined;
-}
-
 export function toBotUser(user: ClerkUser): BotUser {
-  const email = emailOf(user);
+  // Same choice as getCurrentUserEmail: only a verified address counts (#91).
+  const email = verifiedAccountEmail(user);
   return { id: user.id, ...(email ? { email } : {}), telegram: parseTelegramLink((user.privateMetadata as Record<string, unknown> | undefined)?.telegram) };
 }
 
@@ -28,6 +24,10 @@ export function telegramGroups(): GroupOffering[] {
     } catch {
       // logged where offerings are loaded for pages
     }
+  }
+  for (const chatId of sharedChats(out)) {
+    const slugs = out.filter((g) => g.chatId === chatId).map((g) => g.slug);
+    console.error(`[telegram] group ${chatId} is named by several offerings (${slugs.join(", ")}); it is paused until only one names it`);
   }
   return out;
 }
