@@ -116,9 +116,54 @@ On `/p/<course>`, signed in and not yet enrolled:
 
 ## Referral links
 
-Any signed-in user can open **Dashboard → Share a course** and copy their own link to each **public** course that's open for enrollment **with platform checkout** (`enrollment.amount`; a `paymentUrl` course can't carry the referral to the payment): `/p/<course>?ref=<code>`. The code names their account and is signed, so nobody can make one up for someone else (rotating `REFERRAL_SECRET` in Vercel invalidates every link; without it the Clerk secret key signs them).
+Students (by default) open **Dashboard → Share a course** and copy their own link to each **public** course that's open for enrollment **with platform checkout** (`enrollment.amount`; a `paymentUrl` course can't carry the referral to the payment): `/p/<course>?ref=<code>`. The code names their account and is signed, so nobody can make one up for someone else. Rotating `REFERRAL_SECRET` in Vercel invalidates every link; without it, the Clerk secret key signs them.
 
-- **Remembering:** whoever opens such a link keeps the code for 30 days in a cookie; the last link clicked wins.
-- **When they pay:** the enrollment record gets `referredBy: <referrer's user id>` (no email). Not counted: the referrer themselves (same account or email), and buyers who were this customer's students before.
-- **Reports:** the referrer sees counts on their Share a course page (never who bought). Owners see **Admin → the course → Referrals**: per referrer, paid and refunded purchases, what was paid, and what is **settled** (past the 14-day refund window).
+### Settings: `config/referrals.yaml`
+
+The file lives in the customer's private users repo. Every key is optional; without the file, the defaults shown apply:
+
+```yaml
+attribution: first        # first | last: which click gets the credit
+windowDays: 60            # a click counts for purchases within this many days (1–365)
+share: enrolled           # who gets links: enrolled (this course) | enrolledAny (any course
+                          # of this customer) | approved (promoters only) | anyone (signed in)
+eligible: newCustomers    # newCustomers: never bought this course | newAccounts: also
+                          # signed up after the click
+promoters: [blogger@example.com]   # may share without enrolling
+disabled: [spammer@example.com]    # their links stop counting (and disappear from their page)
+offerings:                # per course, overriding the keys above (not the lists)
+  my-course: { attribution: last, windowDays: 30 }
+```
+
+"Enrolled" means paid and not refunded, or a `students.yaml` row for the course. Alumni rows count.
+
+### How a click is attributed
+
+- **Recording:** a click is kept per course, with both the first and the last link opened. Until the visitor signs in, it lives in a cookie. On sign-in (dashboard, the course page, or checkout), the clicks move into their Clerk profile (`privateMetadata.referrals`) with the referrer's verified user id, so they survive a new device. Self-clicks and bad codes are dropped.
+- **At checkout:** the counting click is the first or the last, per `attribution`, inside `windowDays`. If the first click is too old, the last one can still count. The purchase is credited only if all of these hold:
+  - the referrer's link still counts (`share`, `promoters`, not `disabled`);
+  - the buyer isn't the referrer (same account or email);
+  - the buyer is new to the course (`eligible`). A refunded purchase or a `students.yaml` row means not new.
+
+  The enrollment record gets `referredBy: <referrer's user id>` (no email). Nothing ever blocks the checkout.
+
+### Clicks and conversion
+
+These need Upstash Redis from the Vercel Marketplace (`KV_REST_API_URL` / `KV_REST_API_TOKEN`). Without it, nothing is counted and the rest works.
+
+- Per course and referrer the platform keeps:
+  - clicks;
+  - people: an estimate of different browsers, from an anonymous random cookie;
+  - sign-ups: accounts created after the click;
+  - the referring sites' host names.
+- No IP addresses, names or emails are stored. Clicks from link previews (Telegram, WhatsApp, Facebook…) and bots aren't counted.
+
+### Reports
+
+- **The referrer** sees, on their Share a course page: clicks, people, sign-ups, paid and settled purchases. They never see who clicked or bought.
+- **Owners** see **Admin → the course → Referrals**. Per referrer (email):
+  - clicks, people and sign-ups;
+  - paid purchases, the people → paid rate, refunds, amounts, and **settled** purchases (past the 14-day refund window);
+  - the top sources;
+  - the settings in effect, and whether the link is disabled.
 - **Rewards:** worked out and paid by hand from that report for now. Promoters must disclose that they may earn a reward; the page reminds them.

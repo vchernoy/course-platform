@@ -9,9 +9,8 @@ import { isPublicOfferingLanding, loadOffering } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { stripeCheckoutConfigured, stripeClient } from "@/lib/stripe";
-import { REF_COOKIE, referralCredit, referralSecret, verifyReferralCode } from "@/lib/referrals";
-import { loadManualStudentsForCustomer, normalizeEmail } from "@/lib/students";
-import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
+import { REF_COOKIE } from "@/lib/referrals";
+import { referrerForPurchase, syncReferralProfile } from "@/lib/referral-profile";
 
 /**
  * "Pay & enroll" (a form POST from /p/<slug>): creates a Stripe Checkout Session for the signed-in
@@ -69,7 +68,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (quote?.invalidCodes.length) return back("code");
 
   try {
-    const referredBy = await referrerFor(request, { customer, userId, email });
+    const referredBy = await referrerFor(request, { customer, offeringSlug, userId, email });
     const session = await stripe.checkout.sessions.create(
       buildCheckoutSessionParams({ offeringSlug, offering, customer, userId, email, origin, quote, referredBy })
     );
@@ -82,28 +81,18 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 }
 
 /**
- * The referrer of this purchase from the referral cookie (#24), or null: bad or missing code, the
- * buyer themselves, or a buyer who has been this customer's student before. Never blocks checkout.
+ * The referrer of this purchase (#24): the browser's clicks are moved into the buyer's profile
+ * first, then the counting click decides (lib/referral-profile.ts). Never blocks checkout.
  */
-async function referrerFor(request: NextRequest, buyer: { customer: string; userId: string; email: string }): Promise<string | null> {
-  const ref = verifyReferralCode(referralSecret(), request.cookies.get(REF_COOKIE)?.value);
-  if (!ref || ref === buyer.userId) return null;
+async function referrerFor(
+  request: NextRequest,
+  buyer: { customer: string; offeringSlug: string; userId: string; email: string }
+): Promise<string | null> {
   try {
-    const referrer = await (await clerkClient()).users.getUser(ref);
-    // Ever a student: hand-added rows, or any paid record, refunded ones included.
-    const e = normalizeEmail(buyer.email);
-    const buyerWasStudent =
-      loadManualStudentsForCustomer(buyer.customer).students.some((s) => normalizeEmail(s.email) === e) ||
-      // By email or by account (an email can change; the Clerk user id doesn't).
-      loadAllEnrollmentRecords(buyer.customer).some((r) => normalizeEmail(r.email) === e || r.userId === buyer.userId);
-    return referralCredit({
-      referrerUserId: ref,
-      referrerEmail: referrer.primaryEmailAddress?.emailAddress ?? null,
-      buyerUserId: buyer.userId,
-      buyerEmail: buyer.email,
-      buyerWasStudent,
-    });
+    const user = await (await clerkClient()).users.getUser(buyer.userId);
+    const referrals = await syncReferralProfile(user, request.cookies.get(REF_COOKIE)?.value);
+    return await referrerForPurchase(buyer.customer, buyer.offeringSlug, { userId: buyer.userId, email: buyer.email, createdAtMs: user.createdAt, referrals });
   } catch {
-    return null; // deleted referrer, or Clerk unreachable: no credit
+    return null; // Clerk unreachable: no credit
   }
 }

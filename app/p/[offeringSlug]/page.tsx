@@ -22,6 +22,7 @@ import { modulesForLanding } from "@/lib/offering-release";
 import { parseCodesInput } from "@/lib/discounts";
 import { quoteForBuyer } from "@/lib/discounts-load";
 import { formatMoney, type OfferingMeta } from "@/lib/offerings";
+import { trackReferralVisit } from "@/lib/referral-visit";
 
 /** Who is looking at the page, for the enrollment button (only computed for platform checkout). */
 async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, enrollment: OfferingEnrollment | undefined, codeInput: unknown) {
@@ -59,7 +60,7 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
 
 type Props = {
   params: Promise<{ offeringSlug: string }>;
-  searchParams: Promise<{ checkout?: string | string[]; code?: string | string[] }>;
+  searchParams: Promise<{ checkout?: string | string[]; code?: string | string[]; ref?: string | string[] }>;
 };
 
 function formatBadgeLabel(format: OfferingFormat): string {
@@ -119,6 +120,9 @@ export default async function PublicOfferingLandingPage({ params, searchParams }
   if (!isPublicOfferingLanding(offering) && !teamPreview) {
     notFound();
   }
+
+  // Referral links (#24): count the click, keep it in a signed-in visitor's profile.
+  if (!teamPreview) await trackReferralVisit(offeringSlug, (await searchParams).ref);
 
   const viewAs = await viewAsFor(viewerEmail, offeringSlug);
   const dateLine = [offering.startDate, offering.endDate].filter(Boolean).join(" → ");

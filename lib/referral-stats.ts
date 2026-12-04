@@ -1,0 +1,76 @@
+/**
+ * Referral link counters (#24) in Upstash Redis (Vercel Marketplace: KV_REST_API_URL /
+ * KV_REST_API_TOKEN, or UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN). Without them nothing is
+ * counted and reports show no clicks. No personal data: per course and referrer (a Clerk user id),
+ * the click count, sign-ups, the referring sites' host names, and a HyperLogLog of anonymous
+ * browser ids for unique visitors.
+ *
+ *   ap:ref:<course>            set of referrers with clicks
+ *   ap:ref:<course>:<user>     hash: clicks, signups
+ *   ap:ref:<course>:<user>:v   HyperLogLog of browser ids
+ *   ap:ref:<course>:<user>:s   hash: referring host -> clicks
+ */
+import { Redis } from "@upstash/redis";
+
+type Env = Record<string, string | undefined>;
+
+/** The minimum of the Redis API used here (a fake in tests). */
+export type StatsStore = Pick<Redis, "sadd" | "smembers" | "hincrby" | "hgetall" | "pfadd" | "pfcount">;
+
+let cached: { key: string; store: StatsStore } | null = null;
+
+export function statsStore(env: Env = process.env): StatsStore | null {
+  const url = (env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL)?.trim();
+  const token = (env.KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN)?.trim();
+  if (!url || !token) return null;
+  if (cached?.key !== url) cached = { key: url, store: new Redis({ url, token }) };
+  return cached.store;
+}
+
+const MAX_SOURCES = 50;
+const k = (offering: string, referrer: string) => `ap:ref:${offering}:${referrer}`;
+
+export async function recordClick(store: StatsStore, offering: string, referrer: string, visitorId: string | null, source: string): Promise<void> {
+  const key = k(offering, referrer);
+  const sources = await store.hgetall<Record<string, number>>(`${key}:s`);
+  // Keep the sources list short: past 50 hosts, new ones go under "other".
+  const host = !sources || Object.hasOwn(sources, source) || Object.keys(sources).length < MAX_SOURCES ? source : "other";
+  await Promise.all([
+    store.sadd(`ap:ref:${offering}`, referrer),
+    store.hincrby(key, "clicks", 1),
+    store.hincrby(`${key}:s`, host, 1),
+    ...(visitorId ? [store.pfadd(`${key}:v`, visitorId)] : []),
+  ]);
+}
+
+export async function recordSignup(store: StatsStore, offering: string, referrer: string): Promise<void> {
+  await Promise.all([store.sadd(`ap:ref:${offering}`, referrer), store.hincrby(k(offering, referrer), "signups", 1)]);
+}
+
+export type LinkStats = { clicks: number; unique: number; signups: number; sources: Record<string, number> };
+export const NO_STATS: LinkStats = { clicks: 0, unique: 0, signups: 0, sources: {} };
+
+export async function readStats(store: StatsStore, offering: string, referrer: string): Promise<LinkStats> {
+  const key = k(offering, referrer);
+  const [h, unique, sources] = await Promise.all([
+    store.hgetall<Record<string, number | string>>(key),
+    store.pfcount(`${key}:v`),
+    store.hgetall<Record<string, number | string>>(`${key}:s`),
+  ]);
+  const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const src: Record<string, number> = {};
+  for (const [host, n] of Object.entries(sources ?? {})) src[host] = num(n);
+  return { clicks: num(h?.clicks), unique: num(unique), signups: num(h?.signups), sources: src };
+}
+
+/** Referrers with clicks on this course. */
+export async function referrersWithClicks(store: StatsStore, offering: string): Promise<string[]> {
+  return ((await store.smembers(`ap:ref:${offering}`)) ?? []).filter((x) => /^user_[A-Za-z0-9]{10,64}$/.test(x));
+}
+
+/** Top sources, most clicks first. */
+export function topSources(sources: Record<string, number>, n = 3): [string, number][] {
+  return Object.entries(sources)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, n);
+}
