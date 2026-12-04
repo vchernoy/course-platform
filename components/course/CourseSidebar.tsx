@@ -20,9 +20,9 @@ function isOfferingOverviewPath(pathname: string, offeringSlug: string): boolean
   return normalized === `/offerings/${offeringSlug}`;
 }
 
-function isOfferingSearchPath(pathname: string, offeringSlug: string): boolean {
+function isOfferingSearchPath(pathname: string, offeringSlug: string, page = "search"): boolean {
   const normalized = (pathname ?? "").replace(/\/+$/, "") || "/";
-  return normalized === `/offerings/${offeringSlug}/search`;
+  return normalized === `/offerings/${offeringSlug}/${page}`;
 }
 
 /** First path segment after `/offerings/:slug/`, or null for overview or reserved routes like `search`. */
@@ -30,7 +30,7 @@ function activeLessonSlug(pathname: string, offeringSlug: string): string | null
   const prefix = `/offerings/${offeringSlug}/`;
   if (!pathname.startsWith(prefix)) return null;
   const rest = pathname.slice(prefix.length).split("/")[0];
-  if (!rest || rest === "search") return null;
+  if (!rest || rest === "search" || rest === "help") return null;
   return rest;
 }
 
@@ -47,6 +47,10 @@ export function CourseSidebar({ course, courseSlug, donePages = [] }: Props) {
   );
   const searchActive = useMemo(
     () => isOfferingSearchPath(pathname ?? "", courseSlug),
+    [pathname, courseSlug]
+  );
+  const helpActive = useMemo(
+    () => isOfferingSearchPath(pathname ?? "", courseSlug, "help"),
     [pathname, courseSlug]
   );
   const [open, setOpen] = useState(false);
@@ -85,6 +89,20 @@ export function CourseSidebar({ course, courseSlug, donePages = [] }: Props) {
               }
             >
               Search
+            </Link>
+          </li>
+          <li>
+            <Link
+              href={`/offerings/${courseSlug}/help`}
+              onClick={() => setOpen(false)}
+              data-help-link
+              className={
+                helpActive
+                  ? "-ml-px block border-l-2 border-zinc-900 py-1.5 pl-3 text-sm font-medium text-zinc-900"
+                  : "-ml-px block border-l-2 border-transparent py-1.5 pl-3 text-sm text-zinc-600 hover:border-zinc-300 hover:text-zinc-900"
+              }
+            >
+              Help &amp; questions
             </Link>
           </li>
         </ul>

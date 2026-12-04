@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { sendAlert } from "@/lib/alerts";
-import { getCurrentUserEmail } from "@/lib/authz";
+import { canViewOffering, getCurrentUserEmail } from "@/lib/authz";
 import { PLATFORM_URL } from "@/lib/brand";
 import { customerOfOffering } from "@/lib/content-roots";
 import { loadEnrollmentRecords } from "@/lib/enrollment-records";
@@ -47,6 +47,8 @@ export async function requestHouseholdMemberAction(formData: FormData): Promise<
   const payerEmail = await getCurrentUserEmail();
   const customer = customerOfOffering(offering);
   if (!payerEmail || !customer) back(offering, "error");
+  // The payer must still have access to the class: an expired or refunded payment adds nobody.
+  if (!(await canViewOffering(payerEmail, offering))) back(offering, "error");
   const record = payerRecord(loadEnrollmentRecords(customer), offering, payerEmail);
   if (!record) back(offering, "error");
   if (formData.get("household") !== "yes") back(offering, "confirm");

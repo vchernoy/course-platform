@@ -10,10 +10,14 @@ import {
   type SelfTestQuestion,
   type SelfTestResponse,
 } from "@/lib/self-test";
+import type { SelfTestResult } from "@/lib/self-test-results";
+import { useSelfTestScope } from "@/components/mdx/SelfTestResultsContext";
 
 type Props = {
   /** Validated JSON from the ```selftest block (see lib/mdx-self-test-blocks.ts). */
   data?: string;
+  /** Hash of `data`, the key of saved results (#18). */
+  id?: string;
   /** Authoring error from the server-side parse. */
   error?: string;
 };
@@ -49,11 +53,30 @@ function answerText(q: SelfTestQuestion): string {
   }
 }
 
-export function SelfTest({ data, error }: Props) {
+function lastTime(r: SelfTestResult): string {
+  const date = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" }).format(r.day * 86_400_000);
+  return `Last time: ${r.score} of ${r.total} (${date})`;
+}
+
+export function SelfTest({ data, id, error }: Props) {
   const test = useMemo(() => parse(data), [data]);
   const baseId = useId();
   const [responses, setResponses] = useState<SelfTestResponse[]>(() => (test ? test.questions.map(() => null) : []));
   const [checked, setChecked] = useState(false);
+  const scope = useSelfTestScope();
+  const [last, setLast] = useState<SelfTestResult | undefined>(() => (id ? scope?.results[id] : undefined));
+
+  function check() {
+    setChecked(true);
+    if (!scope || !id || !test) return;
+    const result = { score: score(test, responses), total: test.questions.length };
+    // Saved in the background; the page works the same if it fails.
+    void scope.save({ offering: scope.offering, page: scope.page, id, ...result })
+      .then((ok) => {
+        if (ok) setLast({ ...result, day: Math.floor(Date.now() / 86_400_000) });
+      })
+      .catch(() => undefined);
+  }
 
   if (error) return <Problem message={error} />;
   if (!test) return <Problem message="the questions are missing or malformed." />;
@@ -177,7 +200,7 @@ export function SelfTest({ data, error }: Props) {
           <>
             <button
               type="button"
-              onClick={() => setChecked(true)}
+              onClick={check}
               disabled={answered === 0}
               className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:bg-zinc-300"
             >
@@ -186,6 +209,11 @@ export function SelfTest({ data, error }: Props) {
             <p className="text-sm text-zinc-500">
               {answered} of {total} answered
             </p>
+            {last ? (
+              <p className="text-sm text-zinc-500 sm:ml-auto" data-selftest-last>
+                {lastTime(last)}
+              </p>
+            ) : null}
           </>
         )}
       </div>

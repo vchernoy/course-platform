@@ -25,6 +25,7 @@ import { rewriteLessonAssetUrls } from "@/lib/offering-assets";
 import { remarkCalloutDirectives } from "@/lib/mdx-callouts";
 import { remarkRuNotes } from "@/lib/mdx-ru-notes";
 import { rehypeScrollableTables } from "@/lib/mdx-tables";
+import { rehypeMdxHtmlAllowlist } from "@/lib/mdx-html-allowlist";
 import { remarkActiveBlocks } from "@/lib/mdx-active-blocks";
 import { remarkSelfTestBlocks } from "@/lib/mdx-self-test-blocks";
 import type { OfferingResourceMap } from "@/lib/offering-resources";
@@ -41,6 +42,8 @@ export type CompileLessonMdxParams = {
   source: string;
   videos: OfferingVideoMap;
   resources: OfferingResourceMap;
+  /** The viewer's recordings window (#37, lib/recordings.ts); undefined: not limited. */
+  recordings?: { until: string | null; open: boolean };
 };
 
 /**
@@ -67,11 +70,18 @@ export type CompileLessonMdxParams = {
  * ---------------------------------------------------------------------------
  */
 
+/** The lesson's remark plugins: also used to parse a lesson the same way outside rendering (#18). */
+export function lessonRemarkPlugins() {
+  return [[remarkGfm, { singleTilde: false }], remarkActiveBlocks, remarkSelfTestBlocks, remarkDirective, remarkColonText, remarkRuNotes, remarkCalloutDirectives, remarkMath] as const;
+}
+
 function lessonMdxOptions(): NonNullable<MDXRemoteProps["options"]> {
   return {
     mdxOptions: {
-      remarkPlugins: [[remarkGfm, { singleTilde: false }], remarkActiveBlocks, remarkSelfTestBlocks, remarkDirective, remarkColonText, remarkRuNotes, remarkCalloutDirectives, remarkMath],
+      remarkPlugins: [...lessonRemarkPlugins()] as NonNullable<NonNullable<MDXRemoteProps["options"]>["mdxOptions"]>["remarkPlugins"],
       rehypePlugins: [
+        // First: HTML typed into MDX is limited before other plugins add their own markup (#88).
+        rehypeMdxHtmlAllowlist,
         rehypeScrollableTables,
         rehypeKatex,
         rehypeSlug,
@@ -135,9 +145,10 @@ function HtmlPreviewCompoundInterestPlaceholder() {
 function lessonMdxComponents(
   offeringSlug: string,
   videos: OfferingVideoMap,
-  resources: OfferingResourceMap
+  resources: OfferingResourceMap,
+  recordings?: CompileLessonMdxParams["recordings"]
 ) {
-  const VideoPlayerMdx = createLessonVideoPlayer(videos, offeringSlug);
+  const VideoPlayerMdx = createLessonVideoPlayer(videos, offeringSlug, recordings);
   const ResourceLinkMdx = createOfferingResourceLink(resources, offeringSlug);
   const LessonMdxAnchor = createMdxAnchor(offeringSlug);
 
@@ -198,13 +209,13 @@ function lessonMdxComponentsForHtmlPreview(
  * Compile lesson MDX with the same pipeline as learner lesson pages (remark/rehype + component map).
  */
 export async function compileLessonMdxContent(params: CompileLessonMdxParams): Promise<ReactElement> {
-  const { offeringSlug, videos, resources } = params;
+  const { offeringSlug, videos, resources, recordings } = params;
   const mdxSource = prepareLessonMdxSource(params.source, offeringSlug);
 
   const { content } = await compileMDX({
     source: mdxSource,
     options: lessonMdxOptions(),
-    components: lessonMdxComponents(offeringSlug, videos, resources) as ComponentProps<
+    components: lessonMdxComponents(offeringSlug, videos, resources, recordings) as ComponentProps<
       typeof MDXProvider
     >["components"],
   });
@@ -218,7 +229,7 @@ export async function compileLessonMdxContent(params: CompileLessonMdxParams): P
  * Russian notes (:ru[…], :::ru) still work.
  */
 export async function compileAnnouncementMarkdown(params: CompileLessonMdxParams): Promise<ReactElement> {
-  const { offeringSlug, videos, resources } = params;
+  const { offeringSlug, videos, resources, recordings } = params;
   const { content } = await compileMDX({
     source: prepareLessonMdxSource(params.source, offeringSlug),
     options: {
@@ -228,7 +239,7 @@ export async function compileAnnouncementMarkdown(params: CompileLessonMdxParams
         rehypePlugins: [rehypeScrollableTables],
       },
     },
-    components: lessonMdxComponents(offeringSlug, videos, resources) as ComponentProps<typeof MDXProvider>["components"],
+    components: lessonMdxComponents(offeringSlug, videos, resources, recordings) as ComponentProps<typeof MDXProvider>["components"],
   });
   return content;
 }

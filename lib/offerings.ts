@@ -1,10 +1,12 @@
 import fs from "fs";
+import { parseTelegramChatId } from "@/lib/telegram";
 import path from "path";
 import yaml from "yaml";
 import { listCollectionSlugs, offeringDir, readContentFile } from "@/lib/content-roots";
 import { isIsoCalendarDate, parseDuration, type Duration } from "./dates";
 import { assertSafeSlug, isSafeSlug } from "@/lib/slug";
-import { parseReleaseFields, type ReleaseFields } from "@/lib/offering-release";
+import { parseReleaseFields, releaseState, type ReleaseFields } from "@/lib/offering-release";
+import { parseHelpRouting, type HelpRouting } from "@/lib/help-routing";
 import { parseLiveSession, parseSessionDuration, type LiveSession } from "@/lib/live-sessions";
 
 export type LessonMeta = { slug: string; title: string } & ReleaseFields;
@@ -55,6 +57,9 @@ export type OfferingEnrollment = {
   /** Extra line under the button, e.g. "Includes recordings for 3 months". */
   note?: string;
 };
+export type RecordingsFrom = "end" | "joined" | "later-of-end-or-joined";
+const RECORDINGS_FROM = new Set<RecordingsFrom>(["end", "joined", "later-of-end-or-joined"]);
+
 export type OfferingVisibility = "private" | "public" | "unlisted";
 
 /** Loaded from `offering.yaml`. Same shape used by sidebar / lesson pages (formerly “course”). */
@@ -74,11 +79,27 @@ export type OfferingMeta = {
   /** Paid enrollment for the public page; omitted means no enrollment button. */
   enrollment?: OfferingEnrollment;
   /** How long access lasts, counted from the purchase date (e.g. `course: 3 months`). */
-  access?: { course?: Duration };
+  access?: {
+    course?: Duration;
+    /** How long limited recordings stay open (#37; lib/recordings.ts). None: not limited separately. */
+    recordings?: Duration;
+    /** What the recordings period counts from. Default later-of-end-or-joined. */
+    from?: RecordingsFrom;
+  };
+  /**
+   * The whole offering unfinished (`draft: true`) or not open yet (`opensAt`), #73: until then only
+   * owners and editors see its landing and its course; checkout is off and it isn't listed.
+   */
+  draft?: boolean;
+  opensAt?: string;
   /** Email enrolled students the day before each live session (lib/session-reminders.ts). Off by default. */
   liveReminders?: boolean;
   /** Household members one payment covers (#96); default 1, 0 turns them off. */
   householdSeats?: number;
+  /** The stream's private Telegram group (#97); the bot lets only people with access in. */
+  telegram?: { chatId: string };
+  /** Who gets questions from the Help page, per topic (lib/questions.ts). Default: the owners. */
+  help?: HelpRouting;
 };
 
 /** Alias kept so existing components can import `CourseMeta` without renaming files. */
@@ -209,6 +230,12 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
   }
   if (o.householdSeats !== undefined && (typeof o.householdSeats !== "number" || !Number.isInteger(o.householdSeats) || o.householdSeats < 0 || o.householdSeats > 10)) {
     throw new Error(prefix('"householdSeats" must be a whole number from 0 to 10'));
+  }
+  if (o.telegram !== undefined) {
+    const t = o.telegram as Record<string, unknown> | null;
+    if (!t || typeof t !== "object" || Array.isArray(t) || !parseTelegramChatId(t.chatId)) {
+      throw new Error(prefix('"telegram" must be { chatId: -100… } (the group id the bot posts when it is made an admin)'));
+    }
   }
   if ("liveReminders" in o && o.liveReminders !== undefined && typeof o.liveReminders !== "boolean") {
     throw new Error(prefix('"liveReminders" must be true or false'));
@@ -368,6 +395,10 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
   }
   if (o.liveReminders === true) out.liveReminders = true;
   if (typeof o.householdSeats === "number") out.householdSeats = o.householdSeats;
+  const release = parseReleaseFields(o, "");
+  if (release.draft) out.draft = true;
+  if (release.opensAt) out.opensAt = release.opensAt;
+  if (o.telegram !== undefined) out.telegram = { chatId: parseTelegramChatId((o.telegram as Record<string, unknown>).chatId)! };
   if (typeof o.visibility === "string" && VISIBILITIES.has(o.visibility.trim() as OfferingVisibility)) {
     out.visibility = o.visibility.trim() as OfferingVisibility;
   }
@@ -378,16 +409,34 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
   if (o.enrollment !== undefined) {
     out.enrollment = parseEnrollment(o.enrollment);
   }
+  if (o.help !== undefined && o.help !== null) out.help = parseHelpRouting(o.help, prefix);
   if (o.access !== undefined) {
     if (o.access === null || typeof o.access !== "object" || Array.isArray(o.access)) {
       throw new Error(prefix("access must be a mapping, e.g. access: { course: 3 months }"));
     }
     const a = o.access as Record<string, unknown>;
+    const access: NonNullable<OfferingMeta["access"]> = {};
     if (a.course !== undefined) {
       const course = parseDuration(a.course);
       if (!course) throw new Error(prefix('access.course must be a length like "3 months", "90 days" or "1 year"'));
-      out.access = { course };
+      access.course = course;
     }
+    if (a.recordings !== undefined) {
+      const recordings = parseDuration(a.recordings);
+      if (!recordings) throw new Error(prefix('access.recordings must be a length like "4 months", "90 days" or "6 weeks"'));
+      access.recordings = recordings;
+    }
+    if (a.from !== undefined) {
+      if (typeof a.from !== "string" || !RECORDINGS_FROM.has(a.from.trim() as RecordingsFrom)) {
+        throw new Error(prefix("access.from must be end, joined or later-of-end-or-joined"));
+      }
+      if (!access.recordings) throw new Error(prefix("access.from needs access.recordings (how long recordings stay open)"));
+      access.from = a.from.trim() as RecordingsFrom;
+    }
+    if (access.recordings && (access.from ?? "later-of-end-or-joined") !== "joined" && !(out.endDate && isIsoCalendarDate(out.endDate))) {
+      throw new Error(prefix(`access.recordings counted from the course's end needs endDate as YYYY-MM-DD (or access.from: joined)`));
+    }
+    if (Object.keys(access).length) out.access = access;
   }
 
   return out;
@@ -408,10 +457,23 @@ export function effectiveOfferingVisibility(meta: OfferingMeta): OfferingVisibil
   return meta.visibility ?? "private";
 }
 
-/** Whether `/p/[offeringSlug]` may render a public landing page. */
-export function isPublicOfferingLanding(meta: OfferingMeta): boolean {
+/** Whether the offering as a whole is open now (not `draft`, past its `opensAt`), #73. */
+export function offeringReleased(meta: Pick<OfferingMeta, "draft" | "opensAt">, nowMs: number = Date.now()): boolean {
+  return releaseState({}, { draft: meta.draft, opensAt: meta.opensAt }, nowMs).state === "open";
+}
+
+/** The landing's visibility allows a page at all (public or unlisted), whether or not it's open yet. */
+export function hasOfferingLanding(meta: OfferingMeta): boolean {
   const v = effectiveOfferingVisibility(meta);
   return v === "public" || v === "unlisted";
+}
+
+/**
+ * Whether `/p/[offeringSlug]` renders for everyone: public or unlisted, and open. Owners and editors
+ * also see the landing of a draft or scheduled offering (see the page), never through this.
+ */
+export function isPublicOfferingLanding(meta: OfferingMeta, nowMs: number = Date.now()): boolean {
+  return hasOfferingLanding(meta) && offeringReleased(meta, nowMs);
 }
 
 /** Offering slugs (folders with `offering.yaml`) across the public and private content roots. */

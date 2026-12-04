@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { auth } from "@clerk/nextjs/server";
 import { calendarFeedSecret, feedUrls, signFeedToken } from "@/lib/calendar-feed";
 import { requestOrigin } from "@/lib/request-origin";
+import { telegramConfig } from "@/lib/telegram";
 import { offeringProgress } from "@/lib/progress";
 import { currentProgress } from "@/lib/progress-store";
 import Link from "next/link";
@@ -23,12 +24,14 @@ import { compileAnnouncementMarkdown } from "@/lib/mdx-lesson-compile";
 import { loadOfferingResources } from "@/lib/offering-resources";
 import { hasRuNotes } from "@/lib/ru-notes";
 import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
-import { getCurrentUserEmail, loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
 import { HouseholdSection } from "@/components/course/HouseholdSection";
-import { customerOfOffering } from "@/lib/content-roots";
 import { loadEnrollmentRecords, loadHouseholds } from "@/lib/enrollment-records";
 import { householdSeats, type Household } from "@/lib/household";
 import { payerRecord } from "@/lib/household-payer";
+import { getCurrentUserEmail, hasPaidAccessGrant, loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
+import { customerOfOffering } from "@/lib/content-roots";
+import { loadStudentsForCustomer, todayUtc } from "@/lib/students";
+import { formatRecordingsDate, isLimitedVideo, viewerRecordings } from "@/lib/recordings";
 
 type Props = {
   params: Promise<{ offeringSlug: string }>;
@@ -79,6 +82,20 @@ export default async function OfferingOverviewPage({ params, searchParams }: Pro
   } catch {
     videos = {};
   }
+
+  // Limited recordings (#37): an expired one is named as such instead of "available".
+  const customer = customerOfOffering(offeringSlug);
+  const recordings = customer
+    ? viewerRecordings(await getCurrentUserEmail(), offering, loadStudentsForCustomer(customer), offeringSlug, { canEdit, today: todayUtc(), justPaid: await hasPaidAccessGrant(offeringSlug) })
+    : undefined;
+  const recordingLabel = (assetId: string) => {
+    const v = videos[assetId];
+    if (!v) return null;
+    if (recordings && !recordings.open && isLimitedVideo(v)) {
+      return recordings.until ? `Recording was available until ${formatRecordingsDate(recordings.until)}` : "Recording no longer available";
+    }
+    return "Recording available";
+  };
 
   // Announcements (#60): an invalid announcements.yaml never takes the course page down.
   let announcements: RenderedAnnouncement[] = [];
@@ -131,6 +148,9 @@ export default async function OfferingOverviewPage({ params, searchParams }: Pro
   } catch (e) {
     console.error(`[household] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
   }
+  // Telegram group (#97): shown when the offering has one and the bot is configured; the route
+  // checks access again on click.
+  const telegramGroup = Boolean(loadOffering(offeringSlug).telegram && telegramConfig());
 
   const dateLine = [offering.startDate, offering.endDate].filter(Boolean).join(" → ");
 
@@ -247,7 +267,7 @@ export default async function OfferingOverviewPage({ params, searchParams }: Pro
                             : mod.date
                               ? `Live session ${mod.date}`
                               : null,
-                          mod.video && videos[mod.video] ? "Recording available" : null,
+                          mod.video ? recordingLabel(mod.video) : null,
                         ]
                           .filter(Boolean)
                           .join(" · ")}
@@ -294,9 +314,23 @@ export default async function OfferingOverviewPage({ params, searchParams }: Pro
           <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">
             Community
           </h3>
-          <p className="mt-2 text-sm text-zinc-600">
-            Telegram or community link coming soon.
-          </p>
+          {telegramGroup ? (
+            <>
+              <p className="mt-2 text-sm text-zinc-600">
+                Questions and discussion happen in the course&apos;s private Telegram group. Only students can join: the button opens our bot, which
+                checks your enrollment and sends you a personal invite link.
+              </p>
+              <a
+                href={`/offerings/${offeringSlug}/telegram`}
+                className="mt-3 inline-flex rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700"
+                data-telegram-join
+              >
+                Join the Telegram group
+              </a>
+            </>
+          ) : (
+            <p className="mt-2 text-sm text-zinc-600">Telegram or community link coming soon.</p>
+          )}
         </div>
       </section>
     </main>

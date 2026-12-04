@@ -59,3 +59,30 @@ describe("enrollment report", () => {
     }
   });
 });
+
+describe("repeat payments", () => {
+  const refund = (s: string) => ({ stripeSession: s, offering: "c", refundedAt: "2027-03-09T00:00:00.000Z", source: "stripe" as const });
+  const r = enrollmentReport(
+    "c",
+    [
+      rec({ email: "A@x.com" }),
+      rec({ stripeSession: "cs_test_a2a2a2a2a2a2", paidAt: "2027-03-04T10:00:00.000Z" }),
+      rec({ stripeSession: "cs_test_a3a3a3a3a3a3", refund: refund("cs_test_a3a3a3a3a3a3") }),
+      rec({ email: "b@x.com", stripeSession: "cs_test_bbbbbbbbbbbb", until: "2027-01-01" }),
+      rec({ email: "b@x.com", stripeSession: "cs_test_b2b2b2b2b2b2" }),
+    ],
+    { students: [] },
+    "2027-03-10"
+  );
+
+  it("marks a buyer's active payments when there is more than one; refunds and renewals after expiry don't count", () => {
+    assert.deepEqual(r.paid.map((p) => [p.stripeSession, p.paidTimes]), [
+      ["cs_test_a2a2a2a2a2a2", 2],
+      ["cs_test_aaaaaaaaaaaa", 2],
+      ["cs_test_a3a3a3a3a3a3", undefined],
+      ["cs_test_bbbbbbbbbbbb", undefined],
+      ["cs_test_b2b2b2b2b2b2", undefined],
+    ]);
+    assert.equal(r.repeatBuyers, 1);
+  });
+});

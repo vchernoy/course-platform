@@ -11,7 +11,8 @@ import { HONEYPOT_FIELD, subscribeReturnPath, validSubscriberEmail, type Subscri
  * signed in: the verified account email is used), `offering` or `site` (decides the customer and
  * the topic), `topic` ("all" for any new class), `return`, and the hidden honeypot. No
  * confirmation email (owner's choice): signed-in emails are verified, bots are dropped by the
- * honeypot, and every Kit email carries an unsubscribe link.
+ * honeypot, and every Kit email carries an unsubscribe link. Only signed-in subscriptions get a copy
+ * in the users repository (#89).
  */
 export async function POST(request: NextRequest) {
   const origin = request.headers.get("origin");
@@ -30,7 +31,8 @@ export async function POST(request: NextRequest) {
   const topicRaw = String(form.get("topic") ?? (offering || "all"));
   const topic = topicRaw === "all" || isSafeSlug(topicRaw) ? topicRaw : "all";
 
-  const email = (await getCurrentUserEmail()) ?? validSubscriberEmail(form.get("email"));
+  const accountEmail = await getCurrentUserEmail();
+  const email = accountEmail ?? validSubscriberEmail(form.get("email"));
   if (!email) return back("invalid");
 
   try {
@@ -42,8 +44,9 @@ export async function POST(request: NextRequest) {
     console.error(`[subscribe] ${customer} ${topic}: ${e instanceof Error ? e.message : String(e)}`);
     return back("error");
   }
-  // Our own copy, best effort: Kit already has them.
-  if (enrollmentsWritable(customer)) {
+  // Our own copy, best effort: Kit already has them. Signed-in (verified) emails only: an anonymous
+  // form anyone can post in a loop must not spend the GitHub token that records payments (#89).
+  if (accountEmail && enrollmentsWritable(customer)) {
     const source = offering ? `/p/${offering}` : `/s/${site}`;
     await writeSubscriberRecord(customer, { email, topic, source, subscribedAt: new Date().toISOString() }).catch((e) =>
       console.error(`[subscribe] copy for ${customer} ${topic}: ${e instanceof Error ? e.message : String(e)}`)

@@ -1,0 +1,43 @@
+name: E2E checkout (Stripe sandbox)
+
+# #64: pays for a test offering on a preview deployment with Stripe's test card, then refunds.
+# Skips unless the E2E_* secrets are set (docs/e2e-stripe.md). Sandbox keys only: the test fails
+# before paying if the checkout is not a cs_test_ session.
+on:
+  deployment_status:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: Preview deployment URL (https://…vercel.app)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-stripe
+  cancel-in-progress: false
+
+jobs:
+  checkout:
+    if: github.event_name == 'workflow_dispatch' || (github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'Preview')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      E2E_BASE_URL: ${{ github.event.inputs.base_url || github.event.deployment_status.environment_url }}
+      E2E_OFFERING_SLUG: ${{ vars.E2E_OFFERING_SLUG }}
+      E2E_RECORDS_REPO: ${{ vars.E2E_RECORDS_REPO }}
+      E2E_QA_EMAIL: ${{ secrets.E2E_QA_EMAIL }}
+      E2E_QA_PASSWORD: ${{ secrets.E2E_QA_PASSWORD }}
+      E2E_STRIPE_SECRET_KEY: ${{ secrets.E2E_STRIPE_SECRET_KEY }}
+      E2E_RECORDS_TOKEN: ${{ secrets.E2E_RECORDS_TOKEN }}
+      VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e

@@ -12,7 +12,8 @@ Optional fields:
 
 - **`description`**, **`startDate`**, **`endDate`** — strings
 - **`visibility`** — `private` \| `public` \| `unlisted` (omitted → private for `/p` routing; see [Auth and visibility](./auth-and-visibility.md))
-- **`published`** — boolean; metadata only, no runtime gate today
+- **`draft`**, **`opensAt`** — the whole offering unfinished, or opening at a set time (a date, or a date-time with an offset, like lessons). Until it opens, only the offering's owners and editors see its landing `/p/<slug>` (with a "Draft" or "Opens …" banner) and its course pages. For everyone else the landing is 404, checkout is off, it isn't listed on the home page, and enrolled students don't see it on their dashboard or in the course. `draft` wins over `opensAt`.
+- **`published`** — boolean; metadata only, no runtime gate today (use `draft`)
 - **`coverImage`** — path string under the offering folder; validated, not rendered in UI yet
 - **`enrollment`** — the call to action on the public page `/p/<slug>` (needs `visibility: public` or `unlisted`): `amount` for platform checkout, or `paymentUrl` for a payment link. **`access.course`** (e.g. `3 months`) sets how long paid access lasts. See [Selling a course](./selling-a-course.md).
 
@@ -160,7 +161,25 @@ Because the pages are rendered per request, a scheduled page opens at its time w
 
 Path: `content/offerings/<offeringSlug>/videos.yaml`
 
-Optional registry for `<VideoPlayer assetId="..." />`. Keys are asset ids (slug-like). Entries include `provider` (`bunny` \| `vimeo` \| `cloudflare`), provider-specific ids, optional `title`. For paid recordings use `provider: bunny` with `libraryId` and `videoId` ([Bunny Stream](./video-bunny.md)).
+Optional registry for `<VideoPlayer assetId="..." />`. Keys are asset ids (slug-like). Entries include `provider` (`bunny` \| `youtube` \| `vimeo` \| `cloudflare`), provider-specific ids, optional `title`. For paid recordings use `provider: bunny` with `libraryId` and `videoId` ([Bunny Stream](./video-bunny.md)). `youtube` takes the 11-character `videoId` and embeds through youtube-nocookie.com.
+
+`limited: true | false` says whether a video plays only until the student's recordings date (`access.recordings` in `offering.yaml`; see [Selling a course](./selling-a-course.md#lessons-forever-recordings-for-a-while)). Default: Bunny videos are limited, others are not.
+
+```yaml
+videos:
+  lesson-01-recording:
+    provider: bunny
+    libraryId: 123456
+    videoId: c5bf84e8-…          # limited by default
+  intro-to-roth:
+    provider: youtube
+    videoId: dQw4w9WgXcQ         # always open
+  bonus-qa:
+    provider: bunny
+    libraryId: 123456
+    videoId: 9f2e…
+    limited: false               # a Bunny video that never expires
+```
 
 See [MDX authoring](./mdx-authoring.md) for embed patterns and env vars.
 

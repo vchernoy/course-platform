@@ -1,8 +1,13 @@
+import Link from "next/link";
 import type { Metadata } from "next";
 import type { ImgHTMLAttributes } from "react";
 import { notFound } from "next/navigation";
 import { LessonPager } from "@/components/course/LessonPager";
 import { MarkDoneButton } from "@/components/course/MarkDoneButton";
+import { SelfTestResultsProvider } from "@/components/mdx/SelfTestResultsContext";
+import { currentSelfTestResults } from "@/lib/self-test-store";
+import { resultsFor } from "@/lib/self-test-results";
+import { saveSelfTestResultAction } from "@/lib/self-test-actions";
 import { pagesOf } from "@/lib/progress";
 import { currentProgress } from "@/lib/progress-store";
 import { createLessonVideoPlayer } from "@/components/mdx/VideoPlayer";
@@ -23,7 +28,10 @@ import { stripDuplicateTitleHeading } from "@/lib/mdx-lesson-title";
 import { isSafeSlug } from "@/lib/slug";
 import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
 import { hasRuNotes } from "@/lib/ru-notes";
-import { loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
+import { getCurrentUserEmail, hasPaidAccessGrant, loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
+import { customerOfOffering } from "@/lib/content-roots";
+import { viewerRecordings } from "@/lib/recordings";
+import { loadStudentsForCustomer, todayUtc } from "@/lib/students";
 import type { ViewerLesson } from "@/lib/offering-release";
 import { releaseLabel } from "@/components/course/ReleaseBadge";
 import { LiveSessionCard } from "@/components/course/LiveSessionCard";
@@ -61,9 +69,10 @@ export default async function LessonPage({ params }: Props) {
   await requireOfferingAccess(offeringSlug);
 
   let offering;
+  let canEdit: boolean;
   try {
     // Students get only released pages, so a draft or scheduled page is "not found" for them (#48).
-    ({ offering } = await loadOfferingForViewer(offeringSlug));
+    ({ offering, canEdit } = await loadOfferingForViewer(offeringSlug));
   } catch {
     notFound();
   }
@@ -106,11 +115,18 @@ export default async function LessonPage({ params }: Props) {
     tocItems = [];
   }
 
+  // Limited recordings (#37): checked here, where Bunny links are signed, not only in the UI.
+  const customer = customerOfOffering(offeringSlug);
+  const recordings = customer
+    ? viewerRecordings(await getCurrentUserEmail(), offering, loadStudentsForCustomer(customer), offeringSlug, { canEdit, today: todayUtc(), justPaid: await hasPaidAccessGrant(offeringSlug) })
+    : undefined;
+
   const content = await compileLessonMdxContent({
     offeringSlug,
     source,
     videos,
     resources,
+    recordings,
   });
 
   const { prev, next } = getLessonNeighbors(offering, lessonSlug);
@@ -121,7 +137,7 @@ export default async function LessonPage({ params }: Props) {
   // Nothing is shown until videos.yaml has the entry (e.g. before the session is recorded).
   const recordingId = where?.isFirstPage && where.module.video && videos[where.module.video] ? where.module.video : undefined;
   // createLessonVideoPlayer returns a hook-free render function; call it for an element.
-  const recording = recordingId ? createLessonVideoPlayer(videos, offeringSlug)({ assetId: recordingId }) : null;
+  const recording = recordingId ? createLessonVideoPlayer(videos, offeringSlug, recordings)({ assetId: recordingId }) : null;
 
   // The live session leads the lesson's first page until it ends (#60). Zoom details come from the
   // raw offering.yaml, on the server, after requireOfferingAccess above; the viewer offering has none.
@@ -135,7 +151,7 @@ export default async function LessonPage({ params }: Props) {
     } catch {
       noteSource = null;
     }
-    if (noteSource) liveNote = await compileLessonMdxContent({ offeringSlug, source: noteSource, videos, resources });
+    if (noteSource) liveNote = await compileLessonMdxContent({ offeringSlug, source: noteSource, videos, resources, recordings });
   }
 
   return (
@@ -181,8 +197,16 @@ export default async function LessonPage({ params }: Props) {
               {recording}
             </section>
           ) : null}
-          <article className="lesson-mdx mt-10">{content}</article>
+          <SelfTestResultsProvider value={{ offering: offeringSlug, page: lessonSlug, results: resultsFor(await currentSelfTestResults(), offeringSlug), save: saveSelfTestResultAction }}>
+            <article className="lesson-mdx mt-10">{content}</article>
+          </SelfTestResultsProvider>
           <MarkDoneButton offering={offeringSlug} page={lessonSlug} done={pagesOf(await currentProgress(), offeringSlug).includes(lessonSlug)} />
+          <p className="mt-8 text-sm text-zinc-600">
+            Questions about this lesson?{" "}
+            <Link href={`/offerings/${offeringSlug}/help?page=${lessonSlug}#ask`} className="font-medium text-zinc-900 underline underline-offset-2" data-ask-about-lesson>
+              Ask the course team
+            </Link>
+          </p>
           <LessonPager courseSlug={offeringSlug} prev={prev} next={next} />
         </main>
         <aside className="hidden lg:block">

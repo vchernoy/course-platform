@@ -1,4 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
+import { syncReferralsFromCookie } from "@/lib/referral-visit";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { PortalHeader } from "@/components/portal/PortalHeader";
@@ -12,8 +13,10 @@ import {
   describeOfferingSize,
   listOfferingSlugs,
   loadOffering,
+  offeringReleased,
 } from "@/lib/offerings";
-import { emailAccessUntil, emailHasOfferingAccess } from "@/lib/students";
+import { emailAccessUntil, emailHasOfferingAccess, todayUtc } from "@/lib/students";
+import { emailRecordingsUntil, formatRecordingsDate } from "@/lib/recordings";
 import { listedOfferings, listedSites, type ListedOffering, type ListedSite } from "@/lib/listings";
 import { nextSession, sessionDate, sessionTimeRange, SESSION_ZONES } from "@/lib/live-sessions";
 import { announcementsForViewer, loadOfferingAnnouncements } from "@/lib/announcements";
@@ -40,7 +43,7 @@ function formatBadgeLabel(format: OfferingFormat): string {
   return "Workshop";
 }
 
-function OfferingCard({ slug, offering, accessUntil, unlisted, nextLive, news, done }: { slug: string; offering: OfferingMeta; accessUntil: string | null; unlisted: boolean; nextLive?: string; news: string[]; done?: { doneCount: number; total: number } }) {
+function OfferingCard({ slug, offering, accessUntil, recordingsUntil, unlisted, nextLive, news, done }: { slug: string; offering: OfferingMeta; accessUntil: string | null; recordingsUntil?: string | null; unlisted: boolean; nextLive?: string; news: string[]; done?: { doneCount: number; total: number } }) {
   const href = `/offerings/${slug}`;
 
   const dateLine = [offering.startDate, offering.endDate].filter(Boolean).join(" → ");
@@ -100,6 +103,12 @@ function OfferingCard({ slug, offering, accessUntil, unlisted, nextLive, news, d
                 {accessUntil}
               </p>
             ) : null}
+            {recordingsUntil ? (
+              <p className="mt-2 text-sm text-zinc-600" data-recordings-until>
+                <span className="font-medium text-zinc-700">{recordingsUntil < todayUtc() ? "Recordings were available until " : "Recordings until "}</span>
+                {formatRecordingsDate(recordingsUntil)}
+              </p>
+            ) : null}
           </div>
         </div>
         <Link
@@ -134,13 +143,13 @@ function AvailableSection({ offerings, sites }: { offerings: ListedOffering[]; s
         More classes and pages
       </h2>
       <ul className="mt-4 grid gap-4 sm:grid-cols-2">
-        {offerings.map(({ slug, offering, unlisted }) => (
+        {offerings.map(({ slug, offering, unlisted, label }) => (
           <li key={slug} className="flex flex-col rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs font-semibold text-zinc-700">
                 {formatBadgeLabel(offering.format)}
               </span>
-              {unlisted ? <UnlistedBadge /> : null}
+              {label ? <UnlistedBadge label={label} /> : unlisted ? <UnlistedBadge /> : null}
             </div>
             <h3 className="mt-3 text-base font-semibold text-zinc-900">{offering.title}</h3>
             {offering.description ? <p className="mt-1 line-clamp-3 text-sm text-zinc-600">{offering.description}</p> : null}
@@ -174,17 +183,30 @@ function AvailableSection({ offerings, sites }: { offerings: ListedOffering[]; s
   );
 }
 
+function offeringReleasedSafe(slug: string): boolean {
+  try {
+    return offeringReleased(loadOffering(slug));
+  } catch {
+    return false;
+  }
+}
+
 export default async function DashboardPage() {
   const { userId } = await auth();
   if (!userId) {
     redirect("/sign-in");
   }
 
+  // Clicks on referral links made before signing in move into the profile (#24).
+  await syncReferralsFromCookie();
   const email = await getCurrentUserEmail();
   const allSlugs = listOfferingSlugs();
   const accessible: string[] = [];
   for (const slug of allSlugs) {
-    if ((email && emailHasOfferingAccess(email, slug)) || (await hasPaidAccessGrant(slug))) accessible.push(slug);
+    if (!(email && emailHasOfferingAccess(email, slug)) && !(await hasPaidAccessGrant(slug))) continue;
+    // A draft or not-yet-open offering (#73) is listed only for its owners and editors.
+    if (!(await canEditOfferingNow(email, slug)) && !offeringReleasedSafe(slug)) continue;
+    accessible.push(slug);
   }
 
   const available = await listedOfferings(email, new Set(accessible));
@@ -255,7 +277,7 @@ export default async function DashboardPage() {
                   <ul className="mt-4 space-y-4">
                     {items.map(({ slug, offering, unlisted, nextLive, news, done }) => (
                       <li key={slug}>
-                        <OfferingCard slug={slug} offering={offering} accessUntil={email ? emailAccessUntil(email, slug) : null} unlisted={unlisted} nextLive={nextLive} news={news} done={done} />
+                        <OfferingCard slug={slug} offering={offering} accessUntil={email ? emailAccessUntil(email, slug) : null} recordingsUntil={email ? emailRecordingsUntil(email, slug, offering) : null} unlisted={unlisted} nextLive={nextLive} news={news} done={done} />
                       </li>
                     ))}
                   </ul>
@@ -265,6 +287,12 @@ export default async function DashboardPage() {
           </div>
         )}
         <AvailableSection offerings={available} sites={sites} />
+        <p className="mt-10 text-sm text-zinc-600">
+          Know someone who&apos;d like a course?{" "}
+          <Link href="/dashboard/referrals" className="font-medium text-zinc-900 underline underline-offset-2" data-share-course>
+            Share a course
+          </Link>
+        </p>
       </main>
     </>
   );

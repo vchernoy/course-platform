@@ -1,7 +1,8 @@
 import fs from "fs";
 import yaml from "yaml";
 import { customerConfigFiles, customerOfOffering, readContentFile } from "@/lib/content-roots";
-import { householdAccessRows, loadEnrollmentRecords, loadHouseholds, type EnrollmentRecord } from "@/lib/enrollment-records";
+import { householdAccessRows, loadCreditEnrollments, loadEnrollmentRecords, loadHouseholds, type EnrollmentRecord } from "@/lib/enrollment-records";
+import type { CreditEnrollment } from "@/lib/credits";
 import { isIsoCalendarDate } from "./dates";
 import { isSafeSlug } from "@/lib/slug";
 
@@ -9,7 +10,19 @@ import { isSafeSlug } from "@/lib/slug";
  * One student row. `until` holds optional per-offering access end dates (YYYY-MM-DD, inclusive,
  * UTC); an offering without an entry there has no end date.
  */
-export type StudentEntry = { email: string; offerings: string[]; until?: Record<string, string> };
+export type StudentEntry = {
+  email: string;
+  offerings: string[];
+  until?: Record<string, string>;
+  /**
+   * Per offering, every grant that may open its limited recordings (#37): `joined` (the day the
+   * student joined; paid records use the payment day) and `recordingsUntil` (a manual date). Kept
+   * apart so the most generous grant wins once the offering's rule is applied (lib/recordings.ts).
+   * Present only when some row sets one of them.
+   */
+  recordings?: Record<string, RecordingGrant[]>;
+};
+export type RecordingGrant = { joined?: string; recordingsUntil?: string };
 export type StudentsConfig = { students: StudentEntry[] };
 
 function prefix(msg: string) {
@@ -35,7 +48,7 @@ function normalizeOfferingSlugs(
   raw: unknown,
   studentIndex: string,
   arrayLabel: string
-): { slugs: string[]; until: Record<string, string> } {
+): { slugs: string[]; until: Record<string, string>; recordings: Record<string, RecordingGrant[]> } {
   if (!Array.isArray(raw)) {
     throw new Error(prefix(`${studentIndex}.${arrayLabel} must be an array`));
   }
@@ -44,11 +57,14 @@ function normalizeOfferingSlugs(
   }
   const slugs: string[] = [];
   const until: Record<string, string> = {};
+  // Keyed by slug: no prototype, so a slug like "constructor" is just a key.
+  const grants: Record<string, RecordingGrant[]> = Object.create(null);
   for (let ci = 0; ci < raw.length; ci++) {
     const c = raw[ci];
     const where = `${studentIndex}.${arrayLabel}[${ci}]`;
     let slug: string;
     let date: string | null = null;
+    const grant: RecordingGrant = {};
     if (typeof c === "string" && c.trim()) {
       slug = c.trim();
     } else if (c !== null && typeof c === "object" && !Array.isArray(c)) {
@@ -62,14 +78,21 @@ function normalizeOfferingSlugs(
         date = asIsoDate(o.until);
         if (!date) throw new Error(prefix(`${where}.until must be YYYY-MM-DD`));
       }
+      for (const key of ["joined", "recordingsUntil"] as const) {
+        if (o[key] === undefined) continue;
+        const d = asIsoDate(o[key]);
+        if (!d) throw new Error(prefix(`${where}.${key} must be YYYY-MM-DD`));
+        grant[key] = d;
+      }
     } else {
-      throw new Error(prefix(`${where} must be an offering slug or { offering, until }`));
+      throw new Error(prefix(`${where} must be an offering slug or { offering, until, joined, recordingsUntil }`));
     }
     if (!isSafeSlug(slug)) {
       throw new Error(prefix(`${where} invalid offering slug: ${JSON.stringify(slug)}`));
     }
     // The same offering listed twice keeps the most generous grant: no end date beats any date,
     // otherwise the latest date.
+    (grants[slug] ??= []).push(grant);
     if (!slugs.includes(slug)) {
       slugs.push(slug);
       if (date) until[slug] = date;
@@ -78,7 +101,12 @@ function normalizeOfferingSlugs(
       else if (date > until[slug]!) until[slug] = date;
     }
   }
-  return { slugs, until };
+  return { slugs, until, recordings: withRecordingInfo(grants) };
+}
+
+/** Grants per offering, only for offerings where some grant sets a date (else nothing to keep). */
+function withRecordingInfo(grants: Record<string, RecordingGrant[]>): Record<string, RecordingGrant[]> {
+  return Object.fromEntries(Object.entries(grants).filter(([, list]) => list.some((g) => g.joined || g.recordingsUntil)));
 }
 
 /** Validates parsed YAML; throws with a clear message if shape is invalid. */
@@ -109,7 +137,7 @@ export function validateStudentsContent(raw: unknown): StudentsConfig {
       throw new Error(prefix(`students[${i}].email must be a non-empty string`));
     }
 
-    let parsed: { slugs: string[]; until: Record<string, string> };
+    let parsed: { slugs: string[]; until: Record<string, string>; recordings: Record<string, RecordingGrant[]> };
     if ("offerings" in s && s.offerings !== undefined) {
       parsed = normalizeOfferingSlugs(s.offerings, `students[${i}]`, "offerings");
     } else if ("courses" in s && s.courses !== undefined) {
@@ -122,6 +150,7 @@ export function validateStudentsContent(raw: unknown): StudentsConfig {
 
     const entry: StudentEntry = { email: s.email.trim(), offerings: parsed.slugs };
     if (Object.keys(parsed.until).length) entry.until = parsed.until;
+    if (Object.keys(parsed.recordings).length) entry.recordings = parsed.recordings;
     students.push(entry);
   }
 
@@ -171,17 +200,21 @@ export const studentAllowsCourse = studentAllowsOffering;
  * otherwise the latest date (so an extension in any file takes effect).
  */
 export function mergeStudentsConfigs(configs: readonly StudentsConfig[]): StudentsConfig {
-  const byEmail = new Map<string, { email: string; offerings: string[]; until: Map<string, string | null> }>();
+  const byEmail = new Map<string, { email: string; offerings: string[]; until: Map<string, string | null>; grants: Map<string, RecordingGrant[]> }>();
   for (const config of configs) {
     for (const row of config.students) {
       const key = normalizeEmail(row.email);
       let acc = byEmail.get(key);
       if (!acc) {
-        acc = { email: row.email, offerings: [], until: new Map() };
+        acc = { email: row.email, offerings: [], until: new Map(), grants: new Map() };
         byEmail.set(key, acc);
       }
       for (const slug of row.offerings) {
         if (!acc.offerings.includes(slug)) acc.offerings.push(slug);
+        // A row without dates is a grant too: its recordings count from the course's end.
+        const list = acc.grants.get(slug) ?? [];
+        list.push(...ownGrants(row.recordings, slug));
+        acc.grants.set(slug, list);
         const date = row.until?.[slug] ?? null;
         const prev = acc.until.get(slug);
         if (prev === undefined) acc.until.set(slug, date);
@@ -190,9 +223,15 @@ export function mergeStudentsConfigs(configs: readonly StudentsConfig[]): Studen
     }
   }
   return {
-    students: [...byEmail.values()].map(({ email, offerings, until }) => {
+    students: [...byEmail.values()].map(({ email, offerings, until, grants }) => {
       const dated = Object.fromEntries([...until].filter((e): e is [string, string] => e[1] !== null));
-      return Object.keys(dated).length ? { email, offerings, until: dated } : { email, offerings };
+      const recordings = withRecordingInfo(Object.fromEntries(grants));
+      return {
+        email,
+        offerings,
+        ...(Object.keys(dated).length ? { until: dated } : {}),
+        ...(Object.keys(recordings).length ? { recordings } : {}),
+      };
     }),
   };
 }
@@ -212,13 +251,32 @@ export function studentsFromEnrollmentRecords(records: readonly EnrollmentRecord
       email: r.email,
       offerings: [r.offering],
       ...(r.until ? { until: { [r.offering]: r.until } } : {}),
+      recordings: { [r.offering]: [{ joined: r.paidAt.slice(0, 10) }] },
     })),
   };
 }
 
-/** Only the hand-written `config/students.yaml` files of a customer (no paid records), merged. */
+/** Enrollments paid with a credit (lib/credits.ts), as a students config. */
+export function studentsFromCreditEnrollments(rows: readonly CreditEnrollment[]): StudentsConfig {
+  return {
+    students: rows.map((r) => ({
+      email: r.email,
+      offerings: [r.offering],
+      ...(r.until ? { until: { [r.offering]: r.until } } : {}),
+      recordings: { [r.offering]: [{ joined: r.enrolledAt.slice(0, 10) }] },
+    })),
+  };
+}
+
+/**
+ * Hand-written `config/students.yaml` files of a customer, plus enrollments paid with a credit (the
+ * owner's grants), merged; no paid checkouts.
+ */
 export function loadManualStudentsForCustomer(customer: string): StudentsConfig {
-  return mergeStudentsConfigs(customerConfigFiles(customer, "students.yaml").map(readStudentsFile));
+  return mergeStudentsConfigs([
+    ...customerConfigFiles(customer, "students.yaml").map(readStudentsFile),
+    studentsFromCreditEnrollments(loadCreditEnrollments(customer)),
+  ]);
 }
 
 /**
@@ -240,6 +298,7 @@ export function loadStudentsForCustomer(customer: string, opts: { household?: bo
         ...(m.until ? { until: { [m.offering]: m.until } } : {}),
       })),
     },
+    studentsFromCreditEnrollments(loadCreditEnrollments(customer)),
   ]);
 }
 
@@ -268,6 +327,19 @@ export function emailHasOfferingAccess(email: string, offeringSlug: string): boo
 
 /** @deprecated use emailHasOfferingAccess */
 export const emailHasCourseAccess = emailHasOfferingAccess;
+
+/** The grants that open this student's limited recordings of an offering ([] when not enrolled). */
+export function studentRecordingGrants(config: StudentsConfig, email: string, offeringSlug: string): RecordingGrant[] {
+  const e = normalizeEmail(email);
+  const row = config.students.find((s) => normalizeEmail(s.email) === e);
+  if (!row?.offerings.includes(offeringSlug)) return [];
+  return ownGrants(row.recordings, offeringSlug);
+}
+
+/** The grants stored for a slug (own keys only), or one plain grant when none are. */
+function ownGrants(recordings: Record<string, RecordingGrant[]> | undefined, slug: string): RecordingGrant[] {
+  return recordings && Object.hasOwn(recordings, slug) ? recordings[slug]! : [{}];
+}
 
 /** Access end date for the signed-in student's enrollment, or null (none / not enrolled). */
 export function emailAccessUntil(email: string, offeringSlug: string): string | null {

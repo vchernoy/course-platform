@@ -45,11 +45,35 @@ access:
 
 No Stripe product or payment link is needed. To close enrollment, set `status: closed`.
 
+### Lessons forever, recordings for a while
+
+To keep lesson pages open but limit the paid recordings, set `access.recordings` instead of (or as well as) `access.course`:
+
+```yaml
+access:
+  recordings: 4 months           # also "90 days", "6 weeks"
+  from: later-of-end-or-joined   # default; or `end` (everyone the same date), or `joined`
+```
+
+- **Limited videos:** Bunny videos are limited by default; YouTube, Vimeo and Cloudflare are not. Override any video with `limited: true` or `limited: false` in `videos.yaml`.
+- **Where the period counts from:**
+  - `end`: the course's `endDate`;
+  - `joined`: each student's join day (the payment day for checkouts);
+  - `later-of-end-or-joined` (default): early joiners get the period after the course ends, late joiners after they join.
+  `end` and the default need `endDate`.
+- **Per student**, in `students.yaml`: `joined: 2027-05-20` and/or `recordingsUntil: 2027-10-31`. A manual date wins over the rule, both to extend and to cut. A row without `joined` counts from `endDate`, so existing students need no changes.
+- **Precedence:** with several rows or files, the most generous date wins. `until` (the whole course) still caps everything.
+- **What students see:** after the date, lessons stay fully open. Where a limited video was, they see "This recording was available until Sep 20, 2027." Open videos keep playing. The dashboard shows "Recordings until …".
+- **Enforcement:** no signed Bunny link is issued after the date. Links issued earlier expire within hours (`BUNNY_STREAM_TOKEN_TTL_SECONDS`).
+- Owners and editors are never limited.
+
+Example: the course ends 2027-04-26 with `recordings: 4 months`. Someone who joined 2027-02-20 can watch until 2027-08-26; someone who joined 2027-05-20, until 2027-09-20.
+
 ### Once per platform (secrets go in Vercel only, never in a repository or chat)
 
 | What | Where |
 | --- | --- |
-| `STRIPE_SECRET_KEY` | A Stripe **restricted key** with *Checkout Sessions: Write* (which includes reading sessions, used to match refunds) and everything else *None*. Use the sandbox key (`rk_test_…`) for testing. |
+| `STRIPE_SECRET_KEY` | A Stripe **restricted key** with *Checkout Sessions: Write* (which includes reading sessions, used to match refunds), *PaymentIntents: Read* and *Charges: Read* (to find an earlier payment before a second checkout, see [Paying twice](#paying-twice)), and everything else *None*. To pay referral rewards (see [Discounts](./discounts.md#rewards)) also *Refunds: Read* (*Refunds: Write* for cashback). Use the sandbox key (`rk_test_…`) for testing. |
 | `STRIPE_WEBHOOK_SECRET` | The signing secret (`whsec_…`) of the Stripe webhook endpoint `https://<site>/api/stripe/webhook`, listening to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and `charge.refunded` |
 | Users repository | In `config/sources.yaml`, mark the customer's **private** users repo with `enrollments: { tokenEnv: GITHUB_TOKEN_ENROLLMENTS_<CUSTOMER> }`. See [Content sources](./content-sources.md#paid-enrollments). |
 | `GITHUB_TOKEN_ENROLLMENTS_<CUSTOMER>` | A fine-grained GitHub token with **Contents: Read and write** on that one repository |
@@ -71,6 +95,14 @@ Past-student prices, personal codes, public codes with limits and early-bird pri
   - The buyer's 6-hour post-payment pass, if still valid, isn't cut short.
 - **Extend access:** add a `students.yaml` row with a later `until`. The most generous access wins.
 - **End access early:** change `until` in the record to a past date, or delete the record.
+
+### Paying twice
+
+- **Before payment:** "Pay & enroll" first asks Stripe whether this account paid for this course in the last 24 hours (and wasn't refunded in full). If so, there's no second checkout: the buyer sees "You've already paid", and access opens with the next deploy. This covers paying again from another device before the record is deployed. If Stripe can't be asked (for example, the key lacks *PaymentIntents: Read* and *Charges: Read*), checkout goes on as usual and the reason is logged.
+  - When testing: after deleting a test record, buy again with another test account, or wait a day.
+- **On the admin page:** a buyer (email) with more than one active payment for the course is marked "Paid twice", with a note above the table. Refund the extra payment in Stripe, or give a credit for a later class. Buying again after access ended is a renewal and isn't marked.
+- **One record per checkout:** a record file is named after its Stripe checkout and written once, so a repeated Stripe event never adds a second one, and never overwrites a record you corrected by hand. If the same checkout is in two files (say, a copy in another folder), it counts once.
+  - A record you deleted comes back if Stripe sends that payment's event again (for example, "Resend" in the Stripe dashboard).
 
 ## Payment link (manual)
 

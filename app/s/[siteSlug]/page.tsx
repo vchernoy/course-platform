@@ -5,7 +5,9 @@ import { loadSitePageForViewer, sitePageSourceOrNull } from "@/lib/site-page-loa
 import { SitePageStateNote } from "@/components/site/SitePageStateNote";
 import { sitePageDescription } from "@/lib/site-page-meta";
 import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
-import { hasRuNotes } from "@/lib/ru-notes";
+import { EnNotesToggle } from "@/components/theme/EnNotesToggle";
+import { hasEnNotes, hasRuNotes } from "@/lib/ru-notes";
+import { sitePageLanguage } from "@/lib/sites";
 
 type Props = {
   params: Promise<{ siteSlug: string }>;
@@ -35,9 +37,10 @@ export default async function SiteIndexPage({ params }: Props) {
   const content = await compileSitePageMdx({ siteSlug, source });
 
   return (
-    <article className="lesson-mdx">
+    <article className="lesson-mdx" lang={sitePageLanguage(hit.site, "index")}>
       <SitePageStateNote view={hit.view} isTeam={hit.viewer.isTeam} ownLabel={hit.ownLabel} />
       {hasRuNotes(source) ? <RuNotesToggle className="mb-4" /> : null}
+      {hasEnNotes(source) ? <EnNotesToggle className="mb-4" /> : null}
       {content}
     </article>
   );

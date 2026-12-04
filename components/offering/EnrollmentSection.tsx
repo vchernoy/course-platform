@@ -13,10 +13,19 @@ export type ViewerPrice = {
   /** Codes that applied, carried to checkout. */
   codes: string[];
   invalidCodes: string[];
+  /** A credit covers the whole price: enrolling needs no payment. */
+  free?: boolean;
 };
 
 /** Who is viewing, for the platform's own checkout (`enrollment.amount`). */
-export type EnrollmentViewer = { signedIn: boolean; enrolled: boolean; paymentsReady: boolean; price?: ViewerPrice };
+export type EnrollmentViewer = {
+  signedIn: boolean;
+  enrolled: boolean;
+  paymentsReady: boolean;
+  price?: ViewerPrice;
+  /** The customer has a mailing list: offer the (unticked) "email me about future classes" box. */
+  newsletter?: boolean;
+};
 
 const PROBLEMS: Record<string, string> = {
   unavailable: "Payments are not available right now. Please try again later, or contact us.",
@@ -24,6 +33,8 @@ const PROBLEMS: Record<string, string> = {
   "no-email": "Your account has no verified email address. Add one in your profile, then try again.",
   preview: "You're previewing as a visitor, so payments are turned off. Switch back to the editor view to pay for real.",
   code: "That discount code isn't valid for your account or this class. Please check it and try again.",
+  "credit-used": "That credit has already been used. If you think this is a mistake, contact us.",
+  "already-paid": "You've already paid for this class. Your access opens within about 15 minutes; if it doesn't, contact us.",
 };
 
 /**
@@ -93,8 +104,15 @@ export function EnrollmentSection({
         <form action={`/p/${offeringSlug}/checkout`} method="post">
           {price?.codes.map((c) => <input key={c} type="hidden" name="codes" value={c} />)}
           <button type="submit" className={primary}>
-            {price ? `Pay & enroll · ${price.total}` : label}
+            {price?.free ? "Enroll with your credit" : price ? `Pay & enroll · ${price.total}` : label}
           </button>
+          {viewer.newsletter ? (
+            // Unticked by default: buying a class is not consent to a mailing list.
+            <label className="mt-3 flex items-start gap-2 text-sm text-zinc-700">
+              <input type="checkbox" name="news" value="1" className="mt-0.5" />
+              <span>Email me about future classes. You can unsubscribe at any time.</span>
+            </label>
+          ) : null}
         </form>
       );
       after = (

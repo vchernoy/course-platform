@@ -12,7 +12,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type Stripe from "stripe";
 import yaml from "yaml";
 import { EnrollmentSection } from "../components/offering/EnrollmentSection";
-import { buildCheckoutSessionParams, CHECKOUT_EXPIRES_SECONDS, handleStripeEvent, platformCheckoutMetadata } from "../lib/checkout";
+import { buildCheckoutSessionParams, CHECKOUT_EXPIRES_SECONDS, handleStripeEvent, platformCheckoutMetadata, recentPaymentFor, REPEAT_PAYMENT_WINDOW_SECONDS } from "../lib/checkout";
 import { addDuration, parseDuration } from "../lib/dates";
 import {
   enrollmentRecordPath,
@@ -325,6 +325,17 @@ describe("refunds (charge.refunded)", () => {
     assert.equal(refundRecordPath(d.refunds[0]!.refund), `config/refunds/2027-03/${SESSION}.yaml`);
   });
 
+  it("keeps access when referral cashbacks add up to the whole charge, not after a refund by hand", async () => {
+    const cash = (created: number) => ({ amount: 100, created, status: "succeeded" as const, metadata: { kind: "referral_reward" } });
+    const d = { ...deps(), listRefunds: async () => [{ amount: 47900, created: 1, status: "succeeded" as const, metadata: {} }, cash(2)] };
+    assert.deepEqual(await handleStripeEvent(refundEvent({}), d), { result: "ignored", reason: "referral cashback" });
+    const byHand = { ...deps(), listRefunds: async () => [cash(1), { amount: 47900, created: 2, status: "succeeded" as const, metadata: {} }] };
+    assert.equal((await handleStripeEvent(refundEvent({}), byHand)).result, "refunded");
+    // The minimal checkout key can't list refunds: the refund still revokes access, as before.
+    const noRead = { ...deps(), listRefunds: async () => Promise.reject(new Error("permission")) };
+    assert.equal((await handleStripeEvent(refundEvent({}), noRead)).result, "refunded");
+  });
+
   it("keeps access on a partial refund and ignores payments that aren't our checkouts", async () => {
     const d = deps();
     assert.deepEqual(await handleStripeEvent(refundEvent({ refunded: false, amount_refunded: 10000 }), d), { result: "ignored", reason: "partial refund" });
@@ -436,6 +447,20 @@ describe("enrollment records give access (folder sources)", () => {
     write(path.join(tmp, "acme-users/config/enrollments/2027-03/broken.yaml"), "email: [oops\n");
     assert.equal(emailAccessUntil("buyer@example.com", "spring-2027"), "2027-09-01");
     assert.equal(loadEnrollmentRecords("acme").length, 1);
+  });
+
+  it("a checkout recorded in two files (a copy in another folder) counts once", async () => {
+    await writeEnrollmentRecord("acme", record());
+    fs.copyFileSync(path.join(tmp, `acme-users/config/enrollments/2027-03/${SESSION}.yaml`), path.join(tmp, `acme-users/config/enrollments/${SESSION}.yaml`));
+    const errors: string[] = [];
+    const origError = console.error;
+    console.error = (m: string) => void errors.push(m);
+    try {
+      assert.equal(loadAllEnrollmentRecords("acme").length, 1);
+    } finally {
+      console.error = origError;
+    }
+    assert.ok(errors.some((m) => m.includes("recorded more than once")));
   });
 
   it("never writes through a symlink into another source", async () => {
@@ -557,5 +582,38 @@ describe("EnrollmentSection with platform checkout", () => {
     assert.match(html({ signedIn: true, enrolled: true, paymentsReady: true }), /Open the class/);
     assert.match(html({ signedIn: true, enrolled: false, paymentsReady: false }), /Enrollment opens soon/);
     assert.match(html({ signedIn: true, enrolled: false, paymentsReady: true }, "unavailable"), /Payments are not available right now/);
+  });
+});
+
+describe("recentPaymentFor", () => {
+  const USER = "user_abcdefghij12";
+  const NOW = 1_800_000_000;
+
+  it("finds a payment of this user for this course in the last day, not refunded", async () => {
+    let asked = "";
+    const found = await recentPaymentFor(
+      async (q) => ((asked = q), [{ created: NOW - 600, refunded: true }, { created: NOW - 300, refunded: false }, { created: NOW - REPEAT_PAYMENT_WINDOW_SECONDS - 5, refunded: false }]),
+      USER,
+      "spring-2027",
+      NOW
+    );
+    assert.deepEqual(found, { created: NOW - 300, refunded: false });
+    assert.match(asked, /status:"succeeded"/);
+    assert.match(asked, /metadata\["user_id"\]:"user_abcdefghij12"/);
+    assert.match(asked, /metadata\["offering"\]:"spring-2027"/);
+    assert.match(asked, new RegExp(`created>${NOW - REPEAT_PAYMENT_WINDOW_SECONDS}`));
+  });
+
+  it("none when every payment was refunded, or nothing was found", async () => {
+    assert.equal(await recentPaymentFor(async () => [{ created: NOW - 60, refunded: true }], USER, "spring-2027", NOW), null);
+    assert.equal(await recentPaymentFor(async () => [], USER, "spring-2027", NOW), null);
+  });
+
+  it("never puts unexpected characters into the search query", async () => {
+    let called = false;
+    const search = async () => ((called = true), [{ created: NOW, refunded: false }]);
+    assert.equal(await recentPaymentFor(search, 'user_x" OR status:"succeeded', "spring-2027", NOW), null);
+    assert.equal(await recentPaymentFor(search, USER, 'a" OR x:"b', NOW), null);
+    assert.equal(called, false);
   });
 });

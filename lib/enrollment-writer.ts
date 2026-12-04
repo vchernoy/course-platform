@@ -13,6 +13,18 @@ import {
   type RefundRecord,
 } from "@/lib/enrollment-records";
 import { HOUSEHOLD_DIR, householdEventPath, householdEventSeq, serializeHouseholdEvent, validateHouseholdEvent, type HouseholdEvent } from "@/lib/household";
+import {
+  DAILY_LIMIT,
+  questionId,
+  questionPath,
+  questionStatusPath,
+  serializeQuestion,
+  serializeQuestionStatus,
+  type Question,
+  type QuestionStatusEvent,
+} from "@/lib/questions";
+import { creditEnrollmentPath, creditPath, serializeCredit, serializeCreditEnrollment, validateCredit, validateCreditEnrollment, type Credit, type CreditEnrollment } from "@/lib/credits";
+import { referralPayoutPath, serializeReferralPayout, validateReferralPayout, type ReferralPayout } from "@/lib/referral-rewards";
 import { enrollmentsSource, sourceRootDir, type SourceSpec } from "@/lib/sources";
 
 type Fetch = typeof fetch;
@@ -149,7 +161,75 @@ export async function writeSubscriberRecord(
   return writeNewFile(customer, `config/subscribers/${sub.topic}/${hash}.yaml`, body, `Subscriber for ${sub.topic}`, deps);
 }
 
+/**
+ * Writes a Help-page question (#98) under the first free id of today (n = 1..DAILY_LIMIT), so the
+ * daily limit holds without a read. "limit" when all of today's ids are taken.
+ */
+export async function writeQuestion(
+  customer: string,
+  q: Omit<Question, "id">,
+  deps: WriteDeps = {}
+): Promise<{ result: "created"; question: Question } | { result: "limit" }> {
+  for (let n = 1; n <= DAILY_LIMIT; n++) {
+    const question: Question = { ...q, id: questionId(q.email, q.at, n) };
+    const body = serializeQuestion(question);
+    if ((await writeNewFile(customer, questionPath(question), body, `Question about ${q.offering}`, deps)) === "created") return { result: "created", question };
+  }
+  return { result: "limit" };
+}
+
+/** Records a status change of a question (new / answered / closed). */
+export async function writeQuestionStatus(customer: string, e: QuestionStatusEvent, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  return writeNewFile(customer, questionStatusPath(e), serializeQuestionStatus(e), `Question ${e.id} ${e.status}`, deps);
+}
+
 type WriteDeps = { fetch?: Fetch; env?: Record<string, string | undefined>; projectRoot?: string };
+
+/** Records a credit the owner gave (no email in the commit message). */
+export async function writeCredit(customer: string, credit: Credit, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  validateCredit(credit);
+  return writeNewFile(customer, creditPath(credit.id), serializeCredit(credit), `Credit ${credit.id}`, deps);
+}
+
+/** An enrollment paid with a credit. Write-once per credit: a second use of it is "exists". */
+export async function writeCreditEnrollment(customer: string, e: CreditEnrollment, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  validateCreditEnrollment(e);
+  return writeNewFile(customer, creditEnrollmentPath(e.creditId), serializeCreditEnrollment(e), `Enroll in ${e.offering} with ${e.creditId}`, deps);
+}
+
+/** Records a paid referral reward (#24). Write-once: a second payout of the same reward is "exists". */
+export async function writeReferralPayout(customer: string, payout: ReferralPayout, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  validateReferralPayout(payout);
+  return writeNewFile(customer, referralPayoutPath(payout.referredSession), serializeReferralPayout(payout), `Referral reward for ${payout.offering} (Stripe ${payout.referredSession})`, deps);
+}
+
+/**
+ * Whether a reward's payout record is already in the enrollments source now: a fresh look (the
+ * deployed copy lags until the next deploy), so a reward isn't paid twice in between.
+ */
+export async function referralPayoutRecorded(customer: string, referredSession: string, deps: WriteDeps = {}): Promise<boolean> {
+  const relative = referralPayoutPath(referredSession);
+  const projectRoot = deps.projectRoot ?? process.cwd();
+  const source = enrollmentsSource(customer, projectRoot);
+  if (!source) throw new Error(`customer ${customer} has no source with "enrollments:" in sources.yaml`);
+  if (source.type === "dir") {
+    try {
+      return fs.lstatSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ sourceRootDir(projectRoot, customer, source), relative)).isFile();
+    } catch {
+      return false;
+    }
+  }
+  const env = deps.env ?? process.env;
+  const tokenEnv = source.enrollments?.tokenEnv;
+  const token = tokenEnv ? env[tokenEnv]?.trim() : undefined;
+  if (!token) throw new Error(`enrollments token ${tokenEnv ?? "(none)"} is not set`);
+  const repoPath = source.path ? `${source.path}/${relative}` : relative;
+  const url = `https://api.github.com/repos/${source.repo}/contents/${repoPath.split("/").map(encodeURIComponent).join("/")}${source.ref ? `?ref=${encodeURIComponent(source.ref)}` : ""}`;
+  const res = await (deps.fetch ?? fetch)(url, { headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "course-platform" } });
+  if (res.status === 200) return true;
+  if (res.status === 404) return false;
+  throw new Error(`GitHub: could not check ${source.repo} (HTTP ${res.status})`);
+}
 
 async function writeNewFile(customer: string, relative: string, body: string, message: string, deps: WriteDeps): Promise<"created" | "exists"> {
   const projectRoot = deps.projectRoot ?? process.cwd();

@@ -38,11 +38,12 @@ export async function POST(request: Request) {
       customerOfOffering,
       writeRecord: (customer, record) => writeEnrollmentRecord(customer, record),
       writeRefund: (customer, refund) => writeRefundRecord(customer, refund),
-      // Buyers join the customer's Kit list, tagged with the course (no-op without a Kit key), and get
-      // the welcome email (no-op without a Resend key). Independent: one failing doesn't skip the other.
+      // Buyers who ticked "email me about future classes" join the customer's Kit list, tagged with the
+      // course (no-op without a Kit key); a purchase alone is not consent to a mailing list. Everyone
+      // gets the welcome email (no-op without a Resend key). Independent: one failing doesn't skip the other.
       afterRecorded: async (customer, record) => {
         const [kit] = await Promise.allSettled([
-          kitSubscribe(customer, record.email, [kitTags.student(record.offering)], { firstName: record.name?.split(/\s+/)[0] }),
+          record.newsOptIn ? kitSubscribe(customer, record.email, [kitTags.student(record.offering)], { firstName: record.name?.split(/\s+/)[0] }) : Promise.resolve("skipped"),
           (async () => {
             const offering = loadOffering(record.offering);
             await sendWelcomeEmail(customer, {
@@ -57,6 +58,7 @@ export async function POST(request: Request) {
         if (kit.status === "rejected") throw kit.reason;
       },
       findCheckoutSession: async (paymentIntent) => (await stripe.checkout.sessions.list({ payment_intent: paymentIntent, limit: 1 })).data[0] ?? null,
+      listRefunds: (paymentIntent) => stripe.refunds.list({ payment_intent: paymentIntent, limit: 100 }).autoPagingToArray({ limit: 10_000 }),
     });
     // No PII in logs: event, outcome, offering and checkout ids only.
     console.info(`[stripe] ${event.id} ${event.type}: ${outcome.result}${"session" in outcome ? ` ${outcome.offering} ${outcome.session}` : ` (${outcome.reason})`}`);

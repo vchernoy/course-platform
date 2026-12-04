@@ -1,10 +1,13 @@
 import fs from "fs";
+import { foldQuestions, QUESTION_STATUS_DIR, QUESTIONS_DIR, validateQuestion, validateQuestionStatus, type QuestionWithStatus } from "@/lib/questions";
 import path from "path";
 import yaml from "yaml";
 import { contentRoots, readContentFile } from "@/lib/content-roots";
 import { isIsoCalendarDate } from "./dates";
 import { isSafeSlug } from "@/lib/slug";
 import { foldHousehold, HOUSEHOLD_DIR, validateHouseholdEvent, type Household, type HouseholdEvent } from "@/lib/household";
+import { CREDIT_ENROLLMENTS_DIR, CREDITS_DIR, validateCredit, validateCreditEnrollment, type Credit, type CreditEnrollment } from "@/lib/credits";
+import { REFERRAL_PAYOUTS_DIR, validateReferralPayout, type ReferralPayout } from "@/lib/referral-rewards";
 
 /**
  * Paid enrollments recorded by the Stripe webhook (#21): one YAML file per checkout, under
@@ -31,6 +34,10 @@ export type EnrollmentRecord = {
   discounts?: string[];
   /** Discount codes the buyer entered that applied. */
   codes?: string[];
+  /** Clerk user id of who referred this buyer with a referral link (#24; lib/referrals.ts). */
+  referredBy?: string;
+  /** The buyer ticked "email me about future classes" at checkout: consent to the mailing list (Kit). */
+  newsOptIn?: true;
   stripeSession: string;
   source: "stripe";
 };
@@ -153,6 +160,14 @@ export function validateEnrollmentRecord(raw: unknown): EnrollmentRecord {
     }
     if (v.length) out[key] = v as string[];
   }
+  if (r.referredBy !== undefined) {
+    if (typeof r.referredBy !== "string" || !/^user_[A-Za-z0-9]{10,64}$/.test(r.referredBy)) throw new Error("referredBy must be a user id");
+    out.referredBy = r.referredBy;
+  }
+  if (r.newsOptIn !== undefined) {
+    if (r.newsOptIn !== true) throw new Error("newsOptIn must be true when set");
+    out.newsOptIn = true;
+  }
   return out;
 }
 
@@ -198,7 +213,14 @@ export function loadRefunds(customer: string): Map<string, RefundRecord> {
 /** Every paid record, refunded ones included and marked (for reports such as the admin page). */
 export function loadAllEnrollmentRecords(customer: string): (EnrollmentRecord & { refund?: RefundRecord })[] {
   const refunds = loadRefunds(customer);
-  return loadValidated(customer, ENROLLMENTS_DIR, validateEnrollmentRecord, "enrollments").map((r) => {
+  // One record per checkout: a copy of a file (say, moved to another month's folder) never counts twice.
+  const seen = new Set<string>();
+  const records = loadValidated(customer, ENROLLMENTS_DIR, validateEnrollmentRecord, "enrollments").filter((r) => {
+    if (!seen.has(r.stripeSession)) return seen.add(r.stripeSession), true;
+    console.error(`[enrollments] ${r.stripeSession} is recorded more than once; counted once`);
+    return false;
+  });
+  return records.map((r) => {
     const refund = refunds.get(r.stripeSession);
     return refund ? { ...r, refund } : r;
   });
@@ -239,4 +261,33 @@ export function householdAccessRows(records: readonly EnrollmentRecord[], househ
     for (const m of h.members) out.push({ email: m.email, offering: r.offering, ...(r.until ? { until: r.until } : {}), payer: r.email });
   }
   return out;
+}
+/** Paid referral rewards (#24), by the referred checkout session id. */
+export function loadReferralPayouts(customer: string): Map<string, ReferralPayout> {
+  return new Map(loadValidated(customer, REFERRAL_PAYOUTS_DIR, validateReferralPayout, "referral-payouts").map((p) => [p.referredSession, p]));
+}
+
+/** Credits towards a later class given by the owner (lib/credits.ts). */
+export function loadCredits(customer: string): Credit[] {
+  return loadValidated(customer, CREDITS_DIR, validateCredit, "credits");
+}
+
+/** Enrollments paid in full with a credit (lib/credits.ts), one per credit. */
+export function loadCreditEnrollments(customer: string): CreditEnrollment[] {
+  return loadValidated(customer, CREDIT_ENROLLMENTS_DIR, validateCreditEnrollment, "credit-enrollments");
+}
+
+/** Credits already used: towards a paid checkout (its `discounts`) or for a free enrollment. */
+export function usedCreditIds(customer: string): Set<string> {
+  const out = new Set<string>(loadCreditEnrollments(customer).map((e) => e.creditId));
+  for (const r of loadEnrollmentRecords(customer)) for (const id of r.discounts ?? []) if (id.startsWith("credit-")) out.add(id);
+  return out;
+}
+
+/** Help-page questions (#98) of one offering, with their latest status, newest first. */
+export function loadQuestions(customer: string, offering: string): QuestionWithStatus[] {
+  if (!isSafeSlug(offering)) return [];
+  const questions = loadValidated(customer, path.join(QUESTIONS_DIR, offering), validateQuestion, "questions").filter((q) => q.offering === offering);
+  const events = loadValidated(customer, path.join(QUESTION_STATUS_DIR, offering), validateQuestionStatus, "question-status").filter((e) => e.offering === offering);
+  return foldQuestions(questions, events);
 }

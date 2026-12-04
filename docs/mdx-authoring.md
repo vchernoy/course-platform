@@ -24,7 +24,8 @@ If someone obtains a **direct** `/api/site-assets/...` URL: for **public/unliste
 
 Configured in [`app/offerings/[offeringSlug]/[lessonSlug]/page.tsx`](../app/offerings/%5BofferingSlug%5D/%5BlessonSlug%5D/page.tsx):
 
-- **`next-mdx-remote/rsc`** — `compileMDX`, default **`blockJS: true`**
+- **`next-mdx-remote/rsc`** — `compileMDX`, default **`blockJS: true`** (removes `{…}` expressions only; it does not remove HTML tags)
+- **HTML allowlist** ([`lib/mdx-html-allowlist.ts`](../lib/mdx-html-allowlist.ts), first rehype step, lessons and sites, #88) — HTML tags typed into MDX are limited to safe formatting tags (`kbd`, `mark`, `sub`, `sup`, `details`/`summary`, `span`, tables, …). Others (`script`, `iframe`, `form`, `input`, `button`, `style`, `svg`, `meta`, `object`, `embed`, …) are removed with their contents. Allowed tags keep only plain-text `title`/`lang`/`dir` and a few per-tag attributes (`href`, `src`, `alt`, `colSpan`…); no `className`, `id`, `style` or event handlers. Links and images take only same-site, `http(s)` and (links) `mailto` URLs. Components (`<Quiz>`, `<VideoPlayer>`…) are unaffected.
 - **remark-gfm** — tables, strikethrough (`~~x~~`; a single `~` stays text, e.g. `~5%`), autolinked URLs, footnotes. Tables are wrapped in a focusable scroll region ([`lib/mdx-tables.ts`](../lib/mdx-tables.ts)), see [Tables](#tables)
 - **remark-directive** + custom remark step for callouts/details ([`lib/mdx-callouts.ts`](../lib/mdx-callouts.ts))
 - **remark-math** / **rehype-katex** for LaTeX
@@ -166,9 +167,31 @@ Lessons and site pages are written in English. Russian help for readers who want
 - **Admin preview** always shows them, dimmed, so editors can check the Russian text.
 - Not available inside ```` ```selftest ```` YAML. Write self-test explanations in English, or put a `:::ru` block right after the self-test.
 
+## A Russian site with optional English
+
+A site can be written in Russian: set `language: ru` in its `site.yaml`, or for one page only
+under `pages:` (`pages: { index: { language: ru } }`). The page text then gets `lang="ru"`; the
+default is English. English for readers who want it goes in the same two forms,
+with `en`:
+
+```mdx
+**Сложный процент** :en[(compound interest)]: доход приносит доход.
+
+:::en
+Simply put: returns earn further returns.
+:::
+```
+
+- Hidden by default. Readers turn them on with **Show English**, at the top of any page that uses
+  them; the choice is remembered in their browser. It is separate from the Russian switch.
+- Admin preview always shows them, dimmed.
+- The platform's own buttons and messages (sign in, pay, checkout) stay in English for now.
+
 ## Self-tests (several questions with a score)
 
-For a lesson check with several questions, use a ```` ```selftest ```` fenced block written in YAML. Learners answer, press **Check answers**, and see a score, which answers were right, the correct answer and an optional explanation. **Try again** clears it. Nothing is saved yet: answers reset when the page reloads.
+For a lesson check with several questions, use a ```` ```selftest ```` fenced block written in YAML. Learners answer, press **Check answers**, and see a score, which answers were right, the correct answer and an optional explanation. **Try again** clears it.
+
+**Saved scores:** when a signed-in student presses **Check answers**, their score is saved (the last one per self-test, not the answers), and the self-test shows "Last time: 4 of 5 (Mar 3)". Owners and editors see per-self-test results (how many students, the average, how many got everything right) under **Self-test results** on the offering's admin page. Editing a self-test's questions starts it afresh: old scores belong to the old questions.
 
 ````mdx
 ```selftest

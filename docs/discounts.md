@@ -112,4 +112,101 @@ On `/p/<course>`, signed in and not yet enrolled:
 ## Not covered (yet)
 
 - **Free enrollment (100% off):** the minimum price is $1. Add the person to `students.yaml` instead.
-- **Referral links** that credit the referrer: planned. A personal code per student (`who: everyone`, `code: REF-ANNA`) works today, without automatic rewards.
+- **Rewards for referrals** and a discount for referred buyers: decide the amounts first (see below). Referral links already record who referred whom.
+
+## Credits for a later class
+
+Instead of a refund (a student missed the class, something happened), the owner can give a **credit** on **Admin → the course → Enrollments → Credits for a later class**:
+
+- **Who:** one email, the one the student signs in with. Nobody else can use it, even with a link.
+- **How much:** a free seat (the full price of the class they choose), or an amount, e.g. 400.
+- **For which courses:** listed ones (you must own each), or any course of this site, future ones too (only an owner of every course, `offerings: ["*"]` in admins.yaml); optionally until a last day.
+- **At checkout** it comes off that student's price automatically, once, after the other discounts and their limits (it's money they already paid). One credit per purchase, the one worth the most.
+- **Covers the whole price:** the button says **Enroll with your credit**; they enroll without Stripe and can open the class right away. Their enrollment is `config/credit-enrollments/<credit>.yaml`, written once per credit, so a credit is never used twice. Delete it to revoke access.
+- **Covers part:** they pay the rest with Stripe; the credit is recorded in that payment's `discounts`. While they pay, the credit is held for that student and course for a day (Upstash Redis), so it can't go to a second checkout before the payment is deployed. Without Redis, credits apply only when they cover the whole price.
+- Each credit is a file, `config/credits/<id>.yaml`, in the private enrollments source. Delete an unused one to take it back. The ids `credit-…` are reserved in discounts.yaml.
+- A credit isn't a refund: a referral reward for the original purchase stays.
+- Not yet: no welcome email or email-list signup for an enrollment paid with a credit.
+
+## Referral links
+
+Students (by default) open **Dashboard → Share a course** and copy their own link to each **public** course that's open for enrollment **with platform checkout** (`enrollment.amount`; a `paymentUrl` course can't carry the referral to the payment): `/p/<course>?ref=<code>`. The code names their account and is signed, so nobody can make one up for someone else. Rotating `REFERRAL_SECRET` in Vercel invalidates every link; without it, the Clerk secret key signs them.
+
+### Settings: `config/referrals.yaml`
+
+The file lives in the customer's private users repo. Every key is optional; without the file, the defaults shown apply:
+
+```yaml
+attribution: first        # first | last: which click gets the credit
+windowDays: 60            # a click counts for purchases within this many days (1–365)
+share: enrolled           # who gets links: enrolled (this course) | enrolledAny (any course
+                          # of this customer) | approved (promoters only) | anyone (signed in)
+eligible: newCustomers    # newCustomers: never bought this course | newAccounts: also
+                          # signed up after the click
+promoters: [blogger@example.com]   # may share without enrolling
+disabled: [spammer@example.com]    # their links stop counting (and disappear from their page)
+offerings:                # per course, overriding the keys above (not the lists)
+  my-course: { attribution: last, windowDays: 30, rewards: { holdDays: 30 } }
+rewards:                  # see "Rewards" below; without it nobody gets anything
+  holdDays: 14            # the referrer's reward is due this long after the course starts
+                          # (after the payment for late joiners; waits without a startDate)
+  cashbackDays: 180       # cashback only onto the referrer's payment this recent (0: by hand only)
+  referrer:               # the referrer's reward, by the date of the referred payment
+    - { from: 2026-12-01, amount: 20 }
+  referred:               # off the referred buyer's price, by the date they pay
+    - { from: 2026-12-01, amount: 20 }
+```
+
+"Enrolled" means paid and not refunded, or a `students.yaml` row for the course. Alumni rows count.
+
+### How a click is attributed
+
+- **Recording:** a click is kept per course, with both the first and the last link opened. Until the visitor signs in, it lives in a cookie, signed together with its time, so it can't be backdated. On sign-in (dashboard, the course page, or checkout), the clicks move into their Clerk profile (`privateMetadata.referrals`) with the referrer's verified user id, so they survive a new device. Self-clicks and bad codes are dropped.
+- **At checkout:** the counting click is the first or the last, per `attribution`, inside `windowDays`. If the first click is too old, the last one can still count. The purchase is credited only if all of these hold:
+  - the referrer's link still counts (`share`, `promoters`, not `disabled`);
+  - the buyer isn't the referrer (same account or email);
+  - the buyer is new to the course (`eligible`). A refunded purchase or a `students.yaml` row means not new.
+
+  The enrollment record gets `referredBy: <referrer's user id>` (no email). Nothing ever blocks the checkout.
+
+### Clicks and conversion
+
+These need Upstash Redis from the Vercel Marketplace (`KV_REST_API_URL` / `KV_REST_API_TOKEN`). Without it, nothing is counted and the rest works.
+
+- Per course and referrer the platform keeps:
+  - clicks;
+  - people: an estimate of different browsers, from an anonymous random cookie;
+  - sign-ups: accounts created after the click;
+  - the referring sites' host names.
+- No IP addresses, names or emails are stored. Clicks from link previews (Telegram, WhatsApp, Facebook…) and bots aren't counted.
+
+### Reports
+
+- **The referrer** sees, on their Share a course page: clicks, people, sign-ups, paid purchases, and their rewards (coming, due, paid). They never see who clicked or bought.
+- **Owners** see **Admin → the course → Referrals**. Per referrer (email):
+  - clicks, people and sign-ups;
+  - paid purchases, the people → paid rate, refunds, amounts, and **settled** purchases (past `holdDays`);
+  - the top sources;
+  - the settings in effect, and whether the link is disabled.
+- Promoters must disclose that they may earn a reward; the page reminds them.
+
+### Rewards
+
+Both amounts are set under `rewards:` as dated steps, in the course's currency. A step applies from its date until the next one; `amount: 0` stops it. Changing a rate later doesn't change rewards already earned: each purchase uses the step in force on its payment day. Announce a change to promoters before its date.
+
+- **The referred buyer** gets `referred` off their price at checkout (the discount `referral` in reports; that id is reserved in discounts.yaml). It combines with other discounts under the usual `limits:`; an exclusive discount that is better replaces it. Only new buyers are credited (see `eligible`), so it never stacks with a returning-student discount. Signed-in buyers see it on the course page.
+- **The referrer** earns `referrer` per credited purchase, at most what that buyer paid. There is no cap on how many. A reward is:
+  - **coming** until `holdDays` after the course starts (`startDate` in offering.yaml); for someone who joins after the start, `holdDays` after their payment. Without a start date it waits until one is set;
+  - **due** after that;
+  - **paid** once the owner pays it;
+  - nothing if the purchase was refunded first.
+- **Refunded after payout:** the reward is owed back and is taken off the same referrer's next due rewards (same currency, oldest first), shown as "less $20 for a refunded referral". A reward taken off in full is recorded as an **offset** (nothing is sent). A credit for a later class instead of a refund isn't a refund: the reward stays.
+- **Paying** is always the owner's click, on **Admin → the course → Referrals → Rewards**:
+  - **Pay as cashback:** a partial Stripe refund of the reward on the referrer's own newest platform payment from the last `cashbackDays` (same currency) that has room. A cashback always leaves at least $1 of that payment, so it never becomes a full refund and the referrer keeps access. The refund is tagged (`metadata.kind: referral_reward`), and the webhook ignores partial refunds, so it isn't counted as a refund.
+  - **Pay N due as cashback:** the same for every due reward of the course; those that can't go back as cashback (no recent platform payment: alumni, promoters, payments made before the platform) stay due.
+  - **Mark paid by hand:** after paying outside the platform (bank transfer, PayPal, a refund made in Stripe by hand).
+- Before a cashback or a manual mark, the referred purchase is checked on Stripe: if it was refunded (even partly) or disputed since the last deploy, nothing is paid. Payouts onto one payment run one at a time (a lock in Upstash Redis), and if cashbacks ever add up to a whole payment, the webhook still doesn't treat it as a refund of the course.
+- Each paid reward is a write-once record, `config/referral-payouts/<referred checkout>.yaml` (user ids and Stripe ids only, no emails), in the enrollments source. It shows after the next deploy. Paying again before then is safe: the record is checked in the source itself, the referrer's payments are searched for a tagged refund, and Stripe refunds carry an idempotency key. If a cashback went out but its record couldn't be written, paying again only writes the record. A cashback is recorded only once Stripe reports it succeeded; while it is pending, paying again waits for it, and after a failure it can be tried again.
+- **Stripe key:** paying rewards checks Stripe first, also when marking one paid by hand, so the restricted key (`STRIPE_SECRET_KEY`) also needs PaymentIntents: Read, Charges: Read and Refunds: Read; cashback needs Refunds: Write. Without them the Rewards buttons say so and record nothing.
+- **Not yet:** referrals within one household (#101) still earn a reward; check them by hand. Cashback onto payments made before the platform (e.g. through another checkout in the same Stripe account) is a follow-up; pay those by hand.
+- Taxes: rewards paid out may be reportable income for the referrer; ask your accountant.
