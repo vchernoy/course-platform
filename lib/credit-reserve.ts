@@ -41,6 +41,17 @@ export function creditPeek(env: Record<string, string | undefined> = process.env
   };
 }
 
+/** Ends this holder's hold on a credit (when its checkout failed), so other checkouts can use it. Best effort. */
+export async function releaseCredit(creditId: string, holder: string, env: Record<string, string | undefined> = process.env): Promise<void> {
+  const redis = redisFrom(env);
+  if (!redis) return;
+  try {
+    await redis.eval('if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) end return 0', [`ap:credit:${creditId}`], [holder]);
+  } catch {
+    // The hold ends on its own after a day.
+  }
+}
+
 /** How many credits to try before giving up (a buyer rarely has more than one or two). */
 const MAX_CREDIT_TRIES = 5;
 

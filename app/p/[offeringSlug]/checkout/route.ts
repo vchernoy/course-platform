@@ -10,7 +10,7 @@ import { isSafeSlug } from "@/lib/slug";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { stripeCheckoutConfigured, stripeClient, stripeWebhookSecret } from "@/lib/stripe";
 import { isCreditId } from "@/lib/credits";
-import { creditReserver, quoteWithFreeCredit } from "@/lib/credit-reserve";
+import { creditReserver, quoteWithFreeCredit, releaseCredit } from "@/lib/credit-reserve";
 import { addDuration } from "@/lib/dates";
 import type { Quote } from "@/lib/discounts";
 import { writeCreditEnrollment } from "@/lib/enrollment-writer";
@@ -76,6 +76,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const referral = referredBy ? referralDiscountRule(loadReferralSettings(customer), offeringSlug) : null;
     const now = Date.now();
     const quoteFor = (excluded: ReadonlySet<string>) => quoteForBuyer(offeringSlug, offering, email, codes, now, referral ? [referral] : [], excluded);
+    // Codes first: a mistyped code sends the buyer back without holding their credit.
+    if (quoteFor(new Set())?.invalidCodes.length) return back("code");
     const reserve = creditReserver();
     const held = await quoteWithFreeCredit(quoteFor, isCreditId, async (id) => !reserve || (await reserve(id, `${userId}|${offeringSlug}`)));
     if (held.heldElsewhere) return back("credit-used");
@@ -86,7 +88,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     console.error(`[checkout] ${offeringSlug}: discounts: ${e instanceof Error ? e.message : String(e)}`);
     return back("unavailable");
   }
-  if (quote?.invalidCodes.length) return back("code");
+  // No checkout came of it: the credit's hold ends, so another checkout of theirs can use it.
+  const heldCredit = quote?.applied.map((a) => a.id).find(isCreditId);
+  const failed = async (reason: string) => {
+    if (heldCredit) await releaseCredit(heldCredit, `${userId}|${offeringSlug}`);
+    return back(reason);
+  };
+  if (quote?.invalidCodes.length) return failed("code");
   // A credit covers the whole price: no payment, the credit's redemption is the enrollment.
   if (quote && quote.totalMinor === 0) return enrollWithCredit(request, { customer, offeringSlug, offering, userId, email, quote });
 
@@ -94,11 +102,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const session = await stripe.checkout.sessions.create(
       buildCheckoutSessionParams({ offeringSlug, offering, customer, userId, email, origin, quote, referredBy })
     );
-    if (!session.url) return back("unavailable");
+    if (!session.url) return failed("unavailable");
     return NextResponse.redirect(session.url, 303);
   } catch (e) {
     console.error(`[checkout] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
-    return back("unavailable");
+    return failed("unavailable");
   }
 }
 
@@ -151,6 +159,7 @@ async function enrollWithCredit(
     });
   } catch (e) {
     console.error(`[checkout] ${offeringSlug}: credit enrollment: ${e instanceof Error ? e.message : String(e)}`);
+    await releaseCredit(creditId, `${userId}|${offeringSlug}`);
     return back("unavailable");
   }
   if (written === "exists") return back("credit-used");
