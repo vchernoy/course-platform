@@ -205,7 +205,7 @@ describe("cashback", () => {
         },
       },
       refunds: {
-        list: async ({ payment_intent }: { payment_intent: string }) => ({ data: refunds.get(payment_intent) ?? [] }),
+        list: ({ payment_intent }: { payment_intent: string }) => ({ autoPagingToArray: async () => refunds.get(payment_intent) ?? [] }),
         create: async (params: { payment_intent: string; amount: number; metadata: Record<string, string> }, opts: { idempotencyKey: string }) => {
           const existing = keys.get(opts.idempotencyKey);
           if (existing) return [...refunds.values()].flat().find((r) => r.id === existing)!;
@@ -316,6 +316,20 @@ describe("cashback", () => {
     assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, deps), { result: "paid", method: "cashback" });
     assert.equal(fake.calls.refunds, 2);
     assert.equal(written.length, 1);
+  });
+  it("a referral cashback on the referred purchase (they referred someone too) doesn't hold the reward", async () => {
+    const { referred, fake, deps } = setup();
+    fake.refunds.set("pi_REFERRED0001", [{ id: "re_THEIRCASH0001", amount: 2000, metadata: { kind: REWARD_REFUND_KIND, referred_session: "cs_test_other0000001" }, status: "succeeded", created: T0 / 1000 }]);
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, deps), { result: "paid", method: "cashback" });
+  });
+  it("finds an earlier cashback on a payment that was refunded since", async () => {
+    const { mine, referred, fake, written, deps } = setup();
+    await assert.rejects(payRewardAsCashback("c", referred.stripeSession, { ...deps, write: async () => Promise.reject(new Error("down")) }));
+    const refundedMine = { ...mine, refund: { stripeSession: mine.stripeSession, offering: "course-a", refundedAt: new Date(T0).toISOString(), source: "stripe" as const } };
+    const records = deps.records.map((r) => (r === mine ? refundedMine : r));
+    assert.deepEqual(await markRewardPaidManually("c", referred.stripeSession, { ...deps, records }), { result: "already-paid" });
+    assert.equal(written[0]!.method, "cashback");
+    assert.equal(fake.calls.refunds, 1);
   });
   it("doesn't pay rewards still in the hold", async () => {
     const { deps } = setup();

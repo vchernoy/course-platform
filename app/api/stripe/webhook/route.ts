@@ -57,7 +57,7 @@ export async function POST(request: Request) {
         if (kit.status === "rejected") throw kit.reason;
       },
       findCheckoutSession: async (paymentIntent) => (await stripe.checkout.sessions.list({ payment_intent: paymentIntent, limit: 1 })).data[0] ?? null,
-      listRefunds: async (paymentIntent) => (await stripe.refunds.list({ payment_intent: paymentIntent, limit: 100 })).data,
+      listRefunds: (paymentIntent) => stripe.refunds.list({ payment_intent: paymentIntent, limit: 100 }).autoPagingToArray({ limit: 10_000 }),
     });
     // No PII in logs: event, outcome, offering and checkout ids only.
     console.info(`[stripe] ${event.id} ${event.type}: ${outcome.result}${"session" in outcome ? ` ${outcome.offering} ${outcome.session}` : ` (${outcome.reason})`}`);

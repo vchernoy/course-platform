@@ -49,19 +49,31 @@ type Deps = {
 
 type Candidate = { stripeSession: string; paymentIntent: string; room: number; recent: boolean; refunds: Stripe.Refund[] };
 
+/** Every refund of a payment, following Stripe's pages (newest first). */
+async function allRefunds(stripe: StripeLike, paymentIntent: string): Promise<Stripe.Refund[]> {
+  return stripe.refunds.list({ payment_intent: paymentIntent, limit: 100 }).autoPagingToArray({ limit: 10_000 });
+}
+
+const isCashback = (r: Pick<Stripe.Refund, "metadata">) => r.metadata?.kind === REWARD_REFUND_KIND;
+const live = (r: Pick<Stripe.Refund, "status">) => r.status !== "failed" && r.status !== "canceled";
+
 async function candidatePayments(stripe: StripeLike, records: ReturnType<typeof loadAllEnrollmentRecords>, row: RewardRow, cashbackDays: number, nowMs: number): Promise<Candidate[]> {
   const out: Candidate[] = [];
-  // All of the referrer's platform payments are searched for an earlier cashback of this reward; only
-  // recent ones (cashbackDays) take a new one.
-  for (const r of cashbackCandidates(records, row.referrer, row.currency, 3650, nowMs)) {
+  // Every platform payment of the referrer's is searched for an earlier cashback of this reward,
+  // refunded and old ones too; only the eligible ones (recent, not refunded) take a new one.
+  const eligible = new Set(cashbackCandidates(records, row.referrer, row.currency, cashbackDays, nowMs).map((r) => r.stripeSession));
+  const mine = records
+    .filter((r) => r.userId === row.referrer && (r.currency ?? "usd").toLowerCase() === row.currency)
+    .sort((x, y) => Date.parse(y.paidAt) - Date.parse(x.paidAt));
+  for (const r of mine) {
     const session = await stripe.checkout.sessions.retrieve(r.stripeSession);
     const pi = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id;
     if (!pi) continue;
-      const charge = await liveCharge(stripe, pi);
-    if (!charge || charge.currency !== row.currency) continue;
-    const refunds = (await stripe.refunds.list({ payment_intent: pi, limit: 100 })).data;
-    const recent = cashbackDays > 0 && nowMs - Date.parse(r.paidAt) <= cashbackDays * 86_400_000;
-    out.push({ stripeSession: r.stripeSession, paymentIntent: pi, room: charge.refunded ? 0 : cashbackRoom(charge.amount, charge.amount_refunded), recent, refunds });
+    const charge = await liveCharge(stripe, pi);
+    if (!charge) continue;
+    const refunds = await allRefunds(stripe, pi);
+    const room = charge.refunded || charge.currency !== row.currency ? 0 : cashbackRoom(charge.amount, charge.amount_refunded);
+    out.push({ stripeSession: r.stripeSession, paymentIntent: pi, room, recent: eligible.has(r.stripeSession), refunds });
   }
   return out;
 }
@@ -73,14 +85,17 @@ async function liveCharge(stripe: StripeLike, paymentIntent: string): Promise<St
 
 /**
  * Whether the referred purchase is still paid, asked of Stripe now: a refund made since the last
- * deploy isn't in the deployed records yet. Any refund of it (also partial) holds the reward.
+ * deploy isn't in the deployed records yet. Any refund of it (also partial) holds the reward, except
+ * the buyer's own referral cashbacks (they referred someone too): those aren't refunds of the course.
  */
 async function referredStillPaid(stripe: StripeLike, referredSession: string): Promise<boolean> {
   const session = await stripe.checkout.sessions.retrieve(referredSession);
   const pi = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id;
   if (!pi) return false;
   const charge = await liveCharge(stripe, pi);
-  return Boolean(charge && charge.paid && !charge.refunded && charge.amount_refunded === 0 && !charge.disputed);
+  if (!charge || !charge.paid || charge.disputed) return false;
+  if (charge.amount_refunded === 0) return true;
+  return !(await allRefunds(stripe, pi)).some((r) => live(r) && !isCashback(r));
 }
 
 /**
@@ -93,7 +108,7 @@ function existingCashback(cands: readonly Candidate[], referredSession: string) 
   let failed = 0;
   for (const c of cands) {
     for (const x of c.refunds) {
-      if (x.metadata?.kind !== REWARD_REFUND_KIND || x.metadata?.referred_session !== referredSession) continue;
+      if (!isCashback(x) || x.metadata?.referred_session !== referredSession) continue;
       if (x.status === "succeeded") succeeded ??= { stripeSession: c.stripeSession, refund: x };
       else if (x.status === "failed" || x.status === "canceled") failed++;
       else pending = true;
