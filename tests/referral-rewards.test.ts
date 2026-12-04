@@ -290,7 +290,7 @@ describe("cashback", () => {
     const r = fake.refunds.get("pi_REFERRER0001")!;
     assert.equal(r.length, 1);
     assert.equal(r[0]!.amount, 2000);
-    assert.deepEqual(r[0]!.metadata, { kind: REWARD_REFUND_KIND, referred_session: referred.stripeSession, offering: "course-a" });
+    assert.deepEqual(r[0]!.metadata, { kind: REWARD_REFUND_KIND, referred_session: referred.stripeSession, offering: "course-a", offset: "0" });
     assert.equal(written[0]!.method, "cashback");
     assert.equal(written[0]!.cashback!.stripeSession, mine.stripeSession);
     // Again (record not deployed yet): seen as paid, no second refund.
@@ -406,6 +406,17 @@ describe("cashback", () => {
     const r = await markRewardPaidManually("c", referred.stripeSession, { ...deps, stripe });
     assert.equal(r.result, "unavailable");
     assert.equal(written.length, 0);
+  });
+  it("recovers a cashback with what was sent then, not today's offset", async () => {
+    const { referred, written, deps } = setup();
+    await assert.rejects(payRewardAsCashback("c", referred.stripeSession, { ...deps, write: async () => Promise.reject(new Error("down")) }));
+    // Since then another referred purchase was refunded after payout: today's row would show an offset.
+    const refundedPaid = rec({ referredBy: REF, paidAt: new Date(T0 - 60 * DAY).toISOString(), refund: { stripeSession: "y", offering: "course-a", refundedAt: new Date(T0).toISOString(), source: "stripe" } });
+    const earlier: ReferralPayout = { referredSession: refundedPaid.stripeSession, offering: "course-a", referrer: REF, amount: 2000, currency: "usd", method: "manual", paidAt: new Date(T0 - 40 * DAY).toISOString(), source: "platform" };
+    const records = [...deps.records, refundedPaid];
+    const rewards = referralRewards(records, new Map([[earlier.referredSession, earlier]]), (o) => rewardsFor(settings, o), T0);
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, { ...deps, records, rewards }), { result: "already-paid" });
+    assert.deepEqual([written[0]!.amount, written[0]!.offset], [2000, undefined]);
   });
   it("records an offset instead of paying when the whole reward is owed back", async () => {
     const { referred, fake, written, deps } = setup();
