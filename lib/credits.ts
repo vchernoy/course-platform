@@ -48,6 +48,8 @@ export type CreditEnrollment = {
   enrolledAt: string;
   /** Last day with access (inclusive, UTC); omitted means no end date. */
   until?: string;
+  /** Other discounts that applied before the credit (they count as used, like on a paid record). */
+  discounts?: string[];
   source: "credit";
 };
 
@@ -127,6 +129,10 @@ export function validateCreditEnrollment(raw: unknown): CreditEnrollment {
     if (!isIsoCalendarDate(day(r.until))) throw new Error("until must be YYYY-MM-DD");
     out.until = day(r.until);
   }
+  if (r.discounts !== undefined) {
+    if (!Array.isArray(r.discounts) || !r.discounts.every((x) => typeof x === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(x))) throw new Error("discounts must be a list of ids");
+    if (r.discounts.length) out.discounts = r.discounts as string[];
+  }
   return out;
 }
 
@@ -138,9 +144,9 @@ export function serializeCredit(c: Credit): string {
     `id: ${c.id}`,
     `email: ${q(c.email)}`,
     ...(c.amount !== undefined ? [`amount: ${c.amount}`, `currency: ${c.currency}`] : [`percent: ${c.percent}`]),
-    c.offerings === "all" ? "offerings: all" : `offerings: [${c.offerings.join(", ")}]`,
+    c.offerings === "all" ? "offerings: all" : `offerings: [${c.offerings.map(q).join(", ")}]`,
     ...(c.until ? [`until: "${c.until}"`] : []),
-    ...(c.fromOffering ? [`fromOffering: ${c.fromOffering}`] : []),
+    ...(c.fromOffering ? [`fromOffering: ${q(c.fromOffering)}`] : []),
     `createdAt: "${c.createdAt}"`,
     "source: platform",
     "",
@@ -153,9 +159,10 @@ export function serializeCreditEnrollment(e: CreditEnrollment): string {
     `creditId: ${e.creditId}`,
     `email: ${q(e.email)}`,
     ...(e.userId ? [`userId: ${e.userId}`] : []),
-    `offering: ${e.offering}`,
+    `offering: ${q(e.offering)}`,
     `enrolledAt: "${e.enrolledAt}"`,
     ...(e.until ? [`until: "${e.until}"`] : []),
+    ...(e.discounts?.length ? [`discounts: [${e.discounts.map(q).join(", ")}]`] : []),
     "source: credit",
     "",
   ].join("\n");

@@ -39,6 +39,11 @@ describe("credits", () => {
     assert.match(creditPath(c.id), /^config\/credits\/credit-[a-z0-9]{12}\.yaml$/);
     assert.equal(creditEnrollmentPath(c.id), `config/credit-enrollments/${c.id}.yaml`);
     assert.throws(() => creditPath("../x"));
+    // Slugs YAML would read as numbers, booleans or null stay strings.
+    const odd = credit({ offerings: ["2027", "true", "null"], fromOffering: "2026" });
+    assert.deepEqual(validateCredit(yaml.parse(serializeCredit(odd))), odd);
+    const oddE = { ...e, offering: "2027", discounts: ["spring-promo"] };
+    assert.deepEqual(validateCreditEnrollment(yaml.parse(serializeCreditEnrollment(oddE))), oddE);
   });
   it("rejects bad credits", () => {
     assert.throws(() => validateCredit({ ...credit({}), percent: 0 }), /percent/);

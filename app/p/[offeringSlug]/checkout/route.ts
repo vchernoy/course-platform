@@ -147,6 +147,8 @@ async function enrollWithCredit(
       offering: offeringSlug,
       enrolledAt: now.toISOString(),
       ...(course ? { until: addDuration(now.toISOString().slice(0, 10), course) } : {}),
+      // Other discounts that applied count as used, as on a paid record.
+      ...(quote.applied.some((a) => !isCreditId(a.id)) ? { discounts: quote.applied.map((a) => a.id).filter((id) => !isCreditId(id)) } : {}),
       source: "credit",
     });
   } catch (e) {
