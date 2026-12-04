@@ -17,6 +17,7 @@ import { writeCreditEnrollment } from "@/lib/enrollment-writer";
 import { grantCookieName, GRANT_TTL_SECONDS, signGrant } from "@/lib/paid-access-grant";
 import { normalizeEmail } from "@/lib/students";
 import { REF_COOKIE } from "@/lib/referrals";
+import { kitSubscribe, kitTags } from "@/lib/kit";
 import { loadReferralSettings, referralDiscountRule, referrerForPurchase, syncReferralProfile } from "@/lib/referral-profile";
 
 /**
@@ -76,7 +77,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   // The price is computed here, on the server, from the private discount rules and the codes the
   // buyer entered; nothing from the form decides the amount.
-  const codes = parseCodesInput((await request.formData().catch(() => null))?.getAll("codes") ?? []);
+  const form = await request.formData().catch(() => null);
+  const codes = parseCodesInput(form?.getAll("codes") ?? []);
+  // The buyer's own unticked-by-default box: consent to the mailing list. Nothing else adds them to it.
+  const newsOptIn = form?.get("news") === "1";
   // The referrer first: a referred buyer gets the referral discount (rewards.referred), under the
   // same limits as the other discounts.
   const referredBy = await referrerFor(request, { customer, offeringSlug, userId, email });
@@ -108,11 +112,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   };
   if (quote?.invalidCodes.length) return failed("code");
   // A credit covers the whole price: no payment, the credit's redemption is the enrollment.
-  if (quote && quote.totalMinor === 0) return enrollWithCredit(request, { customer, offeringSlug, offering, userId, email, quote });
+  if (quote && quote.totalMinor === 0) return enrollWithCredit(request, { customer, offeringSlug, offering, userId, email, quote, newsOptIn });
 
   try {
     const session = await stripe.checkout.sessions.create(
-      buildCheckoutSessionParams({ offeringSlug, offering, customer, userId, email, origin, quote, referredBy })
+      buildCheckoutSessionParams({ offeringSlug, offering, customer, userId, email, origin, quote, referredBy, newsOptIn })
     );
     if (!session.url) return failed("unavailable");
     return NextResponse.redirect(session.url, 303);
@@ -146,9 +150,9 @@ async function referrerFor(
  */
 async function enrollWithCredit(
   request: NextRequest,
-  input: { customer: string; offeringSlug: string; offering: OfferingMeta; userId: string; email: string; quote: Quote }
+  input: { customer: string; offeringSlug: string; offering: OfferingMeta; userId: string; email: string; quote: Quote; newsOptIn: boolean }
 ): Promise<Response> {
-  const { customer, offeringSlug, offering, userId, email, quote } = input;
+  const { customer, offeringSlug, offering, userId, email, quote, newsOptIn } = input;
   const origin = request.nextUrl.origin;
   const back = (reason: string) => NextResponse.redirect(new URL(`/p/${offeringSlug}?checkout=${reason}`, origin), 303);
   const creditId = quote.applied.map((a) => a.id).find(isCreditId);
@@ -167,6 +171,7 @@ async function enrollWithCredit(
       ...(course ? { until: addDuration(now.toISOString().slice(0, 10), course) } : {}),
       // Other discounts that applied count as used, as on a paid record.
       ...(quote.applied.some((a) => !isCreditId(a.id)) ? { discounts: quote.applied.map((a) => a.id).filter((id) => !isCreditId(id)) } : {}),
+      ...(newsOptIn ? { newsOptIn: true as const } : {}),
       source: "credit",
     });
   } catch (e) {
@@ -175,6 +180,12 @@ async function enrollWithCredit(
     return back("unavailable");
   }
   if (written === "exists") return back("credit-used");
+  // Asked for news of future classes: join the mailing list, as a paid buyer does (best effort).
+  if (newsOptIn) {
+    await kitSubscribe(customer, email, [kitTags.student(offeringSlug)]).catch((e) =>
+      console.error(`[checkout] ${offeringSlug}: Kit: ${e instanceof Error ? e.message : String(e)}`)
+    );
+  }
   const nowSec = Math.floor(now.getTime() / 1000);
   const expires = nowSec + GRANT_TTL_SECONDS;
   const response = NextResponse.redirect(new URL(`/p/${offeringSlug}/thanks?status=enrolled`, origin), 303);

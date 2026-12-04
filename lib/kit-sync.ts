@@ -1,5 +1,5 @@
 import { loadDiscountsForCustomer } from "@/lib/discounts-load";
-import { loadEnrollmentRecords } from "@/lib/enrollment-records";
+import { loadCreditEnrollments, loadEnrollmentRecords } from "@/lib/enrollment-records";
 import { kitTags } from "@/lib/kit";
 import { loadManualStudentsForCustomer, loadStudentsForCustomer, normalizeEmail } from "@/lib/students";
 
@@ -7,13 +7,17 @@ import { loadManualStudentsForCustomer, loadStudentsForCustomer, normalizeEmail 
 export const groupTag = (name: string) => `group: ${name}`;
 
 /**
- * Everyone the platform already knows for one customer, with the Kit tags they should have:
+ * Who to add to the customer's Kit list, with tags. By default only people who agreed to emails:
+ * buyers who ticked "email me about future classes" at checkout (paid, not refunded, or with a
+ * credit) → "student: <offering>". A purchase alone is not consent to a mailing list.
+ *
+ * With `lists` (the owner has checked consent and unsubscribes for them first), also:
  * - groups in discounts.yaml (emails, group files such as past XL students, and offering history) →
  *   "group: <name>";
- * - paid enrollments (not refunded) and students.yaml rows → "student: <offering>".
- * Used by scripts/kit-sync.ts for the one-time import (and safe to re-run: Kit upserts).
+ * - students.yaml rows → "student: <offering>".
+ * Used by scripts/kit-sync.ts (safe to re-run: Kit upserts, and never re-subscribes the unsubscribed).
  */
-export function kitSyncPlan(customer: string): Map<string, Set<string>> {
+export function kitSyncPlan(customer: string, opts: { lists?: boolean } = {}): Map<string, Set<string>> {
   const plan = new Map<string, Set<string>>();
   const add = (email: string, tag: string) => {
     const e = normalizeEmail(email);
@@ -22,6 +26,9 @@ export function kitSyncPlan(customer: string): Map<string, Set<string>> {
     tags.add(tag);
     plan.set(e, tags);
   };
+  for (const r of loadEnrollmentRecords(customer)) if (r.newsOptIn) add(r.email, kitTags.student(r.offering));
+  for (const e of loadCreditEnrollments(customer)) if (e.newsOptIn) add(e.email, kitTags.student(e.offering));
+  if (!opts.lists) return plan;
   const discounts = loadDiscountsForCustomer(customer);
   // Everyone who ever had access (students.yaml + paid records, expired included; refunds left out):
   // the same history discount groups use for `offerings:` membership (lib/discounts-load.ts).
@@ -33,7 +40,6 @@ export function kitSyncPlan(customer: string): Map<string, Set<string>> {
       for (const s of history) if (s.offerings.some((o) => group.offerings.includes(o))) add(s.email, groupTag(name));
     }
   }
-  for (const r of loadEnrollmentRecords(customer)) add(r.email, kitTags.student(r.offering));
   for (const s of loadManualStudentsForCustomer(customer).students) for (const o of s.offerings) add(s.email, kitTags.student(o));
   return plan;
 }

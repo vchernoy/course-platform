@@ -38,11 +38,12 @@ export async function POST(request: Request) {
       customerOfOffering,
       writeRecord: (customer, record) => writeEnrollmentRecord(customer, record),
       writeRefund: (customer, refund) => writeRefundRecord(customer, refund),
-      // Buyers join the customer's Kit list, tagged with the course (no-op without a Kit key), and get
-      // the welcome email (no-op without a Resend key). Independent: one failing doesn't skip the other.
+      // Buyers who ticked "email me about future classes" join the customer's Kit list, tagged with the
+      // course (no-op without a Kit key); a purchase alone is not consent to a mailing list. Everyone
+      // gets the welcome email (no-op without a Resend key). Independent: one failing doesn't skip the other.
       afterRecorded: async (customer, record) => {
         const [kit] = await Promise.allSettled([
-          kitSubscribe(customer, record.email, [kitTags.student(record.offering)], { firstName: record.name?.split(/\s+/)[0] }),
+          record.newsOptIn ? kitSubscribe(customer, record.email, [kitTags.student(record.offering)], { firstName: record.name?.split(/\s+/)[0] }) : Promise.resolve("skipped"),
           (async () => {
             const offering = loadOffering(record.offering);
             await sendWelcomeEmail(customer, {
