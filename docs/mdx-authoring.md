@@ -166,6 +166,26 @@ Lessons and site pages are written in English. Russian help for readers who want
 - **Admin preview** always shows them, dimmed, so editors can check the Russian text.
 - Not available inside ```` ```selftest ```` YAML. Write self-test explanations in English, or put a `:::ru` block right after the self-test.
 
+## A Russian site with optional English
+
+A site can be written in Russian: set `language: ru` in its `site.yaml`, or for one page only
+under `pages:` (`pages: { index: { language: ru } }`). The page text then gets `lang="ru"`; the
+default is English. English for readers who want it goes in the same two forms,
+with `en`:
+
+```mdx
+**Сложный процент** :en[(compound interest)]: доход приносит доход.
+
+:::en
+Simply put: returns earn further returns.
+:::
+```
+
+- Hidden by default. Readers turn them on with **Show English**, at the top of any page that uses
+  them; the choice is remembered in their browser. It is separate from the Russian switch.
+- Admin preview always shows them, dimmed.
+- The platform's own buttons and messages (sign in, pay, checkout) stay in English for now.
+
 ## Self-tests (several questions with a score)
 
 For a lesson check with several questions, use a ```` ```selftest ```` fenced block written in YAML. Learners answer, press **Check answers**, and see a score, which answers were right, the correct answer and an optional explanation. **Try again** clears it.

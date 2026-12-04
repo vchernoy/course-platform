@@ -76,6 +76,7 @@ export function writeSiteYaml(projectRoot: string, siteSlug: string, meta: SiteM
   if (meta.draft) doc.draft = true;
   if (meta.opensAt !== undefined) doc.opensAt = meta.opensAt;
   if (meta.sharedWith?.length) doc.sharedWith = [...meta.sharedWith];
+  if (meta.language) doc.language = meta.language;
   if (meta.pages && Object.keys(meta.pages).length > 0) {
     doc.pages = Object.fromEntries(
       Object.entries(meta.pages).map(([slug, p]) => [
@@ -85,6 +86,7 @@ export function writeSiteYaml(projectRoot: string, siteSlug: string, meta: SiteM
           ...(p.draft ? { draft: true } : {}),
           ...(p.opensAt !== undefined ? { opensAt: p.opensAt } : {}),
           ...(p.sharedWith?.length ? { sharedWith: [...p.sharedWith] } : {}),
+          ...(p.language ? { language: p.language } : {}),
         },
       ])
     );
