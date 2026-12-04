@@ -4,13 +4,15 @@ import { forbidden, notFound } from "next/navigation";
 import { canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
-import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
+import { loadAllEnrollmentRecords, loadCredits, usedCreditIds } from "@/lib/enrollment-records";
+import { enrollmentsWritable } from "@/lib/enrollment-writer";
+import { giveCreditAction } from "@/lib/credit-actions";
 import { enrollmentReport, type EnrollmentStatus } from "@/lib/enrollments-report";
 import { formatMoney, loadOffering } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
 import { loadManualStudentsForCustomer, todayUtc } from "@/lib/students";
 
-type Props = { params: Promise<{ offeringSlug: string }> };
+type Props = { params: Promise<{ offeringSlug: string }>; searchParams: Promise<{ credit?: string }> };
 
 export const metadata: Metadata = { title: "Enrollments · Admin", robots: { index: false, follow: false } };
 
@@ -26,8 +28,19 @@ function Badge({ status }: { status: EnrollmentStatus }) {
 }
 
 /** Owners only: who bought this offering, for how much, with which discounts; refunds; manual students. */
-export default async function AdminEnrollmentsPage({ params }: Props) {
+const CREDIT_MESSAGES: Record<string, string> = {
+  given: "Credit given. It shows here, and comes off the student's price, after the next deploy (about 15 minutes).",
+  email: "That isn't an email address.",
+  amount: "Enter an amount, e.g. 400 or 199.99.",
+  until: "The last day must be a date like 2027-12-31.",
+  courses: "List course slugs of this site, or choose any course.",
+  unavailable: "Credits can't be recorded right now (no writable enrollments source).",
+  error: "Something went wrong; nothing was recorded.",
+};
+
+export default async function AdminEnrollmentsPage({ params, searchParams }: Props) {
   const { offeringSlug } = await params;
+  const creditState = (await searchParams).credit;
   if (!isSafeSlug(offeringSlug)) notFound();
   if (!canAdminSeeEnrollments(await getCurrentUserEmail(), offeringSlug)) forbidden();
   let offering;
@@ -41,6 +54,11 @@ export default async function AdminEnrollmentsPage({ params }: Props) {
 
   const report = enrollmentReport(offeringSlug, loadAllEnrollmentRecords(customer), loadManualStudentsForCustomer(customer), todayUtc());
   const money = (minor: number | undefined, currency = "usd") => (minor === undefined ? "—" : formatMoney(minor / 100, currency));
+  const used = usedCreditIds(customer);
+  const credits = loadCredits(customer)
+    .filter((c) => c.fromOffering === offeringSlug)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const writable = enrollmentsWritable(customer);
   const revenue = Object.entries(report.revenue).map(([c, m]) => money(m, c)).join(" + ") || "—";
 
   return (
@@ -144,6 +162,61 @@ export default async function AdminEnrollmentsPage({ params }: Props) {
             ))}
           </ul>
         )}
+      </section>
+
+      <section id="credits" className="mt-10">
+        <h2 className="text-lg font-semibold text-zinc-900">Credits for a later class ({credits.length})</h2>
+        <p className="mt-1 max-w-3xl text-sm text-zinc-600">
+          Instead of a refund: a credit belongs to one email and comes off that person&apos;s price once, automatically, after other
+          discounts. If it covers the whole price, they enroll without paying. A referral reward for their purchase stays.
+        </p>
+        {creditState && CREDIT_MESSAGES[creditState] ? (
+          <p className="mt-2 rounded bg-zinc-100 px-3 py-2 text-sm text-zinc-800">{CREDIT_MESSAGES[creditState]}</p>
+        ) : null}
+        {writable ? (
+          <form action={giveCreditAction} className="mt-3 grid max-w-xl gap-2 rounded-xl border border-zinc-200 bg-white p-4 text-sm">
+            <input type="hidden" name="offering" value={offeringSlug} />
+            <label className="grid gap-1">
+              <span className="text-zinc-700">Student&apos;s email (the one they sign in with)</span>
+              <input name="email" type="email" required className="rounded border border-zinc-300 px-2 py-1" />
+            </label>
+            <fieldset className="grid gap-1">
+              <legend className="text-zinc-700">Credit</legend>
+              <label className="flex items-center gap-2">
+                <input type="radio" name="kind" value="full" defaultChecked /> A free seat (the full price of the class they choose)
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="radio" name="kind" value="amount" /> An amount: <input name="amount" inputMode="decimal" placeholder="400" className="w-24 rounded border border-zinc-300 px-2 py-1" />
+              </label>
+            </fieldset>
+            <label className="grid gap-1">
+              <span className="text-zinc-700">For which courses</span>
+              <input name="for" defaultValue="all" className="rounded border border-zinc-300 px-2 py-1" />
+              <span className="text-xs text-zinc-500">&ldquo;all&rdquo; for any course of this site (also future ones), or course slugs separated by commas</span>
+            </label>
+            <label className="grid gap-1">
+              <span className="text-zinc-700">Last day it can be used (optional)</span>
+              <input name="until" type="date" className="w-44 rounded border border-zinc-300 px-2 py-1" />
+            </label>
+            <button type="submit" className="mt-1 justify-self-start rounded bg-zinc-900 px-3 py-1.5 font-medium text-white hover:bg-zinc-700">
+              Give credit
+            </button>
+          </form>
+        ) : null}
+        {credits.length ? (
+          <ul className="mt-3 divide-y divide-zinc-100 rounded-xl border border-zinc-200 bg-white text-sm" data-credits>
+            {credits.map((c) => (
+              <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                <span className="text-zinc-900">{c.email}</span>
+                <span className="text-zinc-600">
+                  {c.percent !== undefined ? (c.percent === 100 ? "free seat" : `${c.percent}%`) : money(c.amount, c.currency)} ·{" "}
+                  {c.offerings === "all" ? "any course" : c.offerings.join(", ")}
+                  {c.until ? ` · until ${c.until}` : ""} · given {c.createdAt.slice(0, 10)} · {used.has(c.id) ? "used" : "not used yet"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </section>
     </main>
   );

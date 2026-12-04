@@ -74,6 +74,7 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
         lines: q.applied.map((a) => ({ label: a.label, saved: money(a.savedMinor) })),
         codes: q.applied.flatMap((a) => (a.code ? [a.code] : [])),
         invalidCodes: q.invalidCodes,
+        ...(q.totalMinor === 0 ? { free: true } : {}),
       };
     }
   } catch (e) {

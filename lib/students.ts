@@ -1,7 +1,8 @@
 import fs from "fs";
 import yaml from "yaml";
 import { customerConfigFiles, customerOfOffering, readContentFile } from "@/lib/content-roots";
-import { loadEnrollmentRecords, type EnrollmentRecord } from "@/lib/enrollment-records";
+import { loadCreditEnrollments, loadEnrollmentRecords, type EnrollmentRecord } from "@/lib/enrollment-records";
+import type { CreditEnrollment } from "@/lib/credits";
 import { isIsoCalendarDate } from "./dates";
 import { isSafeSlug } from "@/lib/slug";
 
@@ -255,9 +256,27 @@ export function studentsFromEnrollmentRecords(records: readonly EnrollmentRecord
   };
 }
 
-/** Only the hand-written `config/students.yaml` files of a customer (no paid records), merged. */
+/** Enrollments paid with a credit (lib/credits.ts), as a students config. */
+export function studentsFromCreditEnrollments(rows: readonly CreditEnrollment[]): StudentsConfig {
+  return {
+    students: rows.map((r) => ({
+      email: r.email,
+      offerings: [r.offering],
+      ...(r.until ? { until: { [r.offering]: r.until } } : {}),
+      recordings: { [r.offering]: [{ joined: r.enrolledAt.slice(0, 10) }] },
+    })),
+  };
+}
+
+/**
+ * Hand-written `config/students.yaml` files of a customer, plus enrollments paid with a credit (the
+ * owner's grants), merged; no paid checkouts.
+ */
 export function loadManualStudentsForCustomer(customer: string): StudentsConfig {
-  return mergeStudentsConfigs(customerConfigFiles(customer, "students.yaml").map(readStudentsFile));
+  return mergeStudentsConfigs([
+    ...customerConfigFiles(customer, "students.yaml").map(readStudentsFile),
+    studentsFromCreditEnrollments(loadCreditEnrollments(customer)),
+  ]);
 }
 
 /**
@@ -268,6 +287,7 @@ export function loadStudentsForCustomer(customer: string): StudentsConfig {
   return mergeStudentsConfigs([
     ...customerConfigFiles(customer, "students.yaml").map(readStudentsFile),
     studentsFromEnrollmentRecords(loadEnrollmentRecords(customer)),
+    studentsFromCreditEnrollments(loadCreditEnrollments(customer)),
   ]);
 }
 

@@ -5,10 +5,16 @@ import { buildCheckoutSessionParams } from "@/lib/checkout";
 import { parseCodesInput } from "@/lib/discounts";
 import { quoteForBuyer } from "@/lib/discounts-load";
 import { customerOfOffering } from "@/lib/content-roots";
-import { isPublicOfferingLanding, loadOffering } from "@/lib/offerings";
+import { isPublicOfferingLanding, loadOffering, type OfferingMeta } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
-import { stripeCheckoutConfigured, stripeClient } from "@/lib/stripe";
+import { stripeCheckoutConfigured, stripeClient, stripeWebhookSecret } from "@/lib/stripe";
+import { isCreditId } from "@/lib/credits";
+import { addDuration } from "@/lib/dates";
+import type { Quote } from "@/lib/discounts";
+import { writeCreditEnrollment } from "@/lib/enrollment-writer";
+import { grantCookieName, GRANT_TTL_SECONDS, signGrant } from "@/lib/paid-access-grant";
+import { normalizeEmail } from "@/lib/students";
 import { REF_COOKIE } from "@/lib/referrals";
 import { loadReferralSettings, referralDiscountRule, referrerForPurchase, syncReferralProfile } from "@/lib/referral-profile";
 
@@ -70,6 +76,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return back("unavailable");
   }
   if (quote?.invalidCodes.length) return back("code");
+  // A credit covers the whole price: no payment, the credit's redemption is the enrollment.
+  if (quote && quote.totalMinor === 0) return enrollWithCredit(request, { customer, offeringSlug, offering, userId, email, quote });
 
   try {
     const session = await stripe.checkout.sessions.create(
@@ -98,4 +106,50 @@ async function referrerFor(
   } catch {
     return null; // Clerk unreachable: no credit
   }
+}
+
+/**
+ * Enrolls with a credit that covers the price (lib/credits.ts): writes the redemption (write-once per
+ * credit, so it is used once), then gives the same short access grant as a payment until the
+ * record is deployed.
+ */
+async function enrollWithCredit(
+  request: NextRequest,
+  input: { customer: string; offeringSlug: string; offering: OfferingMeta; userId: string; email: string; quote: Quote }
+): Promise<Response> {
+  const { customer, offeringSlug, offering, userId, email, quote } = input;
+  const origin = request.nextUrl.origin;
+  const back = (reason: string) => NextResponse.redirect(new URL(`/p/${offeringSlug}?checkout=${reason}`, origin), 303);
+  const creditId = quote.applied.map((a) => a.id).find(isCreditId);
+  const secret = stripeWebhookSecret();
+  if (!creditId || !secret) return back("unavailable");
+  const now = new Date();
+  const course = offering.access?.course;
+  let written;
+  try {
+    written = await writeCreditEnrollment(customer, {
+      creditId,
+      email: normalizeEmail(email),
+      userId,
+      offering: offeringSlug,
+      enrolledAt: now.toISOString(),
+      ...(course ? { until: addDuration(now.toISOString().slice(0, 10), course) } : {}),
+      source: "credit",
+    });
+  } catch (e) {
+    console.error(`[checkout] ${offeringSlug}: credit enrollment: ${e instanceof Error ? e.message : String(e)}`);
+    return back("unavailable");
+  }
+  if (written === "exists") return back("credit-used");
+  const nowSec = Math.floor(now.getTime() / 1000);
+  const expires = nowSec + GRANT_TTL_SECONDS;
+  const response = NextResponse.redirect(new URL(`/p/${offeringSlug}/thanks?status=enrolled`, origin), 303);
+  response.cookies.set(grantCookieName(offeringSlug), signGrant(secret, offeringSlug, userId, expires), {
+    httpOnly: true,
+    secure: origin.startsWith("https:"),
+    sameSite: "lax",
+    path: "/",
+    maxAge: GRANT_TTL_SECONDS,
+  });
+  return response;
 }

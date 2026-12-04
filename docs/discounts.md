@@ -114,6 +114,20 @@ On `/p/<course>`, signed in and not yet enrolled:
 - **Free enrollment (100% off):** the minimum price is $1. Add the person to `students.yaml` instead.
 - **Rewards for referrals** and a discount for referred buyers: decide the amounts first (see below). Referral links already record who referred whom.
 
+## Credits for a later class
+
+Instead of a refund (a student missed the class, something happened), the owner can give a **credit** on **Admin → the course → Enrollments → Credits for a later class**:
+
+- **Who:** one email, the one the student signs in with. Nobody else can use it, even with a link.
+- **How much:** a free seat (the full price of the class they choose), or an amount, e.g. 400.
+- **For which courses:** any course of this site (also future ones), or listed ones; optionally until a last day.
+- **At checkout** it comes off that student's price automatically, once, after the other discounts and their limits (it's money they already paid). One credit per purchase, the one worth the most.
+- **Covers the whole price:** the button says **Enroll with your credit**; they enroll without Stripe and can open the class right away. Their enrollment is `config/credit-enrollments/<credit>.yaml`, written once per credit, so a credit is never used twice. Delete it to revoke access.
+- **Covers part:** they pay the rest with Stripe; the credit is recorded in that payment's `discounts`.
+- Each credit is a file, `config/credits/<id>.yaml`, in the private enrollments source. Delete an unused one to take it back. The ids `credit-…` are reserved in discounts.yaml.
+- A credit isn't a refund: a referral reward for the original purchase stays.
+- Not yet: no welcome email or email-list signup for an enrollment paid with a credit.
+
 ## Referral links
 
 Students (by default) open **Dashboard → Share a course** and copy their own link to each **public** course that's open for enrollment **with platform checkout** (`enrollment.amount`; a `paymentUrl` course can't carry the referral to the payment): `/p/<course>?ref=<code>`. The code names their account and is signed, so nobody can make one up for someone else. Rotating `REFERRAL_SECRET` in Vercel invalidates every link; without it, the Clerk secret key signs them.

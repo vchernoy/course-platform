@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import yaml from "yaml";
+import {
+  bestCredit,
+  creditApplies,
+  creditEnrollmentPath,
+  creditPath,
+  newCreditId,
+  serializeCredit,
+  serializeCreditEnrollment,
+  validateCredit,
+  validateCreditEnrollment,
+  type Credit,
+} from "../lib/credits";
+import { validateDiscountsContent } from "../lib/discounts";
+import { studentsFromCreditEnrollments } from "../lib/students";
+
+const NOW = Date.parse("2027-03-01T12:00:00Z");
+const credit = (over: Partial<Credit>): Credit => ({
+  id: newCreditId(),
+  email: "anna@example.com",
+  percent: 100,
+  offerings: "all",
+  createdAt: "2027-01-01T00:00:00.000Z",
+  source: "platform",
+  ...over,
+});
+const buyer = { email: "Anna@Example.com", offering: "fall", currency: "usd", priceMinor: 40000, nowMs: NOW };
+
+describe("credits", () => {
+  it("round-trip through YAML", () => {
+    const c = credit({ amount: 40000, currency: "usd", percent: undefined, offerings: ["fall", "spring"], until: "2027-12-31", fromOffering: "spring" });
+    delete c.percent;
+    assert.deepEqual(validateCredit(yaml.parse(serializeCredit(c))), c);
+    const e = { creditId: c.id, email: "anna@example.com", userId: "user_AAAAAAAAAAAA", offering: "fall", enrolledAt: "2027-03-01T12:00:00.000Z", until: "2027-06-01", source: "credit" as const };
+    assert.deepEqual(validateCreditEnrollment(yaml.parse(serializeCreditEnrollment(e))), e);
+    assert.match(creditPath(c.id), /^config\/credits\/credit-[a-z0-9]{12}\.yaml$/);
+    assert.equal(creditEnrollmentPath(c.id), `config/credit-enrollments/${c.id}.yaml`);
+    assert.throws(() => creditPath("../x"));
+  });
+  it("rejects bad credits", () => {
+    assert.throws(() => validateCredit({ ...credit({}), percent: 0 }), /percent/);
+    assert.throws(() => validateCredit({ ...credit({}), amount: 100, currency: "usd" }), /one of them/);
+    assert.throws(() => validateCredit({ ...credit({ percent: undefined }), amount: 100 }), /currency/);
+    assert.throws(() => validateCredit({ ...credit({}), offerings: [] }), /offerings/);
+  });
+  it("belongs to one email, its courses, until its last day, in its currency", () => {
+    const c = credit({ offerings: ["fall"], until: "2027-03-01" });
+    assert.equal(creditApplies(c, "ANNA@example.com", "fall", "usd", NOW), true);
+    assert.equal(creditApplies(c, "bob@example.com", "fall", "usd", NOW), false);
+    assert.equal(creditApplies(c, "anna@example.com", "spring", "usd", NOW), false);
+    assert.equal(creditApplies(c, "anna@example.com", "fall", "usd", Date.parse("2027-03-02T00:00:00Z")), false);
+    assert.equal(creditApplies(credit({ amount: 100, currency: "eur", percent: undefined }), "anna@example.com", "fall", "usd", NOW), false);
+  });
+  it("uses the best unused credit, once; leaves nothing below Stripe's minimum", () => {
+    const small = credit({ amount: 10000, currency: "usd", percent: undefined });
+    const full = credit({});
+    assert.deepEqual(bestCredit([small, full], new Set(), buyer), { credit: full, savedMinor: 40000, totalMinor: 0 });
+    assert.equal(bestCredit([small, full], new Set([full.id]), buyer)!.totalMinor, 30000);
+    assert.equal(bestCredit([small, full], new Set([full.id, small.id]), buyer), null);
+    const almost = credit({ amount: 39970, currency: "usd", percent: undefined });
+    assert.deepEqual(bestCredit([almost], new Set(), buyer), { credit: almost, savedMinor: 40000, totalMinor: 0 });
+  });
+  it("a credit enrollment gives access like a students.yaml row", () => {
+    const s = studentsFromCreditEnrollments([{ creditId: newCreditId(), email: "anna@example.com", offering: "fall", enrolledAt: "2027-03-01T12:00:00Z", until: "2027-06-01", source: "credit" }]);
+    assert.deepEqual(s.students[0]!.offerings, ["fall"]);
+    assert.equal(s.students[0]!.until!.fall, "2027-06-01");
+  });
+  it("credit ids are reserved in discounts.yaml", () => {
+    assert.throws(() => validateDiscountsContent({ discounts: [{ id: "credit-abc", amount: 5 }] }), /reserved/);
+  });
+});

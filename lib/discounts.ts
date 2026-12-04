@@ -181,6 +181,7 @@ export function validateDiscountsContent(raw: unknown): DiscountsConfig {
       if (!isObj(d)) throw new Error(prefix(w, " must be a mapping"));
       if (typeof d.id !== "string" || !ID_RE.test(d.id)) throw new Error(prefix(`${w}.id`, " is required: lowercase letters, digits and hyphens"));
       // Reserved for the referral discount (lib/referral-rewards.ts), so uses and reports stay apart.
+      if (d.id.startsWith("credit-")) throw new Error(prefix(`${w}.id`, ' ids starting with "credit-" are reserved for credits (Admin → Enrollments)'));
       if (d.id === "referral") throw new Error(prefix(`${w}.id`, ' "referral" is reserved for referral links (config/referrals.yaml)'));
       if (seenIds.has(d.id)) throw new Error(prefix(`${w}.id`, ` "${d.id}" is used twice`));
       seenIds.add(d.id);

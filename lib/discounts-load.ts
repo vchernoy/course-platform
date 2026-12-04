@@ -11,7 +11,8 @@ import {
   type DiscountsConfig,
   type Quote,
 } from "@/lib/discounts";
-import { loadEnrollmentRecords } from "@/lib/enrollment-records";
+import { loadCredits, loadEnrollmentRecords, usedCreditIds } from "@/lib/enrollment-records";
+import { bestCredit } from "@/lib/credits";
 import type { OfferingMeta } from "@/lib/offerings";
 import { loadStudentsForCustomer, normalizeEmail } from "@/lib/students";
 
@@ -103,17 +104,33 @@ export function quoteForBuyer(
   if (!customer) return { listMinor, totalMinor: listMinor, discountMinor: 0, applied: [], invalidCodes: [...codes] };
   const files = loadDiscountsForCustomer(customer);
   const loaded = extra.length ? { ...files, config: { ...files.config, discounts: [...files.config.discounts, ...extra] } } : files;
-  if (!loaded.config.discounts.length) {
-    return { listMinor, totalMinor: listMinor, discountMinor: 0, applied: [], invalidCodes: [...codes] };
-  }
-  const uses = discountUses(customer);
-  return quote(loaded.config, {
-    offeringSlug,
-    listMinor,
-    email: email ? normalizeEmail(email) : null,
-    groups: email ? groupsForEmail(customer, email, loaded) : new Set(),
-    codes,
-    nowMs,
-    ...uses,
-  });
+  const base: Quote = loaded.config.discounts.length
+    ? quote(loaded.config, {
+        offeringSlug,
+        listMinor,
+        email: email ? normalizeEmail(email) : null,
+        groups: email ? groupsForEmail(customer, email, loaded) : new Set(),
+        codes,
+        nowMs,
+        ...discountUses(customer),
+      })
+    : { listMinor, totalMinor: listMinor, discountMinor: 0, applied: [], invalidCodes: [...codes] };
+  return email ? withCredit(base, customer, offeringSlug, offering.enrollment?.currency ?? "usd", email, nowMs) : base;
+}
+
+/**
+ * The buyer's own credit (lib/credits.ts) comes off last, after the other discounts and their
+ * limits: it is money they already paid. One per purchase, the one worth the most.
+ */
+function withCredit(q: Quote, customer: string, offeringSlug: string, currency: string, email: string, nowMs: number): Quote {
+  const credits = loadCredits(customer);
+  if (!credits.length || q.totalMinor <= 0) return q;
+  const best = bestCredit(credits, usedCreditIds(customer), { email: normalizeEmail(email), offering: offeringSlug, currency, priceMinor: q.totalMinor, nowMs });
+  if (!best) return q;
+  return {
+    ...q,
+    totalMinor: best.totalMinor,
+    discountMinor: q.listMinor - best.totalMinor,
+    applied: [...q.applied, { id: best.credit.id, label: "Your credit", savedMinor: best.savedMinor }],
+  };
 }
