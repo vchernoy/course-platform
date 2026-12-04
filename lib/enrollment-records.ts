@@ -206,7 +206,14 @@ export function loadRefunds(customer: string): Map<string, RefundRecord> {
 /** Every paid record, refunded ones included and marked (for reports such as the admin page). */
 export function loadAllEnrollmentRecords(customer: string): (EnrollmentRecord & { refund?: RefundRecord })[] {
   const refunds = loadRefunds(customer);
-  return loadValidated(customer, ENROLLMENTS_DIR, validateEnrollmentRecord, "enrollments").map((r) => {
+  // One record per checkout: a copy of a file (say, moved to another month's folder) never counts twice.
+  const seen = new Set<string>();
+  const records = loadValidated(customer, ENROLLMENTS_DIR, validateEnrollmentRecord, "enrollments").filter((r) => {
+    if (!seen.has(r.stripeSession)) return seen.add(r.stripeSession), true;
+    console.error(`[enrollments] ${r.stripeSession} is recorded more than once; counted once`);
+    return false;
+  });
+  return records.map((r) => {
     const refund = refunds.get(r.stripeSession);
     return refund ? { ...r, refund } : r;
   });

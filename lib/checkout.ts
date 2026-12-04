@@ -6,6 +6,7 @@ import type { OfferingMeta } from "@/lib/offerings";
 import { GRANT_TTL_SECONDS } from "@/lib/paid-access-grant";
 import { CHECKOUT_SOURCE } from "@/lib/stripe";
 import { REWARD_REFUND_KIND } from "@/lib/referral-rewards";
+import { isSafeSlug } from "@/lib/slug";
 
 /** How long a created checkout stays payable; must leave most of GRANT_TTL_SECONDS after payment. */
 export const CHECKOUT_EXPIRES_SECONDS = 60 * 60;
@@ -264,4 +265,30 @@ async function handleRefund(event: Stripe.Event, deps: WebhookDeps): Promise<Web
   if (charge.currency) refund.currency = charge.currency;
   const written = await deps.writeRefund(meta.customer, refund);
   return { result: written === "created" ? "refunded" : "already-refunded", customer: meta.customer, offering: meta.offering, session: session.id };
+}
+
+/** How far back a payment by the same user for the same course blocks a new checkout (seconds). */
+export const REPEAT_PAYMENT_WINDOW_SECONDS = 24 * 3600;
+
+/** A platform payment found in Stripe: when it was made, and whether it was refunded in full. */
+export type FoundPayment = { created: number; refunded: boolean };
+
+/**
+ * A recent, not refunded payment by this user for this offering (our checkouts tag each payment
+ * with `user_id` and `offering`), or null. Covers the minutes before the payment's record is
+ * deployed, e.g. when the buyer pays again from another device. Stripe's search is a little behind
+ * (up to about a minute), so it is a guard, not a lock.
+ */
+export async function recentPaymentFor(
+  search: (query: string) => Promise<FoundPayment[]>,
+  userId: string,
+  offeringSlug: string,
+  nowSec: number = Math.floor(Date.now() / 1000)
+): Promise<FoundPayment | null> {
+  // Both go into the query as they are: only safe characters.
+  if (!/^user_[A-Za-z0-9]{10,64}$/.test(userId) || !isSafeSlug(offeringSlug)) return null;
+  const since = nowSec - REPEAT_PAYMENT_WINDOW_SECONDS;
+  const query = `status:"succeeded" AND metadata["source"]:"${CHECKOUT_SOURCE}" AND metadata["user_id"]:"${userId}" AND metadata["offering"]:"${offeringSlug}" AND created>${since}`;
+  const found = (await search(query)).filter((p) => !p.refunded && p.created > since);
+  return found.sort((a, b) => b.created - a.created)[0] ?? null;
 }

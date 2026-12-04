@@ -17,6 +17,8 @@ export type PaidRow = {
   status: EnrollmentStatus;
   refundedAt?: string;
   stripeSession: string;
+  /** Active, and the same buyer (email) has other active payments for this course: a repeat payment. */
+  paidTimes?: number;
 };
 
 export type ManualRow = { email: string; until?: string; status: "active" | "expired" };
@@ -27,6 +29,8 @@ export type EnrollmentReport = {
   /** Sum of non-refunded payments by currency, in minor units. */
   revenue: Record<string, number>;
   counts: { active: number; expired: number; refunded: number; manualActive: number };
+  /** Buyers with more than one active payment for this course. */
+  repeatBuyers: number;
 };
 
 function statusOf(until: string | undefined, today: string): "active" | "expired" {
@@ -46,6 +50,7 @@ export function enrollmentReport(
   const paid: PaidRow[] = records
     .filter((r) => r.offering === offeringSlug)
     .map((r) => ({
+      buyer: r.email.trim().toLowerCase(),
       email: r.email,
       ...(r.name ? { name: r.name } : {}),
       paidAt: r.paidAt,
@@ -59,7 +64,14 @@ export function enrollmentReport(
       ...(r.refund ? { refundedAt: r.refund.refundedAt } : {}),
       stripeSession: r.stripeSession,
     }))
-    .sort((a, b) => (a.paidAt < b.paidAt ? 1 : a.paidAt > b.paidAt ? -1 : 0));
+    .sort((a, b) => (a.paidAt < b.paidAt ? 1 : a.paidAt > b.paidAt ? -1 : 0))
+    .map((r, _i, all) => {
+      const { buyer, ...row } = r;
+      // Buying again after access ended is a renewal, not a repeat.
+      if (row.status !== "active") return row;
+      const n = all.filter((o) => o.buyer === buyer && o.status === "active").length;
+      return n > 1 ? { ...row, paidTimes: n } : row;
+    });
 
   const manualRows: ManualRow[] = manual.students
     .filter((s) => s.offerings.includes(offeringSlug))
@@ -85,6 +97,7 @@ export function enrollmentReport(
       refunded: paid.filter((r) => r.status === "refunded").length,
       manualActive: manualRows.filter((r) => r.status === "active").length,
     },
+    repeatBuyers: new Set(paid.filter((r) => r.paidTimes).map((r) => r.email.trim().toLowerCase())).size,
   };
 }
 

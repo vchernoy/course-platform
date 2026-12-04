@@ -102,6 +102,12 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
             </a>
           ) : null}
         </div>
+        {report.repeatBuyers ? (
+          <p className="mt-3 max-w-3xl rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-repeat-payments>
+            {report.repeatBuyers === 1 ? "One buyer has" : `${report.repeatBuyers} buyers have`} paid for this course more than once
+            (marked below). Refund the extra payment in Stripe, or give a credit for a later class.
+          </p>
+        ) : null}
         {report.paid.length === 0 ? (
           <p className="mt-3 text-sm text-zinc-600">No payments yet.</p>
         ) : (
@@ -137,6 +143,9 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
                     <td className="whitespace-nowrap px-3 py-2">{r.until ?? "no end"}</td>
                     <td className="whitespace-nowrap px-3 py-2">
                       <Badge status={r.status} />
+                      {r.paidTimes ? (
+                        <div className="mt-1 text-xs font-medium text-amber-800">Paid {r.paidTimes === 2 ? "twice" : `${r.paidTimes} times`}</div>
+                      ) : null}
                       {r.refundedAt ? <div className="mt-1 text-xs">{r.refundedAt.slice(0, 10)}</div> : null}
                     </td>
                   </tr>

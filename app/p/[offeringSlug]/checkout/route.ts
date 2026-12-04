@@ -1,7 +1,7 @@
 import { auth, clerkClient } from "@clerk/nextjs/server";
 import { NextResponse, type NextRequest } from "next/server";
 import { canAccessOfferingNow, getCurrentUserEmail, viewAsFor } from "@/lib/authz";
-import { buildCheckoutSessionParams } from "@/lib/checkout";
+import { buildCheckoutSessionParams, recentPaymentFor } from "@/lib/checkout";
 import { parseCodesInput } from "@/lib/discounts";
 import { quoteForBuyer } from "@/lib/discounts-load";
 import { customerOfOffering } from "@/lib/content-roots";
@@ -60,6 +60,18 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   // the still-open page is sent to the class, not to a second checkout.
   if (await canAccessOfferingNow(email, offeringSlug)) {
     return NextResponse.redirect(new URL(`/offerings/${offeringSlug}`, origin), 303);
+  }
+  // Paid in the last day, but the record isn't deployed yet (another device, no grant cookie there):
+  // no second payment. If Stripe can't be asked, checkout goes on as before.
+  try {
+    const search = async (query: string) =>
+      (await stripe.paymentIntents.search({ query, limit: 10, expand: ["data.latest_charge"] })).data.map((pi) => ({
+        created: pi.created,
+        refunded: typeof pi.latest_charge === "object" && pi.latest_charge !== null && pi.latest_charge.refunded,
+      }));
+    if (await recentPaymentFor(search, userId, offeringSlug)) return back("already-paid");
+  } catch (e) {
+    console.error(`[checkout] ${offeringSlug}: payment search: ${e instanceof Error ? e.message : String(e)}`);
   }
 
   // The price is computed here, on the server, from the private discount rules and the codes the

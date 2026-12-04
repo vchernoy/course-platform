@@ -27,6 +27,7 @@ const PROBLEMS: Record<string, string> = {
   preview: "You're previewing as a visitor, so payments are turned off. Switch back to the editor view to pay for real.",
   code: "That discount code isn't valid for your account or this class. Please check it and try again.",
   "credit-used": "That credit has already been used. If you think this is a mistake, contact us.",
+  "already-paid": "You've already paid for this class. Your access opens within about 15 minutes; if it doesn't, contact us.",
 };
 
 /**
