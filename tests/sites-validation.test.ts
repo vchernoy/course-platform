@@ -57,4 +57,11 @@ describe("validateSiteContent", () => {
       /page must be "index" or a safe slug/
     );
   });
+
+  it("accepts language en or ru, and nothing else", () => {
+    const base = { title: "Hello", navigation: [{ title: "Home", page: "index" }] };
+    assert.equal(validateSiteContent({ ...base, language: "ru" }).language, "ru");
+    assert.equal(validateSiteContent(base).language, undefined);
+    assert.throws(() => validateSiteContent({ ...base, language: "de" }), /language/);
+  });
 });

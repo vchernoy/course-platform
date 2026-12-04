@@ -37,6 +37,8 @@ export type SiteMeta = {
   sharedWith?: string[];
   /** Settings of single pages, keyed by page slug (`index` for the home page). */
   pages?: Record<string, SitePageSettings>;
+  /** The pages' language (`lang` of the page text); default English. Optional notes are in the other one. */
+  language?: "en" | "ru";
 };
 
 
@@ -123,6 +125,10 @@ export function validateSiteContent(raw: unknown): SiteMeta {
   };
   if (siteVisibility) out.visibility = siteVisibility;
   const effective = siteVisibility ?? "private";
+  if (o.language !== undefined) {
+    if (o.language !== "en" && o.language !== "ru") throw new Error(prefix('"language" must be "en" or "ru"'));
+    out.language = o.language;
+  }
 
   Object.assign(out, parseReleaseFields(o, "", "site.yaml"));
   const sharedWith = parseSharedWith(o.sharedWith, '"sharedWith"');
