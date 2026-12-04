@@ -235,8 +235,14 @@ async function handleRefund(event: Stripe.Event, deps: WebhookDeps): Promise<Web
   // A referral cashback (lib/referral-payouts.ts) is a partial refund that leaves part of the payment;
   // if cashbacks ever add up to the whole charge, the last refund is a cashback: that is a reward
   // paid, not a refund of the course, so access stays. A refund made by hand after them still counts.
+  // A key that can't read refunds (the minimal checkout key) can't have made cashbacks either (they
+  // need Refunds: Write and list refunds first), so the refund is recorded as before.
   if (deps.listRefunds) {
-    const done = (await deps.listRefunds(paymentIntent)).filter((r) => r.status !== "failed" && r.status !== "canceled");
+    const listed = await deps.listRefunds(paymentIntent).catch((e: unknown) => {
+      console.warn(`[stripe] refunds of ${paymentIntent} not readable (${e instanceof Error ? e.message : "error"}); treating as a refund of the course`);
+      return [];
+    });
+    const done = listed.filter((r) => r.status !== "failed" && r.status !== "canceled");
     const last = done.sort((a, b) => b.created - a.created)[0];
     if (last?.metadata?.kind === REWARD_REFUND_KIND) return { result: "ignored", reason: "referral cashback" };
   }

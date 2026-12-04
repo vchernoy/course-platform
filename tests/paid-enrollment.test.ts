@@ -331,6 +331,9 @@ describe("refunds (charge.refunded)", () => {
     assert.deepEqual(await handleStripeEvent(refundEvent({}), d), { result: "ignored", reason: "referral cashback" });
     const byHand = { ...deps(), listRefunds: async () => [cash(1), { amount: 47900, created: 2, status: "succeeded" as const, metadata: {} }] };
     assert.equal((await handleStripeEvent(refundEvent({}), byHand)).result, "refunded");
+    // The minimal checkout key can't list refunds: the refund still revokes access, as before.
+    const noRead = { ...deps(), listRefunds: async () => Promise.reject(new Error("permission")) };
+    assert.equal((await handleStripeEvent(refundEvent({}), noRead)).result, "refunded");
   });
 
   it("keeps access on a partial refund and ignores payments that aren't our checkouts", async () => {

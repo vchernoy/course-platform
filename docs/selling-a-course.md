@@ -73,7 +73,7 @@ Example: the course ends 2027-04-26 with `recordings: 4 months`. Someone who joi
 
 | What | Where |
 | --- | --- |
-| `STRIPE_SECRET_KEY` | A Stripe **restricted key** with *Checkout Sessions: Write* (which includes reading sessions, used to match refunds) and everything else *None*. Use the sandbox key (`rk_test_…`) for testing. |
+| `STRIPE_SECRET_KEY` | A Stripe **restricted key** with *Checkout Sessions: Write* (which includes reading sessions, used to match refunds) and everything else *None*. For referral cashback (see [Discounts](./discounts.md#rewards)) also *PaymentIntents: Read*, *Charges: Read* and *Refunds: Write*. Use the sandbox key (`rk_test_…`) for testing. |
 | `STRIPE_WEBHOOK_SECRET` | The signing secret (`whsec_…`) of the Stripe webhook endpoint `https://<site>/api/stripe/webhook`, listening to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and `charge.refunded` |
 | Users repository | In `config/sources.yaml`, mark the customer's **private** users repo with `enrollments: { tokenEnv: GITHUB_TOKEN_ENROLLMENTS_<CUSTOMER> }`. See [Content sources](./content-sources.md#paid-enrollments). |
 | `GITHUB_TOKEN_ENROLLMENTS_<CUSTOMER>` | A fine-grained GitHub token with **Contents: Read and write** on that one repository |
