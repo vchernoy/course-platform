@@ -201,7 +201,7 @@ describe("cashback", () => {
         retrieve: async (pi: string) => {
           const p = Object.values(payments).find((x) => x.pi === pi)!;
           const refunded = (refunds.get(pi) ?? []).reduce((s, r) => s + r.amount, 0);
-          return { id: pi, latest_charge: { amount: p.amount, amount_refunded: refunded, refunded: refunded >= p.amount, currency: "usd" } };
+          return { id: pi, latest_charge: { amount: p.amount, amount_refunded: refunded, refunded: refunded >= p.amount, paid: true, disputed: false, currency: "usd" } };
         },
       },
       refunds: {
@@ -223,8 +223,13 @@ describe("cashback", () => {
   function setup(referrerPaidMinor = 40000) {
     const mine = rec({ userId: REF, paidAt: new Date(T0 - 30 * DAY).toISOString(), amount: referrerPaidMinor });
     const referred = rec({ referredBy: REF, paidAt: new Date(T0 - 20 * DAY).toISOString() });
-    const records = [mine, referred];
-    const fake = fakeStripe({ [mine.stripeSession]: { pi: "pi_REFERRER0001", amount: referrerPaidMinor } });
+    const referred2 = rec({ referredBy: REF, paidAt: new Date(T0 - 19 * DAY).toISOString() });
+    const records = [mine, referred, referred2];
+    const fake = fakeStripe({
+      [mine.stripeSession]: { pi: "pi_REFERRER0001", amount: referrerPaidMinor },
+      [referred.stripeSession]: { pi: "pi_REFERRED0001", amount: 40000 },
+      [referred2.stripeSession]: { pi: "pi_REFERRED0002", amount: 40000 },
+    });
     const written: ReferralPayout[] = [];
     const deps = {
       stripe: fake.stripe,
@@ -235,7 +240,7 @@ describe("cashback", () => {
       write: async (_c: string, p: ReferralPayout) => (written.some((w) => w.referredSession === p.referredSession) ? "exists" : (written.push(p), "created")) as "created" | "exists",
       recorded: async (_c: string, s: string) => written.some((w) => w.referredSession === s),
     };
-    return { mine, referred, fake, written, deps };
+    return { mine, referred, referred2, fake, written, deps };
   }
 
   it("pays a due reward as a tagged partial refund, once", async () => {
@@ -273,6 +278,31 @@ describe("cashback", () => {
     await assert.rejects(payRewardAsCashback("c", referred.stripeSession, { ...deps, write: async () => Promise.reject(new Error("down")) }));
     assert.deepEqual(await markRewardPaidManually("c", referred.stripeSession, deps), { result: "already-paid" });
     assert.equal(written[0]!.method, "cashback");
+  });
+  it("two rewards paid at once never refund the referrer's payment in full", async () => {
+    const { referred, referred2, fake, deps } = setup(4050);
+    // A shared lock, as Redis gives across server instances.
+    const held = new Set<string>();
+    const lock = async <T,>(key: string, fn: () => Promise<T>): Promise<T | "busy"> => {
+      while (held.has(key)) await new Promise((r) => setTimeout(r, 1));
+      held.add(key);
+      try {
+        return await fn();
+      } finally {
+        held.delete(key);
+      }
+    };
+    const results = await Promise.all([referred, referred2].map((r) => payRewardAsCashback("c", r.stripeSession, { ...deps, lock })));
+    assert.deepEqual(results.map((r) => r.result).sort(), ["no-cashback", "paid"]);
+    assert.equal(fake.calls.refunds, 1);
+  });
+  it("checks the referred purchase on Stripe: a refund since the deploy holds the reward", async () => {
+    const { referred, fake, written, deps } = setup();
+    fake.refunds.set("pi_REFERRED0001", [{ id: "re_BYOWNER00001", amount: 40000, metadata: {}, status: "succeeded", created: T0 / 1000 }]);
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, deps), { result: "not-due" });
+    assert.deepEqual(await markRewardPaidManually("c", referred.stripeSession, deps), { result: "not-due" });
+    assert.equal(fake.calls.refunds, 0);
+    assert.equal(written.length, 0);
   });
   it("doesn't pay rewards still in the hold", async () => {
     const { deps } = setup();

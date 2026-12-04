@@ -18,6 +18,8 @@ export const REFERRAL_PAYOUTS_DIR = "config/referral-payouts";
 export const REFERRAL_DISCOUNT_ID = "referral";
 /** A cashback never takes a payment of the referrer's below this (minor units): it stays a payment, never a full refund. */
 export const CASHBACK_KEEP_MINOR = 100;
+/** `metadata.kind` of a cashback refund; the webhook never treats one as a refund of the course. */
+export const REWARD_REFUND_KIND = "referral_reward";
 
 const SESSION_RE = /^cs_(test|live)_[A-Za-z0-9]{10,200}$/;
 const USER_ID = /^user_[A-Za-z0-9]{10,64}$/;

@@ -325,6 +325,14 @@ describe("refunds (charge.refunded)", () => {
     assert.equal(refundRecordPath(d.refunds[0]!.refund), `config/refunds/2027-03/${SESSION}.yaml`);
   });
 
+  it("keeps access when referral cashbacks add up to the whole charge, not after a refund by hand", async () => {
+    const cash = (created: number) => ({ amount: 100, created, status: "succeeded" as const, metadata: { kind: "referral_reward" } });
+    const d = { ...deps(), listRefunds: async () => [{ amount: 47900, created: 1, status: "succeeded" as const, metadata: {} }, cash(2)] };
+    assert.deepEqual(await handleStripeEvent(refundEvent({}), d), { result: "ignored", reason: "referral cashback" });
+    const byHand = { ...deps(), listRefunds: async () => [cash(1), { amount: 47900, created: 2, status: "succeeded" as const, metadata: {} }] };
+    assert.equal((await handleStripeEvent(refundEvent({}), byHand)).result, "refunded");
+  });
+
   it("keeps access on a partial refund and ignores payments that aren't our checkouts", async () => {
     const d = deps();
     assert.deepEqual(await handleStripeEvent(refundEvent({ refunded: false, amount_refunded: 10000 }), d), { result: "ignored", reason: "partial refund" });
