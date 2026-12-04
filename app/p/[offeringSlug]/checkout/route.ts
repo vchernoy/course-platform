@@ -10,7 +10,7 @@ import { isSafeSlug } from "@/lib/slug";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { stripeCheckoutConfigured, stripeClient, stripeWebhookSecret } from "@/lib/stripe";
 import { isCreditId } from "@/lib/credits";
-import { creditReserver } from "@/lib/credit-reserve";
+import { creditReserver, quoteWithFreeCredit } from "@/lib/credit-reserve";
 import { addDuration } from "@/lib/dates";
 import type { Quote } from "@/lib/discounts";
 import { writeCreditEnrollment } from "@/lib/enrollment-writer";
@@ -68,27 +68,25 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   // The referrer first: a referred buyer gets the referral discount (rewards.referred), under the
   // same limits as the other discounts.
   const referredBy = await referrerFor(request, { customer, offeringSlug, userId, email });
+  // A credit is held for this user and course while they pay (or enroll), so it can't go to another
+  // checkout before this one's record is deployed. One held by another checkout of theirs is
+  // skipped for the next best credit.
   let quote;
   try {
     const referral = referredBy ? referralDiscountRule(loadReferralSettings(customer), offeringSlug) : null;
-    quote = quoteForBuyer(offeringSlug, offering, email, codes, Date.now(), referral ? [referral] : []) ?? undefined;
+    const now = Date.now();
+    const quoteFor = (excluded: ReadonlySet<string>) => quoteForBuyer(offeringSlug, offering, email, codes, now, referral ? [referral] : [], excluded);
+    const reserve = creditReserver();
+    const held = await quoteWithFreeCredit(quoteFor, isCreditId, async (id) => !reserve || (await reserve(id, `${userId}|${offeringSlug}`)));
+    if (held.heldElsewhere) return back("credit-used");
+    quote = held.quote ?? undefined;
+    // Without Redis, quoteForBuyer only uses a credit that covers the whole price (write-once below).
+    if (!reserve && quote?.applied.some((a) => isCreditId(a.id)) && quote.totalMinor > 0) return back("unavailable");
   } catch (e) {
     console.error(`[checkout] ${offeringSlug}: discounts: ${e instanceof Error ? e.message : String(e)}`);
     return back("unavailable");
   }
   if (quote?.invalidCodes.length) return back("code");
-  // A credit is held for this user and course while they pay (or enroll), so it can't go to another
-  // checkout before this one's record is deployed.
-  const creditId = quote?.applied.map((a) => a.id).find(isCreditId);
-  if (creditId) {
-    const reserve = creditReserver();
-    try {
-      if (reserve && !(await reserve(creditId, `${userId}|${offeringSlug}`))) return back("credit-used");
-      if (!reserve && quote!.totalMinor > 0) return back("unavailable");
-    } catch {
-      return back("unavailable");
-    }
-  }
   // A credit covers the whole price: no payment, the credit's redemption is the enrollment.
   if (quote && quote.totalMinor === 0) return enrollWithCredit(request, { customer, offeringSlug, offering, userId, email, quote });
 

@@ -16,6 +16,7 @@ import {
 import { validateDiscountsContent } from "../lib/discounts";
 import { canAdminOwnAllOfferingsFromConfig, validateAdminsContent } from "../lib/admins";
 import { studentsFromCreditEnrollments } from "../lib/students";
+import { quoteWithFreeCredit } from "../lib/credit-reserve";
 
 const NOW = Date.parse("2027-03-01T12:00:00Z");
 const credit = (over: Partial<Credit>): Credit => ({
@@ -87,5 +88,36 @@ describe("credits", () => {
   });
   it("credit ids are reserved in discounts.yaml", () => {
     assert.throws(() => validateDiscountsContent({ discounts: [{ id: "credit-abc", amount: 5 }] }), /reserved/);
+  });
+});
+
+describe("quoteWithFreeCredit", () => {
+  // The quote picks the best credit not excluded: a (worth most), then b; none left: no credit.
+  const order = ["credit-aaaaaaaaaaaa", "credit-bbbbbbbbbbbb"];
+  const quoteFor = (excluded: ReadonlySet<string>) => {
+    const id = order.find((c) => !excluded.has(c));
+    return { applied: id ? [{ id }] : [] };
+  };
+  const isCredit = (id: string) => id.startsWith("credit-");
+
+  it("uses the next credit when the best one is held by another checkout", async () => {
+    const r = await quoteWithFreeCredit(quoteFor, isCredit, async (id) => id !== order[0]);
+    assert.deepEqual(r.quote?.applied, [{ id: order[1] }]);
+    assert.equal(r.heldElsewhere, false);
+  });
+
+  it("reports when every credit is held elsewhere", async () => {
+    const r = await quoteWithFreeCredit(quoteFor, isCredit, async () => false);
+    assert.deepEqual(r.quote?.applied, []);
+    assert.equal(r.heldElsewhere, true);
+  });
+
+  it("keeps the best credit when it is free, and a quote without credits as is", async () => {
+    const tried: string[] = [];
+    const r = await quoteWithFreeCredit(quoteFor, isCredit, async (id) => (tried.push(id), true));
+    assert.deepEqual(r.quote?.applied, [{ id: order[0] }]);
+    assert.deepEqual(tried, [order[0]]);
+    const none = await quoteWithFreeCredit(() => ({ applied: [{ id: "early" }] }), isCredit, async () => false);
+    assert.equal(none.heldElsewhere, false);
   });
 });

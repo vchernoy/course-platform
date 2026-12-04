@@ -97,7 +97,9 @@ export function quoteForBuyer(
   codes: readonly string[],
   nowMs = Date.now(),
   /** Discounts decided elsewhere for this buyer (the referral discount), combined with the rules under the same limits. */
-  extra: readonly DiscountRule[] = []
+  extra: readonly DiscountRule[] = [],
+  /** Credits not to use: held by another of this buyer's checkouts (lib/credit-reserve.ts). */
+  excludeCredits: ReadonlySet<string> = new Set()
 ): Quote | null {
   const amount = offering.enrollment?.amount;
   if (amount === undefined) return null;
@@ -117,17 +119,17 @@ export function quoteForBuyer(
         ...discountUses(customer),
       })
     : { listMinor, totalMinor: listMinor, discountMinor: 0, applied: [], invalidCodes: [...codes] };
-  return email ? withCredit(base, customer, offeringSlug, offering.enrollment?.currency ?? "usd", email, nowMs) : base;
+  return email ? withCredit(base, customer, offeringSlug, offering.enrollment?.currency ?? "usd", email, nowMs, excludeCredits) : base;
 }
 
 /**
  * The buyer's own credit (lib/credits.ts) comes off last, after the other discounts and their
  * limits: it is money they already paid. One per purchase, the one worth the most.
  */
-function withCredit(q: Quote, customer: string, offeringSlug: string, currency: string, email: string, nowMs: number): Quote {
+function withCredit(q: Quote, customer: string, offeringSlug: string, currency: string, email: string, nowMs: number, exclude: ReadonlySet<string>): Quote {
   const credits = loadCredits(customer);
   if (!credits.length || q.totalMinor <= 0) return q;
-  const best = bestCredit(credits, usedCreditIds(customer), { email: normalizeEmail(email), offering: offeringSlug, currency, priceMinor: q.totalMinor, nowMs });
+  const best = bestCredit(credits, new Set([...usedCreditIds(customer), ...exclude]), { email: normalizeEmail(email), offering: offeringSlug, currency, priceMinor: q.totalMinor, nowMs });
   // Partly covered: the rest is paid with Stripe, and only a hold in Redis keeps the credit from a
   // second checkout before the payment is deployed. Without Redis, credits only cover whole prices.
   if (!best || (best.totalMinor > 0 && !creditReserver())) return q;
