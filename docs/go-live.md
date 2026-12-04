@@ -22,7 +22,10 @@ Steps for the owner to take the site from test mode (Clerk development keys, Str
 1. Stripe dashboard: finish account activation (business details, bank account) so live payments are allowed.
 2. **Restricted key** (Developers → API keys → Create restricted key), live mode:
    - *Checkout Sessions*: **Write**. Write includes reading sessions, which refunds need to find the purchase.
+   - *Payment Intents*: **Read** and *Charges*: **Read**. Before a second checkout, the site asks Stripe whether this account already paid for the course in the last day ([Paying twice](selling-a-course.md#paying-twice)). Without them that check is skipped.
+   - To pay referral rewards ([Discounts](discounts.md#rewards)): also *Refunds*: **Read**, or **Write** to pay them as cashback.
    - Everything else: **None**.
+   - The sandbox key needs the same permissions. You can edit a key's permissions later without rolling it.
 3. **Webhook** (Developers → Webhooks → Add endpoint), live mode:
    - URL: `https://activepress.app/api/stripe/webhook`
    - Stripe does **not** follow redirects. An endpoint on the old `course-platform.vchernoy.xyz` stops receiving events once that address redirects, so add the new endpoint (and its secret) first, check a test payment, and only then turn on the redirect.
