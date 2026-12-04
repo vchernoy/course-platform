@@ -1,28 +1,20 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { EnrollmentRecord, RefundRecord } from "@/lib/enrollment-records";
+import { REF_CODE_RE } from "@/lib/referral-attribution";
 
 /**
- * Referral links (#24, phase 3: attribution). Any signed-in user can share `/p/<course>?ref=<code>`.
- * The code names their Clerk user, signed so it can't be made up for someone else. A visitor who
- * opens such a link keeps the code for 30 days in a cookie (the last link clicked wins); when they pay,
- * the enrollment record gets `referredBy: <referrer's user id>`, unless they referred themselves or
- * have been a student of this customer before. Rewards are worked out from these records later
- * (reports below); nothing is paid automatically.
+ * Referral links (#24). A user who may share (config/referrals.yaml, lib/referral-settings.ts) gets
+ * `/p/<course>?ref=<code>`. The code names their Clerk user, signed so it can't be made up for
+ * someone else. Clicks are kept per course (lib/referral-attribution.ts), first in a cookie, then in
+ * the visitor's profile; at checkout the counting click (first or last, within the window) gives
+ * the enrollment record `referredBy: <referrer's user id>`, unless the buyer referred themselves or
+ * isn't a new buyer. Rewards are worked out from these records (reports below); nothing is paid
+ * automatically.
  */
-export const REF_COOKIE = "cp_ref";
-export const REF_COOKIE_MAX_AGE = 30 * 24 * 3600;
-/** The shape of a code, checkable without the secret (middleware): `<userId>.<16 chars>`. */
-export const REF_CODE_RE = /^user_[A-Za-z0-9]{10,64}\.[A-Za-z0-9_-]{16}$/;
+export { REF_CODE_RE, REF_COOKIE, referralSecret } from "@/lib/referral-attribution";
 const USER_ID = /^user_[A-Za-z0-9]{10,64}$/;
 /** Rewards are earned only after the refund window. */
 export const REFERRAL_HOLD_DAYS = 14;
-
-export function referralSecret(env: Record<string, string | undefined> = process.env): string | null {
-  const own = env.REFERRAL_SECRET?.trim();
-  if (own) return `own:${own}`;
-  const clerk = env.CLERK_SECRET_KEY?.trim();
-  return clerk ? `clerk:${clerk}` : null;
-}
 
 function sig(secret: string, userId: string): string {
   return createHmac("sha256", `course-platform referral v1:${secret}`).update(userId).digest("base64url").slice(0, 16);

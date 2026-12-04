@@ -1,10 +1,22 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
+import {
+  landingOffering,
+  parseRefCookie,
+  REF_CODE_RE,
+  referralSecret,
+  signedTouch,
+  REF_COOKIE,
+  REF_COOKIE_MAX_AGE,
+  serializeRefCookie,
+  VISITOR_COOKIE,
+  withClick,
+} from "@/lib/referral-attribution";
 
-// Referral links (#24; lib/referrals.ts): /p/<course>?ref=<code> keeps the code 30 days, last click
-// wins. Only its shape is checked here; checkout verifies the signature.
-const REF_COOKIE = "cp_ref";
-const REF_CODE_RE = /^user_[A-Za-z0-9]{10,64}\.[A-Za-z0-9_-]{16}$/;
+// Referral links (#24; lib/referral-attribution.ts): /p/<course>?ref=<code> adds the click to the
+// cookie (first and last per course), each click signed with its time so it can't be backdated.
+// The code's own signature is checked when the clicks move into the profile. An anonymous browser id (for unique-visitor counts) goes to the
+// page in a request header.
 
 const isProtectedRoute = createRouteMatcher([
   "/offerings(.*)",
@@ -18,9 +30,19 @@ export default clerkMiddleware(async (auth, req) => {
     await auth.protect();
   }
   const ref = req.nextUrl.searchParams.get("ref");
-  if (ref && req.nextUrl.pathname.startsWith("/p/") && REF_CODE_RE.test(ref)) {
-    const res = NextResponse.next();
-    res.cookies.set(REF_COOKIE, ref, { maxAge: 30 * 24 * 3600, httpOnly: true, sameSite: "lax", secure: req.nextUrl.protocol === "https:", path: "/" });
+  const offering = landingOffering(req.nextUrl.pathname);
+  const secret = referralSecret();
+  if (ref && offering && secret && REF_CODE_RE.test(ref)) {
+    const vid = req.cookies.get(VISITOR_COOKIE)?.value;
+    const visitor = vid && /^[0-9a-f-]{36}$/.test(vid) ? vid : crypto.randomUUID();
+    const headers = new Headers(req.headers);
+    headers.set("x-cp-visitor", visitor);
+    const res = NextResponse.next({ request: { headers } });
+    const opts = { httpOnly: true, sameSite: "lax" as const, secure: req.nextUrl.protocol === "https:", path: "/", maxAge: REF_COOKIE_MAX_AGE };
+    const touch = await signedTouch(secret, offering, ref, Math.floor(Date.now() / 1000));
+    const entries = withClick(parseRefCookie(req.cookies.get(REF_COOKIE)?.value), offering, touch);
+    res.cookies.set(REF_COOKIE, serializeRefCookie(entries), opts);
+    if (visitor !== vid) res.cookies.set(VISITOR_COOKIE, visitor, opts);
     return res;
   }
 });
