@@ -231,12 +231,22 @@ describe("cashback", () => {
   });
 
   /** A fake Stripe with the referrer's payments; refunds are kept per payment intent. */
-  function fakeStripe(payments: Record<string, { pi: string; amount: number }>) {
+  /** Our checkout metadata for a record (customer "c"), as Stripe keeps it. */
+  const metaOf = (r: Rec, customer = "c") => ({
+    source: "course-platform",
+    customer,
+    offering: r.offering,
+    user_id: r.userId ?? BUYER,
+    email: r.email,
+    ...(r.referredBy ? { referred_by: r.referredBy } : {}),
+  });
+
+  function fakeStripe(payments: Record<string, { pi: string; amount: number; metadata?: Record<string, string> }>) {
     const refunds = new Map<string, { id: string; amount: number; metadata: Record<string, string>; status: string; created: number }[]>();
     const keys = new Map<string, string>();
     const calls = { refunds: 0, nextStatus: "succeeded" };
     const stripe = {
-      checkout: { sessions: { retrieve: async (id: string) => ({ id, payment_intent: payments[id]!.pi }) } },
+      checkout: { sessions: { retrieve: async (id: string) => ({ id, payment_intent: payments[id]!.pi, metadata: payments[id]!.metadata ?? null }) } },
       paymentIntents: {
         retrieve: async (pi: string) => {
           const p = Object.values(payments).find((x) => x.pi === pi)!;
@@ -267,9 +277,9 @@ describe("cashback", () => {
     const referred2 = rec({ referredBy: REF, paidAt: new Date(T0 - 19 * DAY).toISOString() });
     const records = [mine, referred, referred2];
     const fake = fakeStripe({
-      [mine.stripeSession]: { pi: "pi_REFERRER0001", amount: referrerPaidMinor },
-      [referred.stripeSession]: { pi: "pi_REFERRED0001", amount: 40000 },
-      [referred2.stripeSession]: { pi: "pi_REFERRED0002", amount: 40000 },
+      [mine.stripeSession]: { pi: "pi_REFERRER0001", amount: referrerPaidMinor, metadata: metaOf(mine) },
+      [referred.stripeSession]: { pi: "pi_REFERRED0001", amount: 40000, metadata: metaOf(referred) },
+      [referred2.stripeSession]: { pi: "pi_REFERRED0002", amount: 40000, metadata: metaOf(referred2) },
     });
     const written: ReferralPayout[] = [];
     const deps = {
@@ -283,6 +293,31 @@ describe("cashback", () => {
     };
     return { mine, referred, referred2, fake, written, deps };
   }
+
+  it("never touches a payment that isn't this customer's own checkout of that course and user", async () => {
+    // A forged record in this customer's repo names another customer's payment, or a session of
+    // another user: no cashback goes onto it, and a referral Stripe doesn't confirm isn't due.
+    for (const metadata of [
+      (m: Rec) => metaOf(m, "other-customer"),
+      (m: Rec) => ({ ...metaOf(m), user_id: BUYER }),
+      (m: Rec) => ({ ...metaOf(m), offering: "course-b" }),
+      () => ({}),
+    ]) {
+      const { mine, referred, fake, deps } = setup();
+      const stripe = fake.stripe as unknown as { checkout: { sessions: { retrieve: (id: string) => Promise<object> } } };
+      const orig = stripe.checkout.sessions.retrieve;
+      stripe.checkout.sessions.retrieve = async (id: string) => (id === mine.stripeSession ? { ...(await orig(id)), metadata: metadata(mine) } : orig(id));
+      const res = await payRewardAsCashback("c", referred.stripeSession, deps);
+      assert.equal(res.result, "no-cashback");
+      assert.equal(fake.calls.refunds, 0);
+    }
+    const { referred, fake, deps } = setup();
+    const stripe = fake.stripe as unknown as { checkout: { sessions: { retrieve: (id: string) => Promise<object> } } };
+    const orig = stripe.checkout.sessions.retrieve;
+    stripe.checkout.sessions.retrieve = async (id: string) => (id === referred.stripeSession ? { ...(await orig(id)), metadata: metaOf(referred, "other-customer") } : orig(id));
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, deps), { result: "not-due" });
+    assert.equal(fake.calls.refunds, 0);
+  });
 
   it("pays a due reward as a tagged partial refund, once", async () => {
     const { mine, referred, fake, written, deps } = setup();

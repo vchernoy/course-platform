@@ -17,6 +17,7 @@ import { rewardsFor, type ReferralSettings } from "@/lib/referral-settings";
 import { cashbackCandidates, cashbackRoom, courseStartMs, referralRewards, REWARD_REFUND_KIND, type ReferralPayout, type RewardRow } from "@/lib/referral-rewards";
 import { paymentLock, type PaymentLock } from "@/lib/referral-stats";
 import { stripeClient } from "@/lib/stripe";
+import { platformCheckoutMetadata } from "@/lib/checkout";
 import { loadOffering } from "@/lib/offerings";
 
 export { REWARD_REFUND_KIND } from "@/lib/referral-rewards";
@@ -67,7 +68,21 @@ async function allRefunds(stripe: StripeLike, paymentIntent: string): Promise<St
 const isCashback = (r: Pick<Stripe.Refund, "metadata">) => r.metadata?.kind === REWARD_REFUND_KIND;
 const live = (r: Pick<Stripe.Refund, "status">) => r.status !== "failed" && r.status !== "canceled";
 
-async function candidatePayments(stripe: StripeLike, records: ReturnType<typeof loadAllEnrollmentRecords>, row: RewardRow, cashbackDays: number, nowMs: number): Promise<Candidate[]> {
+/**
+ * The checkout a record names, only if Stripe says it is this customer's own platform checkout for
+ * that course (and user): record files are the customer's, so a forged one could otherwise name
+ * another customer's payment, and Stripe is one account for all customers.
+ */
+async function ownSession(stripe: StripeLike, customer: string, sessionId: string, expect: { offering: string; userId?: string; referredBy?: string }) {
+  const session = await stripe.checkout.sessions.retrieve(sessionId);
+  const meta = platformCheckoutMetadata(session);
+  if (!meta || meta.customer !== customer || meta.offering !== expect.offering) return null;
+  if (expect.userId !== undefined && meta.userId !== expect.userId) return null;
+  if (expect.referredBy !== undefined && meta.referredBy !== expect.referredBy) return null;
+  return session;
+}
+
+async function candidatePayments(stripe: StripeLike, customer: string, records: ReturnType<typeof loadAllEnrollmentRecords>, row: RewardRow, cashbackDays: number, nowMs: number): Promise<Candidate[]> {
   const out: Candidate[] = [];
   // Every platform payment of the referrer's is searched for an earlier cashback of this reward,
   // refunded and old ones too; only the eligible ones (recent, not refunded) take a new one.
@@ -76,8 +91,8 @@ async function candidatePayments(stripe: StripeLike, records: ReturnType<typeof 
     .filter((r) => r.userId === row.referrer && (r.currency ?? "usd").toLowerCase() === row.currency)
     .sort((x, y) => Date.parse(y.paidAt) - Date.parse(x.paidAt));
   for (const r of mine) {
-    const session = await stripe.checkout.sessions.retrieve(r.stripeSession);
-    const pi = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id;
+    const session = await ownSession(stripe, customer, r.stripeSession, { offering: r.offering, userId: row.referrer });
+    const pi = typeof session?.payment_intent === "string" ? session.payment_intent : session?.payment_intent?.id;
     if (!pi) continue;
     const charge = await liveCharge(stripe, pi);
     if (!charge) continue;
@@ -98,9 +113,10 @@ async function liveCharge(stripe: StripeLike, paymentIntent: string): Promise<St
  * deploy isn't in the deployed records yet. Any refund of it (also partial) holds the reward, except
  * the buyer's own referral cashbacks (they referred someone too): those aren't refunds of the course.
  */
-async function referredStillPaid(stripe: StripeLike, referredSession: string): Promise<boolean> {
-  const session = await stripe.checkout.sessions.retrieve(referredSession);
-  const pi = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id;
+async function referredStillPaid(stripe: StripeLike, customer: string, row: RewardRow): Promise<boolean> {
+  // The referral is Stripe's too: this customer's checkout of this course, made with this referrer.
+  const session = await ownSession(stripe, customer, row.referredSession, { offering: row.offering, referredBy: row.referrer });
+  const pi = typeof session?.payment_intent === "string" ? session.payment_intent : session?.payment_intent?.id;
   if (!pi) return false;
   const charge = await liveCharge(stripe, pi);
   if (!charge || !charge.paid || charge.disputed) return false;
@@ -193,7 +209,7 @@ async function cashbackInner(customer: string, referredSession: string, deps: De
   if (row.status === "paid" || (await recorded(customer, referredSession))) return { result: "already-paid" };
   const stripe = deps.stripe === undefined ? stripeClient() : deps.stripe;
   if (!stripe) return { result: "unavailable", reason: "Stripe is not configured" };
-  const cands = await candidatePayments(stripe, records, row, rewardsFor(settings, row.offering).cashbackDays, nowMs);
+  const cands = await candidatePayments(stripe, customer, records, row, rewardsFor(settings, row.offering).cashbackDays, nowMs);
   const prior = existingCashback(cands, referredSession);
   if (prior.succeeded) {
     // Paid before, but the record wasn't written (or not deployed yet): record it now.
@@ -202,7 +218,7 @@ async function cashbackInner(customer: string, referredSession: string, deps: De
     return { result: "already-paid" };
   }
   if (prior.pending) return { result: "pending" };
-  if (row.status === "void" || !(await referredStillPaid(stripe, referredSession))) return { result: "not-due" };
+  if (row.status === "void" || !(await referredStillPaid(stripe, customer, row))) return { result: "not-due" };
   // All of it goes against an earlier reward whose purchase was refunded: nothing to send.
   if (row.amountMinor === 0) return recordOffset(customer, row, nowMs, write);
   const recent = cands.filter((c) => c.recent && c.room >= row.amountMinor);
@@ -261,7 +277,7 @@ async function manualInner(customer: string, referredSession: string, deps: Deps
   if (row.status === "paid" || (await recorded(customer, referredSession))) return { result: "already-paid" };
   const stripe = deps.stripe === undefined ? stripeClient() : deps.stripe;
   if (stripe) {
-    const prior = existingCashback(await candidatePayments(stripe, records, row, rewardsFor(settings, row.offering).cashbackDays, nowMs), referredSession);
+    const prior = existingCashback(await candidatePayments(stripe, customer, records, row, rewardsFor(settings, row.offering).cashbackDays, nowMs), referredSession);
     if (prior.succeeded) {
       const done = prior.succeeded;
       await write(customer, recoveredPayout(row, done, nowMs));
@@ -270,7 +286,7 @@ async function manualInner(customer: string, referredSession: string, deps: Deps
     // A cashback in progress might still succeed: don't record a second payment over it.
     if (prior.pending) return { result: "pending" };
   }
-  if (row.status === "void" || (stripe && !(await referredStillPaid(stripe, referredSession)))) return { result: "not-due" };
+  if (row.status === "void" || (stripe && !(await referredStillPaid(stripe, customer, row)))) return { result: "not-due" };
   if (row.amountMinor === 0) return recordOffset(customer, row, nowMs, write);
   const written = await write(customer, payoutOf(row, nowMs, "manual"));
   return written === "created" ? { result: "paid", method: "manual" } : { result: "already-paid" };
