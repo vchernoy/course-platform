@@ -224,15 +224,17 @@ export function loadManualStudentsForCustomer(customer: string): StudentsConfig 
 /**
  * All `config/students.yaml` files of one customer's sources, plus the paid enrollment records the
  * Stripe webhook wrote (`config/enrollments/**`), merged: the most generous access wins.
+ * `household: false` leaves out household members (#96), e.g. for the mailing-list import: the payer
+ * gave their address, they didn't agree to emails.
  */
-export function loadStudentsForCustomer(customer: string): StudentsConfig {
+export function loadStudentsForCustomer(customer: string, opts: { household?: boolean } = {}): StudentsConfig {
   const records = loadEnrollmentRecords(customer);
   return mergeStudentsConfigs([
     ...customerConfigFiles(customer, "students.yaml").map(readStudentsFile),
     studentsFromEnrollmentRecords(records),
     // Household members (#96): the payer's access, same offering and `until`.
     {
-      students: householdAccessRows(records, loadHouseholds(customer)).map((m) => ({
+      students: (opts.household === false ? [] : householdAccessRows(records, loadHouseholds(customer))).map((m) => ({
         email: m.email,
         offerings: [m.offering],
         ...(m.until ? { until: { [m.offering]: m.until } } : {}),

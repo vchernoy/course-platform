@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { readHouseholdEvents, writeEnrollmentRecord, writeHouseholdEvent, writeRefundRecord } from "../lib/enrollment-writer";
-import { emailAccessUntil, emailHasOfferingAccess } from "../lib/students";
+import { emailAccessUntil, emailHasOfferingAccess, loadStudentsForCustomer } from "../lib/students";
+import { kitSyncPlan } from "../lib/kit-sync";
 import { householdAccessRows, type EnrollmentRecord, type RefundRecord } from "../lib/enrollment-records";
 import { enrollmentReport, paidRowsCsv } from "../lib/enrollments-report";
 import { foldHousehold, householdEventPath, householdEventSeq, householdProblem, householdSeats, serializeHouseholdEvent, validateHouseholdEvent, type HouseholdEvent } from "../lib/household";
@@ -174,6 +175,17 @@ describe("household events in a folder source: live state, serialized writes, ac
     assert.equal(emailHasOfferingAccess("kid@mail.net", "c"), false);
     await writeRefundRecord("acme", { stripeSession: S, offering: "c", refundedAt: "2027-03-05T00:00:00.000Z", source: "stripe" });
     assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), false);
+  });
+
+  it("household members have access, but never go into the mailing-list import", async () => {
+    await writeEnrollmentRecord("acme", { email: "payer@mail.net", offering: "c", until: "2099-01-01", paidAt: "2027-03-01T10:00:00.000Z", stripeSession: S, source: "stripe" });
+    await writeHouseholdEvent("acme", ev({ kind: "approve", by: "a@x.com" }), 1);
+    // A discount group by course history would otherwise pull them in.
+    put(path.join(tmp, "acme-users/config/discounts.yaml"), "groups:\n  past:\n    offerings: [c]\ndiscounts: []\n");
+    assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), true);
+    assert.ok(loadStudentsForCustomer("acme").students.some((x) => x.email === "pat@mail.net"));
+    assert.ok(!loadStudentsForCustomer("acme", { household: false }).students.some((x) => x.email === "pat@mail.net"));
+    assert.ok(!kitSyncPlan("acme").has("pat@mail.net"));
   });
 });
 

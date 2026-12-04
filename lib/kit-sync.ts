@@ -25,7 +25,8 @@ export function kitSyncPlan(customer: string): Map<string, Set<string>> {
   const discounts = loadDiscountsForCustomer(customer);
   // Everyone who ever had access (students.yaml + paid records, expired included; refunds left out):
   // the same history discount groups use for `offerings:` membership (lib/discounts-load.ts).
-  const history = loadStudentsForCustomer(customer).students;
+  // Household members are left out: the payer typed their address; they never agreed to emails.
+  const history = loadStudentsForCustomer(customer, { household: false }).students;
   for (const [name, group] of Object.entries(discounts.config.groups)) {
     for (const e of group.emails) add(e, groupTag(name));
     for (const e of discounts.fileMembers.get(name) ?? []) add(e, groupTag(name));
