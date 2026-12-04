@@ -149,7 +149,14 @@ export function payRewardAsCashback(customer: string, referredSession: string, d
  * instances, so the "already paid?" checks and the payment can't interleave with another payout of it.
  */
 async function oneAtATime(referredSession: string, deps: Deps, fn: () => Promise<PayResult>): Promise<PayResult> {
-  const got = await (deps.lock ?? paymentLock())(`reward:${referredSession}`, fn);
+  const got = await (deps.lock ?? paymentLock())(`reward:${referredSession}`, () =>
+    fn().catch((e: unknown) => {
+      // Every payout checks Stripe first (is the referred purchase still paid? any earlier cashback?):
+      // the restricted key needs read access for that, also for paying by hand (docs/discounts.md).
+      if ((e as { type?: string })?.type === "StripePermissionError") return { result: "unavailable" as const, reason: "the Stripe key needs read access to payments and refunds" };
+      throw e;
+    })
+  );
   return got === "busy" ? { result: "unavailable", reason: "another payout of this reward is running; try again in a minute" } : got;
 }
 

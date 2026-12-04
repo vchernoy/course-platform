@@ -359,6 +359,14 @@ describe("cashback", () => {
     assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, { ...deps, records, rewards }), { result: "already-paid" });
     assert.equal(written[0]!.method, "cashback");
   });
+  it("says so when the Stripe key can't read payments, and records nothing", async () => {
+    const { referred, written, deps } = setup();
+    const denied = Object.assign(new Error("no permission"), { type: "StripePermissionError" });
+    const stripe = { ...(deps.stripe as object), paymentIntents: { retrieve: async () => Promise.reject(denied) } } as never;
+    const r = await markRewardPaidManually("c", referred.stripeSession, { ...deps, stripe });
+    assert.equal(r.result, "unavailable");
+    assert.equal(written.length, 0);
+  });
   it("doesn't pay rewards still in the hold", async () => {
     const { deps } = setup();
     const fresh = rec({ referredBy: REF, paidAt: new Date(T0 - DAY).toISOString() });
