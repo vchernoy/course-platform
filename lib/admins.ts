@@ -584,6 +584,13 @@ export function canAdminSeeEnrollmentsFromConfig(config: AdminsConfig, email: st
   return access.assignments.some((a) => a.role === "owner" && assignmentGrantsOfferingSlug(a, offeringSlug));
 }
 
+/** Owner of every offering of this config's customer, future ones too (platform or wildcard scope). */
+export function canAdminOwnAllOfferingsFromConfig(config: AdminsConfig, email: string | undefined): boolean {
+  const access = getAdminAccessFromConfig(config, email);
+  if (!access) return false;
+  return access.assignments.some((a) => a.role === "owner" && (a.scope.type === "platform" || a.scope.type === "wildcard_offerings"));
+}
+
 /** Publishing a lesson or page draft (#7): owners only, on an assignment that grants this offering. */
 export function canAdminPublishOfferingFromConfig(config: AdminsConfig, email: string | undefined, offeringSlug: string): boolean {
   const access = getAdminAccessFromConfig(config, email);

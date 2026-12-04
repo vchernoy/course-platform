@@ -10,6 +10,7 @@ import { isSafeSlug } from "@/lib/slug";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { stripeCheckoutConfigured, stripeClient, stripeWebhookSecret } from "@/lib/stripe";
 import { isCreditId } from "@/lib/credits";
+import { creditReserver } from "@/lib/credit-reserve";
 import { addDuration } from "@/lib/dates";
 import type { Quote } from "@/lib/discounts";
 import { writeCreditEnrollment } from "@/lib/enrollment-writer";
@@ -76,6 +77,18 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return back("unavailable");
   }
   if (quote?.invalidCodes.length) return back("code");
+  // A credit is held for this user and course while they pay (or enroll), so it can't go to another
+  // checkout before this one's record is deployed.
+  const creditId = quote?.applied.map((a) => a.id).find(isCreditId);
+  if (creditId) {
+    const reserve = creditReserver();
+    try {
+      if (reserve && !(await reserve(creditId, `${userId}|${offeringSlug}`))) return back("credit-used");
+      if (!reserve && quote!.totalMinor > 0) return back("unavailable");
+    } catch {
+      return back("unavailable");
+    }
+  }
   // A credit covers the whole price: no payment, the credit's redemption is the enrollment.
   if (quote && quote.totalMinor === 0) return enrollWithCredit(request, { customer, offeringSlug, offering, userId, email, quote });
 

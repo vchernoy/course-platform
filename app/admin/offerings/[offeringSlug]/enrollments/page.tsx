@@ -34,6 +34,8 @@ const CREDIT_MESSAGES: Record<string, string> = {
   amount: "Enter an amount, e.g. 400 or 199.99.",
   until: "The last day must be a date like 2027-12-31.",
   courses: "List course slugs of this site, or choose any course.",
+  scope: "You can give credits only for courses you own.",
+  "scope-all": "Only owners of every course can give a credit for any course; list the courses instead.",
   unavailable: "Credits can't be recorded right now (no writable enrollments source).",
   error: "Something went wrong; nothing was recorded.",
 };

@@ -14,6 +14,7 @@ import {
   type Credit,
 } from "../lib/credits";
 import { validateDiscountsContent } from "../lib/discounts";
+import { canAdminOwnAllOfferingsFromConfig, validateAdminsContent } from "../lib/admins";
 import { studentsFromCreditEnrollments } from "../lib/students";
 
 const NOW = Date.parse("2027-03-01T12:00:00Z");
@@ -66,6 +67,18 @@ describe("credits", () => {
     const s = studentsFromCreditEnrollments([{ creditId: newCreditId(), email: "anna@example.com", offering: "fall", enrolledAt: "2027-03-01T12:00:00Z", until: "2027-06-01", source: "credit" }]);
     assert.deepEqual(s.students[0]!.offerings, ["fall"]);
     assert.equal(s.students[0]!.until!.fall, "2027-06-01");
+  });
+  it("a credit for any course needs an owner of every course", () => {
+    const config = validateAdminsContent({
+      admins: [
+        { email: "all@x.com", role: "owner", offerings: ["*"] },
+        { email: "one@x.com", role: "owner", offerings: ["c"] },
+        { email: "ed@x.com", role: "editor", offerings: ["*"] },
+      ],
+    });
+    assert.equal(canAdminOwnAllOfferingsFromConfig(config, "all@x.com"), true);
+    assert.equal(canAdminOwnAllOfferingsFromConfig(config, "one@x.com"), false);
+    assert.equal(canAdminOwnAllOfferingsFromConfig(config, "ed@x.com"), false);
   });
   it("credit ids are reserved in discounts.yaml", () => {
     assert.throws(() => validateDiscountsContent({ discounts: [{ id: "credit-abc", amount: 5 }] }), /reserved/);

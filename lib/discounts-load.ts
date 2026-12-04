@@ -13,6 +13,7 @@ import {
 } from "@/lib/discounts";
 import { loadCredits, loadEnrollmentRecords, usedCreditIds } from "@/lib/enrollment-records";
 import { bestCredit } from "@/lib/credits";
+import { creditReserver } from "@/lib/credit-reserve";
 import type { OfferingMeta } from "@/lib/offerings";
 import { loadStudentsForCustomer, normalizeEmail } from "@/lib/students";
 
@@ -126,7 +127,9 @@ function withCredit(q: Quote, customer: string, offeringSlug: string, currency: 
   const credits = loadCredits(customer);
   if (!credits.length || q.totalMinor <= 0) return q;
   const best = bestCredit(credits, usedCreditIds(customer), { email: normalizeEmail(email), offering: offeringSlug, currency, priceMinor: q.totalMinor, nowMs });
-  if (!best) return q;
+  // Partly covered: the rest is paid with Stripe, and only a hold in Redis keeps the credit from a
+  // second checkout before the payment is deployed. Without Redis, credits only cover whole prices.
+  if (!best || (best.totalMinor > 0 && !creditReserver())) return q;
   return {
     ...q,
     totalMinor: best.totalMinor,

@@ -10,6 +10,7 @@ import {
   canAdminPublishOfferingFromConfig,
   canAdminPublishSiteFromConfig,
   canAdminSeeEnrollmentsFromConfig,
+  canAdminOwnAllOfferingsFromConfig,
   listAdminAllowedOfferingSlugsFromConfig,
   listAdminAllowedSiteSlugsFromConfig,
   type AdminAccess,
@@ -68,6 +69,19 @@ export function canAdminMutateOffering(email: string | undefined, offeringSlug: 
 export function canAdminPublishOffering(email: string | undefined, offeringSlug: string): boolean {
   const config = adminsForOffering(offeringSlug);
   return config ? canAdminPublishOfferingFromConfig(config, email, offeringSlug) : false;
+}
+
+/**
+ * Giving a credit (lib/credits.ts) usable for these courses: owner of each of them; for "all" (any
+ * course, future ones too), owner of every course of the customer.
+ */
+export function canAdminGiveCredit(email: string | undefined, fromOffering: string, offerings: "all" | readonly string[]): boolean {
+  if (!canAdminSeeEnrollments(email, fromOffering)) return false;
+  if (offerings === "all") {
+    const config = adminsForOffering(fromOffering);
+    return config ? canAdminOwnAllOfferingsFromConfig(config, email) : false;
+  }
+  return offerings.length > 0 && offerings.every((o) => customerOfOffering(o) === customerOfOffering(fromOffering) && canAdminSeeEnrollments(email, o));
 }
 
 export function canAdminSeeEnrollments(email: string | undefined, offeringSlug: string): boolean {

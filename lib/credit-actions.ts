@@ -1,7 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { canAdminSeeEnrollments } from "@/lib/admin-auth";
+import { canAdminGiveCredit, canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
 import { newCreditId, type Credit } from "@/lib/credits";
@@ -31,16 +31,14 @@ export async function giveCreditAction(formData: FormData): Promise<void> {
   const kind = String(formData.get("kind") ?? "");
   const until = String(formData.get("until") ?? "").trim();
   if (until && !isIsoCalendarDate(until)) back(slug, "until");
-  const forCourses = String(formData.get("for") ?? "all");
-  // A list of courses: only this customer's.
-  const offerings =
-    forCourses === "all"
-      ? ("all" as const)
-      : forCourses
-          .split(/[\s,]+/)
-          .filter(Boolean)
-          .filter((o) => isSafeSlug(o) && customerOfOffering(o) === customer);
-  if (offerings !== "all" && !offerings.length) back(slug, "courses");
+  const forCourses = String(formData.get("for") ?? "all").trim();
+  const listed = forCourses
+    .split(/[\s,]+/)
+    .filter(Boolean);
+  if (forCourses !== "all" && (!listed.length || !listed.every(isSafeSlug))) back(slug, "courses");
+  const offerings = forCourses === "all" ? ("all" as const) : [...new Set(listed)];
+  // Only for courses this owner owns ("all": owners of every course, future ones too).
+  if (!canAdminGiveCredit(await getCurrentUserEmail(), slug, offerings)) back(slug, offerings === "all" ? "scope-all" : "scope");
   let value: Pick<Credit, "amount" | "currency" | "percent">;
   if (kind === "full") value = { percent: 100 };
   else {
