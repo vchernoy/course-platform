@@ -96,6 +96,14 @@ Past-student prices, personal codes, public codes with limits and early-bird pri
 - **Extend access:** add a `students.yaml` row with a later `until`. The most generous access wins.
 - **End access early:** change `until` in the record to a past date, or delete the record.
 
+### Paying twice
+
+- **Before payment:** "Pay & enroll" first asks Stripe whether this account paid for this course in the last 24 hours (and wasn't refunded in full). If so, there's no second checkout: the buyer sees "You've already paid", and access opens with the next deploy. This covers paying again from another device before the record is deployed. If Stripe can't be asked, checkout goes on as usual.
+  - When testing: after deleting a test record, buy again with another test account, or wait a day.
+- **On the admin page:** a buyer (email) with more than one active payment for the course is marked "Paid twice", with a note above the table. Refund the extra payment in Stripe, or give a credit for a later class. Buying again after access ended is a renewal and isn't marked.
+- **One record per checkout:** a record file is named after its Stripe checkout and written once, so a repeated Stripe event never adds a second one, and never overwrites a record you corrected by hand. If the same checkout is in two files (say, a copy in another folder), it counts once.
+  - A record you deleted comes back if Stripe sends that payment's event again (for example, "Resend" in the Stripe dashboard).
+
 ## Payment link (manual)
 
 1. **Create a Payment Link in Stripe** for a product with a one-time price.
