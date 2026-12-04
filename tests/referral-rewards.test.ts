@@ -331,6 +331,34 @@ describe("cashback", () => {
     assert.equal(written[0]!.method, "cashback");
     assert.equal(fake.calls.refunds, 1);
   });
+  it("a cashback and a mark by hand of the same reward don't both go through", async () => {
+    const { referred, fake, written, deps } = setup();
+    const held = new Set<string>();
+    const lock = async <T,>(key: string, fn: () => Promise<T>): Promise<T | "busy"> => {
+      while (held.has(key)) await new Promise((r) => setTimeout(r, 1));
+      held.add(key);
+      try {
+        return await fn();
+      } finally {
+        held.delete(key);
+      }
+    };
+    const d = { ...deps, lock };
+    const results = await Promise.all([payRewardAsCashback("c", referred.stripeSession, d), markRewardPaidManually("c", referred.stripeSession, d)]);
+    assert.deepEqual(results.map((r) => r.result), ["paid", "already-paid"]);
+    assert.equal(written.length, 1);
+    assert.equal(fake.calls.refunds, 1);
+  });
+  it("recovers a cashback sent before the referred purchase was refunded", async () => {
+    const { referred, written, deps } = setup();
+    await assert.rejects(payRewardAsCashback("c", referred.stripeSession, { ...deps, write: async () => Promise.reject(new Error("down")) }));
+    const refunded = { ...referred, refund: { stripeSession: referred.stripeSession, offering: "course-a", refundedAt: new Date(T0).toISOString(), source: "stripe" as const } };
+    const records = deps.records.map((r) => (r === referred ? refunded : r));
+    const rewards = referralRewards(records, new Map(), (o) => rewardsFor(settings, o), T0);
+    assert.equal(rewards.find((r) => r.referredSession === referred.stripeSession)!.status, "void");
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, { ...deps, records, rewards }), { result: "already-paid" });
+    assert.equal(written[0]!.method, "cashback");
+  });
   it("doesn't pay rewards still in the hold", async () => {
     const { deps } = setup();
     const fresh = rec({ referredBy: REF, paidAt: new Date(T0 - DAY).toISOString() });

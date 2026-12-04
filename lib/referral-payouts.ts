@@ -140,9 +140,23 @@ async function context(customer: string, referredSession: string, deps: Deps) {
 }
 
 /** Pays one due reward as cashback, onto the newest of the referrer's payments with room for all of it. */
-export async function payRewardAsCashback(customer: string, referredSession: string, deps: Deps = {}): Promise<PayResult> {
+export function payRewardAsCashback(customer: string, referredSession: string, deps: Deps = {}): Promise<PayResult> {
+  return oneAtATime(referredSession, deps, () => cashbackInner(customer, referredSession, deps));
+}
+
+/**
+ * Paying one reward (cashback or by hand) runs under a lock on that reward, shared by all server
+ * instances, so the "already paid?" checks and the payment can't interleave with another payout of it.
+ */
+async function oneAtATime(referredSession: string, deps: Deps, fn: () => Promise<PayResult>): Promise<PayResult> {
+  const got = await (deps.lock ?? paymentLock())(`reward:${referredSession}`, fn);
+  return got === "busy" ? { result: "unavailable", reason: "another payout of this reward is running; try again in a minute" } : got;
+}
+
+async function cashbackInner(customer: string, referredSession: string, deps: Deps): Promise<PayResult> {
   const { nowMs, settings, row, records, write, recorded } = await context(customer, referredSession, deps);
-  if (!row || row.status === "holding" || row.status === "void") return { result: "not-due" };
+  // A refunded ("void") reward may still have a cashback sent before the refund: recover it below.
+  if (!row || row.status === "holding") return { result: "not-due" };
   if (row.status === "paid" || (await recorded(customer, referredSession))) return { result: "already-paid" };
   const stripe = deps.stripe === undefined ? stripeClient() : deps.stripe;
   if (!stripe) return { result: "unavailable", reason: "Stripe is not configured" };
@@ -155,7 +169,7 @@ export async function payRewardAsCashback(customer: string, referredSession: str
     return { result: "already-paid" };
   }
   if (prior.pending) return { result: "pending" };
-  if (!(await referredStillPaid(stripe, referredSession))) return { result: "not-due" };
+  if (row.status === "void" || !(await referredStillPaid(stripe, referredSession))) return { result: "not-due" };
   const recent = cands.filter((c) => c.recent && c.room >= row.amountMinor);
   if (!recent.length) return { result: "no-cashback", reason: cands.some((c) => c.recent) ? "no recent payment has room for it" : "no recent platform payment of the referrer's" };
   const lock = deps.lock ?? paymentLock();
@@ -201,9 +215,13 @@ export async function payRewardAsCashback(customer: string, referredSession: str
  * The owner paid a due reward outside the platform (or chose to): records it. If a cashback for it
  * is found on Stripe, that is recorded instead.
  */
-export async function markRewardPaidManually(customer: string, referredSession: string, deps: Deps = {}): Promise<PayResult> {
+export function markRewardPaidManually(customer: string, referredSession: string, deps: Deps = {}): Promise<PayResult> {
+  return oneAtATime(referredSession, deps, () => manualInner(customer, referredSession, deps));
+}
+
+async function manualInner(customer: string, referredSession: string, deps: Deps): Promise<PayResult> {
   const { nowMs, settings, row, records, write, recorded } = await context(customer, referredSession, deps);
-  if (!row || row.status === "holding" || row.status === "void") return { result: "not-due" };
+  if (!row || row.status === "holding") return { result: "not-due" };
   if (row.status === "paid" || (await recorded(customer, referredSession))) return { result: "already-paid" };
   const stripe = deps.stripe === undefined ? stripeClient() : deps.stripe;
   if (stripe) {
@@ -216,7 +234,7 @@ export async function markRewardPaidManually(customer: string, referredSession: 
     // A cashback in progress might still succeed: don't record a second payment over it.
     if (prior.pending) return { result: "pending" };
   }
-  if (stripe && !(await referredStillPaid(stripe, referredSession))) return { result: "not-due" };
+  if (row.status === "void" || (stripe && !(await referredStillPaid(stripe, referredSession)))) return { result: "not-due" };
   const written = await write(customer, payoutOf(row, nowMs, "manual"));
   return written === "created" ? { result: "paid", method: "manual" } : { result: "already-paid" };
 }

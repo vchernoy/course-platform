@@ -293,6 +293,16 @@ function RewardsSection(props: {
                             </form>
                           ))}
                         </div>
+                      ) : r.status === "void" && writable ? (
+                        // A cashback sent just before the refund would be found and recorded.
+                        <form action={payReferralRewardAction}>
+                          <input type="hidden" name="offering" value={offeringSlug} />
+                          <input type="hidden" name="session" value={r.referredSession} />
+                          <input type="hidden" name="how" value="cashback" />
+                          <button type="submit" className="rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100">
+                            Check Stripe for a cashback
+                          </button>
+                        </form>
                       ) : null}
                     </td>
                   </tr>
