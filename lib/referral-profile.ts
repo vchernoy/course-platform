@@ -119,7 +119,7 @@ export async function syncReferralProfile(
     if (store) {
       const signups = Object.entries(adds).flatMap(([offering]) => {
         const entry = Object.hasOwn(stored, offering) ? stored[offering]! : null;
-        return !Object.hasOwn(before, offering) && entry && user.createdAt >= entry.first.at * 1000 ? [recordSignup(store, offering, entry.first.referrer)] : [];
+        return !Object.hasOwn(before, offering) && entry && user.createdAt >= entry.first.at * 1000 ? [recordSignup(store, offering, entry.first.referrer, user.id)] : [];
       });
       await Promise.all(signups).catch(() => undefined);
     }

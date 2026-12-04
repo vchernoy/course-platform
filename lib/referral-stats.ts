@@ -10,7 +10,9 @@
  *   ap:ref:<course>:<user>     hash: clicks, signups
  *   ap:ref:<course>:<user>:v   HyperLogLog of browser ids
  *   ap:ref:<course>:<user>:s   hash: referring host -> clicks
+ *   ap:ref:<course>:signed     set of hashed buyer ids already counted as a sign-up
  */
+import { createHash } from "node:crypto";
 import { Redis } from "@upstash/redis";
 
 type Env = Record<string, string | undefined>;
@@ -45,12 +47,16 @@ export async function recordClick(store: StatsStore, offering: string, referrer:
   ]);
 }
 
-export async function recordSignup(store: StatsStore, offering: string, referrer: string): Promise<void> {
+/** A sign-up from a link: counted once per account and course, even if two syncs race. */
+export async function recordSignup(store: StatsStore, offering: string, referrer: string, buyerUserId: string): Promise<boolean> {
+  const buyer = createHash("sha256").update(`ap-signup:${buyerUserId}`).digest("base64url").slice(0, 22);
+  if ((await store.sadd(`ap:ref:${offering}:signed`, buyer)) !== 1) return false;
   await Promise.all([
     store.sadd(`ap:ref:${offering}`, referrer),
     store.sadd(`ap:refby:${referrer}`, offering),
     store.hincrby(k(offering, referrer), "signups", 1),
   ]);
+  return true;
 }
 
 export type LinkStats = { clicks: number; unique: number; signups: number; sources: Record<string, number> };

@@ -32,6 +32,7 @@ const B = "user_BBBBBBBBBBBB";
 const codeA = `${A}.aaaaaaaaaaaaaaaa`;
 const codeB = `${B}.bbbbbbbbbbbbbbbb`;
 const DAY = 86_400;
+const ME_ID = "user_NEWNEWNEWNEW";
 const t = (code: string, at: number): Touch => ({ code, at, sig: "x".repeat(16) });
 
 describe("referral clicks in the cookie", () => {
@@ -200,7 +201,8 @@ describe("referral counters", () => {
     await recordClick(s, "spring", A, "v1", "reddit.com");
     await recordClick(s, "spring", A, "v2", "direct");
     await recordClick(s, "spring", A, null, "t.me");
-    await recordSignup(s, "spring", A);
+    assert.equal(await recordSignup(s, "spring", A, ME_ID), true);
+    assert.equal(await recordSignup(s, "spring", A, ME_ID), false, "the same account counts once");
     await recordClick(s, "fall", B, "v1", "direct");
     assert.deepEqual(await readStats(s, "spring", A), { clicks: 4, unique: 2, signups: 1, sources: { "reddit.com": 2, direct: 1, "t.me": 1 } });
     assert.deepEqual(await referrersWithClicks(s, "spring"), [A]);
