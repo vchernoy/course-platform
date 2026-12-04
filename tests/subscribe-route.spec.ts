@@ -29,7 +29,7 @@ import { NextRequest } from "next/server";
 const req = (fields: Record<string, string>, origin = "https://site.test") => {
   const body = new FormData();
   for (const [k, v] of Object.entries(fields)) body.set(k, v);
-  return new NextRequest("https://site.test/api/subscribe", { method: "POST", body, headers: { origin } });
+  return new NextRequest("https://site.test/api/subscribe", { method: "POST", body, headers: origin ? { origin } : {} });
 };
 const loc = (r: Response) => r.headers.get("location")?.replace("https://site.test", "");
 
@@ -38,18 +38,25 @@ beforeEach(() => {
 });
 
 describe("POST /api/subscribe", () => {
-  it("subscribes a visitor's email to the offering's customer, tagged, and keeps a copy", async () => {
+  it("subscribes a visitor's email to the offering's customer, tagged, without a copy in the repo (#89)", async () => {
     const r = await POST(req({ email: "a@x.com", offering: "course", topic: "all", return: "/p/course" }));
     expect(r.status).toBe(303);
     expect(loc(r)).toBe("/p/course?subscribed=ok");
     expect(state.calls).toEqual([["acme", "a@x.com", ["interested: all"]]]);
-    expect(state.copies).toHaveLength(1);
+    expect(state.copies).toHaveLength(0);
   });
 
-  it("uses the signed-in account email, not the form field", async () => {
+  it("does not write repo copies for a flood of anonymous submissions (#89)", async () => {
+    for (let i = 0; i < 50; i++) await POST(req({ email: `bot${i}@x.com`, offering: "course", return: "/p/course" }, ""));
+    expect(state.copies).toHaveLength(0);
+  });
+
+  it("uses the signed-in account email, not the form field, and keeps a copy", async () => {
     state.email = "me@verified.com";
     await POST(req({ email: "someone-else@x.com", site: "promo", return: "/s/promo" }));
     expect((state.calls[0] as unknown[])[1]).toBe("me@verified.com");
+    expect(state.copies).toHaveLength(1);
+    expect(((state.copies[0] as unknown[])[1] as { email: string }).email).toBe("me@verified.com");
   });
 
   it("drops bots (honeypot) silently, rejects bad emails, unknown offerings and other sites", async () => {
