@@ -284,6 +284,12 @@ export default async function DashboardPage() {
           </div>
         )}
         <AvailableSection offerings={available} sites={sites} />
+        <p className="mt-10 text-sm text-zinc-600">
+          Know someone who&apos;d like a course?{" "}
+          <Link href="/dashboard/referrals" className="font-medium text-zinc-900 underline underline-offset-2" data-share-course>
+            Share a course
+          </Link>
+        </p>
       </main>
     </>
   );

@@ -1,4 +1,4 @@
-import { auth } from "@clerk/nextjs/server";
+import { auth, clerkClient } from "@clerk/nextjs/server";
 import { NextResponse, type NextRequest } from "next/server";
 import { canAccessOfferingNow, getCurrentUserEmail, viewAsFor } from "@/lib/authz";
 import { buildCheckoutSessionParams } from "@/lib/checkout";
@@ -9,6 +9,9 @@ import { isPublicOfferingLanding, loadOffering } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { stripeCheckoutConfigured, stripeClient } from "@/lib/stripe";
+import { REF_COOKIE, referralCredit, referralSecret, verifyReferralCode } from "@/lib/referrals";
+import { loadManualStudentsForCustomer, normalizeEmail } from "@/lib/students";
+import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
 
 /**
  * "Pay & enroll" (a form POST from /p/<slug>): creates a Stripe Checkout Session for the signed-in
@@ -66,13 +69,41 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (quote?.invalidCodes.length) return back("code");
 
   try {
+    const referredBy = await referrerFor(request, { customer, userId, email });
     const session = await stripe.checkout.sessions.create(
-      buildCheckoutSessionParams({ offeringSlug, offering, customer, userId, email, origin, quote })
+      buildCheckoutSessionParams({ offeringSlug, offering, customer, userId, email, origin, quote, referredBy })
     );
     if (!session.url) return back("unavailable");
     return NextResponse.redirect(session.url, 303);
   } catch (e) {
     console.error(`[checkout] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
     return back("unavailable");
+  }
+}
+
+/**
+ * The referrer of this purchase from the referral cookie (#24), or null: bad or missing code, the
+ * buyer themselves, or a buyer who has been this customer's student before. Never blocks checkout.
+ */
+async function referrerFor(request: NextRequest, buyer: { customer: string; userId: string; email: string }): Promise<string | null> {
+  const ref = verifyReferralCode(referralSecret(), request.cookies.get(REF_COOKIE)?.value);
+  if (!ref || ref === buyer.userId) return null;
+  try {
+    const referrer = await (await clerkClient()).users.getUser(ref);
+    // Ever a student: hand-added rows, or any paid record, refunded ones included.
+    const e = normalizeEmail(buyer.email);
+    const buyerWasStudent =
+      loadManualStudentsForCustomer(buyer.customer).students.some((s) => normalizeEmail(s.email) === e) ||
+      // By email or by account (an email can change; the Clerk user id doesn't).
+      loadAllEnrollmentRecords(buyer.customer).some((r) => normalizeEmail(r.email) === e || r.userId === buyer.userId);
+    return referralCredit({
+      referrerUserId: ref,
+      referrerEmail: referrer.primaryEmailAddress?.emailAddress ?? null,
+      buyerUserId: buyer.userId,
+      buyerEmail: buyer.email,
+      buyerWasStudent,
+    });
+  } catch {
+    return null; // deleted referrer, or Clerk unreachable: no credit
   }
 }
