@@ -14,19 +14,29 @@ import { loadAllEnrollmentRecords, loadReferralPayouts } from "@/lib/enrollment-
 import { referralPayoutRecorded, writeReferralPayout } from "@/lib/enrollment-writer";
 import { loadReferralSettings } from "@/lib/referral-profile";
 import { rewardsFor, type ReferralSettings } from "@/lib/referral-settings";
-import { cashbackCandidates, cashbackRoom, referralRewards, REWARD_REFUND_KIND, type ReferralPayout, type RewardRow } from "@/lib/referral-rewards";
+import { cashbackCandidates, cashbackRoom, courseStartMs, referralRewards, REWARD_REFUND_KIND, type ReferralPayout, type RewardRow } from "@/lib/referral-rewards";
 import { paymentLock, type PaymentLock } from "@/lib/referral-stats";
 import { stripeClient } from "@/lib/stripe";
+import { loadOffering } from "@/lib/offerings";
 
 export { REWARD_REFUND_KIND } from "@/lib/referral-rewards";
 
 /** Every reward of the customer (deployed records), with the settings they were worked out with. */
 export function loadReferralRewards(customer: string, nowMs: number = Date.now(), settings: ReferralSettings = loadReferralSettings(customer)): RewardRow[] {
-  return referralRewards(loadAllEnrollmentRecords(customer), loadReferralPayouts(customer), (o) => rewardsFor(settings, o), nowMs);
+  return referralRewards(loadAllEnrollmentRecords(customer), loadReferralPayouts(customer), (o) => rewardsFor(settings, o), nowMs, offeringStartMs);
+}
+
+/** The course's start (offering.yaml `startDate`), or null: rewards wait for it. */
+export function offeringStartMs(offering: string): number | null {
+  try {
+    return courseStartMs(loadOffering(offering).startDate);
+  } catch {
+    return null;
+  }
 }
 
 export type PayResult =
-  | { result: "paid"; method: "cashback" | "manual" }
+  | { result: "paid"; method: "cashback" | "manual" | "offset" }
   | { result: "already-paid" }
   /** A cashback refund Stripe hasn't finished: nothing is recorded until it succeeds; try again later. */
   | { result: "pending" }
@@ -117,6 +127,21 @@ function existingCashback(cands: readonly Candidate[], referredSession: string) 
   return { succeeded, pending, failed };
 }
 
+/** The payout of a cashback found on Stripe: the amount sent and the offset applied then, not today's numbers. */
+function recoveredPayout(row: RewardRow, done: { stripeSession: string; refund: Stripe.Refund }, paidAtMs: number): ReferralPayout {
+  const offset = Number(done.refund.metadata?.offset);
+  const p = payoutOf(row, paidAtMs, "cashback", { stripeSession: done.stripeSession, refund: done.refund.id });
+  p.amount = done.refund.amount;
+  if (Number.isInteger(offset) && offset > 0) p.offset = offset;
+  else delete p.offset;
+  return p;
+}
+
+async function recordOffset(customer: string, row: RewardRow, nowMs: number, write: typeof writeReferralPayout): Promise<PayResult> {
+  const written = await write(customer, payoutOf(row, nowMs, "offset"));
+  return written === "created" ? { result: "paid", method: "offset" } : { result: "already-paid" };
+}
+
 function payoutOf(row: RewardRow, nowMs: number, method: ReferralPayout["method"], cashback?: ReferralPayout["cashback"]): ReferralPayout {
   return {
     referredSession: row.referredSession,
@@ -125,6 +150,7 @@ function payoutOf(row: RewardRow, nowMs: number, method: ReferralPayout["method"
     amount: row.amountMinor,
     currency: row.currency,
     method,
+    ...(row.offsetMinor > 0 ? { offset: row.offsetMinor } : {}),
     paidAt: new Date(nowMs).toISOString(),
     ...(cashback ? { cashback } : {}),
     source: "platform",
@@ -172,11 +198,13 @@ async function cashbackInner(customer: string, referredSession: string, deps: De
   if (prior.succeeded) {
     // Paid before, but the record wasn't written (or not deployed yet): record it now.
     const done = prior.succeeded;
-    await write(customer, payoutOf(row, (done.refund.created ?? nowMs / 1000) * 1000, "cashback", { stripeSession: done.stripeSession, refund: done.refund.id }));
+    await write(customer, recoveredPayout(row, done, (done.refund.created ?? nowMs / 1000) * 1000));
     return { result: "already-paid" };
   }
   if (prior.pending) return { result: "pending" };
   if (row.status === "void" || !(await referredStillPaid(stripe, referredSession))) return { result: "not-due" };
+  // All of it goes against an earlier reward whose purchase was refunded: nothing to send.
+  if (row.amountMinor === 0) return recordOffset(customer, row, nowMs, write);
   const recent = cands.filter((c) => c.recent && c.room >= row.amountMinor);
   if (!recent.length) return { result: "no-cashback", reason: cands.some((c) => c.recent) ? "no recent payment has room for it" : "no recent platform payment of the referrer's" };
   const lock = deps.lock ?? paymentLock();
@@ -192,7 +220,8 @@ async function cashbackInner(customer: string, referredSession: string, deps: De
         {
           payment_intent: target.paymentIntent,
           amount: row.amountMinor,
-          metadata: { kind: REWARD_REFUND_KIND, referred_session: referredSession, offering: row.offering },
+          // The offset applied now, so recovering this cashback later records what was really done.
+          metadata: { kind: REWARD_REFUND_KIND, referred_session: referredSession, offering: row.offering, offset: String(row.offsetMinor) },
         },
         // A failed cashback can be tried again: each attempt after a failure gets its own key.
         { idempotencyKey: `ap-referral-reward:${referredSession}:${prior.failed}` }
@@ -235,13 +264,14 @@ async function manualInner(customer: string, referredSession: string, deps: Deps
     const prior = existingCashback(await candidatePayments(stripe, records, row, rewardsFor(settings, row.offering).cashbackDays, nowMs), referredSession);
     if (prior.succeeded) {
       const done = prior.succeeded;
-      await write(customer, payoutOf(row, nowMs, "cashback", { stripeSession: done.stripeSession, refund: done.refund.id }));
+      await write(customer, recoveredPayout(row, done, nowMs));
       return { result: "already-paid" };
     }
     // A cashback in progress might still succeed: don't record a second payment over it.
     if (prior.pending) return { result: "pending" };
   }
   if (row.status === "void" || (stripe && !(await referredStillPaid(stripe, referredSession)))) return { result: "not-due" };
+  if (row.amountMinor === 0) return recordOffset(customer, row, nowMs, write);
   const written = await write(customer, payoutOf(row, nowMs, "manual"));
   return written === "created" ? { result: "paid", method: "manual" } : { result: "already-paid" };
 }

@@ -134,7 +134,8 @@ disabled: [spammer@example.com]    # their links stop counting (and disappear fr
 offerings:                # per course, overriding the keys above (not the lists)
   my-course: { attribution: last, windowDays: 30, rewards: { holdDays: 30 } }
 rewards:                  # see "Rewards" below; without it nobody gets anything
-  holdDays: 14            # the referrer's reward is due this long after the referred payment
+  holdDays: 14            # the referrer's reward is due this long after the course starts
+                          # (after the payment for late joiners; waits without a startDate)
   cashbackDays: 180       # cashback only onto the referrer's payment this recent (0: by hand only)
   referrer:               # the referrer's reward, by the date of the referred payment
     - { from: 2026-12-01, amount: 20 }
@@ -181,10 +182,11 @@ Both amounts are set under `rewards:` as dated steps, in the course's currency. 
 
 - **The referred buyer** gets `referred` off their price at checkout (the discount `referral` in reports; that id is reserved in discounts.yaml). It combines with other discounts under the usual `limits:`; an exclusive discount that is better replaces it. Only new buyers are credited (see `eligible`), so it never stacks with a returning-student discount. Signed-in buyers see it on the course page.
 - **The referrer** earns `referrer` per credited purchase, at most what that buyer paid. There is no cap on how many. A reward is:
-  - **coming** for `holdDays` after the payment (set it to at least the refund window);
+  - **coming** until `holdDays` after the course starts (`startDate` in offering.yaml); for someone who joins after the start, `holdDays` after their payment. Without a start date it waits until one is set;
   - **due** after that;
   - **paid** once the owner pays it;
-  - nothing if the purchase was refunded first. A purchase refunded *after* its reward was paid is flagged on the admin page; the owner decides.
+  - nothing if the purchase was refunded first.
+- **Refunded after payout:** the reward is owed back and is taken off the same referrer's next due rewards (same currency, oldest first), shown as "less $20 for a refunded referral". A reward taken off in full is recorded as an **offset** (nothing is sent). A credit for a later class instead of a refund isn't a refund: the reward stays.
 - **Paying** is always the owner's click, on **Admin → the course → Referrals → Rewards**:
   - **Pay as cashback:** a partial Stripe refund of the reward on the referrer's own newest platform payment from the last `cashbackDays` (same currency) that has room. A cashback always leaves at least $1 of that payment, so it never becomes a full refund and the referrer keeps access. The refund is tagged (`metadata.kind: referral_reward`), and the webhook ignores partial refunds, so it isn't counted as a refund.
   - **Pay N due as cashback:** the same for every due reward of the course; those that can't go back as cashback (no recent platform payment: alumni, promoters, payments made before the platform) stay due.

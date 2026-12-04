@@ -26,6 +26,7 @@ type Props = {
 const PAID_MESSAGES: Record<string, string> = {
   cashback: "Paid as cashback (a partial refund on the referrer's own payment).",
   manual: "Recorded as paid by hand.",
+  offset: "Nothing to send: the whole reward went against an earlier refunded referral. Recorded.",
   already: "That reward was already paid; its record is in place.",
   pending: "Stripe is still processing that cashback; it is recorded once it succeeds. Try again in a few minutes.",
   "not-due": "That reward isn't due (still in the hold, refunded, or not found).",
@@ -229,7 +230,7 @@ function RewardsSection(props: {
         {rewardRules && (referrerNow > 0 || referredNow > 0) ? (
           <>
             Now: the referrer gets {referrerNow > 0 ? `up to ${cur(referrerNow, currency)}` : "nothing"} per new paid student, due {rewardRules.holdDays}{" "}
-            days after the payment; the referred buyer gets {referredNow > 0 ? `${cur(referredNow, currency)} off` : "no discount"}.{" "}
+            days after the course starts (after the payment for those who join later; without a start date it waits); the referred buyer gets {referredNow > 0 ? `${cur(referredNow, currency)} off` : "no discount"}.{" "}
             {rewardRules.cashbackDays > 0
               ? `Cashback goes onto the referrer's own payment from the last ${rewardRules.cashbackDays} days; otherwise pay by hand and mark it paid.`
               : "Cashback is off: pay by hand and mark it paid."}
@@ -267,17 +268,26 @@ function RewardsSection(props: {
                   <tr key={r.referredSession} className="border-t border-zinc-200 align-top">
                     <td className="py-2 pr-4">{emails.get(r.referrer) ?? r.referrer}</td>
                     <td className="py-2 pr-4">{r.referredPaidAt.slice(0, 10)}</td>
-                    <td className="py-2 pr-4">{cur(r.amountMinor, r.currency)}</td>
+                    <td className="py-2 pr-4">
+                      {cur(r.amountMinor, r.currency)}
+                      {r.offsetMinor > 0 ? (
+                        <span className="block text-xs text-zinc-500">
+                          {cur(r.earnedMinor, r.currency)} less {cur(r.offsetMinor, r.currency)} for a refunded referral
+                        </span>
+                      ) : null}
+                    </td>
                     <td className="py-2 pr-4">
                       {STATUS_LABEL[r.status]}
-                      {r.status === "holding" ? <span className="text-xs text-zinc-500"> until {day(r.dueAtMs)}</span> : null}
+                      {r.status === "holding" ? (
+                        <span className="text-xs text-zinc-500">{r.dueAtMs === null ? " (waits for the course start date)" : ` until ${day(r.dueAtMs)}`}</span>
+                      ) : null}
                       {r.payout ? (
                         <span className="text-xs text-zinc-500">
                           {" "}
-                          ({r.payout.method === "cashback" ? "cashback" : "by hand"}, {r.payout.paidAt.slice(0, 10)})
+                          ({{ cashback: "cashback", manual: "by hand", offset: "offset" }[r.payout.method]}, {r.payout.paidAt.slice(0, 10)})
                         </span>
                       ) : null}
-                      {r.refundedAfterPayout ? <span className="block text-xs text-red-700">The referred purchase was refunded after this was paid.</span> : null}
+                      {r.refundedAfterPayout ? <span className="block text-xs text-red-700">The referred purchase was refunded after this was paid; it is taken off this referrer&apos;s next rewards.</span> : null}
                     </td>
                     <td className="py-2">
                       {r.status === "due" && writable ? (

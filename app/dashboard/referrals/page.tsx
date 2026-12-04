@@ -8,6 +8,7 @@ import { formatMoney, isPublicOfferingLanding, listOfferingSlugs, loadOffering, 
 import { requestOrigin } from "@/lib/request-origin";
 import { referralCode, referralReport, referralSecret, type ReferralRow } from "@/lib/referrals";
 import { loadReferralPayouts } from "@/lib/enrollment-records";
+import { offeringStartMs } from "@/lib/referral-payouts";
 import { rateNow, referralRewards, rewardTotals, type RewardRow } from "@/lib/referral-rewards";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { loadReferralSettings, mayShare } from "@/lib/referral-profile";
@@ -94,7 +95,7 @@ export default async function ReferralsPage() {
     for (const row of referralReport(records)) if (row.referrer === userId) mine.set(row.offering, row);
     const settings: ReferralSettings | null = records.some((x) => x.referredBy === userId) ? settingsFor(customer) : null;
     if (!settings) continue;
-    const rows: RewardRow[] = referralRewards(records, loadReferralPayouts(customer), (o) => rewardsFor(settings, o));
+    const rows: RewardRow[] = referralRewards(records, loadReferralPayouts(customer), (o) => rewardsFor(settings, o), undefined, offeringStartMs);
     for (const r of rows) {
       if (r.referrer === userId) myRewards.set(r.offering, [...(myRewards.get(r.offering) ?? []), r]);
     }

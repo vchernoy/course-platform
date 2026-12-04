@@ -35,7 +35,10 @@ export type ReferralPayout = {
   /** Minor units, in `currency`. */
   amount: number;
   currency: string;
-  method: "cashback" | "manual";
+  /** "offset": nothing paid, the whole reward went against an earlier reward whose purchase was refunded. */
+  method: "cashback" | "manual" | "offset";
+  /** Minor units taken off this reward for earlier rewards whose purchases were refunded after payout. */
+  offset?: number;
   /** ISO time it was paid (or marked paid). */
   paidAt: string;
   /** With cashback: the referrer's own checkout that was partly refunded, and the Stripe refund. */
@@ -67,7 +70,12 @@ export function validateReferralPayout(raw: unknown): ReferralPayout {
   if (!USER_ID.test(out.referrer)) throw new Error("referrer must be a user id");
   if (!Number.isInteger(out.amount) || out.amount < 0) throw new Error("amount must be a whole number of minor units");
   if (!/^[a-z]{3}$/.test(out.currency)) throw new Error("currency must be a 3-letter code");
-  if (out.method !== "cashback" && out.method !== "manual") throw new Error('method must be "cashback" or "manual"');
+  if (out.method !== "cashback" && out.method !== "manual" && out.method !== "offset") throw new Error('method must be "cashback", "manual" or "offset"');
+  if (r.offset !== undefined) {
+    if (!Number.isInteger(r.offset) || (r.offset as number) < 0) throw new Error("offset must be a whole number of minor units");
+    if ((r.offset as number) > 0) out.offset = r.offset as number;
+  }
+  if (out.method === "offset" && (out.amount !== 0 || !out.offset)) throw new Error("method offset means amount 0 and an offset");
   if (Number.isNaN(Date.parse(out.paidAt))) throw new Error("paidAt must be a timestamp");
   if (r.source !== "platform") throw new Error('source must be "platform"');
   if (out.method === "cashback") {
@@ -91,6 +99,7 @@ export function serializeReferralPayout(p: ReferralPayout): string {
     `amount: ${p.amount}`,
     `currency: ${p.currency}`,
     `method: ${p.method}`,
+    ...(p.offset ? [`offset: ${p.offset}`] : []),
     `paidAt: "${p.paidAt}"`,
     ...(p.cashback ? ["cashback:", `  stripeSession: ${p.cashback.stripeSession}`, `  refund: ${p.cashback.refund}`] : []),
     "source: platform",
@@ -117,13 +126,21 @@ export type RewardRow = {
   offering: string;
   referrer: string;
   referredPaidAt: string;
+  /** What this reward is worth (the rate on the payment day, at most what was paid). */
+  earnedMinor: number;
+  /** Taken off for earlier rewards whose purchases were refunded after payout (due and paid rows). */
+  offsetMinor: number;
+  /** What is (or was) paid: earned minus offset. */
   amountMinor: number;
   currency: string;
   status: RewardStatus;
-  /** When it is (or was) due: the referred payment plus holdDays. */
-  dueAtMs: number;
+  /**
+   * When it is (or was) due: holdDays after the course starts, or after the payment for someone who
+   * joined after the start. Null while the course has no start date: it waits for one.
+   */
+  dueAtMs: number | null;
   payout?: ReferralPayout;
-  /** Paid, and the referred purchase was refunded afterwards: the owner decides what to do. */
+  /** Paid, and the referred purchase was refunded afterwards: taken off the referrer's next rewards. */
   refundedAfterPayout: boolean;
 };
 
@@ -135,28 +152,49 @@ export function rewardAmount(record: Pick<Rec, "paidAt" | "amount">, rules: Rewa
   return Math.max(0, Math.min(rate, record.amount ?? rate));
 }
 
-/** Every reward of a customer's referred purchases, oldest first. */
+/** A course start date (`startDate` in offering.yaml): a day (UTC midnight) or a full time. Null if missing or unreadable. */
+export function courseStartMs(startDate: string | undefined): number | null {
+  if (!startDate) return null;
+  const s = startDate.trim();
+  const ms = /^\d{4}-\d{2}-\d{2}$/.test(s) ? Date.parse(`${s}T00:00:00Z`) : /^\d{4}-\d{2}-\d{2}T/.test(s) ? Date.parse(s) : NaN;
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/** When a reward becomes due: holdDays after the later of the course start and the payment; null without a start. */
+export function rewardDueAt(paidAtMs: number, courseStart: number | null, holdDays: number): number | null {
+  if (courseStart === null) return null;
+  return Math.max(courseStart, paidAtMs) + holdDays * 86_400_000;
+}
+
+/**
+ * Every reward of a customer's referred purchases, oldest first. A reward paid and then refunded is
+ * owed back: it is taken off the same referrer's next due rewards (same currency), oldest due first.
+ */
 export function referralRewards(
   records: readonly Rec[],
   payouts: ReadonlyMap<string, ReferralPayout>,
   rulesFor: (offering: string) => RewardRules,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  /** The course's start (courseStartMs); omitted: counted from the payment (tests, old callers). */
+  startMsFor: (offering: string) => number | null = () => 0
 ): RewardRow[] {
   const out: RewardRow[] = [];
   for (const r of records) {
     if (!r.referredBy) continue;
     const rules = rulesFor(r.offering);
     const payout = payouts.get(r.stripeSession);
-    const amountMinor = payout ? payout.amount : rewardAmount(r, rules);
-    if (!payout && amountMinor <= 0) continue;
-    const dueAtMs = Date.parse(r.paidAt) + rules.holdDays * 86_400_000;
-    const status: RewardStatus = payout ? "paid" : r.refund ? "void" : nowMs < dueAtMs ? "holding" : "due";
+    const earnedMinor = payout ? payout.amount + (payout.offset ?? 0) : rewardAmount(r, rules);
+    if (!payout && earnedMinor <= 0) continue;
+    const dueAtMs = rewardDueAt(Date.parse(r.paidAt), startMsFor(r.offering), rules.holdDays);
+    const status: RewardStatus = payout ? "paid" : r.refund ? "void" : dueAtMs === null || nowMs < dueAtMs ? "holding" : "due";
     out.push({
       referredSession: r.stripeSession,
       offering: r.offering,
       referrer: payout?.referrer ?? r.referredBy,
       referredPaidAt: r.paidAt,
-      amountMinor,
+      earnedMinor,
+      offsetMinor: payout?.offset ?? 0,
+      amountMinor: payout ? payout.amount : earnedMinor,
       currency: payout?.currency ?? (r.currency ?? "usd").toLowerCase(),
       status,
       dueAtMs,
@@ -164,7 +202,25 @@ export function referralRewards(
       refundedAfterPayout: Boolean(payout && r.refund),
     });
   }
-  return out.sort((a, b) => Date.parse(a.referredPaidAt) - Date.parse(b.referredPaidAt) || a.referredSession.localeCompare(b.referredSession));
+  out.sort((a, b) => Date.parse(a.referredPaidAt) - Date.parse(b.referredPaidAt) || a.referredSession.localeCompare(b.referredSession));
+  // What each referrer owes back: rewards paid for purchases refunded later, less what earlier
+  // payouts already took off.
+  const owed = new Map<string, number>();
+  const key = (r: RewardRow) => `${r.referrer}|${r.currency}`;
+  for (const r of out) {
+    if (r.refundedAfterPayout) owed.set(key(r), (owed.get(key(r)) ?? 0) + r.earnedMinor);
+    if (r.payout?.offset) owed.set(key(r), (owed.get(key(r)) ?? 0) - r.payout.offset);
+  }
+  const due = out.filter((r) => r.status === "due").sort((a, b) => (a.dueAtMs ?? 0) - (b.dueAtMs ?? 0) || a.referredSession.localeCompare(b.referredSession));
+  for (const r of due) {
+    const left = Math.max(0, owed.get(key(r)) ?? 0);
+    const take = Math.min(left, r.earnedMinor);
+    if (!take) continue;
+    owed.set(key(r), left - take);
+    r.offsetMinor = take;
+    r.amountMinor = r.earnedMinor - take;
+  }
+  return out;
 }
 
 /** Totals per status and currency, e.g. for the referrer's dashboard. */

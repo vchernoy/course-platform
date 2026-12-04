@@ -13,7 +13,7 @@
  *   offerings:                # per course, overriding the keys above (not the lists)
  *     my-course: { attribution: last, windowDays: 30 }
  *   rewards:                  # money; without it nobody gets anything (see docs/discounts.md)
- *     holdDays: 14            # the referrer's reward is due this long after the referred payment
+ *     holdDays: 14            # the referrer's reward is due this long after the course starts
  *     cashbackDays: 180       # pay it back on a payment of the referrer's this recent (0: by hand only)
  *     referrer:               # what the referrer gets, by the date of the referred payment
  *       - { from: 2026-12-01, amount: 20 }
@@ -32,7 +32,7 @@ export type ReferralRules = { attribution: Attribution; windowDays: number; shar
 /** An amount that applies from a date on (until the next step); amount 0 stops rewards. */
 export type RateStep = { fromMs: number; amountMinor: number };
 export type RewardRules = {
-  /** Days after the referred payment before the referrer's reward is due (cover the refund window). */
+  /** Days after the course start (or a later payment) before the referrer's reward is due. */
   holdDays: number;
   /** Cashback only onto a payment of the referrer's made within this many days; 0: pay by hand only. */
   cashbackDays: number;
