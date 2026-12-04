@@ -11,17 +11,10 @@ import { REF_CODE_RE } from "@/lib/referral-attribution";
  * isn't a new buyer. Rewards are worked out from these records (reports below); nothing is paid
  * automatically.
  */
-export { REF_CODE_RE, REF_COOKIE } from "@/lib/referral-attribution";
+export { REF_CODE_RE, REF_COOKIE, referralSecret } from "@/lib/referral-attribution";
 const USER_ID = /^user_[A-Za-z0-9]{10,64}$/;
 /** Rewards are earned only after the refund window. */
 export const REFERRAL_HOLD_DAYS = 14;
-
-export function referralSecret(env: Record<string, string | undefined> = process.env): string | null {
-  const own = env.REFERRAL_SECRET?.trim();
-  if (own) return `own:${own}`;
-  const clerk = env.CLERK_SECRET_KEY?.trim();
-  return clerk ? `clerk:${clerk}` : null;
-}
 
 function sig(secret: string, userId: string): string {
   return createHmac("sha256", `course-platform referral v1:${secret}`).update(userId).digest("base64url").slice(0, 16);

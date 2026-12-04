@@ -6,8 +6,8 @@
 import { after } from "next/server";
 import { cookies, headers } from "next/headers";
 import { clerkClient, currentUser } from "@clerk/nextjs/server";
-import { isBot, parseRefCookie, REF_CODE_RE, REF_COOKIE, serializeRefCookie, sourceHost, withClick } from "@/lib/referral-attribution";
-import { referralSecret, verifyReferralCode } from "@/lib/referrals";
+import { isBot, parseRefCookie, REF_CODE_RE, REF_COOKIE, referralSecret, serializeRefCookie, signedTouch, sourceHost, withClick } from "@/lib/referral-attribution";
+import { verifyReferralCode } from "@/lib/referrals";
 import { syncReferralProfile } from "@/lib/referral-profile";
 import { recordClick, statsStore } from "@/lib/referral-stats";
 
@@ -18,9 +18,13 @@ export async function trackReferralVisit(offering: string, refParam: unknown): P
     const h = await headers();
     const jar = await cookies();
     // The middleware's cookie update reaches the browser with this response: add this click here.
+    const secret = referralSecret();
     const now = Math.floor(Date.now() / 1000);
-    const cookieValue = code ? serializeRefCookie(withClick(parseRefCookie(jar.get(REF_COOKIE)?.value), offering, code, now)) : jar.get(REF_COOKIE)?.value;
-    const referrer = code ? verifyReferralCode(referralSecret(), code) : null;
+    const cookieValue =
+      code && secret
+        ? serializeRefCookie(withClick(parseRefCookie(jar.get(REF_COOKIE)?.value), offering, await signedTouch(secret, offering, code, now)))
+        : jar.get(REF_COOKIE)?.value;
+    const referrer = code ? verifyReferralCode(secret, code) : null;
     const visitor = h.get("x-cp-visitor");
     const source = sourceHost(h.get("referer"), h.get("host") ?? "");
     const human = !isBot(h.get("user-agent"));

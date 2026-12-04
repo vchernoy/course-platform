@@ -139,7 +139,7 @@ offerings:                # per course, overriding the keys above (not the lists
 
 ### How a click is attributed
 
-- **Recording:** a click is kept per course, with both the first and the last link opened. Until the visitor signs in, it lives in a cookie. On sign-in (dashboard, the course page, or checkout), the clicks move into their Clerk profile (`privateMetadata.referrals`) with the referrer's verified user id, so they survive a new device. Self-clicks and bad codes are dropped.
+- **Recording:** a click is kept per course, with both the first and the last link opened. Until the visitor signs in, it lives in a cookie, signed together with its time, so it can't be backdated. On sign-in (dashboard, the course page, or checkout), the clicks move into their Clerk profile (`privateMetadata.referrals`) with the referrer's verified user id, so they survive a new device. Self-clicks and bad codes are dropped.
 - **At checkout:** the counting click is the first or the last, per `attribution`, inside `windowDays`. If the first click is too old, the last one can still count. The purchase is credited only if all of these hold:
   - the referrer's link still counts (`share`, `promoters`, not `disabled`);
   - the buyer isn't the referrer (same account or email);

@@ -17,35 +17,70 @@ const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,79}$/;
 /** Courses kept in the cookie (the most recently clicked). */
 const MAX_COURSES = 4;
 
-export type Touch = { code: string; at: number };
+/** A click: the referral code, its time, and our signature over course, code and time. */
+export type Touch = { code: string; at: number; sig: string };
 /** One course's clicks in the cookie; `at` in seconds since the epoch. */
 export type CookieEntry = { offering: string; first: Touch; last: Touch };
 
-const touchOk = (t: Touch) => REF_CODE_RE.test(t.code) && Number.isSafeInteger(t.at) && t.at > 0;
+const SIG_RE = /^[A-Za-z0-9_-]{16}$/;
+const touchOk = (t: Touch) => REF_CODE_RE.test(t.code) && Number.isSafeInteger(t.at) && t.at > 0 && SIG_RE.test(t.sig);
 
-/** `<course>~<code>~<at>~<code>~<at>` per course, joined by `!`. Anything malformed is dropped. */
+/** The key referral codes and clicks are signed with (Node and edge). */
+export function referralSecret(env: Record<string, string | undefined> = process.env): string | null {
+  const own = env.REFERRAL_SECRET?.trim();
+  if (own) return `own:${own}`;
+  const clerk = env.CLERK_SECRET_KEY?.trim();
+  return clerk ? `clerk:${clerk}` : null;
+}
+
+/**
+ * Signs a click (course, code, time) so its time can't be backdated in the cookie: the cookie is in
+ * the visitor's hands, and the time decides the window, first-click order and new-account checks.
+ * Web Crypto, so the middleware (edge) and the server compute the same value.
+ */
+export async function touchSig(secret: string, offering: string, code: string, at: number): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(`course-platform referral click v1:${secret}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(`${offering}|${code}|${at}`)));
+  let bin = "";
+  for (const b of mac) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "").slice(0, 16);
+}
+
+export async function signedTouch(secret: string, offering: string, code: string, at: number): Promise<Touch> {
+  return { code, at, sig: await touchSig(secret, offering, code, at) };
+}
+
+export async function touchValid(secret: string, offering: string, t: Touch): Promise<boolean> {
+  const want = await touchSig(secret, offering, t.code, t.at);
+  let diff = want.length ^ t.sig.length;
+  for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ (t.sig.charCodeAt(i) || 0);
+  return diff === 0;
+}
+
+/** `<course>~<code>~<at>~<sig>~<code>~<at>~<sig>` per course, joined by `!`. Anything malformed is dropped. */
 export function parseRefCookie(value: string | undefined): CookieEntry[] {
   if (!value) return [];
   const out: CookieEntry[] = [];
   for (const part of value.split("!").slice(0, MAX_COURSES)) {
-    const [offering, c1, a1, c2, a2] = part.split("~");
+    const [offering, c1, a1, s1, c2, a2, s2] = part.split("~");
     if (!offering || !SLUG_RE.test(offering) || out.some((e) => e.offering === offering)) continue;
-    const first = { code: c1 ?? "", at: Number(a1) };
-    const last = { code: c2 ?? "", at: Number(a2) };
+    const first = { code: c1 ?? "", at: Number(a1), sig: s1 ?? "" };
+    const last = { code: c2 ?? "", at: Number(a2), sig: s2 ?? "" };
     if (touchOk(first) && touchOk(last)) out.push({ offering, first, last });
   }
   return out;
 }
 
 export function serializeRefCookie(entries: readonly CookieEntry[]): string {
-  return entries.map((e) => [e.offering, e.first.code, e.first.at, e.last.code, e.last.at].join("~")).join("!");
+  return entries.map((e) => [e.offering, e.first.code, e.first.at, e.first.sig, e.last.code, e.last.at, e.last.sig].join("~")).join("!");
 }
 
-/** The cookie after a click: the first click on a course is kept, the last one replaced. */
-export function withClick(entries: readonly CookieEntry[], offering: string, code: string, atSec: number): CookieEntry[] {
-  if (!SLUG_RE.test(offering) || !REF_CODE_RE.test(code)) return [...entries];
+/** The cookie after a (signed) click: the first click on a course is kept, the last one replaced. */
+export function withClick(entries: readonly CookieEntry[], offering: string, touch: Touch): CookieEntry[] {
+  if (!SLUG_RE.test(offering) || !touchOk(touch)) return [...entries];
   const prev = entries.find((e) => e.offering === offering);
-  const entry: CookieEntry = { offering, first: prev?.first ?? { code, at: atSec }, last: { code, at: atSec } };
+  const entry: CookieEntry = { offering, first: prev?.first ?? touch, last: touch };
   return [entry, ...entries.filter((e) => e.offering !== offering)].slice(0, MAX_COURSES);
 }
 

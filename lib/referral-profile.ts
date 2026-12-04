@@ -7,26 +7,30 @@ import { clerkClient } from "@clerk/nextjs/server";
 import { customerConfigFiles, readContentFile } from "@/lib/content-roots";
 import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
 import { loadManualStudentsForCustomer, normalizeEmail } from "@/lib/students";
-import { referralCredit, referralSecret, verifyReferralCode } from "@/lib/referrals";
+import { referralCredit, verifyReferralCode } from "@/lib/referrals";
 import {
   countingTouch,
   mergeProfileEntry,
   parseRefCookie,
   profileReferrals,
+  referralSecret,
+  touchValid,
   type ProfileEntry,
+  type ProfileTouch,
+  type Touch,
 } from "@/lib/referral-attribution";
 import {
   buyerEligible,
   maySharePolicy,
   mergeReferralSettings,
   rulesFor,
-  validateReferralSettings,
+  parseReferralSettingsFile,
   type ReferralSettings,
 } from "@/lib/referral-settings";
 import { recordSignup, statsStore } from "@/lib/referral-stats";
 
 export function loadReferralSettings(customer: string): ReferralSettings {
-  return mergeReferralSettings(customerConfigFiles(customer, "referrals.yaml").map((f) => validateReferralSettings(yaml.parse(readContentFile(f)))));
+  return mergeReferralSettings(customerConfigFiles(customer, "referrals.yaml").map((f) => parseReferralSettingsFile(yaml.parse(readContentFile(f)))));
 }
 
 export type PersonCourses = {
@@ -76,11 +80,17 @@ export async function syncReferralProfile(
   const next: Record<string, ProfileEntry> = Object.assign(Object.create(null), current);
   const changed: Record<string, ProfileEntry> = {};
   const newCourses: { offering: string; referrer: string }[] = [];
+  if (!secret) return current;
+  // Each click on its own: its time signed by us, its code ours, and not the user's own link.
+  const valid = async (offering: string, t: Touch): Promise<ProfileTouch | null> => {
+    const referrer = verifyReferralCode(secret, t.code);
+    return referrer && referrer !== user.id && (await touchValid(secret, offering, t)) ? { referrer, at: t.at } : null;
+  };
   for (const e of entries) {
-    const firstRef = verifyReferralCode(secret, e.first.code);
-    const lastRef = verifyReferralCode(secret, e.last.code);
-    if (!firstRef || !lastRef || firstRef === user.id || lastRef === user.id) continue;
-    const add: ProfileEntry = { first: { referrer: firstRef, at: e.first.at }, last: { referrer: lastRef, at: e.last.at } };
+    const first = await valid(e.offering, e.first);
+    const last = e.last === e.first ? first : await valid(e.offering, e.last);
+    if (!first && !last) continue;
+    const add: ProfileEntry = { first: (first ?? last)!, last: (last ?? first)! };
     const prev = Object.hasOwn(current, e.offering) ? current[e.offering] : undefined;
     const merged = mergeProfileEntry(prev, add);
     if (JSON.stringify(merged) === JSON.stringify(prev)) continue;

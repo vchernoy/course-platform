@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   countingTouch,
+  signedTouch,
+  touchValid,
+  type Touch,
   isBot,
   landingOffering,
   mergeProfileEntry,
@@ -15,10 +18,13 @@ import {
   buyerEligible,
   maySharePolicy,
   mergeReferralSettings,
+  parseReferralSettingsFile,
   rulesFor,
   validateReferralSettings,
   DEFAULT_REFERRAL_SETTINGS,
 } from "../lib/referral-settings";
+import { referralCode } from "../lib/referrals";
+import { syncReferralProfile } from "../lib/referral-profile";
 import { readStats, recordClick, recordSignup, referrersWithClicks, topSources, type StatsStore } from "../lib/referral-stats";
 
 const A = "user_AAAAAAAAAAAA";
@@ -26,24 +32,28 @@ const B = "user_BBBBBBBBBBBB";
 const codeA = `${A}.aaaaaaaaaaaaaaaa`;
 const codeB = `${B}.bbbbbbbbbbbbbbbb`;
 const DAY = 86_400;
+const t = (code: string, at: number): Touch => ({ code, at, sig: "x".repeat(16) });
 
 describe("referral clicks in the cookie", () => {
   it("keeps the first and the last click per course", () => {
-    let c = withClick([], "spring", codeA, 1000);
-    c = withClick(c, "spring", codeB, 2000);
-    assert.deepEqual(c, [{ offering: "spring", first: { code: codeA, at: 1000 }, last: { code: codeB, at: 2000 } }]);
+    let c = withClick([], "spring", t(codeA, 1000));
+    c = withClick(c, "spring", t(codeB, 2000));
+    assert.deepEqual(c, [{ offering: "spring", first: t(codeA, 1000), last: t(codeB, 2000) }]);
     assert.deepEqual(parseRefCookie(serializeRefCookie(c)), c);
   });
 
   it("keeps the most recent four courses and drops anything malformed", () => {
-    let c = withClick([], "a", codeA, 1);
-    for (const s of ["b", "c", "d", "e"]) c = withClick(c, s, codeA, 2);
+    let c = withClick([], "a", t(codeA, 1));
+    for (const s of ["b", "c", "d", "e"]) c = withClick(c, s, t(codeA, 2));
     assert.deepEqual(c.map((e) => e.offering), ["e", "d", "c", "b"]);
-    assert.deepEqual(withClick(c, "../x", codeA, 3), c);
-    assert.deepEqual(withClick(c, "f", "user_x.short", 3), c);
-    assert.deepEqual(parseRefCookie("spring~bad~1~bad~2!fall~" + codeA + "~5~" + codeA + "~6"), [
-      { offering: "fall", first: { code: codeA, at: 5 }, last: { code: codeA, at: 6 } },
+    assert.deepEqual(withClick(c, "../x", t(codeA, 3)), c);
+    assert.deepEqual(withClick(c, "f", t("user_x.short", 3)), c);
+    assert.deepEqual(withClick(c, "f", { code: codeA, at: 3, sig: "" }), c, "unsigned");
+    const sig = "y".repeat(16);
+    assert.deepEqual(parseRefCookie(`spring~bad~1~${sig}~bad~2~${sig}!fall~${codeA}~5~${sig}~${codeA}~6~${sig}`), [
+      { offering: "fall", first: { code: codeA, at: 5, sig }, last: { code: codeA, at: 6, sig } },
     ]);
+    assert.deepEqual(parseRefCookie(`fall~${codeA}~5~${codeA}~6`), [], "the unsigned format of earlier builds is ignored");
     assert.deepEqual(parseRefCookie(codeA), [], "the old single-code cookie is ignored");
     assert.deepEqual(parseRefCookie(undefined), []);
   });
@@ -99,7 +109,8 @@ describe("referral clicks in the profile", () => {
 
 describe("referral settings (config/referrals.yaml)", () => {
   it("defaults: first click, 60 days, enrolled students share, new customers", () => {
-    assert.deepEqual(validateReferralSettings(undefined), DEFAULT_REFERRAL_SETTINGS);
+    const d = validateReferralSettings(undefined);
+    assert.deepEqual({ ...d, offerings: { ...d.offerings } }, DEFAULT_REFERRAL_SETTINGS);
     assert.deepEqual(rulesFor(DEFAULT_REFERRAL_SETTINGS, "x"), { attribution: "first", windowDays: 60, share: "enrolled", eligible: "newCustomers" });
   });
 
@@ -128,14 +139,18 @@ describe("referral settings (config/referrals.yaml)", () => {
     assert.throws(() => validateReferralSettings({ offerings: { "Bad Slug": {} } }), /slug/);
   });
 
-  it("files of one customer combine: keys from the later file, lists together", () => {
+  it("files of one customer combine: keys a later file sets, lists together, defaults last", () => {
     const m = mergeReferralSettings([
-      validateReferralSettings({ promoters: ["a@mail.net"], offerings: { spring: { windowDays: 10 } } }),
-      validateReferralSettings({ attribution: "last", promoters: ["b@mail.net"] }),
+      parseReferralSettingsFile({ share: "approved", eligible: "newAccounts", windowDays: 7, promoters: ["a@mail.net"], offerings: { spring: { windowDays: 10 } } }),
+      parseReferralSettingsFile({ attribution: "last", promoters: ["b@mail.net"] }),
     ]);
     assert.equal(m.attribution, "last");
+    assert.equal(m.share, "approved", "a file that doesn't set a key doesn't reset it");
+    assert.equal(m.eligible, "newAccounts");
+    assert.equal(m.windowDays, 7);
     assert.deepEqual(m.promoters, ["a@mail.net", "b@mail.net"]);
     assert.equal(rulesFor(m, "spring").windowDays, 10);
+    assert.equal(mergeReferralSettings([]).windowDays, 60);
   });
 
   it("who may share", () => {
@@ -198,5 +213,49 @@ describe("referral counters", () => {
     const st = await readStats(s, "spring", A);
     assert.equal(Object.keys(st.sources).length, 51);
     assert.equal(st.sources.other, 5);
+  });
+});
+
+describe("moving clicks into the profile", () => {
+  const SECRET = "own:test-secret";
+  const ME = "user_MEMEMEMEMEMEME";
+  process.env.REFERRAL_SECRET = "test-secret";
+  delete process.env.KV_REST_API_URL;
+  delete process.env.UPSTASH_REDIS_REST_URL;
+  const code = (u: string) => referralCode(SECRET, u)!;
+  const client = (writes: unknown[]) => ({ users: { updateUserMetadata: async (_id: string, m: unknown) => (writes.push(m), {}) } }) as never;
+
+  it("click times are signed: a backdated click doesn't verify", async () => {
+    const real = await signedTouch(SECRET, "spring", code(A), 5000);
+    assert.equal(await touchValid(SECRET, "spring", real), true);
+    assert.equal(await touchValid(SECRET, "spring", { ...real, at: 1000 }), false);
+    assert.equal(await touchValid(SECRET, "fall", real), false, "bound to the course");
+    assert.equal(await touchValid("own:other", "spring", real), false);
+  });
+
+  it("keeps a valid click when the other one is the user's own link or forged", async () => {
+    const own = await signedTouch(SECRET, "spring", code(ME), 1000);
+    const other = await signedTouch(SECRET, "spring", code(B), 2000);
+    const writes: unknown[] = [];
+    const cookie = serializeRefCookie([{ offering: "spring", first: own, last: other }]);
+    const r = await syncReferralProfile({ id: ME, createdAt: 0, privateMetadata: {} }, cookie, client(writes));
+    assert.deepEqual({ ...r.spring }, { first: { referrer: B, at: 2000 }, last: { referrer: B, at: 2000 } });
+    assert.equal(writes.length, 1);
+
+    const forgedLast = { ...other, at: 500 };
+    const r2 = await syncReferralProfile(
+      { id: ME, createdAt: 0, privateMetadata: {} },
+      serializeRefCookie([{ offering: "spring", first: await signedTouch(SECRET, "spring", code(A), 900), last: forgedLast }]),
+      client([])
+    );
+    assert.deepEqual({ ...r2.spring }, { first: { referrer: A, at: 900 }, last: { referrer: A, at: 900 } });
+  });
+
+  it("nothing to write when the profile already has these clicks", async () => {
+    const tA = await signedTouch(SECRET, "spring", code(A), 1000);
+    const meta = { referrals: { spring: { first: { referrer: A, at: 1000 }, last: { referrer: A, at: 1000 } } } };
+    const writes: unknown[] = [];
+    await syncReferralProfile({ id: ME, createdAt: 0, privateMetadata: meta }, serializeRefCookie([{ offering: "spring", first: tA, last: tA }]), client(writes));
+    assert.equal(writes.length, 0);
   });
 });

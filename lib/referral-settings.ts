@@ -69,8 +69,15 @@ function emails(v: unknown, where: string): string[] {
   return v.map((e, i) => (typeof e === "string" && EMAIL_RE.test(e.trim()) ? normalizeEmail(e) : fail(`${where}[${i}]`, "must be an email")));
 }
 
-export function validateReferralSettings(raw: unknown): ReferralSettings {
-  if (raw === null || raw === undefined) return { ...DEFAULT_REFERRAL_SETTINGS, offerings: {} };
+/** One file as written: only the keys it sets (defaults come after merging all files). */
+export type ReferralSettingsFile = Partial<ReferralRules> & {
+  promoters: string[];
+  disabled: string[];
+  offerings: Record<string, Partial<ReferralRules>>;
+};
+
+export function parseReferralSettingsFile(raw: unknown): ReferralSettingsFile {
+  if (raw === null || raw === undefined) return { promoters: [], disabled: [], offerings: Object.create(null) };
   if (!isObj(raw)) return fail("", "root must be a mapping");
   const offerings: Record<string, Partial<ReferralRules>> = Object.create(null);
   if (raw.offerings !== undefined && raw.offerings !== null) {
@@ -84,7 +91,6 @@ export function validateReferralSettings(raw: unknown): ReferralSettings {
     }
   }
   return {
-    ...DEFAULT_REFERRAL_RULES,
     ...rules(raw, ""),
     promoters: emails(raw.promoters, "promoters"),
     disabled: emails(raw.disabled, "disabled"),
@@ -92,19 +98,24 @@ export function validateReferralSettings(raw: unknown): ReferralSettings {
   };
 }
 
-/** Several files of one customer (one per source): later files override keys, lists combine. */
-export function mergeReferralSettings(all: readonly ReferralSettings[]): ReferralSettings {
+/** Several files of one customer (one per source): keys a later file sets win, lists combine; then defaults. */
+export function mergeReferralSettings(files: readonly ReferralSettingsFile[]): ReferralSettings {
   const out: ReferralSettings = { ...DEFAULT_REFERRAL_SETTINGS, offerings: Object.create(null) };
-  for (const s of all) {
-    out.attribution = s.attribution;
-    out.windowDays = s.windowDays;
-    out.share = s.share;
-    out.eligible = s.eligible;
-    out.promoters = [...new Set([...out.promoters, ...s.promoters])];
-    out.disabled = [...new Set([...out.disabled, ...s.disabled])];
-    for (const [slug, r] of Object.entries(s.offerings)) out.offerings[slug] = { ...(out.offerings[slug] ?? {}), ...r };
+  for (const f of files) {
+    if (f.attribution !== undefined) out.attribution = f.attribution;
+    if (f.windowDays !== undefined) out.windowDays = f.windowDays;
+    if (f.share !== undefined) out.share = f.share;
+    if (f.eligible !== undefined) out.eligible = f.eligible;
+    out.promoters = [...new Set([...out.promoters, ...f.promoters])];
+    out.disabled = [...new Set([...out.disabled, ...f.disabled])];
+    for (const [slug, r] of Object.entries(f.offerings)) out.offerings[slug] = { ...(out.offerings[slug] ?? {}), ...r };
   }
   return out;
+}
+
+/** A single file, with defaults (tests, validation). */
+export function validateReferralSettings(raw: unknown): ReferralSettings {
+  return mergeReferralSettings([parseReferralSettingsFile(raw)]);
 }
 
 /** The rules for one course. */
