@@ -10,7 +10,6 @@ import { loadEnrollmentRecords } from "@/lib/enrollment-records";
 import { readHouseholdEvents, writeHouseholdEvent } from "@/lib/enrollment-writer";
 import { foldHousehold, householdProblem, householdSeats, normalize, type HouseholdEvent, type Relation } from "@/lib/household";
 import { payerRecord } from "@/lib/household-payer";
-import { kitSubscribe, kitTags } from "@/lib/kit";
 import { loadOffering } from "@/lib/offerings";
 import { requestOrigin } from "@/lib/request-origin";
 import { isSafeSlug } from "@/lib/slug";
@@ -90,7 +89,7 @@ export async function requestHouseholdMemberAction(formData: FormData): Promise<
 
 /**
  * Owners, on the enrollments page: approve or decline a request, remove a member, or add one directly
- * (no request). Approving writes the event, then welcomes the member and tags them in Kit.
+ * (no request). Approving writes the event, then sends the member a welcome email (not added to Kit: no consent).
  */
 export async function decideHouseholdAction(formData: FormData): Promise<void> {
   const offering = String(formData.get("offering") ?? "");
@@ -151,20 +150,21 @@ export async function decideHouseholdAction(formData: FormData): Promise<void> {
   if (written === "exists") done(offering, BUSY);
   if (eventKind === "approve") {
     const siteOrigin = process.env.VERCEL_ENV === "production" ? PLATFORM_URL : await requestOrigin();
-    await Promise.allSettled([
-      kitSubscribe(customer, email, [kitTags.student(offering)]),
-      (async () => {
-        const o = loadOffering(offering);
-        await sendWelcomeEmail(customer, {
-          record: { email, offering, ...(record.until ? { until: record.until } : {}) },
-          offeringTitle: o.title,
-          siteOrigin,
-          modules: o.modules.filter((m) => !m.draft),
-          intro: loadWelcomeIntro(offering),
-          householdOf: record.name ?? "",
-        });
-      })(),
-    ]);
+    // Only the welcome email: the member never agreed to the mailing list (the payer gave their
+    // address), so they are not added to Kit. They can sign up themselves with "Notify me".
+    try {
+      const o = loadOffering(offering);
+      await sendWelcomeEmail(customer, {
+        record: { email, offering, ...(record.until ? { until: record.until } : {}) },
+        offeringTitle: o.title,
+        siteOrigin,
+        modules: o.modules.filter((m) => !m.draft),
+        intro: loadWelcomeIntro(offering),
+        householdOf: record.name ?? "",
+      });
+    } catch (e) {
+      console.error(`[household] ${offering}: welcome email not sent: ${e instanceof Error ? e.message : "error"}`);
+    }
   }
   done(offering, eventKind);
 }
