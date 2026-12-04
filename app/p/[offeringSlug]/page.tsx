@@ -24,6 +24,8 @@ import { stripeCheckoutConfigured } from "@/lib/stripe";
 import { modulesForLanding } from "@/lib/offering-release";
 import { parseCodesInput } from "@/lib/discounts";
 import { quoteForBuyer } from "@/lib/discounts-load";
+import { creditPeek, quoteWithFreeCredit } from "@/lib/credit-reserve";
+import { isCreditId } from "@/lib/credits";
 import { formatMoney, type OfferingMeta } from "@/lib/offerings";
 import { trackReferralVisit } from "@/lib/referral-visit";
 
@@ -64,7 +66,15 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
   let price;
   try {
     const referral = customer && email ? await referralDiscountFor(customer, offeringSlug, email) : null;
-    const q = quoteForBuyer(offeringSlug, offering, email ?? null, parseCodesInput(codeInput), Date.now(), referral ? [referral] : []);
+    const now = Date.now();
+    const codes = parseCodesInput(codeInput);
+    const peek = creditPeek();
+    // A credit held by another of this buyer's checkouts is shown as the next best one (as checkout does).
+    const { quote: q } = await quoteWithFreeCredit(
+      (excluded) => quoteForBuyer(offeringSlug, offering, email ?? null, codes, now, referral ? [referral] : [], excluded),
+      isCreditId,
+      async (id) => !peek || !(await peek(id, `${userId}|${offeringSlug}`).catch(() => false))
+    );
     if (q) {
       const currency = enrollment.currency ?? "usd";
       const money = (minor: number) => formatMoney(minor / 100, currency);
@@ -74,6 +84,7 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
         lines: q.applied.map((a) => ({ label: a.label, saved: money(a.savedMinor) })),
         codes: q.applied.flatMap((a) => (a.code ? [a.code] : [])),
         invalidCodes: q.invalidCodes,
+        ...(q.totalMinor === 0 ? { free: true } : {}),
       };
     }
   } catch (e) {

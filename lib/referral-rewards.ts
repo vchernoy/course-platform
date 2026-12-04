@@ -94,7 +94,7 @@ export function serializeReferralPayout(p: ReferralPayout): string {
   const yaml = [
     "# Written by the course platform when a referral reward was paid. Delete it only if the payment was undone.",
     `referredSession: ${p.referredSession}`,
-    `offering: ${p.offering}`,
+    `offering: ${JSON.stringify(p.offering)}`,
     `referrer: ${p.referrer}`,
     `amount: ${p.amount}`,
     `currency: ${p.currency}`,

@@ -22,6 +22,7 @@ import {
   type Question,
   type QuestionStatusEvent,
 } from "@/lib/questions";
+import { creditEnrollmentPath, creditPath, serializeCredit, serializeCreditEnrollment, validateCredit, validateCreditEnrollment, type Credit, type CreditEnrollment } from "@/lib/credits";
 import { referralPayoutPath, serializeReferralPayout, validateReferralPayout, type ReferralPayout } from "@/lib/referral-rewards";
 import { enrollmentsSource, sourceRootDir, type SourceSpec } from "@/lib/sources";
 
@@ -109,6 +110,18 @@ export async function writeQuestionStatus(customer: string, e: QuestionStatusEve
 }
 
 type WriteDeps = { fetch?: Fetch; env?: Record<string, string | undefined>; projectRoot?: string };
+
+/** Records a credit the owner gave (no email in the commit message). */
+export async function writeCredit(customer: string, credit: Credit, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  validateCredit(credit);
+  return writeNewFile(customer, creditPath(credit.id), serializeCredit(credit), `Credit ${credit.id}`, deps);
+}
+
+/** An enrollment paid with a credit. Write-once per credit: a second use of it is "exists". */
+export async function writeCreditEnrollment(customer: string, e: CreditEnrollment, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  validateCreditEnrollment(e);
+  return writeNewFile(customer, creditEnrollmentPath(e.creditId), serializeCreditEnrollment(e), `Enroll in ${e.offering} with ${e.creditId}`, deps);
+}
 
 /** Records a paid referral reward (#24). Write-once: a second payout of the same reward is "exists". */
 export async function writeReferralPayout(customer: string, payout: ReferralPayout, deps: WriteDeps = {}): Promise<"created" | "exists"> {

@@ -13,6 +13,8 @@ export type ViewerPrice = {
   /** Codes that applied, carried to checkout. */
   codes: string[];
   invalidCodes: string[];
+  /** A credit covers the whole price: enrolling needs no payment. */
+  free?: boolean;
 };
 
 /** Who is viewing, for the platform's own checkout (`enrollment.amount`). */
@@ -24,6 +26,7 @@ const PROBLEMS: Record<string, string> = {
   "no-email": "Your account has no verified email address. Add one in your profile, then try again.",
   preview: "You're previewing as a visitor, so payments are turned off. Switch back to the editor view to pay for real.",
   code: "That discount code isn't valid for your account or this class. Please check it and try again.",
+  "credit-used": "That credit has already been used. If you think this is a mistake, contact us.",
 };
 
 /**
@@ -93,7 +96,7 @@ export function EnrollmentSection({
         <form action={`/p/${offeringSlug}/checkout`} method="post">
           {price?.codes.map((c) => <input key={c} type="hidden" name="codes" value={c} />)}
           <button type="submit" className={primary}>
-            {price ? `Pay & enroll · ${price.total}` : label}
+            {price?.free ? "Enroll with your credit" : price ? `Pay & enroll · ${price.total}` : label}
           </button>
         </form>
       );

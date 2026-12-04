@@ -5,6 +5,7 @@ import yaml from "yaml";
 import { contentRoots, readContentFile } from "@/lib/content-roots";
 import { isIsoCalendarDate } from "./dates";
 import { isSafeSlug } from "@/lib/slug";
+import { CREDIT_ENROLLMENTS_DIR, CREDITS_DIR, validateCredit, validateCreditEnrollment, type Credit, type CreditEnrollment } from "@/lib/credits";
 import { REFERRAL_PAYOUTS_DIR, validateReferralPayout, type ReferralPayout } from "@/lib/referral-rewards";
 
 /**
@@ -226,6 +227,23 @@ export function loadEnrollmentRecords(customer: string): EnrollmentRecord[] {
 /** Paid referral rewards (#24), by the referred checkout session id. */
 export function loadReferralPayouts(customer: string): Map<string, ReferralPayout> {
   return new Map(loadValidated(customer, REFERRAL_PAYOUTS_DIR, validateReferralPayout, "referral-payouts").map((p) => [p.referredSession, p]));
+}
+
+/** Credits towards a later class given by the owner (lib/credits.ts). */
+export function loadCredits(customer: string): Credit[] {
+  return loadValidated(customer, CREDITS_DIR, validateCredit, "credits");
+}
+
+/** Enrollments paid in full with a credit (lib/credits.ts), one per credit. */
+export function loadCreditEnrollments(customer: string): CreditEnrollment[] {
+  return loadValidated(customer, CREDIT_ENROLLMENTS_DIR, validateCreditEnrollment, "credit-enrollments");
+}
+
+/** Credits already used: towards a paid checkout (its `discounts`) or for a free enrollment. */
+export function usedCreditIds(customer: string): Set<string> {
+  const out = new Set<string>(loadCreditEnrollments(customer).map((e) => e.creditId));
+  for (const r of loadEnrollmentRecords(customer)) for (const id of r.discounts ?? []) if (id.startsWith("credit-")) out.add(id);
+  return out;
 }
 
 /** Help-page questions (#98) of one offering, with their latest status, newest first. */
