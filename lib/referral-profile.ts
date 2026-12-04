@@ -24,10 +24,13 @@ import {
   maySharePolicy,
   mergeReferralSettings,
   rulesFor,
+  rewardsFor,
   parseReferralSettingsFile,
   type ReferralSettings,
 } from "@/lib/referral-settings";
 import { recordSignup, statsStore } from "@/lib/referral-stats";
+import { rateAt, REFERRAL_DISCOUNT_ID } from "@/lib/referral-rewards";
+import type { DiscountRule } from "@/lib/discounts";
 
 export function loadReferralSettings(customer: string): ReferralSettings {
   return mergeReferralSettings(customerConfigFiles(customer, "referrals.yaml").map((f) => parseReferralSettingsFile(yaml.parse(readContentFile(f)))));
@@ -61,6 +64,33 @@ export function mayShare(customer: string, offering: string, person: { email: st
 
 type ClerkUserLike = { id: string; createdAt: number; privateMetadata: unknown };
 
+/** The browser's clicks that may go into this user's profile: each signed by us, our code, not their own link. */
+async function cookieClicks(userId: string, cookieValue: string | undefined): Promise<Record<string, ProfileEntry>> {
+  const entries = parseRefCookie(cookieValue);
+  const secret = referralSecret();
+  const adds: Record<string, ProfileEntry> = Object.create(null);
+  if (!entries.length || !secret) return adds;
+  const valid = async (offering: string, t: Touch): Promise<ProfileTouch | null> => {
+    const referrer = verifyReferralCode(secret, t.code);
+    return referrer && referrer !== userId && (await touchValid(secret, offering, t)) ? { referrer, at: t.at } : null;
+  };
+  for (const e of entries) {
+    const first = await valid(e.offering, e.first);
+    const last = e.last === e.first ? first : await valid(e.offering, e.last);
+    if (first || last) adds[e.offering] = { first: (first ?? last)!, last: (last ?? first)! };
+  }
+  return adds;
+}
+
+/** The profile's clicks with the browser's merged in, without writing anything (for showing a price). */
+export async function referralsWithCookie(user: ClerkUserLike, cookieValue: string | undefined): Promise<Record<string, ProfileEntry>> {
+  const out: Record<string, ProfileEntry> = Object.create(null);
+  const current = profileReferrals(user.privateMetadata);
+  for (const [o, e] of Object.entries(current)) out[o] = e;
+  for (const [o, add] of Object.entries(await cookieClicks(user.id, cookieValue))) out[o] = mergeProfileEntry(Object.hasOwn(out, o) ? out[o] : undefined, add);
+  return out;
+}
+
 /**
  * Moves referral clicks from the browser cookie into the signed-in user's profile (bad codes and
  * self-referrals dropped), and counts a sign-up for a referrer the first time a course's click
@@ -74,20 +104,7 @@ export async function syncReferralProfile(
   client?: Awaited<ReturnType<typeof clerkClient>>
 ): Promise<Record<string, ProfileEntry>> {
   const current = profileReferrals(user.privateMetadata);
-  const entries = parseRefCookie(cookieValue);
-  const secret = referralSecret();
-  if (!entries.length || !secret) return current;
-  // Each click on its own: its time signed by us, its code ours, and not the user's own link.
-  const valid = async (offering: string, t: Touch): Promise<ProfileTouch | null> => {
-    const referrer = verifyReferralCode(secret, t.code);
-    return referrer && referrer !== user.id && (await touchValid(secret, offering, t)) ? { referrer, at: t.at } : null;
-  };
-  const adds: Record<string, ProfileEntry> = {};
-  for (const e of entries) {
-    const first = await valid(e.offering, e.first);
-    const last = e.last === e.first ? first : await valid(e.offering, e.last);
-    if (first || last) adds[e.offering] = { first: (first ?? last)!, last: (last ?? first)! };
-  }
+  const adds = await cookieClicks(user.id, cookieValue);
   // What our clicks change, against a given copy of the profile.
   const needed = (have: Record<string, ProfileEntry>) => {
     const out: Record<string, ProfileEntry> = {};
@@ -128,6 +145,16 @@ export async function syncReferralProfile(
     console.error(`[referrals] profile update failed: ${e instanceof Error ? e.message : String(e)}`);
     return current;
   }
+}
+
+/**
+ * The referred buyer's discount for a purchase now (rewards.referred in config/referrals.yaml), or
+ * null when the rate is 0. A discount rule for lib/discounts.ts, so the usual limits apply.
+ */
+export function referralDiscountRule(settings: ReferralSettings, offering: string, nowMs: number = Date.now()): DiscountRule | null {
+  const amountMinor = rateAt(rewardsFor(settings, offering).referred, nowMs);
+  if (amountMinor <= 0) return null;
+  return { id: REFERRAL_DISCOUNT_ID, label: "Referral", amountMinor, who: { everyone: true }, offerings: [offering], exclusive: false };
 }
 
 /**

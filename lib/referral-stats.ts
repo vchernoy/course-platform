@@ -31,6 +31,34 @@ export function statsStore(env: Env = process.env): StatsStore | null {
   return cached.store;
 }
 
+/** Runs `fn` holding a lock on one key across server instances, or returns "busy". */
+export type PaymentLock = <T>(key: string, fn: () => Promise<T>) => Promise<T | "busy">;
+
+let lockRedis: { key: string; redis: Redis } | null = null;
+
+/**
+ * A lock per Stripe payment for paying rewards (Redis SET NX with a 2-minute expiry). Without Redis
+ * it only runs `fn`: the webhook still never revokes access over a cashback (lib/checkout.ts).
+ */
+export function paymentLock(env: Env = process.env): PaymentLock {
+  const url = (env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL)?.trim();
+  const token = (env.KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN)?.trim();
+  if (!url || !token) return (_key, fn) => fn();
+  if (lockRedis?.key !== url) lockRedis = { key: url, redis: new Redis({ url, token }) };
+  const redis = lockRedis.redis;
+  return async (key, fn) => {
+    const k = `ap:lock:pay:${key}`;
+    const owner = crypto.randomUUID();
+    if ((await redis.set(k, owner, { nx: true, ex: 120 })) !== "OK") return "busy";
+    try {
+      return await fn();
+    } finally {
+      // Only our own lock (it may have expired and been taken).
+      await redis.eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end", [k], [owner]).catch(() => undefined);
+    }
+  };
+}
+
 const MAX_SOURCES = 50;
 const k = (offering: string, referrer: string) => `ap:ref:${offering}:${referrer}`;
 

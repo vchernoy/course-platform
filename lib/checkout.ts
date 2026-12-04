@@ -5,6 +5,7 @@ import type { EnrollmentRecord, RefundRecord } from "@/lib/enrollment-records";
 import type { OfferingMeta } from "@/lib/offerings";
 import { GRANT_TTL_SECONDS } from "@/lib/paid-access-grant";
 import { CHECKOUT_SOURCE } from "@/lib/stripe";
+import { REWARD_REFUND_KIND } from "@/lib/referral-rewards";
 
 /** How long a created checkout stays payable; must leave most of GRANT_TTL_SECONDS after payment. */
 export const CHECKOUT_EXPIRES_SECONDS = 60 * 60;
@@ -148,6 +149,8 @@ export type WebhookDeps = {
   /** The checkout session that created a payment intent (for refunds), or null when there is none. */
   findCheckoutSession?(paymentIntent: string): Promise<Pick<Stripe.Checkout.Session, "id" | "metadata"> | null>;
   writeRefund?(customer: string, refund: RefundRecord): Promise<"created" | "exists">;
+  /** The refunds of a payment intent (to tell a referral cashback from a refund of the course). */
+  listRefunds?(paymentIntent: string): Promise<Pick<Stripe.Refund, "amount" | "created" | "metadata" | "status">[]>;
   /** After a new enrollment is written (e.g. add the buyer to the email list). Never fails the webhook. */
   afterRecorded?(customer: string, record: EnrollmentRecord): Promise<void>;
 };
@@ -229,6 +232,20 @@ async function handleRefund(event: Stripe.Event, deps: WebhookDeps): Promise<Web
   const paymentIntent = typeof charge.payment_intent === "string" ? charge.payment_intent : charge.payment_intent?.id;
   if (!paymentIntent) return { result: "ignored", reason: "charge without a payment intent" };
   if (!deps.findCheckoutSession || !deps.writeRefund) throw new Error("refunds are not wired up");
+  // A referral cashback (lib/referral-payouts.ts) is a partial refund that leaves part of the payment;
+  // if cashbacks ever add up to the whole charge, the last refund is a cashback: that is a reward
+  // paid, not a refund of the course, so access stays. A refund made by hand after them still counts.
+  // A key that can't read refunds (the minimal checkout key) can't have made cashbacks either (they
+  // need Refunds: Write and list refunds first), so the refund is recorded as before.
+  if (deps.listRefunds) {
+    const listed = await deps.listRefunds(paymentIntent).catch((e: unknown) => {
+      console.warn(`[stripe] refunds of ${paymentIntent} not readable (${e instanceof Error ? e.message : "error"}); treating as a refund of the course`);
+      return [];
+    });
+    const done = listed.filter((r) => r.status !== "failed" && r.status !== "canceled");
+    const last = done.sort((a, b) => b.created - a.created)[0];
+    if (last?.metadata?.kind === REWARD_REFUND_KIND) return { result: "ignored", reason: "referral cashback" };
+  }
   const session = await deps.findCheckoutSession(paymentIntent);
   if (!session) return { result: "ignored", reason: "no checkout session for this payment" };
   const meta = platformCheckoutMetadata(session);

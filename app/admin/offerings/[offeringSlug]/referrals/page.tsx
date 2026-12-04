@@ -9,12 +9,30 @@ import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
 import { formatMoney, loadOffering } from "@/lib/offerings";
 import { referralReport, REFERRAL_HOLD_DAYS, type ReferralRow } from "@/lib/referrals";
 import { loadReferralSettings } from "@/lib/referral-profile";
-import { rulesFor, type ReferralSettings } from "@/lib/referral-settings";
+import { rewardsFor, rulesFor, type ReferralSettings, type RewardRules } from "@/lib/referral-settings";
+import { enrollmentsWritable } from "@/lib/enrollment-writer";
+import { loadReferralRewards } from "@/lib/referral-payouts";
+import { rateNow, type RewardRow } from "@/lib/referral-rewards";
+import { payDueCashbacksAction, payReferralRewardAction } from "@/lib/referral-reward-actions";
 import { NO_STATS, readStats, referrersWithClicks, statsStore, topSources, type LinkStats } from "@/lib/referral-stats";
 import { normalizeEmail } from "@/lib/students";
 import { isSafeSlug } from "@/lib/slug";
 
-type Props = { params: Promise<{ offeringSlug: string }> };
+type Props = {
+  params: Promise<{ offeringSlug: string }>;
+  searchParams: Promise<{ paid?: string; why?: string; n?: string; left?: string; failed?: string }>;
+};
+
+const PAID_MESSAGES: Record<string, string> = {
+  cashback: "Paid as cashback (a partial refund on the referrer's own payment).",
+  manual: "Recorded as paid by hand.",
+  already: "That reward was already paid; its record is in place.",
+  pending: "Stripe is still processing that cashback; it is recorded once it succeeds. Try again in a few minutes.",
+  "not-due": "That reward isn't due (still in the hold, refunded, or not found).",
+  "no-cashback": "Couldn't pay it as cashback",
+  unavailable: "Paying rewards isn't available right now",
+  error: "Something went wrong; nothing was recorded. Check the logs before trying again.",
+};
 
 export const metadata: Metadata = { title: "Referrals · Admin", robots: { index: false, follow: false } };
 
@@ -27,8 +45,9 @@ function money(byCur: Record<string, number>): string {
  * Owners: what each referrer's link did for this offering (#24): clicks, people, sign-ups, where the
  * clicks came from, and paid / refunded / settled purchases, for working out rewards by hand.
  */
-export default async function AdminReferralsPage({ params }: Props) {
+export default async function AdminReferralsPage({ params, searchParams }: Props) {
   const { offeringSlug } = await params;
+  const sp = await searchParams;
   if (!isSafeSlug(offeringSlug)) notFound();
   if (!canAdminSeeEnrollments(await getCurrentUserEmail(), offeringSlug)) forbidden();
   let offering;
@@ -39,9 +58,6 @@ export default async function AdminReferralsPage({ params }: Props) {
   }
   const customer = customerOfOffering(offeringSlug);
   if (!customer) notFound();
-  const paidRows = new Map<string, ReferralRow>();
-  for (const r of referralReport(loadAllEnrollmentRecords(customer))) if (r.offering === offeringSlug) paidRows.set(r.referrer, r);
-
   let settings: ReferralSettings | null = null;
   let settingsError: string | null = null;
   try {
@@ -50,6 +66,13 @@ export default async function AdminReferralsPage({ params }: Props) {
     settingsError = e instanceof Error ? e.message : String(e);
   }
   const rules = settings ? rulesFor(settings, offeringSlug) : null;
+  const rewardRules = settings ? rewardsFor(settings, offeringSlug) : null;
+  const holdDays = rewardRules?.holdDays ?? REFERRAL_HOLD_DAYS;
+
+  const paidRows = new Map<string, ReferralRow>();
+  for (const r of referralReport(loadAllEnrollmentRecords(customer), undefined, holdDays)) if (r.offering === offeringSlug) paidRows.set(r.referrer, r);
+  const rewards = settings ? loadReferralRewards(customer, undefined, settings).filter((r) => r.offering === offeringSlug) : [];
+  const writable = enrollmentsWritable(customer);
 
   const store = statsStore();
   const stats = new Map<string, LinkStats>();
@@ -62,7 +85,7 @@ export default async function AdminReferralsPage({ params }: Props) {
       statsError = true;
     }
   }
-  const referrers = [...new Set([...paidRows.keys(), ...stats.keys()])];
+  const referrers = [...new Set([...paidRows.keys(), ...stats.keys(), ...rewards.map((r) => r.referrer)])];
 
   const emails = new Map<string, string>();
   if (referrers.length) {
@@ -90,7 +113,7 @@ export default async function AdminReferralsPage({ params }: Props) {
       <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-900">Referrals</h1>
       <p className="mt-2 max-w-3xl text-sm text-zinc-600">
         What each referral link did for this course (Dashboard → Share a course). Self-referrals and buyers who aren&apos;t new
-        aren&apos;t counted. &ldquo;Settled&rdquo; purchases are past the {REFERRAL_HOLD_DAYS}-day refund window. Rewards are paid by hand.
+        aren&apos;t counted. &ldquo;Settled&rdquo; purchases are past the {holdDays}-day hold (the refund window).
       </p>
       {rules ? (
         <p className="mt-2 max-w-3xl text-xs text-zinc-500">
@@ -152,10 +175,147 @@ export default async function AdminReferralsPage({ params }: Props) {
           </table>
         </div>
       )}
+      <RewardsSection
+        offeringSlug={offeringSlug}
+        rewards={rewards}
+        rewardRules={rewardRules}
+        emails={emails}
+        writable={writable}
+        notice={sp.paid ? noticeText(sp) : null}
+        currency={offering.enrollment?.currency ?? "usd"}
+      />
       <p className="mt-3 max-w-3xl text-xs text-zinc-500">
         To stop a link from counting, add the person&apos;s email under <code>disabled:</code> in config/referrals.yaml. Clicks from link
         previews and bots aren&apos;t counted; &ldquo;People&rdquo; is an estimate of different browsers.
       </p>
     </main>
+  );
+}
+
+function noticeText(sp: { paid?: string; why?: string; n?: string; left?: string; failed?: string }): string {
+  if (sp.paid === "batch") {
+    const n = Number(sp.n) || 0;
+    const left = Number(sp.left) || 0;
+    const failed = Number(sp.failed) || 0;
+    return `Paid ${n} as cashback.${left ? ` ${left} couldn't be paid that way: pay them by hand.` : ""}${failed ? ` ${failed} failed: check the logs.` : ""}`;
+  }
+  const base = PAID_MESSAGES[sp.paid ?? ""] ?? "";
+  const why = typeof sp.why === "string" && /^[a-zA-Z' ]{1,80}$/.test(sp.why) ? `: ${sp.why}.` : base.endsWith(".") ? "" : ".";
+  return base ? base + why : "";
+}
+
+const STATUS_LABEL: Record<RewardRow["status"], string> = { holding: "In hold", due: "Due", paid: "Paid", void: "Refunded: none" };
+
+/** The referrer rewards of this course and the owner's buttons to pay them. */
+function RewardsSection(props: {
+  offeringSlug: string;
+  rewards: RewardRow[];
+  rewardRules: RewardRules | null;
+  emails: Map<string, string>;
+  writable: boolean;
+  notice: string | null;
+  currency: string;
+}) {
+  const { offeringSlug, rewards, rewardRules, emails, writable, notice, currency } = props;
+  const cur = (minor: number, c: string) => formatMoney(minor / 100, c);
+  const referrerNow = rewardRules ? rateNow(rewardRules.referrer) : 0;
+  const referredNow = rewardRules ? rateNow(rewardRules.referred) : 0;
+  const due = rewards.filter((r) => r.status === "due");
+  const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  return (
+    <section id="rewards" className="mt-10">
+      <h2 className="text-lg font-semibold text-zinc-900">Rewards</h2>
+      <p className="mt-1 max-w-3xl text-sm text-zinc-600">
+        {rewardRules && (referrerNow > 0 || referredNow > 0) ? (
+          <>
+            Now: the referrer gets {referrerNow > 0 ? `up to ${cur(referrerNow, currency)}` : "nothing"} per new paid student, due {rewardRules.holdDays}{" "}
+            days after the payment; the referred buyer gets {referredNow > 0 ? `${cur(referredNow, currency)} off` : "no discount"}.{" "}
+            {rewardRules.cashbackDays > 0
+              ? `Cashback goes onto the referrer's own payment from the last ${rewardRules.cashbackDays} days; otherwise pay by hand and mark it paid.`
+              : "Cashback is off: pay by hand and mark it paid."}
+          </>
+        ) : (
+          <>No rewards are set (rewards: in config/referrals.yaml).</>
+        )}
+      </p>
+      {notice ? <p className="mt-2 rounded bg-zinc-100 px-3 py-2 text-sm text-zinc-800">{notice}</p> : null}
+      {rewards.length === 0 ? (
+        <p className="mt-3 text-sm text-zinc-600">No rewards yet.</p>
+      ) : (
+        <>
+          {due.length > 0 && writable ? (
+            <form action={payDueCashbacksAction} className="mt-3">
+              <input type="hidden" name="offering" value={offeringSlug} />
+              <button type="submit" className="rounded bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-700">
+                Pay {due.length} due as cashback
+              </button>
+            </form>
+          ) : null}
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="text-xs text-zinc-500">
+                <tr>
+                  <th className="py-1 pr-4 font-medium">Referrer</th>
+                  <th className="py-1 pr-4 font-medium">Referred payment</th>
+                  <th className="py-1 pr-4 font-medium">Reward</th>
+                  <th className="py-1 pr-4 font-medium">Status</th>
+                  <th className="py-1 font-medium" />
+                </tr>
+              </thead>
+              <tbody>
+                {rewards.map((r) => (
+                  <tr key={r.referredSession} className="border-t border-zinc-200 align-top">
+                    <td className="py-2 pr-4">{emails.get(r.referrer) ?? r.referrer}</td>
+                    <td className="py-2 pr-4">{r.referredPaidAt.slice(0, 10)}</td>
+                    <td className="py-2 pr-4">{cur(r.amountMinor, r.currency)}</td>
+                    <td className="py-2 pr-4">
+                      {STATUS_LABEL[r.status]}
+                      {r.status === "holding" ? <span className="text-xs text-zinc-500"> until {day(r.dueAtMs)}</span> : null}
+                      {r.payout ? (
+                        <span className="text-xs text-zinc-500">
+                          {" "}
+                          ({r.payout.method === "cashback" ? "cashback" : "by hand"}, {r.payout.paidAt.slice(0, 10)})
+                        </span>
+                      ) : null}
+                      {r.refundedAfterPayout ? <span className="block text-xs text-red-700">The referred purchase was refunded after this was paid.</span> : null}
+                    </td>
+                    <td className="py-2">
+                      {r.status === "due" && writable ? (
+                        <div className="flex flex-wrap gap-2">
+                          {(["cashback", "manual"] as const).map((how) => (
+                            <form key={how} action={payReferralRewardAction}>
+                              <input type="hidden" name="offering" value={offeringSlug} />
+                              <input type="hidden" name="session" value={r.referredSession} />
+                              <input type="hidden" name="how" value={how} />
+                              <button type="submit" className="rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100">
+                                {how === "cashback" ? "Pay as cashback" : "Mark paid by hand"}
+                              </button>
+                            </form>
+                          ))}
+                        </div>
+                      ) : r.status === "void" && writable ? (
+                        // A cashback sent just before the refund would be found and recorded.
+                        <form action={payReferralRewardAction}>
+                          <input type="hidden" name="offering" value={offeringSlug} />
+                          <input type="hidden" name="session" value={r.referredSession} />
+                          <input type="hidden" name="how" value="cashback" />
+                          <button type="submit" className="rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100">
+                            Check Stripe for a cashback
+                          </button>
+                        </form>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-2 max-w-3xl text-xs text-zinc-500">
+            A paid reward is a record in config/referral-payouts/ and shows here after the next deploy; paying again before then is safe (it&apos;s
+            checked first). Cashback is a partial refund on the referrer&apos;s own payment and never refunds it in full.
+          </p>
+        </>
+      )}
+    </section>
   );
 }

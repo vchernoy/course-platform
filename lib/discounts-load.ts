@@ -7,6 +7,7 @@ import {
   mergeDiscountsConfigs,
   quote,
   validateDiscountsContent,
+  type DiscountRule,
   type DiscountsConfig,
   type Quote,
 } from "@/lib/discounts";
@@ -86,13 +87,22 @@ export function discountUses(customer: string): { usesById: Map<string, number>;
  * customer's discounts and the codes they entered. Null when the offering has no platform price.
  * Server-only: rules, groups and codes never reach the browser; only this buyer's result does.
  */
-export function quoteForBuyer(offeringSlug: string, offering: OfferingMeta, email: string | null, codes: readonly string[], nowMs = Date.now()): Quote | null {
+export function quoteForBuyer(
+  offeringSlug: string,
+  offering: OfferingMeta,
+  email: string | null,
+  codes: readonly string[],
+  nowMs = Date.now(),
+  /** Discounts decided elsewhere for this buyer (the referral discount), combined with the rules under the same limits. */
+  extra: readonly DiscountRule[] = []
+): Quote | null {
   const amount = offering.enrollment?.amount;
   if (amount === undefined) return null;
   const listMinor = Math.round(amount * 100);
   const customer = customerOfOffering(offeringSlug);
   if (!customer) return { listMinor, totalMinor: listMinor, discountMinor: 0, applied: [], invalidCodes: [...codes] };
-  const loaded = loadDiscountsForCustomer(customer);
+  const files = loadDiscountsForCustomer(customer);
+  const loaded = extra.length ? { ...files, config: { ...files.config, discounts: [...files.config.discounts, ...extra] } } : files;
   if (!loaded.config.discounts.length) {
     return { listMinor, totalMinor: listMinor, discountMinor: 0, applied: [], invalidCodes: [...codes] };
   }
