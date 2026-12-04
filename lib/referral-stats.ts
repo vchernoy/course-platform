@@ -6,6 +6,7 @@
  * browser ids for unique visitors.
  *
  *   ap:ref:<course>            set of referrers with clicks
+ *   ap:refby:<user>            set of courses this referrer has clicks or sign-ups on
  *   ap:ref:<course>:<user>     hash: clicks, signups
  *   ap:ref:<course>:<user>:v   HyperLogLog of browser ids
  *   ap:ref:<course>:<user>:s   hash: referring host -> clicks
@@ -37,6 +38,7 @@ export async function recordClick(store: StatsStore, offering: string, referrer:
   const host = !sources || Object.hasOwn(sources, source) || Object.keys(sources).length < MAX_SOURCES ? source : "other";
   await Promise.all([
     store.sadd(`ap:ref:${offering}`, referrer),
+    store.sadd(`ap:refby:${referrer}`, offering),
     store.hincrby(key, "clicks", 1),
     store.hincrby(`${key}:s`, host, 1),
     ...(visitorId ? [store.pfadd(`${key}:v`, visitorId)] : []),
@@ -44,7 +46,11 @@ export async function recordClick(store: StatsStore, offering: string, referrer:
 }
 
 export async function recordSignup(store: StatsStore, offering: string, referrer: string): Promise<void> {
-  await Promise.all([store.sadd(`ap:ref:${offering}`, referrer), store.hincrby(k(offering, referrer), "signups", 1)]);
+  await Promise.all([
+    store.sadd(`ap:ref:${offering}`, referrer),
+    store.sadd(`ap:refby:${referrer}`, offering),
+    store.hincrby(k(offering, referrer), "signups", 1),
+  ]);
 }
 
 export type LinkStats = { clicks: number; unique: number; signups: number; sources: Record<string, number> };
@@ -66,6 +72,11 @@ export async function readStats(store: StatsStore, offering: string, referrer: s
 /** Referrers with clicks on this course. */
 export async function referrersWithClicks(store: StatsStore, offering: string): Promise<string[]> {
   return ((await store.smembers(`ap:ref:${offering}`)) ?? []).filter((x) => /^user_[A-Za-z0-9]{10,64}$/.test(x));
+}
+
+/** Courses this referrer has any clicks or sign-ups on (kept after enrollment closes). */
+export async function coursesWithClicks(store: StatsStore, referrer: string): Promise<string[]> {
+  return ((await store.smembers(`ap:refby:${referrer}`)) ?? []).filter((x) => /^[a-z0-9][a-z0-9-]{0,79}$/.test(x));
 }
 
 /** Top sources, most clicks first. */

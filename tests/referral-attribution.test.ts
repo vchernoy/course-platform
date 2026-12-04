@@ -223,7 +223,18 @@ describe("moving clicks into the profile", () => {
   delete process.env.KV_REST_API_URL;
   delete process.env.UPSTASH_REDIS_REST_URL;
   const code = (u: string) => referralCode(SECRET, u)!;
-  const client = (writes: unknown[]) => ({ users: { updateUserMetadata: async (_id: string, m: unknown) => (writes.push(m), {}) } }) as never;
+  /** A Clerk stand-in: privateMetadata.referrals deep-merges per course, like Clerk's merge. */
+  const client = (writes: unknown[], db: { referrals: Record<string, unknown> } = { referrals: {} }) =>
+    ({
+      users: {
+        updateUserMetadata: async (_id: string, m: { privateMetadata: { referrals: Record<string, unknown> } }) => {
+          writes.push(m);
+          Object.assign(db.referrals, m.privateMetadata.referrals);
+          return {};
+        },
+        getUser: async () => ({ privateMetadata: { referrals: { ...db.referrals } } }),
+      },
+    }) as never;
 
   it("click times are signed: a backdated click doesn't verify", async () => {
     const real = await signedTouch(SECRET, "spring", code(A), 5000);
@@ -257,5 +268,17 @@ describe("moving clicks into the profile", () => {
     const writes: unknown[] = [];
     await syncReferralProfile({ id: ME, createdAt: 0, privateMetadata: meta }, serializeRefCookie([{ offering: "spring", first: tA, last: tA }]), client(writes));
     assert.equal(writes.length, 0);
+  });
+
+  it("two syncs from stale copies of the profile keep both clicks", async () => {
+    const db = { referrals: {} as Record<string, unknown> };
+    const stale = { id: ME, createdAt: 0, privateMetadata: {} };
+    const a = await signedTouch(SECRET, "spring", code(A), 1000);
+    const b = await signedTouch(SECRET, "spring", code(B), 2000);
+    // Tab 2 finishes last, from the same stale snapshot: it must not drop tab 1's earlier click.
+    await syncReferralProfile(stale, serializeRefCookie([{ offering: "spring", first: a, last: a }]), client([], db));
+    const r = await syncReferralProfile(stale, serializeRefCookie([{ offering: "spring", first: b, last: b }]), client([], db));
+    assert.deepEqual({ ...r.spring }, { first: { referrer: A, at: 1000 }, last: { referrer: B, at: 2000 } });
+    assert.deepEqual(db.referrals.spring, { first: { referrer: A, at: 1000 }, last: { referrer: B, at: 2000 } });
   });
 });

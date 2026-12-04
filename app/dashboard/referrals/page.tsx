@@ -10,7 +10,7 @@ import { referralCode, referralReport, referralSecret, REFERRAL_HOLD_DAYS, type 
 import { getCurrentUserEmail } from "@/lib/authz";
 import { loadReferralSettings, mayShare } from "@/lib/referral-profile";
 import { rulesFor, type ReferralSettings } from "@/lib/referral-settings";
-import { NO_STATS, readStats, statsStore, type LinkStats } from "@/lib/referral-stats";
+import { coursesWithClicks, NO_STATS, readStats, statsStore, type LinkStats } from "@/lib/referral-stats";
 
 export const metadata: Metadata = { title: "Share a course", robots: { index: false, follow: false } };
 
@@ -72,7 +72,9 @@ export default async function ReferralsPage() {
   }
   const store = statsStore();
   const stats = new Map<string, LinkStats>();
-  for (const slug of new Set([...courses.map((c) => c.slug), ...mine.keys()])) {
+  // Every course with activity, also after enrollment closed or sharing stopped.
+  const withClicks = store ? await coursesWithClicks(store, userId).catch(() => [] as string[]) : [];
+  for (const slug of new Set([...courses.map((c) => c.slug), ...mine.keys(), ...withClicks])) {
     try {
       stats.set(slug, store ? await readStats(store, slug, userId) : NO_STATS);
     } catch {

@@ -75,35 +75,55 @@ export async function syncReferralProfile(
 ): Promise<Record<string, ProfileEntry>> {
   const current = profileReferrals(user.privateMetadata);
   const entries = parseRefCookie(cookieValue);
-  if (!entries.length) return current;
   const secret = referralSecret();
-  const next: Record<string, ProfileEntry> = Object.assign(Object.create(null), current);
-  const changed: Record<string, ProfileEntry> = {};
-  const newCourses: { offering: string; referrer: string }[] = [];
-  if (!secret) return current;
+  if (!entries.length || !secret) return current;
   // Each click on its own: its time signed by us, its code ours, and not the user's own link.
   const valid = async (offering: string, t: Touch): Promise<ProfileTouch | null> => {
     const referrer = verifyReferralCode(secret, t.code);
     return referrer && referrer !== user.id && (await touchValid(secret, offering, t)) ? { referrer, at: t.at } : null;
   };
+  const adds: Record<string, ProfileEntry> = {};
   for (const e of entries) {
     const first = await valid(e.offering, e.first);
     const last = e.last === e.first ? first : await valid(e.offering, e.last);
-    if (!first && !last) continue;
-    const add: ProfileEntry = { first: (first ?? last)!, last: (last ?? first)! };
-    const prev = Object.hasOwn(current, e.offering) ? current[e.offering] : undefined;
-    const merged = mergeProfileEntry(prev, add);
-    if (JSON.stringify(merged) === JSON.stringify(prev)) continue;
-    next[e.offering] = changed[e.offering] = merged;
-    if (!prev && user.createdAt >= merged.first.at * 1000) newCourses.push({ offering: e.offering, referrer: merged.first.referrer });
+    if (first || last) adds[e.offering] = { first: (first ?? last)!, last: (last ?? first)! };
   }
-  if (!Object.keys(changed).length) return current;
+  // What our clicks change, against a given copy of the profile.
+  const needed = (have: Record<string, ProfileEntry>) => {
+    const out: Record<string, ProfileEntry> = {};
+    for (const [offering, add] of Object.entries(adds)) {
+      const prev = Object.hasOwn(have, offering) ? have[offering] : undefined;
+      const want = mergeProfileEntry(prev, add);
+      if (JSON.stringify(want) !== JSON.stringify(prev)) out[offering] = want;
+    }
+    return out;
+  };
+  if (!Object.keys(needed(current)).length) return current;
   try {
-    // privateMetadata deep-merges: only the changed courses are sent.
-    await (client ?? (await clerkClient())).users.updateUserMetadata(user.id, { privateMetadata: { referrals: changed } });
+    const clerk = client ?? (await clerkClient());
+    // The copy the page has may be stale (another tab may have just synced): merge against a fresh
+    // read, write, and read back until the stored entries hold our clicks. Clerk has no
+    // compare-and-set; merging only moves "first" earlier and "last" later, so this converges.
+    let stored = profileReferrals((await clerk.users.getUser(user.id)).privateMetadata);
+    const before = stored;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const pending = needed(stored);
+      if (!Object.keys(pending).length) break;
+      if (attempt > 0) await new Promise((r) => setTimeout(r, 200 + Math.random() * 300));
+      // privateMetadata deep-merges: only the courses that change are sent.
+      await clerk.users.updateUserMetadata(user.id, { privateMetadata: { referrals: pending } });
+      stored = profileReferrals((await clerk.users.getUser(user.id)).privateMetadata);
+    }
+    // A sign-up from a link: the first click reaching an account created after it.
     const store = statsStore();
-    if (store) await Promise.all(newCourses.map((c) => recordSignup(store, c.offering, c.referrer))).catch(() => undefined);
-    return next;
+    if (store) {
+      const signups = Object.entries(adds).flatMap(([offering]) => {
+        const entry = Object.hasOwn(stored, offering) ? stored[offering]! : null;
+        return !Object.hasOwn(before, offering) && entry && user.createdAt >= entry.first.at * 1000 ? [recordSignup(store, offering, entry.first.referrer)] : [];
+      });
+      await Promise.all(signups).catch(() => undefined);
+    }
+    return stored;
   } catch (e) {
     console.error(`[referrals] profile update failed: ${e instanceof Error ? e.message : String(e)}`);
     return current;
