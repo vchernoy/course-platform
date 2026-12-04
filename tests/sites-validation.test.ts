@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { validateSiteContent } from "../lib/sites";
+import { sitePageLanguage, validateSiteContent } from "../lib/sites";
 
 describe("validateSiteContent", () => {
   it("accepts minimal valid site.yaml shape", () => {
@@ -63,5 +63,11 @@ describe("validateSiteContent", () => {
     assert.equal(validateSiteContent({ ...base, language: "ru" }).language, "ru");
     assert.equal(validateSiteContent(base).language, undefined);
     assert.throws(() => validateSiteContent({ ...base, language: "de" }), /language/);
+    // One page in Russian, the rest English (the default).
+    const mixed = validateSiteContent({ ...base, visibility: "public", pages: { index: { language: "ru" } } });
+    assert.equal(sitePageLanguage(mixed, "index"), "ru");
+    assert.equal(sitePageLanguage(mixed, "fund-fees"), "en");
+    assert.equal(sitePageLanguage(validateSiteContent({ ...base, language: "ru" }), "x"), "ru");
+    assert.throws(() => validateSiteContent({ ...base, pages: { index: { language: "fr" } } }), /language/);
   });
 });

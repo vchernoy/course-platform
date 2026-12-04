@@ -168,8 +168,9 @@ Lessons and site pages are written in English. Russian help for readers who want
 
 ## A Russian site with optional English
 
-A site can be written in Russian: set `language: ru` in its `site.yaml` (the page text gets
-`lang="ru"`; the default is English). English for readers who want it goes in the same two forms,
+A site can be written in Russian: set `language: ru` in its `site.yaml`, or for one page only
+under `pages:` (`pages: { index: { language: ru } }`). The page text then gets `lang="ru"`; the
+default is English. English for readers who want it goes in the same two forms,
 with `en`:
 
 ```mdx
