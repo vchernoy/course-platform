@@ -10,7 +10,7 @@ import { isSafeSlug } from "@/lib/slug";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { stripeCheckoutConfigured, stripeClient } from "@/lib/stripe";
 import { REF_COOKIE } from "@/lib/referrals";
-import { referrerForPurchase, syncReferralProfile } from "@/lib/referral-profile";
+import { loadReferralSettings, referralDiscountRule, referrerForPurchase, syncReferralProfile } from "@/lib/referral-profile";
 
 /**
  * "Pay & enroll" (a form POST from /p/<slug>): creates a Stripe Checkout Session for the signed-in
@@ -58,9 +58,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   // The price is computed here, on the server, from the private discount rules and the codes the
   // buyer entered; nothing from the form decides the amount.
   const codes = parseCodesInput((await request.formData().catch(() => null))?.getAll("codes") ?? []);
+  // The referrer first: a referred buyer gets the referral discount (rewards.referred), under the
+  // same limits as the other discounts.
+  const referredBy = await referrerFor(request, { customer, offeringSlug, userId, email });
   let quote;
   try {
-    quote = quoteForBuyer(offeringSlug, offering, email, codes) ?? undefined;
+    const referral = referredBy ? referralDiscountRule(loadReferralSettings(customer), offeringSlug) : null;
+    quote = quoteForBuyer(offeringSlug, offering, email, codes, Date.now(), referral ? [referral] : []) ?? undefined;
   } catch (e) {
     console.error(`[checkout] ${offeringSlug}: discounts: ${e instanceof Error ? e.message : String(e)}`);
     return back("unavailable");
@@ -68,7 +72,6 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (quote?.invalidCodes.length) return back("code");
 
   try {
-    const referredBy = await referrerFor(request, { customer, offeringSlug, userId, email });
     const session = await stripe.checkout.sessions.create(
       buildCheckoutSessionParams({ offeringSlug, offering, customer, userId, email, origin, quote, referredBy })
     );

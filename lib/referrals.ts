@@ -8,12 +8,12 @@ import { REF_CODE_RE } from "@/lib/referral-attribution";
  * someone else. Clicks are kept per course (lib/referral-attribution.ts), first in a cookie, then in
  * the visitor's profile; at checkout the counting click (first or last, within the window) gives
  * the enrollment record `referredBy: <referrer's user id>`, unless the buyer referred themselves or
- * isn't a new buyer. Rewards are worked out from these records (reports below); nothing is paid
- * automatically.
+ * isn't a new buyer. Rewards are worked out from these records (lib/referral-rewards.ts) and paid
+ * only when the owner clicks (lib/referral-payouts.ts).
  */
 export { REF_CODE_RE, REF_COOKIE, referralSecret } from "@/lib/referral-attribution";
 const USER_ID = /^user_[A-Za-z0-9]{10,64}$/;
-/** Rewards are earned only after the refund window. */
+/** The default hold (rewards.holdDays): rewards are earned only after the refund window. */
 export const REFERRAL_HOLD_DAYS = 14;
 
 function sig(secret: string, userId: string): string {

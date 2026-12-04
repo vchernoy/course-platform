@@ -6,10 +6,12 @@ import { listCustomerIds, customerOfOffering } from "@/lib/content-roots";
 import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
 import { formatMoney, isPublicOfferingLanding, listOfferingSlugs, loadOffering, offeringReleased } from "@/lib/offerings";
 import { requestOrigin } from "@/lib/request-origin";
-import { referralCode, referralReport, referralSecret, REFERRAL_HOLD_DAYS, type ReferralRow } from "@/lib/referrals";
+import { referralCode, referralReport, referralSecret, type ReferralRow } from "@/lib/referrals";
+import { loadReferralPayouts } from "@/lib/enrollment-records";
+import { rateNow, referralRewards, rewardTotals, type RewardRow } from "@/lib/referral-rewards";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { loadReferralSettings, mayShare } from "@/lib/referral-profile";
-import { rulesFor, type ReferralSettings } from "@/lib/referral-settings";
+import { rewardsFor, rulesFor, type ReferralSettings } from "@/lib/referral-settings";
 import { coursesWithClicks, NO_STATS, readStats, statsStore, type LinkStats } from "@/lib/referral-stats";
 
 export const metadata: Metadata = { title: "Share a course", robots: { index: false, follow: false } };
@@ -17,6 +19,17 @@ export const metadata: Metadata = { title: "Share a course", robots: { index: fa
 function money(byCur: Record<string, number>): string {
   const parts = Object.entries(byCur).map(([cur, minor]) => formatMoney(minor / 100, cur));
   return parts.length ? parts.join(" + ") : "—";
+}
+
+/** "$20 paid · $40 due · $20 coming" (refunded purchases earn nothing and aren't listed). */
+function rewardsText(rows: readonly RewardRow[]): string {
+  const t = rewardTotals(rows);
+  const parts = [
+    Object.keys(t.paid).length ? `${money(t.paid)} paid` : "",
+    Object.keys(t.due).length ? `${money(t.due)} due` : "",
+    Object.keys(t.holding).length ? `${money(t.holding)} coming` : "",
+  ].filter(Boolean);
+  return parts.join(" · ") || "—";
 }
 
 /**
@@ -63,12 +76,28 @@ export default async function ReferralsPage() {
       notEligible++;
       return [];
     }
-    return [{ ...c, windowDays: rulesFor(settings, c.slug).windowDays }];
+    const rw = rewardsFor(settings, c.slug);
+    const currency = (() => {
+      try {
+        return loadOffering(c.slug).enrollment?.currency ?? "usd";
+      } catch {
+        return "usd";
+      }
+    })();
+    return [{ ...c, windowDays: rulesFor(settings, c.slug).windowDays, referrerGets: rateNow(rw.referrer), friendGets: rateNow(rw.referred), currency }];
   });
 
   const mine = new Map<string, ReferralRow>();
+  const myRewards = new Map<string, RewardRow[]>();
   for (const customer of listCustomerIds()) {
-    for (const row of referralReport(loadAllEnrollmentRecords(customer))) if (row.referrer === userId) mine.set(row.offering, row);
+    const records = loadAllEnrollmentRecords(customer);
+    for (const row of referralReport(records)) if (row.referrer === userId) mine.set(row.offering, row);
+    const settings: ReferralSettings | null = records.some((x) => x.referredBy === userId) ? settingsFor(customer) : null;
+    if (!settings) continue;
+    const rows: RewardRow[] = referralRewards(records, loadReferralPayouts(customer), (o) => rewardsFor(settings, o));
+    for (const r of rows) {
+      if (r.referrer === userId) myRewards.set(r.offering, [...(myRewards.get(r.offering) ?? []), r]);
+    }
   }
   const store = statsStore();
   const stats = new Map<string, LinkStats>();
@@ -120,6 +149,14 @@ export default async function ReferralsPage() {
               <li key={c.slug} className="rounded-lg border border-zinc-200 bg-white p-4">
                 <p className="font-medium text-zinc-900">{c.title}</p>
                 <p className="text-xs text-zinc-500">Counts purchases within {c.windowDays} days of a click.</p>
+                {c.friendGets > 0 || c.referrerGets > 0 ? (
+                  <p className="mt-1 text-xs text-zinc-600">
+                    {c.friendGets > 0 ? `A new student who enrolls through your link gets ${formatMoney(c.friendGets / 100, c.currency)} off. ` : ""}
+                    {c.referrerGets > 0
+                      ? `You get up to ${formatMoney(c.referrerGets / 100, c.currency)} for each, after the refund window: back onto your own payment, or paid to you.`
+                      : ""}
+                  </p>
+                ) : null}
                 <label className="mt-2 block text-xs text-zinc-600" htmlFor={`ref-${c.slug}`}>
                   Your link
                 </label>
@@ -142,12 +179,12 @@ export default async function ReferralsPage() {
               <th className="py-1 pr-4 font-medium">People</th>
               <th className="py-1 pr-4 font-medium">Signed up</th>
               <th className="py-1 pr-4 font-medium">Paid</th>
-              <th className="py-1 pr-4 font-medium">Past {REFERRAL_HOLD_DAYS} days</th>
-              <th className="py-1 font-medium">They paid</th>
+              <th className="py-1 pr-4 font-medium">They paid</th>
+              <th className="py-1 font-medium">Your rewards</th>
             </tr>
           </thead>
           <tbody>
-            {[...stats.entries()].map(([slug, st]) => {
+            {[...new Set([...stats.keys(), ...myRewards.keys()])].map((slug) => [slug, stats.get(slug) ?? NO_STATS] as const).map(([slug, st]) => {
               const r = mine.get(slug);
               return (
                 <tr key={slug} className="border-t border-zinc-200">
@@ -156,8 +193,8 @@ export default async function ReferralsPage() {
                   <td className="py-2 pr-4">{st.unique}</td>
                   <td className="py-2 pr-4">{st.signups}</td>
                   <td className="py-2 pr-4">{r?.paid ?? 0}</td>
-                  <td className="py-2 pr-4">{r?.settled ?? 0}</td>
-                  <td className="py-2">{r ? money(r.amountMinor) : "—"}</td>
+                  <td className="py-2 pr-4">{r ? money(r.amountMinor) : "—"}</td>
+                  <td className="py-2">{rewardsText(myRewards.get(slug) ?? [])}</td>
                 </tr>
               );
             })}
@@ -166,7 +203,8 @@ export default async function ReferralsPage() {
       )}
       <p className="mt-3 text-xs text-zinc-500">
         Clicks from link previews and bots aren&apos;t counted; &ldquo;People&rdquo; is an estimate of different browsers. A purchase counts
-        once it&apos;s past the {REFERRAL_HOLD_DAYS}-day refund window. New purchases show here within about 15 minutes.
+        once it&apos;s past the refund window; then its reward is paid (rewards show as coming, due, then paid). New purchases show here
+        within about 15 minutes.
       </p>
     </main>
   );

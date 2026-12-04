@@ -12,7 +12,10 @@ import {
 } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
 import { groupModules } from "@/lib/module-groups";
-import { auth } from "@clerk/nextjs/server";
+import { auth, currentUser } from "@clerk/nextjs/server";
+import { cookies } from "next/headers";
+import { REF_COOKIE } from "@/lib/referral-attribution";
+import { loadReferralSettings, referralDiscountRule, referralsWithCookie, referrerForPurchase } from "@/lib/referral-profile";
 import { canAccessOfferingNow, canEditOffering, getCurrentUserEmail, viewAsFor } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
 import type { OfferingEnrollment } from "@/lib/offerings";
@@ -23,6 +26,26 @@ import { parseCodesInput } from "@/lib/discounts";
 import { quoteForBuyer } from "@/lib/discounts-load";
 import { formatMoney, type OfferingMeta } from "@/lib/offerings";
 import { trackReferralVisit } from "@/lib/referral-visit";
+
+/**
+ * The referral discount this signed-in buyer would get now (#24): the same check as checkout, with
+ * the browser's clicks counted even before they reach the profile. Null when not referred.
+ */
+async function referralDiscountFor(customer: string, offeringSlug: string, email: string) {
+  try {
+    const user = await currentUser();
+    if (!user) return null;
+    const referrals = await referralsWithCookie(user, (await cookies()).get(REF_COOKIE)?.value);
+    if (!Object.hasOwn(referrals, offeringSlug)) return null;
+    const settings = loadReferralSettings(customer);
+    const rule = referralDiscountRule(settings, offeringSlug);
+    if (!rule) return null;
+    const referrer = await referrerForPurchase(customer, offeringSlug, { userId: user.id, email, createdAtMs: user.createdAt, referrals });
+    return referrer ? rule : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Who is looking at the page, for the enrollment button (only computed for platform checkout). */
 async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, enrollment: OfferingEnrollment | undefined, codeInput: unknown) {
@@ -40,7 +63,8 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
   // groups and other codes stay on the server.
   let price;
   try {
-    const q = quoteForBuyer(offeringSlug, offering, email ?? null, parseCodesInput(codeInput));
+    const referral = customer && email ? await referralDiscountFor(customer, offeringSlug, email) : null;
+    const q = quoteForBuyer(offeringSlug, offering, email ?? null, parseCodesInput(codeInput), Date.now(), referral ? [referral] : []);
     if (q) {
       const currency = enrollment.currency ?? "usd";
       const money = (minor: number) => formatMoney(minor / 100, currency);

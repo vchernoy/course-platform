@@ -22,6 +22,7 @@ import {
   type Question,
   type QuestionStatusEvent,
 } from "@/lib/questions";
+import { referralPayoutPath, serializeReferralPayout, validateReferralPayout, type ReferralPayout } from "@/lib/referral-rewards";
 import { enrollmentsSource, sourceRootDir, type SourceSpec } from "@/lib/sources";
 
 type Fetch = typeof fetch;
@@ -108,6 +109,40 @@ export async function writeQuestionStatus(customer: string, e: QuestionStatusEve
 }
 
 type WriteDeps = { fetch?: Fetch; env?: Record<string, string | undefined>; projectRoot?: string };
+
+/** Records a paid referral reward (#24). Write-once: a second payout of the same reward is "exists". */
+export async function writeReferralPayout(customer: string, payout: ReferralPayout, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  validateReferralPayout(payout);
+  return writeNewFile(customer, referralPayoutPath(payout.referredSession), serializeReferralPayout(payout), `Referral reward for ${payout.offering} (Stripe ${payout.referredSession})`, deps);
+}
+
+/**
+ * Whether a reward's payout record is already in the enrollments source now: a fresh look (the
+ * deployed copy lags until the next deploy), so a reward isn't paid twice in between.
+ */
+export async function referralPayoutRecorded(customer: string, referredSession: string, deps: WriteDeps = {}): Promise<boolean> {
+  const relative = referralPayoutPath(referredSession);
+  const projectRoot = deps.projectRoot ?? process.cwd();
+  const source = enrollmentsSource(customer, projectRoot);
+  if (!source) throw new Error(`customer ${customer} has no source with "enrollments:" in sources.yaml`);
+  if (source.type === "dir") {
+    try {
+      return fs.lstatSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ sourceRootDir(projectRoot, customer, source), relative)).isFile();
+    } catch {
+      return false;
+    }
+  }
+  const env = deps.env ?? process.env;
+  const tokenEnv = source.enrollments?.tokenEnv;
+  const token = tokenEnv ? env[tokenEnv]?.trim() : undefined;
+  if (!token) throw new Error(`enrollments token ${tokenEnv ?? "(none)"} is not set`);
+  const repoPath = source.path ? `${source.path}/${relative}` : relative;
+  const url = `https://api.github.com/repos/${source.repo}/contents/${repoPath.split("/").map(encodeURIComponent).join("/")}${source.ref ? `?ref=${encodeURIComponent(source.ref)}` : ""}`;
+  const res = await (deps.fetch ?? fetch)(url, { headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "course-platform" } });
+  if (res.status === 200) return true;
+  if (res.status === 404) return false;
+  throw new Error(`GitHub: could not check ${source.repo} (HTTP ${res.status})`);
+}
 
 async function writeNewFile(customer: string, relative: string, body: string, message: string, deps: WriteDeps): Promise<"created" | "exists"> {
   const projectRoot = deps.projectRoot ?? process.cwd();

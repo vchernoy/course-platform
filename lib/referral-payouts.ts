@@ -1,0 +1,148 @@
+/**
+ * Paying referral rewards (#24). Server-only; started by the owner from the admin referrals page
+ * (lib/referral-reward-actions.ts), never automatically.
+ *
+ * Cashback is a partial Stripe refund on a recent payment of the referrer's own, tagged
+ * `metadata.kind = referral_reward` with the referred checkout id, so it is found again instead of
+ * being paid twice: before paying, the payout record is looked up in the enrollments source itself
+ * (not the deployed copy) and the referrer's payments are searched for a refund of this reward; the
+ * refund also carries an idempotency key. The webhook ignores partial refunds, and a cashback always
+ * leaves part of the payment (CASHBACK_KEEP_MINOR), so the referrer keeps their access.
+ */
+import type Stripe from "stripe";
+import { loadAllEnrollmentRecords, loadReferralPayouts } from "@/lib/enrollment-records";
+import { referralPayoutRecorded, writeReferralPayout } from "@/lib/enrollment-writer";
+import { loadReferralSettings } from "@/lib/referral-profile";
+import { rewardsFor, type ReferralSettings } from "@/lib/referral-settings";
+import { cashbackCandidates, cashbackRoom, referralRewards, type ReferralPayout, type RewardRow } from "@/lib/referral-rewards";
+import { stripeClient } from "@/lib/stripe";
+
+export const REWARD_REFUND_KIND = "referral_reward";
+
+/** Every reward of the customer (deployed records), with the settings they were worked out with. */
+export function loadReferralRewards(customer: string, nowMs: number = Date.now(), settings: ReferralSettings = loadReferralSettings(customer)): RewardRow[] {
+  return referralRewards(loadAllEnrollmentRecords(customer), loadReferralPayouts(customer), (o) => rewardsFor(settings, o), nowMs);
+}
+
+export type PayResult =
+  | { result: "paid"; method: "cashback" | "manual" }
+  | { result: "already-paid" }
+  | { result: "not-due" }
+  | { result: "no-cashback"; reason: string }
+  | { result: "unavailable"; reason: string };
+
+type StripeLike = Pick<Stripe, "checkout" | "paymentIntents" | "refunds">;
+type Deps = {
+  stripe?: StripeLike | null;
+  nowMs?: number;
+  write?: typeof writeReferralPayout;
+  recorded?: typeof referralPayoutRecorded;
+  rewards?: RewardRow[];
+  records?: ReturnType<typeof loadAllEnrollmentRecords>;
+  settings?: ReferralSettings;
+};
+
+type Candidate = { stripeSession: string; paymentIntent: string; room: number; recent: boolean; refunds: Stripe.Refund[] };
+
+async function candidatePayments(stripe: StripeLike, records: ReturnType<typeof loadAllEnrollmentRecords>, row: RewardRow, cashbackDays: number, nowMs: number): Promise<Candidate[]> {
+  const out: Candidate[] = [];
+  // All of the referrer's platform payments are searched for an earlier cashback of this reward; only
+  // recent ones (cashbackDays) take a new one.
+  for (const r of cashbackCandidates(records, row.referrer, row.currency, 3650, nowMs).slice(0, 10)) {
+    const session = await stripe.checkout.sessions.retrieve(r.stripeSession);
+    const pi = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id;
+    if (!pi) continue;
+    const intent = await stripe.paymentIntents.retrieve(pi, { expand: ["latest_charge"] });
+    const charge = intent.latest_charge && typeof intent.latest_charge === "object" ? intent.latest_charge : null;
+    if (!charge || charge.currency !== row.currency) continue;
+    const refunds = (await stripe.refunds.list({ payment_intent: pi, limit: 100 })).data;
+    const recent = cashbackDays > 0 && nowMs - Date.parse(r.paidAt) <= cashbackDays * 86_400_000;
+    out.push({ stripeSession: r.stripeSession, paymentIntent: pi, room: charge.refunded ? 0 : cashbackRoom(charge.amount, charge.amount_refunded), recent, refunds });
+  }
+  return out;
+}
+
+/** A cashback already made for this reward (found on the referrer's payments), if any. */
+function existingCashback(cands: readonly Candidate[], referredSession: string): { stripeSession: string; refund: Stripe.Refund } | null {
+  for (const c of cands) {
+    const refund = c.refunds.find((x) => x.metadata?.kind === REWARD_REFUND_KIND && x.metadata?.referred_session === referredSession && x.status !== "failed" && x.status !== "canceled");
+    if (refund) return { stripeSession: c.stripeSession, refund };
+  }
+  return null;
+}
+
+function payoutOf(row: RewardRow, nowMs: number, method: ReferralPayout["method"], cashback?: ReferralPayout["cashback"]): ReferralPayout {
+  return {
+    referredSession: row.referredSession,
+    offering: row.offering,
+    referrer: row.referrer,
+    amount: row.amountMinor,
+    currency: row.currency,
+    method,
+    paidAt: new Date(nowMs).toISOString(),
+    ...(cashback ? { cashback } : {}),
+    source: "platform",
+  };
+}
+
+async function context(customer: string, referredSession: string, deps: Deps) {
+  const nowMs = deps.nowMs ?? Date.now();
+  const settings = deps.settings ?? loadReferralSettings(customer);
+  const rows = deps.rewards ?? loadReferralRewards(customer, nowMs, settings);
+  const row = rows.find((r) => r.referredSession === referredSession) ?? null;
+  return { nowMs, settings, row, records: deps.records ?? loadAllEnrollmentRecords(customer), write: deps.write ?? writeReferralPayout, recorded: deps.recorded ?? referralPayoutRecorded };
+}
+
+/** Pays one due reward as cashback, onto the newest of the referrer's payments with room for all of it. */
+export async function payRewardAsCashback(customer: string, referredSession: string, deps: Deps = {}): Promise<PayResult> {
+  const { nowMs, settings, row, records, write, recorded } = await context(customer, referredSession, deps);
+  if (!row || row.status === "holding" || row.status === "void") return { result: "not-due" };
+  if (row.status === "paid" || (await recorded(customer, referredSession))) return { result: "already-paid" };
+  const stripe = deps.stripe === undefined ? stripeClient() : deps.stripe;
+  if (!stripe) return { result: "unavailable", reason: "Stripe is not configured" };
+  const cands = await candidatePayments(stripe, records, row, rewardsFor(settings, row.offering).cashbackDays, nowMs);
+  const done = existingCashback(cands, referredSession);
+  if (done) {
+    // Paid before, but the record wasn't written (or not deployed yet): record it now.
+    await write(customer, payoutOf(row, (done.refund.created ?? nowMs / 1000) * 1000, "cashback", { stripeSession: done.stripeSession, refund: done.refund.id }));
+    return { result: "already-paid" };
+  }
+  const recent = cands.filter((c) => c.recent);
+  const target = recent.find((c) => c.room >= row.amountMinor);
+  if (!target) return { result: "no-cashback", reason: recent.length ? "no recent payment has room for it" : "no recent platform payment of the referrer's" };
+  const refund = await stripe.refunds.create(
+    {
+      payment_intent: target.paymentIntent,
+      amount: row.amountMinor,
+      metadata: { kind: REWARD_REFUND_KIND, referred_session: referredSession, offering: row.offering },
+    },
+    { idempotencyKey: `ap-referral-reward:${referredSession}` }
+  );
+  try {
+    await write(customer, payoutOf(row, nowMs, "cashback", { stripeSession: target.stripeSession, refund: refund.id }));
+  } catch (e) {
+    // The money went out; trying again finds the refund and only writes the record.
+    throw new Error(`cashback ${refund.id} was sent but its record could not be written (${e instanceof Error ? e.message : String(e)}); try again to record it`);
+  }
+  return { result: "paid", method: "cashback" };
+}
+
+/**
+ * The owner paid a due reward outside the platform (or chose to): records it. If a cashback for it
+ * is found on Stripe, that is recorded instead.
+ */
+export async function markRewardPaidManually(customer: string, referredSession: string, deps: Deps = {}): Promise<PayResult> {
+  const { nowMs, settings, row, records, write, recorded } = await context(customer, referredSession, deps);
+  if (!row || row.status === "holding" || row.status === "void") return { result: "not-due" };
+  if (row.status === "paid" || (await recorded(customer, referredSession))) return { result: "already-paid" };
+  const stripe = deps.stripe === undefined ? stripeClient() : deps.stripe;
+  if (stripe) {
+    const done = existingCashback(await candidatePayments(stripe, records, row, rewardsFor(settings, row.offering).cashbackDays, nowMs), referredSession);
+    if (done) {
+      await write(customer, payoutOf(row, nowMs, "cashback", { stripeSession: done.stripeSession, refund: done.refund.id }));
+      return { result: "already-paid" };
+    }
+  }
+  const written = await write(customer, payoutOf(row, nowMs, "manual"));
+  return written === "created" ? { result: "paid", method: "manual" } : { result: "already-paid" };
+}

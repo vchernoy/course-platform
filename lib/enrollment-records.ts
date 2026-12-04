@@ -5,6 +5,7 @@ import yaml from "yaml";
 import { contentRoots, readContentFile } from "@/lib/content-roots";
 import { isIsoCalendarDate } from "./dates";
 import { isSafeSlug } from "@/lib/slug";
+import { REFERRAL_PAYOUTS_DIR, validateReferralPayout, type ReferralPayout } from "@/lib/referral-rewards";
 
 /**
  * Paid enrollments recorded by the Stripe webhook (#21): one YAML file per checkout, under
@@ -220,6 +221,11 @@ export function loadEnrollmentRecords(customer: string): EnrollmentRecord[] {
   return loadAllEnrollmentRecords(customer)
     .filter((r) => !r.refund)
     .map(({ refund: _refund, ...r }) => r);
+}
+
+/** Paid referral rewards (#24), by the referred checkout session id. */
+export function loadReferralPayouts(customer: string): Map<string, ReferralPayout> {
+  return new Map(loadValidated(customer, REFERRAL_PAYOUTS_DIR, validateReferralPayout, "referral-payouts").map((p) => [p.referredSession, p]));
 }
 
 /** Help-page questions (#98) of one offering, with their latest status, newest first. */
