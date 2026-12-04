@@ -14,6 +14,7 @@
  */
 import { createHash } from "node:crypto";
 import { Redis } from "@upstash/redis";
+import { isSafeSlug } from "@/lib/slug";
 
 type Env = Record<string, string | undefined>;
 
@@ -82,7 +83,7 @@ export async function referrersWithClicks(store: StatsStore, offering: string): 
 
 /** Courses this referrer has any clicks or sign-ups on (kept after enrollment closes). */
 export async function coursesWithClicks(store: StatsStore, referrer: string): Promise<string[]> {
-  return ((await store.smembers(`ap:refby:${referrer}`)) ?? []).filter((x) => /^[a-z0-9][a-z0-9-]{0,79}$/.test(x));
+  return ((await store.smembers(`ap:refby:${referrer}`)) ?? []).filter(isSafeSlug);
 }
 
 /** Top sources, most clicks first. */

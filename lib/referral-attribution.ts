@@ -7,13 +7,14 @@
  * (lib/referral-profile.ts). Which click counts (first or last) and for how long is a setting
  * (config/referrals.yaml); that choice is made at checkout, so both are kept.
  */
+import { isSafeSlug } from "@/lib/slug";
+
 export const REF_COOKIE = "cp_ref";
 /** Long enough for any window; the window itself is checked against each click's time. */
 export const REF_COOKIE_MAX_AGE = 365 * 24 * 3600;
 export const VISITOR_COOKIE = "cp_vid";
 /** The shape of a code, checkable without the secret: `<userId>.<16 chars>`. */
 export const REF_CODE_RE = /^user_[A-Za-z0-9]{10,64}\.[A-Za-z0-9_-]{16}$/;
-const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,79}$/;
 /** Courses kept in the cookie (the most recently clicked). */
 const MAX_COURSES = 4;
 
@@ -64,7 +65,7 @@ export function parseRefCookie(value: string | undefined): CookieEntry[] {
   const out: CookieEntry[] = [];
   for (const part of value.split("!").slice(0, MAX_COURSES)) {
     const [offering, c1, a1, s1, c2, a2, s2] = part.split("~");
-    if (!offering || !SLUG_RE.test(offering) || out.some((e) => e.offering === offering)) continue;
+    if (!offering || !isSafeSlug(offering) || out.some((e) => e.offering === offering)) continue;
     const first = { code: c1 ?? "", at: Number(a1), sig: s1 ?? "" };
     const last = { code: c2 ?? "", at: Number(a2), sig: s2 ?? "" };
     if (touchOk(first) && touchOk(last)) out.push({ offering, first, last });
@@ -78,7 +79,7 @@ export function serializeRefCookie(entries: readonly CookieEntry[]): string {
 
 /** The cookie after a (signed) click: the first click on a course is kept, the last one replaced. */
 export function withClick(entries: readonly CookieEntry[], offering: string, touch: Touch): CookieEntry[] {
-  if (!SLUG_RE.test(offering) || !touchOk(touch)) return [...entries];
+  if (!isSafeSlug(offering) || !touchOk(touch)) return [...entries];
   const prev = entries.find((e) => e.offering === offering);
   const entry: CookieEntry = { offering, first: prev?.first ?? touch, last: touch };
   return [entry, ...entries.filter((e) => e.offering !== offering)].slice(0, MAX_COURSES);
@@ -87,7 +88,7 @@ export function withClick(entries: readonly CookieEntry[], offering: string, tou
 /** The course of a `/p/<course>` path (the landing page only), or null. */
 export function landingOffering(pathname: string): string | null {
   const m = /^\/p\/([^/]+)\/?$/.exec(pathname);
-  return m && SLUG_RE.test(m[1]!) ? m[1]! : null;
+  return m && isSafeSlug(m[1]!) ? m[1]! : null;
 }
 
 /** In the profile: the referrer's user id instead of the code. */
@@ -102,7 +103,7 @@ export function profileReferrals(meta: unknown): Record<string, ProfileEntry> {
   const raw = meta && typeof meta === "object" ? (meta as Record<string, unknown>).referrals : undefined;
   if (!raw || typeof raw !== "object") return out;
   for (const [offering, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (!SLUG_RE.test(offering) || !v || typeof v !== "object") continue;
+    if (!isSafeSlug(offering) || !v || typeof v !== "object") continue;
     const t = (x: unknown): ProfileTouch | null => {
       const o = x as { referrer?: unknown; at?: unknown } | null;
       return o && typeof o.referrer === "string" && USER_ID.test(o.referrer) && Number.isSafeInteger(o.at) && (o.at as number) > 0

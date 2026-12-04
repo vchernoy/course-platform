@@ -13,6 +13,7 @@
  *   offerings:                # per course, overriding the keys above (not the lists)
  *     my-course: { attribution: last, windowDays: 30 }
  */
+import { isSafeSlug } from "@/lib/slug";
 import { normalizeEmail } from "@/lib/students";
 import type { Attribution } from "@/lib/referral-attribution";
 
@@ -31,7 +32,6 @@ export const DEFAULT_REFERRAL_SETTINGS: ReferralSettings = { ...DEFAULT_REFERRAL
 
 const SHARE = new Set<ShareRule>(["enrolled", "enrolledAny", "approved", "anyone"]);
 const ELIGIBLE = new Set<EligibleRule>(["newCustomers", "newAccounts"]);
-const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const fail = (where: string, msg: string): never => {
@@ -83,7 +83,7 @@ export function parseReferralSettingsFile(raw: unknown): ReferralSettingsFile {
   if (raw.offerings !== undefined && raw.offerings !== null) {
     if (!isObj(raw.offerings)) fail("offerings", "must be a mapping of course slug to settings");
     for (const [slug, v] of Object.entries(raw.offerings as Record<string, unknown>)) {
-      if (!SLUG_RE.test(slug)) fail(`offerings.${slug}`, "is not a course slug");
+      if (!isSafeSlug(slug)) fail(`offerings.${slug}`, "is not a course slug");
       if (!isObj(v)) fail(`offerings.${slug}`, "must be a mapping");
       const o = v as Record<string, unknown>;
       for (const k of ["promoters", "disabled", "offerings"]) if (k in o) fail(`offerings.${slug}.${k}`, "can only be set at the top level");

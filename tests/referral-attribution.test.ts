@@ -64,6 +64,10 @@ describe("referral clicks in the cookie", () => {
     assert.equal(landingOffering("/p/spring/"), "spring");
     assert.equal(landingOffering("/p/spring/checkout"), null);
     assert.equal(landingOffering("/offerings/spring"), null);
+    const long = "a".repeat(120);
+    assert.equal(landingOffering(`/p/${long}`), long, "the full slug length (lib/slug.ts)");
+    assert.equal(landingOffering(`/p/${long}a`), null);
+    assert.equal(landingOffering("/p/bad--slug"), null);
   });
 });
 
