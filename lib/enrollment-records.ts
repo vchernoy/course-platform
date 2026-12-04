@@ -35,6 +35,8 @@ export type EnrollmentRecord = {
   codes?: string[];
   /** Clerk user id of who referred this buyer with a referral link (#24; lib/referrals.ts). */
   referredBy?: string;
+  /** The buyer ticked "email me about future classes" at checkout: consent to the mailing list (Kit). */
+  newsOptIn?: true;
   stripeSession: string;
   source: "stripe";
 };
@@ -160,6 +162,10 @@ export function validateEnrollmentRecord(raw: unknown): EnrollmentRecord {
   if (r.referredBy !== undefined) {
     if (typeof r.referredBy !== "string" || !/^user_[A-Za-z0-9]{10,64}$/.test(r.referredBy)) throw new Error("referredBy must be a user id");
     out.referredBy = r.referredBy;
+  }
+  if (r.newsOptIn !== undefined) {
+    if (r.newsOptIn !== true) throw new Error("newsOptIn must be true when set");
+    out.newsOptIn = true;
   }
   return out;
 }

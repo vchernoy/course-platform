@@ -18,6 +18,7 @@ import { REF_COOKIE } from "@/lib/referral-attribution";
 import { loadReferralSettings, referralDiscountRule, referralsWithCookie, referrerForPurchase } from "@/lib/referral-profile";
 import { canAccessOfferingNow, canEditOffering, getCurrentUserEmail, viewAsFor } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
+import { kitApiKey } from "@/lib/kit";
 import type { OfferingEnrollment } from "@/lib/offerings";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { stripeCheckoutConfigured } from "@/lib/stripe";
@@ -90,7 +91,8 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
   } catch (e) {
     console.error(`[discounts] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
   }
-  return { signedIn: true, enrolled, paymentsReady, price };
+  // The "email me about future classes" box, only when this customer has a mailing list (Kit).
+  return { signedIn: true, enrolled, paymentsReady, price, ...(customer && kitApiKey(customer) ? { newsletter: true } : {}) };
 }
 
 type Props = {

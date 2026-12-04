@@ -50,6 +50,8 @@ export type CreditEnrollment = {
   until?: string;
   /** Other discounts that applied before the credit (they count as used, like on a paid record). */
   discounts?: string[];
+  /** Ticked "email me about future classes" (consent to the mailing list). */
+  newsOptIn?: true;
   source: "credit";
 };
 
@@ -133,6 +135,10 @@ export function validateCreditEnrollment(raw: unknown): CreditEnrollment {
     if (!Array.isArray(r.discounts) || !r.discounts.every((x) => typeof x === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(x))) throw new Error("discounts must be a list of ids");
     if (r.discounts.length) out.discounts = r.discounts as string[];
   }
+  if (r.newsOptIn !== undefined) {
+    if (r.newsOptIn !== true) throw new Error("newsOptIn must be true when set");
+    out.newsOptIn = true;
+  }
   return out;
 }
 
@@ -163,6 +169,7 @@ export function serializeCreditEnrollment(e: CreditEnrollment): string {
     `enrolledAt: "${e.enrolledAt}"`,
     ...(e.until ? [`until: "${e.until}"`] : []),
     ...(e.discounts?.length ? [`discounts: [${e.discounts.map(q).join(", ")}]`] : []),
+    ...(e.newsOptIn ? ["newsOptIn: true"] : []),
     "source: credit",
     "",
   ].join("\n");
