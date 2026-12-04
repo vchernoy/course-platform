@@ -27,6 +27,7 @@ const PAID_MESSAGES: Record<string, string> = {
   cashback: "Paid as cashback (a partial refund on the referrer's own payment).",
   manual: "Recorded as paid by hand.",
   already: "That reward was already paid; its record is in place.",
+  pending: "Stripe is still processing that cashback; it is recorded once it succeeds. Try again in a few minutes.",
   "not-due": "That reward isn't due (still in the hold, refunded, or not found).",
   "no-cashback": "Couldn't pay it as cashback",
   unavailable: "Paying rewards isn't available right now",

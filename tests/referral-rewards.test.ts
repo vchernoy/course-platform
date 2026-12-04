@@ -194,7 +194,7 @@ describe("cashback", () => {
   function fakeStripe(payments: Record<string, { pi: string; amount: number }>) {
     const refunds = new Map<string, { id: string; amount: number; metadata: Record<string, string>; status: string; created: number }[]>();
     const keys = new Map<string, string>();
-    const calls = { refunds: 0 };
+    const calls = { refunds: 0, nextStatus: "succeeded" };
     const stripe = {
       checkout: { sessions: { retrieve: async (id: string) => ({ id, payment_intent: payments[id]!.pi }) } },
       paymentIntents: {
@@ -210,7 +210,8 @@ describe("cashback", () => {
           const existing = keys.get(opts.idempotencyKey);
           if (existing) return [...refunds.values()].flat().find((r) => r.id === existing)!;
           calls.refunds++;
-          const r = { id: `re_${"X".repeat(10)}${calls.refunds}`, amount: params.amount, metadata: params.metadata, status: "succeeded", created: T0 / 1000 };
+          const r = { id: `re_${"X".repeat(10)}${calls.refunds}`, amount: params.amount, metadata: params.metadata, status: calls.nextStatus, created: T0 / 1000 };
+          calls.nextStatus = "succeeded";
           refunds.set(params.payment_intent, [...(refunds.get(params.payment_intent) ?? []), r]);
           keys.set(opts.idempotencyKey, r.id);
           return r;
@@ -303,6 +304,18 @@ describe("cashback", () => {
     assert.deepEqual(await markRewardPaidManually("c", referred.stripeSession, deps), { result: "not-due" });
     assert.equal(fake.calls.refunds, 0);
     assert.equal(written.length, 0);
+  });
+  it("records a cashback only once Stripe says it succeeded; a failed one is tried again", async () => {
+    const { referred, fake, written, deps } = setup();
+    fake.calls.nextStatus = "pending";
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, deps), { result: "pending" });
+    assert.equal(written.length, 0);
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, deps), { result: "pending" });
+    assert.deepEqual(await markRewardPaidManually("c", referred.stripeSession, deps), { result: "pending" });
+    fake.refunds.get("pi_REFERRER0001")![0]!.status = "failed";
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, deps), { result: "paid", method: "cashback" });
+    assert.equal(fake.calls.refunds, 2);
+    assert.equal(written.length, 1);
   });
   it("doesn't pay rewards still in the hold", async () => {
     const { deps } = setup();

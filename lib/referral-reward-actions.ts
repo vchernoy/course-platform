@@ -9,7 +9,7 @@ import { loadReferralRewards, markRewardPaidManually, payRewardAsCashback, type 
 import { isSafeSlug } from "@/lib/slug";
 
 /** ?paid= states shown on the admin referrals page. */
-export type PaidState = "cashback" | "manual" | "already" | "not-due" | "no-cashback" | "unavailable" | "error" | "batch";
+export type PaidState = "cashback" | "manual" | "already" | "pending" | "not-due" | "no-cashback" | "unavailable" | "error" | "batch";
 
 const SESSION_RE = /^cs_(test|live)_[A-Za-z0-9]{10,200}$/;
 

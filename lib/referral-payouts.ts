@@ -28,6 +28,8 @@ export function loadReferralRewards(customer: string, nowMs: number = Date.now()
 export type PayResult =
   | { result: "paid"; method: "cashback" | "manual" }
   | { result: "already-paid" }
+  /** A cashback refund Stripe hasn't finished: nothing is recorded until it succeeds; try again later. */
+  | { result: "pending" }
   | { result: "not-due" }
   | { result: "no-cashback"; reason: string }
   | { result: "unavailable"; reason: string };
@@ -81,13 +83,23 @@ async function referredStillPaid(stripe: StripeLike, referredSession: string): P
   return Boolean(charge && charge.paid && !charge.refunded && charge.amount_refunded === 0 && !charge.disputed);
 }
 
-/** A cashback already made for this reward (found on the referrer's payments), if any. */
-function existingCashback(cands: readonly Candidate[], referredSession: string): { stripeSession: string; refund: Stripe.Refund } | null {
+/**
+ * Cashbacks already made for this reward (found on the referrer's payments): a succeeded one, one
+ * Stripe is still processing, and how many failed (each retry gets a new idempotency key).
+ */
+function existingCashback(cands: readonly Candidate[], referredSession: string) {
+  let succeeded: { stripeSession: string; refund: Stripe.Refund } | null = null;
+  let pending = false;
+  let failed = 0;
   for (const c of cands) {
-    const refund = c.refunds.find((x) => x.metadata?.kind === REWARD_REFUND_KIND && x.metadata?.referred_session === referredSession && x.status !== "failed" && x.status !== "canceled");
-    if (refund) return { stripeSession: c.stripeSession, refund };
+    for (const x of c.refunds) {
+      if (x.metadata?.kind !== REWARD_REFUND_KIND || x.metadata?.referred_session !== referredSession) continue;
+      if (x.status === "succeeded") succeeded ??= { stripeSession: c.stripeSession, refund: x };
+      else if (x.status === "failed" || x.status === "canceled") failed++;
+      else pending = true;
+    }
   }
-  return null;
+  return { succeeded, pending, failed };
 }
 
 function payoutOf(row: RewardRow, nowMs: number, method: ReferralPayout["method"], cashback?: ReferralPayout["cashback"]): ReferralPayout {
@@ -120,12 +132,14 @@ export async function payRewardAsCashback(customer: string, referredSession: str
   const stripe = deps.stripe === undefined ? stripeClient() : deps.stripe;
   if (!stripe) return { result: "unavailable", reason: "Stripe is not configured" };
   const cands = await candidatePayments(stripe, records, row, rewardsFor(settings, row.offering).cashbackDays, nowMs);
-  const done = existingCashback(cands, referredSession);
-  if (done) {
+  const prior = existingCashback(cands, referredSession);
+  if (prior.succeeded) {
     // Paid before, but the record wasn't written (or not deployed yet): record it now.
+    const done = prior.succeeded;
     await write(customer, payoutOf(row, (done.refund.created ?? nowMs / 1000) * 1000, "cashback", { stripeSession: done.stripeSession, refund: done.refund.id }));
     return { result: "already-paid" };
   }
+  if (prior.pending) return { result: "pending" };
   if (!(await referredStillPaid(stripe, referredSession))) return { result: "not-due" };
   const recent = cands.filter((c) => c.recent && c.room >= row.amountMinor);
   if (!recent.length) return { result: "no-cashback", reason: cands.some((c) => c.recent) ? "no recent payment has room for it" : "no recent platform payment of the referrer's" };
@@ -144,7 +158,8 @@ export async function payRewardAsCashback(customer: string, referredSession: str
           amount: row.amountMinor,
           metadata: { kind: REWARD_REFUND_KIND, referred_session: referredSession, offering: row.offering },
         },
-        { idempotencyKey: `ap-referral-reward:${referredSession}` }
+        // A failed cashback can be tried again: each attempt after a failure gets its own key.
+        { idempotencyKey: `ap-referral-reward:${referredSession}:${prior.failed}` }
       );
     });
     if (got === "busy") busy = true;
@@ -155,6 +170,9 @@ export async function payRewardAsCashback(customer: string, referredSession: str
   }
   if (!sent) return { result: "no-cashback", reason: busy ? "another payout on the same payment is running; try again in a minute" : "no recent payment has room for it" };
   const { target, refund } = sent;
+  // Recorded as paid only once Stripe says it succeeded (card refunds usually do at once); a pending
+  // one is found and recorded by the next attempt, a failed one is tried again.
+  if (refund.status !== "succeeded") return refund.status === "failed" || refund.status === "canceled" ? { result: "no-cashback", reason: "Stripe refused the refund" } : { result: "pending" };
   try {
     await write(customer, payoutOf(row, nowMs, "cashback", { stripeSession: target.stripeSession, refund: refund.id }));
   } catch (e) {
@@ -174,11 +192,14 @@ export async function markRewardPaidManually(customer: string, referredSession: 
   if (row.status === "paid" || (await recorded(customer, referredSession))) return { result: "already-paid" };
   const stripe = deps.stripe === undefined ? stripeClient() : deps.stripe;
   if (stripe) {
-    const done = existingCashback(await candidatePayments(stripe, records, row, rewardsFor(settings, row.offering).cashbackDays, nowMs), referredSession);
-    if (done) {
+    const prior = existingCashback(await candidatePayments(stripe, records, row, rewardsFor(settings, row.offering).cashbackDays, nowMs), referredSession);
+    if (prior.succeeded) {
+      const done = prior.succeeded;
       await write(customer, payoutOf(row, nowMs, "cashback", { stripeSession: done.stripeSession, refund: done.refund.id }));
       return { result: "already-paid" };
     }
+    // A cashback in progress might still succeed: don't record a second payment over it.
+    if (prior.pending) return { result: "pending" };
   }
   if (stripe && !(await referredStillPaid(stripe, referredSession))) return { result: "not-due" };
   const written = await write(customer, payoutOf(row, nowMs, "manual"));
