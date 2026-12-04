@@ -4,7 +4,7 @@ import { Readable } from "node:stream";
 import { auth } from "@clerk/nextjs/server";
 import { isSafeSlug } from "@/lib/slug";
 import { canViewOffering, getCurrentUserEmail } from "@/lib/authz";
-import { mimeForFile, safeAssetFilePath } from "@/lib/offering-assets";
+import { assetSecurityHeaders, mimeForFile, safeAssetFilePath } from "@/lib/offering-assets";
 import { logDevWarning, logProdDiagnostic } from "@/lib/logger";
 
 type RouteCtx = { params: Promise<{ offeringSlug: string; path: string[] }> };
@@ -44,6 +44,7 @@ export async function GET(_req: Request, ctx: RouteCtx) {
       status: 200,
       headers: {
         "Content-Type": mimeForFile(filePath),
+        ...assetSecurityHeaders(filePath),
         "Cache-Control": "private, max-age=3600",
         "Content-Length": String(st.size),
       },
