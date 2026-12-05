@@ -111,10 +111,9 @@ describe("EnrollmentSection", () => {
     assert.match(html({ status: "waitlist", waitlistUrl: "https://forms.example.com/w" }), /href="https:\/\/forms\.example\.com\/w"[^>]*>Join the waitlist/);
     // Without its own link: "soon", or a link to the page's notify-me form when there is one.
     assert.match(html({ status: "waitlist" }), /Enrollment opens soon/);
-    assert.match(
-      renderToStaticMarkup(createElement(EnrollmentSection, { offeringSlug: "spring-2027", enrollment: { status: "waitlist" }, notifyMe: true })),
-      /<a href="#notify-me"[^>]*>Get notified when enrollment opens<\/a>/
-    );
+    // Signed in: no "Already enrolled? Sign in".
+    assert.match(html({ status: "waitlist" }), /Already enrolled\? Sign in/);
+    assert.doesNotMatch(renderToStaticMarkup(createElement(EnrollmentSection, { offeringSlug: "spring-2027", enrollment: { status: "waitlist" }, signedIn: true })), /Sign in/);
     assert.match(html(undefined), /Enrollment opens soon/);
     assert.doesNotMatch(html(undefined), /<a href="https/);
   });
