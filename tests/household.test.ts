@@ -1,0 +1,231 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { readHouseholdEvents, writeEnrollmentRecord, writeHouseholdEvent, writeRefundRecord } from "../lib/enrollment-writer";
+import { emailAccessUntil, emailHasOfferingAccess, loadStudentsForCustomer } from "../lib/students";
+import { kitSyncPlan } from "../lib/kit-sync";
+import { householdAccessRows, type EnrollmentRecord, type RefundRecord } from "../lib/enrollment-records";
+import { enrollmentReport, paidRowsCsv } from "../lib/enrollments-report";
+import { foldHousehold, householdEventPath, householdEventSeq, householdProblem, householdSeats, serializeHouseholdEvent, validateHouseholdEvent, type HouseholdEvent } from "../lib/household";
+import { payerRecord } from "../lib/household-payer";
+import { validateOfferingContent } from "../lib/offerings";
+import yaml from "yaml";
+
+const S = "cs_test_aaaaaaaaaaaa";
+const ev = (over: Partial<HouseholdEvent>): HouseholdEvent => ({ stripeSession: S, offering: "c", kind: "request", email: "pat@mail.net", relation: "spouse", at: "2027-03-02T10:00:00.000Z", by: "payer", ...over });
+const rec = (over: Partial<EnrollmentRecord & { refund?: RefundRecord }> = {}): EnrollmentRecord & { refund?: RefundRecord } => ({
+  email: "payer@mail.net",
+  name: "Alex Payer",
+  offering: "c",
+  paidAt: "2027-03-01T10:00:00.000Z",
+  stripeSession: S,
+  source: "stripe",
+  amount: 48000,
+  currency: "usd",
+  until: "2027-07-01",
+  ...over,
+});
+
+describe("household members (#96)", () => {
+  it("events: validated, stored without an email in the path, round-trip", () => {
+    const e = ev({ email: " Pat@Mail.net " });
+    const v = validateHouseholdEvent(e);
+    assert.equal(v.email, "pat@mail.net");
+    assert.equal(householdEventPath(v, 1), "config/household/cs_test_aaaaaaaaaaaa/0001.yaml");
+    assert.equal(householdEventSeq("0012.yaml"), 12);
+    assert.equal(householdEventSeq("x.yaml"), null);
+    assert.throws(() => householdEventPath(v, 0));
+    assert.deepEqual(validateHouseholdEvent(yaml.parse(serializeHouseholdEvent(v))), v);
+    assert.throws(() => validateHouseholdEvent({ ...e, kind: "grant" }));
+    assert.throws(() => validateHouseholdEvent({ ...e, relation: "cousin" }));
+    assert.throws(() => validateHouseholdEvent({ ...e, stripeSession: "x" }));
+    assert.throws(() => validateHouseholdEvent({ ...e, by: "someone" }));
+  });
+
+  it("fold: request → approve makes a member; decline, remove, re-request", () => {
+    const h = foldHousehold([
+      ev({}),
+      ev({ kind: "approve", at: "2027-03-03T00:00:00.000Z", by: "owner@x.com" }),
+      ev({ email: "kid@mail.net", relation: "child", at: "2027-03-04T00:00:00.000Z" }),
+      ev({ email: "kid@mail.net", relation: "child", kind: "decline", at: "2027-03-05T00:00:00.000Z", by: "owner@x.com" }),
+    ]).get(S)!;
+    assert.deepEqual(h.members.map((m) => [m.email, m.relation, m.requestedAt, m.approvedBy]), [["pat@mail.net", "spouse", "2027-03-02T10:00:00.000Z", "owner@x.com"]]);
+    assert.deepEqual(h.pending, []);
+    assert.deepEqual(h.declined.map((d) => d.email), ["kid@mail.net"]);
+
+    const later = foldHousehold([ev({}), ev({ kind: "approve", at: "2027-03-03T00:00:00.000Z", by: "owner@x.com" }), ev({ kind: "remove", at: "2027-03-06T00:00:00.000Z", by: "owner@x.com" })]).get(S)!;
+    assert.deepEqual(later.members, []);
+    // Out-of-order files are folded by time; an approve without a request (owner's direct add) works.
+    const direct = foldHousehold([ev({ kind: "approve", by: "owner@x.com", email: "mom@mail.net", relation: "parent" })]).get(S)!;
+    assert.deepEqual(direct.members.map((m) => [m.email, m.requestedAt]), [["mom@mail.net", undefined]]);
+    // An event can't move a payment to another offering.
+    const moved = foldHousehold([ev({}), ev({ offering: "other", kind: "approve", at: "2027-03-03T00:00:00.000Z", by: "owner@x.com" })]).get(S)!;
+    assert.deepEqual(moved.members, []);
+  });
+
+  it("access: members get the payer's offering and until; a refunded or missing payment grants nothing", () => {
+    const households = foldHousehold([ev({ kind: "approve", by: "owner@x.com" })]);
+    assert.deepEqual(householdAccessRows([rec()], households), [{ email: "pat@mail.net", offering: "c", until: "2027-07-01", joined: "2027-03-01", payer: "payer@mail.net" }]);
+    assert.deepEqual(householdAccessRows([], households), []); // refunded records aren't passed in
+    assert.deepEqual(householdAccessRows([rec({ offering: "other" })], households), []);
+  });
+
+  it("only the payer of a counting payment can ask", () => {
+    const records = [rec(), rec({ email: "x@mail.net", stripeSession: "cs_test_bbbbbbbbbbbb" })];
+    assert.equal(payerRecord(records, "c", "PAYER@mail.net")?.stripeSession, S);
+    assert.equal(payerRecord(records, "c", "pat@mail.net"), null); // a household member never paid
+    assert.equal(payerRecord(records, "other", "payer@mail.net"), null);
+  });
+
+  it("request rules: seats, own email, duplicates, existing access, sample domains", () => {
+    const base = { payerEmail: "payer@mail.net", email: "pat@mail.net", relation: "spouse", household: undefined, seats: 1, hasAccess: false, countPending: true };
+    assert.equal(householdProblem(base), null);
+    assert.match(householdProblem({ ...base, seats: 0 })!, /doesn't include/);
+    assert.match(householdProblem({ ...base, relation: "cousin" })!, /Choose/);
+    assert.match(householdProblem({ ...base, email: "payer@mail.net" })!, /own email/);
+    assert.match(householdProblem({ ...base, email: "a@example.com" })!, /real email/);
+    assert.match(householdProblem({ ...base, hasAccess: true })!, /already has access/);
+    const pending = foldHousehold([ev({ email: "kid@mail.net", relation: "child" })]).get(S);
+    assert.match(householdProblem({ ...base, household: pending })!, /already covers one/);
+    assert.match(householdProblem({ ...base, email: "kid@mail.net", household: pending })!, /already asked/);
+    // The owner approving the pending one: pending requests don't use the seat.
+    assert.equal(householdProblem({ ...base, email: "kid@mail.net", relation: "child", household: pending, countPending: false }), null);
+    const full = foldHousehold([ev({ kind: "approve", by: "o@x.com" })]).get(S);
+    assert.match(householdProblem({ ...base, email: "kid@mail.net", household: full, countPending: false })!, /already covers/);
+    assert.equal(householdProblem({ ...base, email: "kid@mail.net", household: full, seats: 2, countPending: false }), null);
+  });
+
+  it("offering.yaml householdSeats: default 1, 0 off, validated", () => {
+    const o = { title: "T", format: "course", modules: [{ slug: "m", title: "M", lessons: [{ slug: "l", title: "L" }] }] };
+    assert.equal(householdSeats(validateOfferingContent(o)), 1);
+    assert.equal(householdSeats(validateOfferingContent({ ...o, householdSeats: 0 })), 0);
+    assert.equal(householdSeats(validateOfferingContent({ ...o, householdSeats: 3 })), 3);
+    assert.throws(() => validateOfferingContent({ ...o, householdSeats: -1 }));
+    assert.throws(() => validateOfferingContent({ ...o, householdSeats: 1.5 }));
+  });
+
+  it("report: members under their payment, totals, request stats, CSV row per participant", () => {
+    const households = foldHousehold([
+      ev({}),
+      ev({ kind: "approve", at: "2027-03-03T00:00:00.000Z", by: "owner@x.com" }),
+      ev({ stripeSession: "cs_test_bbbbbbbbbbbb", email: "kid@mail.net", relation: "child" }),
+    ]);
+    const records = [
+      rec(),
+      rec({ email: "b@mail.net", stripeSession: "cs_test_bbbbbbbbbbbb", amount: 24000, listAmount: 48000, codes: ["HALF"], paidAt: "2027-03-02T00:00:00.000Z" }),
+      rec({ email: "r@mail.net", stripeSession: "cs_test_rrrrrrrrrrrr", refund: { stripeSession: "cs_test_rrrrrrrrrrrr", offering: "c", refundedAt: "2027-03-05T00:00:00.000Z", source: "stripe" } }),
+    ];
+    const r = enrollmentReport("c", records, { students: [] }, "2027-03-10", households);
+    assert.equal(r.counts.householdMembers, 1);
+    assert.equal(r.counts.participants, 3); // two active payers + one member
+    assert.deepEqual(r.gross, { usd: 48000 + 24000 + 48000 });
+    assert.deepEqual(r.refunds, { usd: 48000 });
+    assert.deepEqual(r.revenue, { usd: 72000 });
+    assert.deepEqual(r.average, { usd: 36000 });
+    assert.deepEqual(r.byDiscount, [{ id: "HALF", payments: 1, off: { usd: 24000 } }]);
+    // Stacked discounts: reported as their combination, not each with the whole saving.
+    const stacked = enrollmentReport("c", [rec({ amount: 8000, listAmount: 10000, discounts: ["ten-a", "ten-b"], codes: ["A"] })], { students: [] }, "2027-03-10");
+    assert.deepEqual(stacked.byDiscount, [{ id: "ten-a + ten-b", payments: 1, off: { usd: 2000 } }]);
+    assert.deepEqual(r.householdRequests.spouse, { asked: 1, approved: 1, declined: 0, pending: 0 });
+    assert.deepEqual(r.householdRequests.child, { asked: 1, approved: 0, declined: 0, pending: 1 });
+    const lines = paidRowsCsv(r.paid).trim().split("\n");
+    const member = lines.find((l) => l.startsWith('"pat@mail.net"'))!;
+    assert.match(member, /^"pat@mail.net","","household","spouse","payer@mail.net",/);
+    assert.equal(lines.length, 1 + 3 + 1);
+  });
+});
+
+describe("household events in a folder source: live state, serialized writes, access", () => {
+  let tmp: string;
+  const origCwd = process.cwd();
+  const put = (file: string, body: string) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, body, "utf8");
+  };
+  beforeEach(() => {
+    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "household-")));
+    process.chdir(tmp);
+    put(path.join(tmp, "config/sources.yaml"), "customers:\n  - id: acme\n    sources:\n      - dir: acme-content\n      - dir: acme-users\n        enrollments: true\n");
+    put(
+      path.join(tmp, "acme-content/content/offerings/c/offering.yaml"),
+      "title: C\nformat: course\nvisibility: public\nmodules:\n  - slug: m\n    title: M\n    lessons:\n      - slug: l\n        title: L\n"
+    );
+    put(path.join(tmp, "acme-content/content/offerings/c/m/l.mdx"), "Hi\n");
+    put(path.join(tmp, "acme-users/config/students.yaml"), "students:\n  - email: helper@example.com\n    offerings: [c]\n");
+  });
+  afterEach(() => {
+    process.chdir(origCwd);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("two changes racing for one number: the second is refused; members get access, a refund removes it", async () => {
+    await writeEnrollmentRecord("acme", { email: "payer@mail.net", offering: "c", until: "2099-01-01", paidAt: "2027-03-01T10:00:00.000Z", stripeSession: S, source: "stripe" });
+    let live = await readHouseholdEvents("acme", S);
+    assert.deepEqual(live, { events: [], nextSeq: 1 });
+    // Both owners read the same empty household, then both try to approve someone into the one seat.
+    assert.equal(await writeHouseholdEvent("acme", ev({ kind: "approve", by: "a@x.com" }), live.nextSeq), "created");
+    assert.equal(await writeHouseholdEvent("acme", ev({ kind: "approve", by: "b@x.com", email: "kid@mail.net", relation: "child" }), live.nextSeq), "exists");
+    live = await readHouseholdEvents("acme", S);
+    assert.equal(live.nextSeq, 2);
+    assert.deepEqual(foldHousehold(live.events).get(S)!.members.map((m) => m.email), ["pat@mail.net"]);
+    assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), true);
+    assert.equal(emailAccessUntil("pat@mail.net", "c"), "2099-01-01");
+    assert.equal(emailHasOfferingAccess("kid@mail.net", "c"), false);
+    await writeRefundRecord("acme", { stripeSession: S, offering: "c", refundedAt: "2027-03-05T00:00:00.000Z", source: "stripe" });
+    assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), false);
+  });
+
+  it("household members have access, but never go into the mailing-list import", async () => {
+    await writeEnrollmentRecord("acme", { email: "payer@mail.net", offering: "c", until: "2099-01-01", paidAt: "2027-03-01T10:00:00.000Z", stripeSession: S, source: "stripe" });
+    await writeHouseholdEvent("acme", ev({ kind: "approve", by: "a@x.com" }), 1);
+    // A discount group by course history would otherwise pull them in.
+    put(path.join(tmp, "acme-users/config/discounts.yaml"), "groups:\n  past:\n    offerings: [c]\ndiscounts: []\n");
+    assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), true);
+    assert.ok(loadStudentsForCustomer("acme").students.some((x) => x.email === "pat@mail.net"));
+    // Same recordings window as the payer: joined on the payment day.
+    assert.deepEqual(loadStudentsForCustomer("acme").students.find((x) => x.email === "pat@mail.net")?.recordings, { c: [{ joined: "2027-03-01" }] });
+    assert.ok(!loadStudentsForCustomer("acme", { household: false }).students.some((x) => x.email === "pat@mail.net"));
+    assert.ok(!kitSyncPlan("acme").has("pat@mail.net"));
+  });
+});
+
+describe("household events in a GitHub source: read now, not from the deploy", () => {
+  let tmp: string;
+  const origCwd = process.cwd();
+  beforeEach(() => {
+    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "household-gh-")));
+    process.chdir(tmp);
+    fs.mkdirSync(path.join(tmp, "config"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, "config/sources.yaml"),
+      "customers:\n  - id: acme\n    sources:\n      - repo: acme/users\n        ref: main\n        path: data\n        tokenEnv: GITHUB_TOKEN_ACME\n        enrollments:\n          tokenEnv: GITHUB_TOKEN_ENROLLMENTS_ACME\n"
+    );
+  });
+  afterEach(() => {
+    process.chdir(origCwd);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+  const env = { GITHUB_TOKEN_ENROLLMENTS_ACME: "ghp_writer" };
+
+  it("lists and reads the payment's event files with the write token", async () => {
+    const urls: string[] = [];
+    const fake = (async (url: string) => {
+      urls.push(url);
+      if (url.endsWith("?ref=main") && url.includes(`/household/${S}?`)) {
+        return Response.json([{ name: "0001.yaml", type: "file" }, { name: "notes.md", type: "file" }, { name: "0003.yaml", type: "file" }]);
+      }
+      if (url.includes("0001.yaml")) return new Response(serializeHouseholdEvent(ev({})));
+      if (url.includes("0003.yaml")) return new Response(serializeHouseholdEvent(ev({ kind: "approve", at: "2027-03-03T00:00:00.000Z", by: "o@x.com" })));
+      return new Response("", { status: 404 });
+    }) as unknown as typeof fetch;
+    const live = await readHouseholdEvents("acme", S, { fetch: fake, env });
+    assert.equal(live.nextSeq, 4);
+    assert.equal(live.events.length, 2);
+    assert.equal(urls[0], `https://api.github.com/repos/acme/users/contents/data/config/household/${S}?ref=main`);
+    const none = (async () => new Response("", { status: 404 })) as unknown as typeof fetch;
+    assert.deepEqual(await readHouseholdEvents("acme", S, { fetch: none, env }), { events: [], nextSeq: 1 });
+    await assert.rejects(readHouseholdEvents("acme", S, { fetch: none, env: {} }), /not set/);
+  });
+});

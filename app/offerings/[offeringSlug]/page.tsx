@@ -24,6 +24,10 @@ import { compileAnnouncementMarkdown } from "@/lib/mdx-lesson-compile";
 import { loadOfferingResources } from "@/lib/offering-resources";
 import { hasRuNotes } from "@/lib/ru-notes";
 import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
+import { HouseholdSection } from "@/components/course/HouseholdSection";
+import { loadEnrollmentRecords, loadHouseholds } from "@/lib/enrollment-records";
+import { householdSeats, type Household } from "@/lib/household";
+import { payerRecord } from "@/lib/household-payer";
 import { getCurrentUserEmail, hasPaidAccessGrant, loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
 import { loadStudentsForCustomer, todayUtc } from "@/lib/students";
@@ -31,6 +35,7 @@ import { formatRecordingsDate, isLimitedVideo, viewerRecordings } from "@/lib/re
 
 type Props = {
   params: Promise<{ offeringSlug: string }>;
+  searchParams?: Promise<{ household?: string | string[] }>;
 };
 
 function formatBadgeLabel(format: OfferingFormat): string {
@@ -53,8 +58,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   }
 }
 
-export default async function OfferingOverviewPage({ params }: Props) {
+export default async function OfferingOverviewPage({ params, searchParams }: Props) {
   const { offeringSlug } = await params;
+  const householdResult = (await searchParams)?.household;
 
   if (!isSafeSlug(offeringSlug)) {
     notFound();
@@ -131,6 +137,17 @@ export default async function OfferingOverviewPage({ params }: Props) {
     ? `/offerings/${offeringSlug}/${first.lessonSlug}`
     : `/offerings/${offeringSlug}/lesson-1`;
 
+  // Household members (#96): only the payer of this offering sees the section.
+  let householdBox: { seats: number; household: Household | undefined } | null = null;
+  try {
+    const seats = householdSeats(loadOffering(offeringSlug));
+    const customer = customerOfOffering(offeringSlug);
+    const me = await getCurrentUserEmail();
+    const paid = seats > 0 && customer && me ? payerRecord(loadEnrollmentRecords(customer), offeringSlug, me) : null;
+    if (paid && customer) householdBox = { seats, household: loadHouseholds(customer).get(paid.stripeSession) };
+  } catch (e) {
+    console.error(`[household] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
+  }
   // Telegram group (#97): shown when the offering has one and the bot is configured; the route
   // checks access again on click.
   const telegramGroup = Boolean(loadOffering(offeringSlug).telegram && telegramConfig());
@@ -279,6 +296,14 @@ export default async function OfferingOverviewPage({ params }: Props) {
       </section>
 
       <section className="mt-12 space-y-6 border-t border-zinc-200 pt-10">
+        {householdBox ? (
+          <HouseholdSection
+            offering={offeringSlug}
+            seats={householdBox.seats}
+            household={householdBox.household}
+            result={typeof householdResult === "string" ? householdResult : undefined}
+          />
+        ) : null}
         <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
           <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">
             Resources

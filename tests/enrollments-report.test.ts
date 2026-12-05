@@ -30,7 +30,7 @@ describe("enrollment report", () => {
     assert.deepEqual(r.paid.map((p) => [p.email, p.status]), [["b@x.com", "active"], ["a@x.com", "active"], ["c@x.com", "expired"], ["d@x.com", "refunded"]]);
     assert.equal(r.paid[3]!.refundedAt, "2027-03-09T00:00:00.000Z");
     assert.deepEqual(r.manual, [{ email: "helper@x.com", status: "active" }, { email: "old@x.com", until: "2026-01-01", status: "expired" }]);
-    assert.deepEqual(r.counts, { active: 2, expired: 1, refunded: 1, manualActive: 1 });
+    assert.deepEqual(r.counts, { active: 2, expired: 1, refunded: 1, manualActive: 1, householdMembers: 0, participants: 2 });
   });
 
   it("revenue leaves refunds out", () => {
@@ -40,8 +40,8 @@ describe("enrollment report", () => {
   it("CSV quotes every field and defuses spreadsheet formulas", () => {
     const csv = paidRowsCsv([{ ...r.paid[0]!, name: '=HYPERLINK("x")' }]);
     const [head, row] = csv.trim().split("\n");
-    assert.match(head!, /^email,name,paid_at,amount/);
-    assert.match(row!, /^"b@x.com","'=HYPERLINK\(""x""\)","2027-03-05T10:00:00.000Z","240.00","usd","480.00","xl-alumni-half","HALF","2027-07-05","active"/);
+    assert.match(head!, /^email,name,role,relation,payer_email,paid_at,amount/);
+    assert.match(row!, /^"b@x.com","'=HYPERLINK\(""x""\)","payer","","","2027-03-05T10:00:00.000Z","240.00","usd","480.00","xl-alumni-half","HALF","2027-07-05","active"/);
   });
 
   it("only owners see enrollments", () => {

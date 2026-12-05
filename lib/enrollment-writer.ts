@@ -12,6 +12,7 @@ import {
   type EnrollmentRecord,
   type RefundRecord,
 } from "@/lib/enrollment-records";
+import { HOUSEHOLD_DIR, householdEventPath, householdEventSeq, serializeHouseholdEvent, validateHouseholdEvent, type HouseholdEvent } from "@/lib/household";
 import {
   DAILY_LIMIT,
   questionId,
@@ -67,6 +68,79 @@ export async function writeEnrollmentRecord(
 export async function writeRefundRecord(customer: string, refund: RefundRecord, deps: WriteDeps = {}): Promise<"created" | "exists"> {
   validateRefundRecord(refund);
   return writeNewFile(customer, refundRecordPath(refund), serializeRefundRecord(refund), `Refund ${refund.offering} (Stripe ${refund.stripeSession})`, deps);
+}
+
+/**
+ * The household events of one payment as they are stored now (not as of the last deploy), and the
+ * number the next event takes. Read from the same source writes go to: the folder, or GitHub.
+ */
+export async function readHouseholdEvents(
+  customer: string,
+  stripeSession: string,
+  deps: WriteDeps = {}
+): Promise<{ events: HouseholdEvent[]; nextSeq: number }> {
+  if (!/^cs_(test|live)_[A-Za-z0-9]{10,200}$/.test(stripeSession)) throw new Error("not a checkout session id");
+  const projectRoot = deps.projectRoot ?? process.cwd();
+  const source = enrollmentsSource(customer, projectRoot);
+  if (!source) throw new Error(`customer ${customer} has no source with "enrollments:" in sources.yaml`);
+  const dir = `${HOUSEHOLD_DIR}/${stripeSession}`;
+  const files: { name: string; text: string }[] = [];
+  if (source.type === "dir") {
+    const full = path.join(/*turbopackIgnore: true*/ sourceRootDir(projectRoot, customer, source), dir);
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(/*turbopackIgnore: true*/ full);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    }
+    for (const name of names) {
+      if (householdEventSeq(name) === null) continue;
+      const file = path.join(/*turbopackIgnore: true*/ full, name);
+      if (!fs.lstatSync(/*turbopackIgnore: true*/ file).isFile()) continue;
+      files.push({ name, text: fs.readFileSync(/*turbopackIgnore: true*/ file, "utf8") });
+    }
+  } else {
+    const env = deps.env ?? process.env;
+    const fetchImpl = deps.fetch ?? fetch;
+    const tokenEnv = source.enrollments?.tokenEnv;
+    const token = tokenEnv ? env[tokenEnv]?.trim() : undefined;
+    if (!token) throw new Error(`enrollments token ${tokenEnv ?? "(none)"} is not set`);
+    const repoPath = source.path ? `${source.path}/${dir}` : dir;
+    const base = `https://api.github.com/repos/${source.repo}/contents/${repoPath.split("/").map(encodeURIComponent).join("/")}`;
+    const ref = source.ref ? `?ref=${encodeURIComponent(source.ref)}` : "";
+    const headers = { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "course-platform" };
+    const list = await fetchImpl(`${base}${ref}`, { headers, cache: "no-store" });
+    if (list.status !== 404) {
+      if (!list.ok) throw new Error(`GitHub listing of household events failed (HTTP ${list.status})`);
+      const entries = (await list.json()) as { name?: string; type?: string }[];
+      for (const entry of Array.isArray(entries) ? entries : []) {
+        if (entry.type !== "file" || !entry.name || householdEventSeq(entry.name) === null) continue;
+        const res = await fetchImpl(`${base}/${encodeURIComponent(entry.name)}${ref}`, { headers: { ...headers, accept: "application/vnd.github.raw" }, cache: "no-store" });
+        if (!res.ok) throw new Error(`GitHub read of a household event failed (HTTP ${res.status})`);
+        files.push({ name: entry.name, text: await res.text() });
+      }
+    }
+  }
+  const events: HouseholdEvent[] = [];
+  let maxSeq = 0;
+  for (const f of files) {
+    maxSeq = Math.max(maxSeq, householdEventSeq(f.name)!);
+    try {
+      const e = validateHouseholdEvent(yaml.parse(f.text));
+      if (e.stripeSession === stripeSession) events.push(e);
+    } catch (err) {
+      console.error(`[household] skipped ${stripeSession}/${f.name}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return { events, nextSeq: maxSeq + 1 };
+}
+
+/**
+ * Writes one household event (#96) as number `seq` of its payment; never overwrites, so "exists" means
+ * another change took that number first (re-read and try again). No email in the commit message.
+ */
+export async function writeHouseholdEvent(customer: string, event: HouseholdEvent, seq: number, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  return writeNewFile(customer, householdEventPath(event, seq), serializeHouseholdEvent(event), `Household ${event.kind} for ${event.offering} (Stripe ${event.stripeSession})`, deps);
 }
 
 /**

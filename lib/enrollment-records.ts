@@ -5,6 +5,7 @@ import yaml from "yaml";
 import { contentRoots, readContentFile } from "@/lib/content-roots";
 import { isIsoCalendarDate } from "./dates";
 import { isSafeSlug } from "@/lib/slug";
+import { foldHousehold, HOUSEHOLD_DIR, validateHouseholdEvent, type Household, type HouseholdEvent } from "@/lib/household";
 import { CREDIT_ENROLLMENTS_DIR, CREDITS_DIR, validateCredit, validateCreditEnrollment, type Credit, type CreditEnrollment } from "@/lib/credits";
 import { REFERRAL_PAYOUTS_DIR, validateReferralPayout, type ReferralPayout } from "@/lib/referral-rewards";
 
@@ -237,6 +238,31 @@ export function loadEnrollmentRecords(customer: string): EnrollmentRecord[] {
     .map(({ refund: _refund, ...r }) => r);
 }
 
+/** Household events (#96) of the customer, as written; see lib/household.ts. */
+export function loadHouseholdEvents(customer: string): HouseholdEvent[] {
+  return loadValidated(customer, HOUSEHOLD_DIR, validateHouseholdEvent, "household");
+}
+
+/** The current household of every payment of the customer, by checkout session id. */
+export function loadHouseholds(customer: string): Map<string, Household> {
+  return foldHousehold(loadHouseholdEvents(customer));
+}
+
+/**
+ * Household members who have access: members of a payment that still counts (not refunded), with the
+ * payer's offering, `until` and payment day
+ * (`joined`, for limited recordings). A household whose payment record is missing or for another offering
+ * grants nothing.
+ */
+export function householdAccessRows(records: readonly EnrollmentRecord[], households: ReadonlyMap<string, Household>): { email: string; offering: string; until?: string; joined: string; payer: string }[] {
+  const out: { email: string; offering: string; until?: string; joined: string; payer: string }[] = [];
+  for (const r of records) {
+    const h = households.get(r.stripeSession);
+    if (!h || h.offering !== r.offering) continue;
+    for (const m of h.members) out.push({ email: m.email, offering: r.offering, ...(r.until ? { until: r.until } : {}), joined: r.paidAt.slice(0, 10), payer: r.email });
+  }
+  return out;
+}
 /** Paid referral rewards (#24), by the referred checkout session id. */
 export function loadReferralPayouts(customer: string): Map<string, ReferralPayout> {
   return new Map(loadValidated(customer, REFERRAL_PAYOUTS_DIR, validateReferralPayout, "referral-payouts").map((p) => [p.referredSession, p]));

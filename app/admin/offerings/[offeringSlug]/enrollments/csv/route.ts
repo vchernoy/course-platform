@@ -1,7 +1,7 @@
 import { canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
-import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
+import { loadAllEnrollmentRecords, loadHouseholds } from "@/lib/enrollment-records";
 import { enrollmentReport, paidRowsCsv } from "@/lib/enrollments-report";
 import { isSafeSlug } from "@/lib/slug";
 import { loadManualStudentsForCustomer, todayUtc } from "@/lib/students";
@@ -13,7 +13,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ off
   if (!canAdminSeeEnrollments(await getCurrentUserEmail(), offeringSlug)) return new Response("Forbidden", { status: 403 });
   const customer = customerOfOffering(offeringSlug);
   if (!customer) return new Response("Not found", { status: 404 });
-  const report = enrollmentReport(offeringSlug, loadAllEnrollmentRecords(customer), loadManualStudentsForCustomer(customer), todayUtc());
+  const report = enrollmentReport(offeringSlug, loadAllEnrollmentRecords(customer), loadManualStudentsForCustomer(customer), todayUtc(), loadHouseholds(customer));
   return new Response(paidRowsCsv(report.paid), {
     headers: {
       "content-type": "text/csv; charset=utf-8",
