@@ -31,7 +31,7 @@ describe("course glossary", () => {
     expect(findTerm(glossary, "bond")).toBeUndefined();
   });
 
-  it("groups by section in order of appearance, A–Z inside; no-section terms first", () => {
+  it("groups by section in order of appearance, file order inside; no-section terms first", () => {
     expect(glossarySections(glossary).map((s) => [s.section, s.terms.map((t) => t.en)])).toEqual([
       [null, ["equity"]],
       ["Funds", ["exchange-traded fund", "index fund"]],

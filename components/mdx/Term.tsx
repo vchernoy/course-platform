@@ -59,7 +59,7 @@ export function createGlossaryComponents(offeringSlug: string, glossary: Glossar
     );
   }
 
-  /** Every term of the course (or of one section), by section, A–Z. */
+  /** Every term of the course (or of one section), by section, in the order of glossary.yaml. */
   function GlossaryList({ section }: { section?: string }) {
     const sections = glossarySections(glossary, section);
     if (!sections.length) return null;

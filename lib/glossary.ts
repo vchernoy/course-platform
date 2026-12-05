@@ -108,7 +108,7 @@ export function findTerm(glossary: Glossary, name: string): GlossaryTerm | undef
   return undefined;
 }
 
-/** Sections in the order they first appear; terms in each sorted A–Z (terms without a section come first). */
+/** Sections in the order they first appear, terms in file order (terms without a section come first). */
 export function glossarySections(glossary: Glossary, only?: string): { section: string | null; terms: GlossaryTerm[] }[] {
   const order: (string | null)[] = [];
   const by = new Map<string | null, GlossaryTerm[]>();
@@ -122,7 +122,7 @@ export function glossarySections(glossary: Glossary, only?: string): { section: 
     by.get(s)!.push(t);
   }
   order.sort((a, b) => (a === null ? -1 : b === null ? 1 : 0));
-  return order.map((section) => ({ section, terms: [...by.get(section)!].sort((a, b) => a.en.localeCompare(b.en, "en", { sensitivity: "base" })) }));
+  return order.map((section) => ({ section, terms: by.get(section)! }));
 }
 
 /** The course's glossary.yaml, or an empty one when there is none. */

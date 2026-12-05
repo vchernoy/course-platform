@@ -187,7 +187,7 @@ Then in any lesson of the course:
 ```mdx
 Most investors start with <Term>ETFs</Term> rather than single <Term of="stock">equities</Term>.
 
-<Glossary />                    {/* every term, by section, A–Z */}
+<Glossary />                    {/* every term, by section, in file order */}
 <Glossary section="Funds" />    {/* one section */}
 ```
 
