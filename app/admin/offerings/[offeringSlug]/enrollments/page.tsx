@@ -9,6 +9,9 @@ import { accessChangeFor, latestAccessChanges, type AccessChange } from "@/lib/a
 import { changeAccessAction } from "@/lib/access-actions";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { giveCreditAction } from "@/lib/credit-actions";
+import { createDiscountCodeAction, stopDiscountCodeAction } from "@/lib/discount-code-actions";
+import { discountUses, loadDiscountsForCustomer } from "@/lib/discounts-load";
+import type { DiscountRule } from "@/lib/discounts";
 import { enrollmentReport, type EnrollmentStatus } from "@/lib/enrollments-report";
 import { formatMoney, loadOffering } from "@/lib/offerings";
 import { AdminHousehold } from "@/components/admin/AdminHousehold";
@@ -18,7 +21,7 @@ import { codeLinkRows, readCodeStats, type CodeLinkRow } from "@/lib/code-link-s
 import { statsStore, topSources } from "@/lib/referral-stats";
 import { loadManualStudentsForCustomer, loadStudentsForCustomer, studentAccessUntil, studentAllowsOffering, todayUtc } from "@/lib/students";
 
-type Props = { params: Promise<{ offeringSlug: string }>; searchParams?: Promise<{ household?: string | string[]; credit?: string; access?: string }> };
+type Props = { params: Promise<{ offeringSlug: string }>; searchParams?: Promise<{ household?: string | string[]; credit?: string; access?: string; discount?: string }> };
 
 export const metadata: Metadata = { title: "Enrollments · Admin", robots: { index: false, follow: false } };
 
@@ -45,6 +48,57 @@ const CREDIT_MESSAGES: Record<string, string> = {
   unavailable: "Credits can't be recorded right now (no writable enrollments source).",
   error: "Something went wrong; nothing was recorded.",
 };
+
+const DISCOUNT_MESSAGES: Record<string, string> = {
+  created: "Discount saved. It works, and shows in this list, after the next deploy (about 15 minutes).",
+  stopped: "Discount stopped. It stops working with the next deploy (about 15 minutes); purchases already made keep it.",
+  code: "A code is 4 to 64 letters, digits, - or _ (e.g. WINTER10).",
+  taken: "That code is already used by another discount. Choose another one.",
+  percent: "Enter a percent between 0 and 100, e.g. 15.",
+  amount: "Enter an amount, e.g. 30 or 19.99.",
+  emails: "Enter one or more email addresses (at most 50), separated by commas.",
+  "needs-code": "A discount without a code applies by itself, so it needs a list of emails. For everyone, give it a code.",
+  "scope-all": "Only owners of every course can make a discount for all courses; make it for this course instead.",
+  dates: "Dates must look like 2027-12-31, and the last day can't be before the first one.",
+  uses: "Limits must be whole numbers, 1 or more (or empty for no limit).",
+  unavailable: "Discounts can't be recorded right now (no writable enrollments source).",
+  error: "Something went wrong; nothing was recorded.",
+};
+
+function discountValue(d: DiscountRule, money: (minor: number | undefined, currency?: string) => string, currency: string): string {
+  return [d.percent !== undefined ? `${d.percent}%` : null, d.amountMinor !== undefined ? money(d.amountMinor, currency) : null].filter(Boolean).join(" + ");
+}
+
+function discountStatus(d: DiscountRule, uses: number, nowMs: number, stopped: boolean): string {
+  if (stopped && d.endsMs !== undefined && d.endsMs <= nowMs) return "stopped";
+  if (d.endsMs !== undefined && d.endsMs <= nowMs) return "ended";
+  if (d.startsMs !== undefined && d.startsMs > nowMs) return "not started yet";
+  if (d.maxUses !== undefined && uses >= d.maxUses) return "used up";
+  return "active";
+}
+
+type DiscountRow = { rule: DiscountRule; uses: number; status: string; admin?: { by: string; createdAt: string } };
+
+/** Every discount that can apply to this course (discounts.yaml rules and those made here), with uses and status now. */
+function discountRowsFor(customer: string, offeringSlug: string): { rows: DiscountRow[]; error: boolean } {
+  try {
+    const loaded = loadDiscountsForCustomer(customer);
+    const admin = new Map(loaded.adminCodes.map((c) => [c.id, c]));
+    const { usesById } = discountUses(customer);
+    const nowMs = Date.now();
+    const rows = loaded.config.discounts
+      .filter((d) => d.offerings === "all" || d.offerings.includes(offeringSlug))
+      .map((rule) => {
+        const a = admin.get(rule.id);
+        const uses = usesById.get(rule.id) ?? 0;
+        return { rule, uses, status: discountStatus(rule, uses, nowMs, Boolean(a?.stoppedAt)), ...(a ? { admin: { by: a.by, createdAt: a.createdAt } } : {}) };
+      });
+    return { rows, error: false };
+  } catch (e) {
+    console.error(`[discounts] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
+    return { rows: [], error: true };
+  }
+}
 
 const ACCESS_MESSAGES: Record<string, string> = {
   "done-grant": "Access given. It takes effect with the next deploy (about 15 minutes).",
@@ -73,6 +127,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
   const householdResult = query.household;
   const creditState = query.credit;
   const accessState = query.access;
+  const discountState = query.discount;
   if (!isSafeSlug(offeringSlug)) notFound();
   if (!canAdminSeeEnrollments(await getCurrentUserEmail(), offeringSlug)) forbidden();
   let offering;
@@ -101,6 +156,9 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
     .filter((c) => c.fromOffering === offeringSlug)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const writable = enrollmentsWritable(customer);
+  const { rows: discountRows, error: discountsError } = discountRowsFor(customer, offeringSlug);
+  const currency = offering.enrollment?.currency ?? "usd";
+  const dayOf = (ms: number | undefined, endOfDay = false) => (ms === undefined ? null : new Date(endOfDay ? ms - 1 : ms).toISOString().slice(0, 10));
   // Owners' access changes for this course, newest first, with each person's access now.
   const allChanges = loadAccessChanges(customer);
   const latestChanges = latestAccessChanges(allChanges);
@@ -280,9 +338,142 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
         </section>
       ) : null}
 
+      <section id="discounts" className="mt-10">
+        <h2 className="text-lg font-semibold text-zinc-900">Discounts and promo codes ({discountRows.length})</h2>
+        <p className="mt-1 max-w-3xl text-sm text-zinc-600">
+          Every discount that can apply to this course: from <code>config/discounts.yaml</code> and those made here. A promo code is
+          typed at checkout or comes in a link like <code className="text-xs">/p/{offeringSlug}?code=WINTER10</code>; a discount
+          without a code applies by itself to the listed emails. Unlike a credit, a discount can be used again (up to its limits),
+          and the price never goes below $1. Uses count paid purchases (not refunded ones).
+        </p>
+        {discountState && DISCOUNT_MESSAGES[discountState] ? (
+          <p className="mt-2 rounded bg-zinc-100 px-3 py-2 text-sm text-zinc-800">{DISCOUNT_MESSAGES[discountState]}</p>
+        ) : null}
+        {discountsError ? (
+          <p className="mt-2 rounded bg-amber-50 px-3 py-2 text-sm text-amber-900">config/discounts.yaml has an error, so discounts can&apos;t be shown (see the logs).</p>
+        ) : null}
+        {discountRows.length ? (
+          <table className="mt-3 text-sm" data-discounts>
+            <thead className="text-xs uppercase tracking-wide text-zinc-500">
+              <tr>
+                {["Code", "Discount", "For", "Dates", "Uses", "Status", "Made", ""].map((h, i) => (
+                  <th key={i} className="px-3 py-1 text-left font-medium">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {discountRows.map(({ rule: d, admin, uses, status }) => {
+                const who = "everyone" in d.who && d.who.everyone ? "everyone" : [...d.who.emails, ...d.who.groups.map((g) => `group ${g}`)].join(", ");
+                const from = dayOf(d.startsMs);
+                const until = dayOf(d.endsMs, true);
+                return (
+                  <tr key={d.id} className="align-top">
+                    <td className="px-3 py-1">
+                      {d.code ? <span className="font-mono text-zinc-900">{d.code}</span> : <span className="text-zinc-600">automatic</span>}
+                      {d.label !== d.id ? <div className="text-xs text-zinc-500">{d.label}</div> : null}
+                      {d.code ? <div className="text-xs text-zinc-500">/p/{offeringSlug}?code={d.code}</div> : null}
+                    </td>
+                    <td className="px-3 py-1">{discountValue(d, money, currency)}</td>
+                    <td className="max-w-xs px-3 py-1 text-zinc-700">
+                      {who}
+                      {d.offerings === "all" ? " · all courses" : d.offerings.length > 1 ? ` · ${d.offerings.length} courses` : ""}
+                    </td>
+                    <td className="px-3 py-1 text-zinc-600">{from || until ? `${from ?? "…"} – ${until ?? "…"}` : "any time"}</td>
+                    <td className="px-3 py-1">
+                      {uses}
+                      {d.maxUses !== undefined ? ` of ${d.maxUses}` : ""}
+                      {d.maxUsesPerUser !== undefined ? <div className="text-xs text-zinc-500">{d.maxUsesPerUser} per person</div> : null}
+                    </td>
+                    <td className="px-3 py-1">{status}</td>
+                    <td className="px-3 py-1 text-xs text-zinc-500">{admin ? `${admin.createdAt.slice(0, 10)} by ${admin.by}` : "discounts.yaml"}</td>
+                    <td className="px-3 py-1">
+                      {admin && writable && status !== "stopped" && status !== "ended" ? (
+                        <form action={stopDiscountCodeAction}>
+                          <input type="hidden" name="offering" value={offeringSlug} />
+                          <input type="hidden" name="id" value={d.id} />
+                          <button type="submit" className="rounded border border-zinc-300 px-2 py-0.5 text-xs hover:bg-zinc-100">
+                            Stop
+                          </button>
+                        </form>
+                      ) : null}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        ) : null}
+        {writable ? (
+          <form action={createDiscountCodeAction} className="mt-4 grid max-w-xl gap-2 rounded-xl border border-zinc-200 bg-white p-4 text-sm" data-discount-form>
+            <input type="hidden" name="offering" value={offeringSlug} />
+            <p className="font-medium text-zinc-900">New discount</p>
+            <label className="grid gap-1">
+              <span className="text-zinc-700">Promo code</span>
+              <input name="code" placeholder="WINTER10" autoCapitalize="characters" className="rounded border border-zinc-300 px-2 py-1 font-mono uppercase" />
+              <span className="text-xs text-zinc-500">4–64 letters, digits, - or _. Empty: no code, the discount applies by itself to the emails below.</span>
+            </label>
+            <fieldset className="grid gap-1">
+              <legend className="text-zinc-700">Discount</legend>
+              <span className="flex flex-wrap items-center gap-3">
+                <input name="value" inputMode="decimal" required placeholder="15" className="w-24 rounded border border-zinc-300 px-2 py-1" />
+                <label className="flex items-center gap-1">
+                  <input type="radio" name="kind" value="percent" defaultChecked /> % off
+                </label>
+                <label className="flex items-center gap-1">
+                  <input type="radio" name="kind" value="amount" /> {currency.toUpperCase()} off
+                </label>
+              </span>
+            </fieldset>
+            <fieldset className="grid gap-1">
+              <legend className="text-zinc-700">Who can use it</legend>
+              <label className="flex items-center gap-2">
+                <input type="radio" name="who" value="everyone" defaultChecked /> Anyone with the code
+              </label>
+              <label className="flex flex-wrap items-center gap-2">
+                <input type="radio" name="who" value="emails" /> Only these emails:
+                <input name="emails" placeholder="pat@mail.net, kim@mail.net" className="min-w-64 flex-1 rounded border border-zinc-300 px-2 py-1" />
+              </label>
+            </fieldset>
+            <fieldset className="grid gap-1">
+              <legend className="text-zinc-700">For</legend>
+              <label className="flex items-center gap-2">
+                <input type="radio" name="for" value="this" defaultChecked /> This course
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="radio" name="for" value="all" /> All courses of this site (also future ones)
+              </label>
+            </fieldset>
+            <span className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-2">
+                From <input name="from" type="date" className="w-40 rounded border border-zinc-300 px-2 py-1" />
+              </label>
+              <label className="flex items-center gap-2">
+                Last day <input name="until" type="date" className="w-40 rounded border border-zinc-300 px-2 py-1" />
+              </label>
+              <span className="text-xs text-zinc-500">empty: from now, no end</span>
+            </span>
+            <span className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-2">
+                Uses in total <input name="maxUses" inputMode="numeric" placeholder="no limit" className="w-24 rounded border border-zinc-300 px-2 py-1" />
+              </label>
+              <label className="flex items-center gap-2">
+                Per person <input name="maxUsesPerUser" inputMode="numeric" defaultValue="1" className="w-16 rounded border border-zinc-300 px-2 py-1" />
+              </label>
+            </span>
+            <label className="grid gap-1">
+              <span className="text-zinc-700">Name the buyer sees next to the price (optional)</span>
+              <input name="label" maxLength={80} placeholder="Winter discount" className="rounded border border-zinc-300 px-2 py-1" />
+            </label>
+            <button type="submit" className="mt-1 justify-self-start rounded bg-zinc-900 px-3 py-1.5 font-medium text-white hover:bg-zinc-700">
+              Save discount
+            </button>
+          </form>
+        ) : null}
+      </section>
+
       {codeRows.length ? (
         <section className="mt-10">
-          <h2 className="text-lg font-semibold text-zinc-900">Discount codes</h2>
+          <h2 className="text-lg font-semibold text-zinc-900">Promo code links</h2>
           <p className="mt-1 max-w-3xl text-sm text-zinc-600">
             Links like <code className="text-xs">/p/{offeringSlug}?code=WINTER10</code>: how often they were opened, by how many browsers,
             how many people saw the code while signed in, and paid purchases with the code (typed or from a link, not refunded).

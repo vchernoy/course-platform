@@ -7,6 +7,7 @@ import { isIsoCalendarDate } from "./dates";
 import { isSafeSlug } from "@/lib/slug";
 import { foldHousehold, HOUSEHOLD_DIR, validateHouseholdEvent, type Household, type HouseholdEvent } from "@/lib/household";
 import { CREDIT_ENROLLMENTS_DIR, CREDITS_DIR, validateCredit, validateCreditEnrollment, type Credit, type CreditEnrollment } from "@/lib/credits";
+import { DISCOUNT_CODE_STOPS_DIR, DISCOUNT_CODES_DIR, validateDiscountCode, validateDiscountCodeStop, type AdminDiscountCode, type DiscountCodeStop } from "@/lib/discount-codes";
 import { ACCESS_CHANGES_DIR, validateAccessChange, type AccessChange } from "@/lib/access-changes";
 import { REFERRAL_PAYOUTS_DIR, validateReferralPayout, type ReferralPayout } from "@/lib/referral-rewards";
 
@@ -299,6 +300,14 @@ export function loadCreditEnrollments(customer: string): CreditEnrollment[] {
 /** Owners' access changes (lib/access-changes.ts), all offerings of the customer. */
 export function loadAccessChanges(customer: string): AccessChange[] {
   return loadValidated(customer, ACCESS_CHANGES_DIR, validateAccessChange, "access-changes");
+}
+
+/** Discounts and promo codes made in the admin (lib/discount-codes.ts), and their stops. */
+export function loadDiscountCodes(customer: string): { codes: AdminDiscountCode[]; stops: DiscountCodeStop[] } {
+  return {
+    codes: loadValidated(customer, DISCOUNT_CODES_DIR, validateDiscountCode, "discount-codes"),
+    stops: loadValidated(customer, DISCOUNT_CODE_STOPS_DIR, validateDiscountCodeStop, "discount-code-stops"),
+  };
 }
 
 /** Credits already used: towards a paid checkout (its `discounts`) or for a free enrollment. */

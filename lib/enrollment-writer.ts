@@ -27,6 +27,7 @@ import { creditEnrollmentPath, creditPath, serializeCredit, serializeCreditEnrol
 import { referralPayoutPath, serializeReferralPayout, validateReferralPayout, type ReferralPayout } from "@/lib/referral-rewards";
 import { enrollmentsSource, sourceRootDir, type SourceSpec } from "@/lib/sources";
 import { accessChangePath, serializeAccessChange, type AccessChange } from "@/lib/access-changes";
+import { discountCodePath, discountCodeStopPath, serializeDiscountCode, serializeDiscountCodeStop, type AdminDiscountCode, type DiscountCodeStop } from "@/lib/discount-codes";
 
 type Fetch = typeof fetch;
 
@@ -198,11 +199,22 @@ export async function writeCreditEnrollment(customer: string, e: CreditEnrollmen
   return writeNewFile(customer, creditEnrollmentPath(e.creditId), serializeCreditEnrollment(e), `Enroll in ${e.offering} with ${e.creditId}`, deps);
 }
 
-/** Records a paid referral reward (#24). Write-once: a second payout of the same reward is "exists". */
 /** One owner's access change (lib/access-changes.ts); never overwrites. No email in the commit message. */
 export async function writeAccessChange(customer: string, change: AccessChange, deps: WriteDeps = {}): Promise<"created" | "exists"> {
   return writeNewFile(customer, accessChangePath(change), serializeAccessChange(change), `Access ${change.action} for ${change.offering} (${change.id})`, deps);
 }
+
+/** A discount or promo code made in the admin (lib/discount-codes.ts); never overwrites. */
+export async function writeDiscountCode(customer: string, code: AdminDiscountCode, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  return writeNewFile(customer, discountCodePath(code.id), serializeDiscountCode(code), `Discount ${code.id} for ${code.fromOffering}`, deps);
+}
+
+/** Stops an admin-made discount from `at` on. Write-once: stopping it again is "exists". */
+export async function writeDiscountCodeStop(customer: string, stop: DiscountCodeStop, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  return writeNewFile(customer, discountCodeStopPath(stop.id), serializeDiscountCodeStop(stop), `Stop discount ${stop.id}`, deps);
+}
+
+/** Records a paid referral reward (#24). Write-once: a second payout of the same reward is "exists". */
 
 export async function writeReferralPayout(customer: string, payout: ReferralPayout, deps: WriteDeps = {}): Promise<"created" | "exists"> {
   validateReferralPayout(payout);
