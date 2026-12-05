@@ -565,13 +565,18 @@ describe("GitHub enrollment writer", () => {
 
 describe("EnrollmentSection with platform checkout", () => {
   const enrollment = { status: "open" as const, amount: 480, price: "$480" };
-  const html = (viewer?: { signedIn: boolean; enrolled: boolean; paymentsReady: boolean }, checkoutProblem?: string) =>
+  const html = (viewer?: { signedIn: boolean; enrolled: boolean; paymentsReady: boolean; codes?: string[] }, checkoutProblem?: string) =>
     renderToStaticMarkup(createElement(EnrollmentSection, { offeringSlug: "spring-2027", enrollment, viewer, checkoutProblem }));
   it("asks signed-out visitors to sign in first", () => {
     const out = html({ signedIn: false, enrolled: false, paymentsReady: true });
     assert.match(out, /Sign in to enroll · \$480/);
     assert.match(out, /redirect_url=%2Fp%2Fspring-2027/);
     assert.doesNotMatch(out, /<form/);
+  });
+  it("keeps codes from a ?code= link through sign-in, and says so", () => {
+    const out = html({ signedIn: false, enrolled: false, paymentsReady: true, codes: ["WINTER10", "VIP_2"] });
+    assert.match(out, /redirect_url=%2Fp%2Fspring-2027%3Fcode%3DWINTER10%26code%3DVIP_2"/);
+    assert.match(out, /Your discount code <strong>WINTER10, VIP_2<\/strong> will be applied after you sign in/);
   });
   it("posts signed-in buyers to the checkout route", () => {
     const out = html({ signedIn: true, enrolled: false, paymentsReady: true });

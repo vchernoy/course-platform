@@ -108,6 +108,7 @@ On `/p/<course>`, signed in and not yet enrolled:
 - **Pay & enroll · $160**, the button shows their price.
 - Under it: ~~$480~~ **$160**, and one line per discount ("Past student: −$240", "Early bird: −$80").
 - A **Discount code** field with **Apply**. A code that doesn't work for them shows one message for every reason (unknown, expired, used up, not their code, not this course). That way codes can't be guessed by trying.
+- **A link with the code:** `/p/<course>?code=WINTER10` (several: `?code=A&code=B`) opens with the code applied. A visitor who isn't signed in sees that the code will be applied, and keeps it through sign-in and sign-up. The code is checked exactly as if typed.
 
 ## Not covered (yet)
 

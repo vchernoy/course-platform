@@ -25,7 +25,14 @@ export type EnrollmentViewer = {
   price?: ViewerPrice;
   /** The customer has a mailing list: offer the (unticked) "email me about future classes" box. */
   newsletter?: boolean;
+  /** Signed out, from a link with ?code=…: the codes to keep through sign-in. */
+  codes?: string[];
 };
+
+/** `?code=A&code=B` for the page after sign-in (codes are already checked to be letters, digits, - and _). */
+export function codeQuery(codes: readonly string[] | undefined): string {
+  return codes?.length ? `?${codes.map((c) => `code=${encodeURIComponent(c)}`).join("&")}` : "";
+}
 
 const PROBLEMS: Record<string, string> = {
   unavailable: "Payments are not available right now. Please try again later, or contact us.",
@@ -86,7 +93,7 @@ export function EnrollmentSection({
       action = <span className={muted}>Enrollment opens soon</span>;
     } else if (!viewer.signedIn) {
       action = (
-        <Link href={signInHref(`/p/${offeringSlug}`)} className={primary}>
+        <Link href={signInHref(`/p/${offeringSlug}${codeQuery(viewer.codes)}`)} className={primary}>
           Sign in to enroll · {enrollment.price}
         </Link>
       );
@@ -94,6 +101,12 @@ export function EnrollmentSection({
         <p className="text-sm text-zinc-600">
           Sign in or create an account first, so the class is added to your account as soon as you pay. Your
           price, with any discount you qualify for or a discount code, is shown after you sign in.
+          {viewer.codes?.length ? (
+            <>
+              {" "}
+              Your discount code <strong>{viewer.codes.join(", ")}</strong> will be applied after you sign in.
+            </>
+          ) : null}
         </p>
       );
       secondary = null;
