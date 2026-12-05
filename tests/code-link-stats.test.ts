@@ -85,3 +85,13 @@ describe("discount-code link counters (lib/code-link-stats.ts)", () => {
     );
   });
 });
+
+describe("which visits are code-link opens (lib/code-link-via.ts)", () => {
+  it("only our own sign-in return and Apply button are not; any other via is a real link", async () => {
+    const { isCodeLinkOpen } = await import("../lib/code-link-via");
+    assert.equal(isCodeLinkOpen(null), true);
+    assert.equal(isCodeLinkOpen("email"), true);
+    assert.equal(isCodeLinkOpen("signin"), false);
+    assert.equal(isCodeLinkOpen("apply"), false);
+  });
+});

@@ -12,10 +12,8 @@ import { parseCodesInput } from "@/lib/discounts";
 import { loadDiscountsForCustomer } from "@/lib/discounts-load";
 import { isBot, sourceHost } from "@/lib/referral-attribution";
 import { statsStore } from "@/lib/referral-stats";
+import { CODE_VIA_APPLY, isCodeLinkOpen } from "@/lib/code-link-via";
 
-/** `via` on links the page makes itself: back from sign-in, or the Apply button. Not a link open. */
-export const CODE_VIA_SIGNIN = "signin";
-export const CODE_VIA_APPLY = "apply";
 
 export async function trackCodeLinkVisit(offering: string, codeParam: unknown, viaParam: unknown): Promise<void> {
   try {
@@ -31,7 +29,7 @@ export async function trackCodeLinkVisit(offering: string, codeParam: unknown, v
     if (isBot(h.get("user-agent"))) return;
     const { userId } = await auth();
     const visit = {
-      open: via !== CODE_VIA_SIGNIN,
+      open: isCodeLinkOpen(via),
       visitorId: h.get("x-cp-visitor"),
       source: sourceHost(h.get("referer"), h.get("host") ?? ""),
       userId: userId ?? null,

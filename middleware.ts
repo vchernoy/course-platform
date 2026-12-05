@@ -12,6 +12,7 @@ import {
   VISITOR_COOKIE,
   withClick,
 } from "@/lib/referral-attribution";
+import { isCodeLinkOpen } from "@/lib/code-link-via";
 
 // Referral links (#24; lib/referral-attribution.ts): /p/<course>?ref=<code> adds the click to the
 // cookie (first and last per course), each click signed with its time so it can't be backdated.
@@ -46,7 +47,7 @@ export default clerkMiddleware(async (auth, req) => {
     return res;
   }
   // A discount-code link (lib/code-link-visit.ts): the same anonymous browser id, to count people.
-  if (offering && req.nextUrl.searchParams.has("code") && !req.nextUrl.searchParams.has("via")) {
+  if (offering && req.nextUrl.searchParams.has("code") && isCodeLinkOpen(req.nextUrl.searchParams.get("via"))) {
     const vid = req.cookies.get(VISITOR_COOKIE)?.value;
     const visitor = vid && /^[0-9a-f-]{36}$/.test(vid) ? vid : crypto.randomUUID();
     const headers = new Headers(req.headers);
