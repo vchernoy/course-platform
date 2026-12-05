@@ -56,7 +56,11 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
   const customer = customerOfOffering(offeringSlug);
   const paymentsReady = stripeCheckoutConfigured() && Boolean(customer && enrollmentsWritable(customer));
   const { userId } = await auth();
-  if (!userId) return { signedIn: false, enrolled: false, paymentsReady };
+  if (!userId) {
+    // A link with ?code=… opened before signing in: carry the codes through sign-in (shown back to them).
+    const codes = parseCodesInput(codeInput).filter((c) => /^[A-Z0-9_-]{4,64}$/.test(c));
+    return { signedIn: false, enrolled: false, paymentsReady, ...(codes.length ? { codes } : {}) };
+  }
   const email = await getCurrentUserEmail();
   // Previewing editors: as a student they're enrolled, as a visitor they aren't.
   const viewAs = await viewAsFor(email, offeringSlug);
