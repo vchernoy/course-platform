@@ -59,6 +59,7 @@ export function EnrollmentSection({
   viewer,
   checkoutProblem,
   previewing = false,
+  notifyMe = false,
 }: {
   offeringSlug: string;
   enrollment?: OfferingEnrollment;
@@ -66,6 +67,8 @@ export function EnrollmentSection({
   checkoutProblem?: string;
   /** An editor viewing as a student or visitor: no real payment may start from this page. */
   previewing?: boolean;
+  /** The page shows the "notify me" form (#notify-me): a waitlist without its own link points to it. */
+  notifyMe?: boolean;
 }) {
   const platformCheckout = enrollment?.status === "open" && enrollment.amount !== undefined;
   const label = enrollment?.price ? `Pay & enroll · ${enrollment.price}` : "Pay & enroll";
@@ -201,8 +204,13 @@ export function EnrollmentSection({
       <a href={enrollment.waitlistUrl} rel="noopener" className={primary}>
         Join the waitlist
       </a>
+    ) : notifyMe ? (
+      // Before dates and a price are announced: sign up to hear when enrollment opens.
+      <a href="#notify-me" className={primary}>
+        Get notified when enrollment opens
+      </a>
     ) : (
-      <span className={muted}>Waitlist only</span>
+      <span className={muted}>Enrollment opens soon</span>
     );
   } else {
     action = <span className={muted}>{enrollment?.status === "closed" ? "Enrollment closed" : "Enrollment opens soon"}</span>;
