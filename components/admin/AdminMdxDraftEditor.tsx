@@ -38,6 +38,8 @@ export type AdminMdxDraftEditorProps =
       draftStatus: DraftStatus;
       /** When set, Publish locally is unavailable (must match server action message). */
       localPublishDisabledReason?: string | null;
+      /** "git": Publish commits to the course repository (lib/drafts/git-publish.ts). */
+      publishMode?: "git" | "local";
       previewLabel?: string;
       sourceHeading?: string;
       helpText: string;
@@ -50,6 +52,8 @@ export type AdminMdxDraftEditorProps =
       initialPreview: AdminMdxPreviewResult;
       draftStatus: DraftStatus;
       localPublishDisabledReason?: string | null;
+      /** "git": Publish commits to the course repository (lib/drafts/git-publish.ts). */
+      publishMode?: "git" | "local";
       previewLabel?: string;
       sourceHeading?: string;
       helpText: string;
@@ -64,6 +68,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
     sourceHeading = "MDX source",
     helpText,
     localPublishDisabledReason = null,
+    publishMode = "local",
   } = props;
 
   const router = useRouter();
@@ -138,7 +143,9 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
     if (localPublishDisabledReason) return;
     if (
       !window.confirm(
-        "Overwrite the published MDX file under content/ with this draft and delete the draft? This does not create a Git commit."
+        publishMode === "git"
+          ? "Publish this draft to the course repository (a commit) and delete the draft? It goes live with the next deploy, in about 15 minutes."
+          : "Overwrite the published MDX file under content/ with this draft and delete the draft? This does not create a Git commit."
       )
     ) {
       return;
@@ -156,7 +163,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
           return;
         }
         setNoticeTone("ok");
-        setNotice("Published locally: content MDX updated and draft removed.");
+        setNotice(r.message ?? "Published locally: content MDX updated and draft removed.");
         router.refresh();
       });
     });
@@ -253,7 +260,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
               }
               className="rounded-lg border border-emerald-600 bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Publish locally
+              {publishMode === "git" ? "Publish" : "Publish locally"}
             </button>
             <button
               type="button"

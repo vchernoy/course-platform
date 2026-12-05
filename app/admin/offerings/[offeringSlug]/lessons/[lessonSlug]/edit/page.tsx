@@ -7,15 +7,13 @@ import { othersDrafts } from "@/lib/others-drafts";
 import { canAdminMutateOffering, canAdminPublishOffering, offeringDraftAuthors } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { createDraftRepository, getDraftStatus } from "@/lib/drafts";
-import {
-  draftSaveStoragePhrase,
-  localPublishDisabledReason,
-} from "@/lib/drafts/deployment-policy";
+import { draftSaveStoragePhrase } from "@/lib/drafts/deployment-policy";
+import { gitPublishTarget, publishDisabledReasonFor } from "@/lib/drafts/git-publish";
 import type { LessonMdxPreviewSerialization } from "@/lib/mdx-lesson-preview-serialize";
 import { serializeLessonMdxPreviewHtml } from "@/lib/mdx-lesson-preview-serialize";
 import { loadOfferingResources } from "@/lib/offering-resources";
 import { loadOfferingVideos } from "@/lib/offering-videos";
-import { findLessonMeta, loadLessonSource, loadOffering } from "@/lib/offerings";
+import { findLessonMeta, getLessonFilePath, loadLessonSource, loadOffering } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
 
 type Props = {
@@ -104,8 +102,15 @@ export default async function AdminLessonDraftEditPage({ params }: Props) {
   const others = canAdminPublishOffering(email, offeringSlug) ? await othersDrafts(repo, draftTarget, offeringDraftAuthors(offeringSlug), email, publishedSource) : [];
 
   // Editors save and discard drafts; only owners publish (#7).
-  const publishBlockedReason = localPublishDisabledReason() ?? (canAdminPublishOffering(email, offeringSlug) ? null : "Only owners can publish. Save your draft and ask an owner to publish it.");
+  const filePath = getLessonFilePath(offeringSlug, hit.moduleSlug, lessonSlug);
+  const publishMode = gitPublishTarget(filePath) ? ("git" as const) : ("local" as const);
+  const sourceBlocked = publishDisabledReasonFor(filePath);
+  const publishBlockedReason = sourceBlocked ?? (canAdminPublishOffering(email, offeringSlug) ? null : "Only owners can publish. Save your draft and ask an owner to publish it.");
   const storagePhrase = draftSaveStoragePhrase();
+  const publishNote =
+    publishMode === "git"
+      ? "Publish commits it to the course repository; it goes live with the next deploy (about 15 minutes)."
+      : (publishBlockedReason ?? "Publish writes it back to content/ on this server (local development or self-hosting).");
 
   const editorSource = draft?.source ?? publishedSource;
   const { videos, resources } = loadRegistriesSafe(offeringSlug);
@@ -160,34 +165,15 @@ export default async function AdminLessonDraftEditPage({ params }: Props) {
               Preview-only page
             </Link>{" "}
             always starts from published Git source.
-            {publishBlockedReason ? (
-              <>
-                {" "}
-                <span className="font-medium text-zinc-800">Publish locally</span> is disabled in this deployment
-                (see server message when attempting publish).
-              </>
-            ) : (
-              <>
-                {" "}
-                Use <span className="font-medium text-zinc-800">Publish locally</span> below to write back to{" "}
-                <code className="rounded bg-zinc-100 px-1 text-xs">content/offerings/</code> (local dev /
-                self-hosted only).
-              </>
-            )}
+            {" "}
+            {publishNote}
           </>
         ) : (
           <>
             No draft yet — textarea shows published source. Save draft snapshots the published body hash in{" "}
             <span className="font-medium text-zinc-800">{storagePhrase}</span>.
-            {publishBlockedReason ? (
-              <> Publish locally is unavailable on this deployment.</>
-            ) : (
-              <>
-                {" "}
-                Publish locally overwrites only this lesson MDX under{" "}
-                <code className="rounded bg-zinc-100 px-1 text-xs">content/offerings/</code>.
-              </>
-            )}
+            {" "}
+            {publishNote}
           </>
         )}
       </p>
@@ -202,16 +188,19 @@ export default async function AdminLessonDraftEditPage({ params }: Props) {
           initialPreview={initialPreview}
           draftStatus={draftStatus}
           localPublishDisabledReason={publishBlockedReason}
+          publishMode={publishMode}
           helpText={
             `Save draft stores YAML-frontmatter in ${storagePhrase} with a base hash of the published file (Phase 3B). ` +
-            (publishBlockedReason
-              ? "Publish locally is disabled on this deployment (filesystem publish to content/ is unsupported). Future Git-backed publish will replace it for production. "
-              : "Publish locally overwrites only this lesson .mdx under content/offerings when the hash still matches — server rechecks every time (local dev / self-hosted only). ") +
-            "No Git commit. See docs/admin-authoring.md."
+            (publishMode === "git"
+              ? "Publish commits this file to the course repository; it goes live with the next deploy (about 15 minutes). If the file changed there in the meantime, nothing is published. "
+              : sourceBlocked
+                ? `${sourceBlocked} `
+                : "Publish overwrites this file on this server when the hash still matches (local development or self-hosting; no Git commit). ") +
+            "See docs/admin-authoring.md."
           }
         />
       </div>
-      <OthersDraftsPanel variant="lesson" offeringSlug={offeringSlug} lessonSlug={lessonSlug} drafts={others} publishDisabledReason={localPublishDisabledReason()} />
+      <OthersDraftsPanel variant="lesson" offeringSlug={offeringSlug} lessonSlug={lessonSlug} drafts={others} publishDisabledReason={sourceBlocked} publishMode={publishMode} />
     </main>
   );
 }

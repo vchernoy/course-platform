@@ -13,7 +13,7 @@ export type OthersDraft = { author: string; updatedAt: string; source: string; s
  * save, owners publish. Shown only to people who may publish.
  */
 export function OthersDraftsPanel(
-  props: { drafts: OthersDraft[]; publishDisabledReason: string | null } & (
+  props: { drafts: OthersDraft[]; publishDisabledReason: string | null; publishMode?: "git" | "local" } & (
     | { variant: "lesson"; offeringSlug: string; lessonSlug: string }
     | { variant: "site"; siteSlug: string; pageSlug: string }
   )
@@ -24,7 +24,8 @@ export function OthersDraftsPanel(
   if (props.drafts.length === 0) return null;
 
   function publish(author: string, sourceHash: string) {
-    if (!window.confirm(`Publish ${author}'s draft over the published file and delete that draft? This does not create a Git commit.`)) return;
+    const how = props.publishMode === "git" ? "It's committed to the course repository and goes live with the next deploy (about 15 minutes)." : "This does not create a Git commit.";
+    if (!window.confirm(`Publish ${author}'s draft over the published file and delete that draft? ${how}`)) return;
     setNotice(null);
     startTransition(() => {
       const p =
@@ -32,7 +33,7 @@ export function OthersDraftsPanel(
           ? publishLessonDraftLocally(props.offeringSlug, props.lessonSlug, author, sourceHash)
           : publishSitePageDraftLocally(props.siteSlug, props.pageSlug, author, sourceHash);
       void p.then((r) => {
-        setNotice(r.ok ? { ok: true, text: `Published ${author}'s draft.` } : { ok: false, text: r.error });
+        setNotice(r.ok ? { ok: true, text: `Published ${author}'s draft.${r.message ? ` ${r.message}` : ""}` } : { ok: false, text: r.error });
         if (r.ok) router.refresh();
       });
     });

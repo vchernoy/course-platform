@@ -5,6 +5,11 @@ import type { DraftMutationResult } from "@/lib/draft-action-result";
 import { CONFLICT_MSG } from "@/lib/drafts/publish-messages";
 import type { DraftStored } from "@/lib/drafts/types";
 import { hashPublishedMdxSource } from "@/lib/drafts/source-hash";
+import { publishToGitHub, type GitPublishTarget } from "@/lib/drafts/git-publish";
+
+export const GIT_PUBLISHED_MSG = "Published to the course repository. It goes live with the next deploy, in about 15 minutes.";
+export const GIT_CHANGED_MSG =
+  "The file changed in the repository since this version of the site was built (another publish or a commit). Nothing was published. Reload after the next deploy (about 15 minutes) and publish again.";
 
 /** Ensures resolved path is under `content/offerings` or `content/sites` of a content root. */
 export function assertWritablePublishedMdxPath(filePath: string): void {
@@ -29,8 +34,10 @@ export async function tryPublishLocalDraft(params: {
   publishedSource: string;
   publishedFilePath: string;
   onDeleteDraft: () => void | Promise<void>;
+  /** Publish as a commit to the content source's GitHub repository (lib/drafts/git-publish.ts). */
+  git?: { target: GitPublishTarget; message: string };
 }): Promise<DraftMutationResult> {
-  const { draft, publishedSource, publishedFilePath, onDeleteDraft } = params;
+  const { draft, publishedSource, publishedFilePath, onDeleteDraft, git } = params;
 
   if (!draft) {
     return { ok: false, error: "No draft to publish." };
@@ -47,6 +54,24 @@ export async function tryPublishLocalDraft(params: {
   const currentHash = hashPublishedMdxSource(publishedSource);
   if (currentHash !== baseHash) {
     return { ok: false, error: CONFLICT_MSG };
+  }
+
+  if (git) {
+    try {
+      assertWritablePublishedMdxPath(publishedFilePath);
+      const result = await publishToGitHub(git.target, draft.source, publishedSource, git.message);
+      if (result === "changed") return { ok: false, error: GIT_CHANGED_MSG };
+    } catch (e) {
+      // No token or response details: status codes only.
+      console.error(`[publish] ${git.target.repo}: ${e instanceof Error ? e.message : String(e)}`);
+      return { ok: false, error: "Publishing to the course repository failed; nothing was changed. Try again in a minute." };
+    }
+    try {
+      await Promise.resolve(onDeleteDraft());
+    } catch {
+      // Published; a leftover draft is harmless (it shows as published content once deployed).
+    }
+    return { ok: true, message: GIT_PUBLISHED_MSG };
   }
 
   try {

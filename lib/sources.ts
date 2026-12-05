@@ -23,6 +23,13 @@ import { isSafeSlug } from "./slug"; // relative: also loaded by scripts/sync-so
  */
 export type EnrollmentsTarget = { tokenEnv?: string };
 
+/**
+ * Owners publish lesson and page drafts from the admin straight into this GitHub source (a commit
+ * through the GitHub API); the scheduled redeploy then picks it up. `tokenEnv` names the variable
+ * holding a token with Contents: Read and write on that repository.
+ */
+export type PublishTarget = { tokenEnv: string };
+
 export type SourceSpec =
   /** This repository (its own `config/` and `content/`). */
   | { id: string; type: "self"; path?: string }
@@ -35,6 +42,7 @@ export type SourceSpec =
       path?: string;
       tokenEnv?: string;
       enrollments?: EnrollmentsTarget;
+      publish?: PublishTarget;
     }
   /** A folder on disk, relative to this repository (local development, self-hosting, tests). */
   | { id: string; type: "dir"; dir: string; path?: string; enrollments?: EnrollmentsTarget };
@@ -110,6 +118,7 @@ function parseSource(raw: unknown, where: string): SourceSpec {
     if (o.enrollments !== undefined) {
       throw new Error(prefix(`${where}.enrollments: paid enrollments go to a users repository or folder, not to this repository`));
     }
+    if (o.publish !== undefined) throw new Error(prefix(`${where}.publish is only for GitHub content sources, not this repository`));
     return { id, type: "self", ...pathPart };
   }
   if (typeof o.repo === "string") {
@@ -128,6 +137,7 @@ function parseSource(raw: unknown, where: string): SourceSpec {
       );
     }
     const enrollments = parseEnrollmentsTarget(o, where, true);
+    const publish = parsePublishTarget(o, where);
     return {
       id,
       type: "github",
@@ -136,9 +146,11 @@ function parseSource(raw: unknown, where: string): SourceSpec {
       ...pathPart,
       ...(tokenEnv ? { tokenEnv } : {}),
       ...(enrollments ? { enrollments } : {}),
+      ...(publish ? { publish } : {}),
     };
   }
   if (typeof o.dir === "string" && o.dir.trim()) {
+    if (o.publish !== undefined) throw new Error(prefix(`${where}.publish is only for GitHub sources (a folder is written directly)`));
     const enrollments = parseEnrollmentsTarget(o, where, false);
     return { id, type: "dir", dir: o.dir.trim(), ...pathPart, ...(enrollments ? { enrollments } : {}) };
   }
@@ -149,6 +161,19 @@ function parseSource(raw: unknown, where: string): SourceSpec {
  * `enrollments: true` on a folder source; on a GitHub source `enrollments: { tokenEnv: NAME }`, a
  * write token separate from the read-only `tokenEnv` used to clone.
  */
+function parsePublishTarget(o: Record<string, unknown>, where: string): PublishTarget | undefined {
+  const raw = o.publish;
+  if (raw === undefined || raw === false) return undefined;
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(prefix(`${where}.publish must be { tokenEnv: NAME } (a token with Contents: Read and write)`));
+  }
+  const tokenEnv = optionalString(raw as Record<string, unknown>, "tokenEnv", `${where}.publish`);
+  if (!tokenEnv || !ENV_RE.test(tokenEnv)) {
+    throw new Error(prefix(`${where}.publish.tokenEnv must be an environment variable NAME like GITHUB_TOKEN_PUBLISH_ACME`));
+  }
+  return { tokenEnv };
+}
+
 function parseEnrollmentsTarget(o: Record<string, unknown>, where: string, github: boolean): EnrollmentsTarget | undefined {
   const raw = o.enrollments;
   if (raw === undefined || raw === false) return undefined;

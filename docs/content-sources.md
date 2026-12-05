@@ -52,6 +52,9 @@ customers:
       - dir: ../local-course     # a folder on disk (local development, self-hosting)
 ```
 
+A GitHub content source may also take `publish: { tokenEnv: NAME }`: owners then publish lesson and page drafts from the
+admin as commits to it, with that separate write token ([admin-authoring.md](./admin-authoring.md#git-backed-publish)).
+
 Optional per customer: `bunnyLibraries: ["123456"]`, the Bunny Stream libraries whose lesson recordings this customer may sign ([Bunny Stream](./video-bunny.md)).
 
 `tokenEnv` is the **name** of an environment variable, never the token itself. The file is validated, and a value that looks like a token is rejected.

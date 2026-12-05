@@ -1,1 +1,1 @@
-export type DraftMutationResult = { ok: true } | { ok: false; error: string };
+export type DraftMutationResult = { ok: true; message?: string } | { ok: false; error: string };
