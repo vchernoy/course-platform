@@ -50,7 +50,7 @@ const CREDIT_MESSAGES: Record<string, string> = {
 };
 
 const DISCOUNT_MESSAGES: Record<string, string> = {
-  created: "Discount saved. It works, and shows in this list, after the next deploy (about 15 minutes).",
+  created: "Saved. It works, and shows in this list, after the next deploy (about 15 minutes).",
   stopped: "Discount stopped. It stops working with the next deploy (about 15 minutes); purchases already made keep it.",
   code: "A code is 4 to 64 letters, digits, - or _ (e.g. WINTER10).",
   taken: "That code is already used by another discount. Choose another one.",
@@ -339,7 +339,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
       ) : null}
 
       <section id="discounts" className="mt-10">
-        <h2 className="text-lg font-semibold text-zinc-900">Discounts and promo codes ({discountRows.length})</h2>
+        <h2 className="text-lg font-semibold text-zinc-900">Promo codes and discounts ({discountRows.length})</h2>
         <p className="mt-1 max-w-3xl text-sm text-zinc-600">
           Every discount that can apply to this course: from <code>config/discounts.yaml</code> and those made here. A promo code is
           typed at checkout or comes in a link like <code className="text-xs">/p/{offeringSlug}?code=WINTER10</code>; a discount
@@ -406,11 +406,14 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
         {writable ? (
           <form action={createDiscountCodeAction} className="mt-4 grid max-w-xl gap-2 rounded-xl border border-zinc-200 bg-white p-4 text-sm" data-discount-form>
             <input type="hidden" name="offering" value={offeringSlug} />
-            <p className="font-medium text-zinc-900">New discount</p>
+            <p className="font-medium text-zinc-900">New promo code or discount</p>
             <label className="grid gap-1">
               <span className="text-zinc-700">Promo code</span>
-              <input name="code" placeholder="WINTER10" autoCapitalize="characters" className="rounded border border-zinc-300 px-2 py-1 font-mono uppercase" />
-              <span className="text-xs text-zinc-500">4–64 letters, digits, - or _. Empty: no code, the discount applies by itself to the emails below.</span>
+              <input name="code" placeholder="WINTER10" autoCapitalize="characters" autoComplete="off" data-1p-ignore data-lpignore="true" data-bwignore className="rounded border border-zinc-300 px-2 py-1 font-mono uppercase" />
+              <span className="text-xs text-zinc-500">
+                4–64 letters, digits, - or _. A promo code works only when the buyer types it or opens a link with it. Empty: a discount
+                without a code, applied by itself to the emails below.
+              </span>
             </label>
             <fieldset className="grid gap-1">
               <legend className="text-zinc-700">Discount</legend>
@@ -465,7 +468,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
               <input name="label" maxLength={80} placeholder="Winter discount" className="rounded border border-zinc-300 px-2 py-1" />
             </label>
             <button type="submit" className="mt-1 justify-self-start rounded bg-zinc-900 px-3 py-1.5 font-medium text-white hover:bg-zinc-700">
-              Save discount
+              Save
             </button>
           </form>
         ) : null}
