@@ -1,0 +1,165 @@
+/**
+ * Access changes made by an owner in Admin → Enrollments → Student access: give someone access (add
+ * or extend), close it, or move it to another email. One file per change in the customer's
+ * enrollments source, `config/access-changes/<offering>/<id>.yaml`, never overwritten.
+ *
+ * The latest change for an email and an offering wins over every other way in (a payment, a
+ * students.yaml row, a household place, a credit enrollment) that started before it. Anything that
+ * starts after it (say, they buy the course again after access was closed) counts as usual, and the
+ * most generous access wins as always. students.yaml rows have no date, so a change always wins over
+ * them; edit the file instead to change those for good.
+ */
+import { isIsoCalendarDate } from "@/lib/dates";
+import { isSafeSlug } from "@/lib/slug";
+
+export const ACCESS_CHANGES_DIR = "config/access-changes";
+
+const ID_RE = /^access-[a-z0-9]{12}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export type AccessChange = {
+  id: string;
+  offering: string;
+  email: string;
+  /** grant: access from now (add or extend); end: no access from now. */
+  action: "grant" | "end";
+  /** grant: the last day (YYYY-MM-DD, inclusive); none: no end date. */
+  until?: string;
+  /** grant: the day the student counts as joined, for limited recordings (default: the change's day). */
+  joined?: string;
+  at: string;
+  /** The owner who made the change. */
+  by: string;
+  /** Why, in a few words (shown in the admin only). */
+  reason?: "added" | "extended" | "closed" | "moved-from" | "moved-to";
+  source: "platform";
+};
+
+export function newAccessChangeId(random: () => number = Math.random): string {
+  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+  let s = "";
+  for (let i = 0; i < 12; i++) s += chars[Math.floor(random() * chars.length)];
+  return `access-${s}`;
+}
+
+export function accessChangePath(c: Pick<AccessChange, "id" | "offering">): string {
+  if (!ID_RE.test(c.id)) throw new Error(`unexpected access change id ${JSON.stringify(c.id)}`);
+  if (!isSafeSlug(c.offering)) throw new Error(`unexpected offering ${JSON.stringify(c.offering)}`);
+  return `${ACCESS_CHANGES_DIR}/${c.offering}/${c.id}.yaml`;
+}
+
+const str = (v: unknown) => (typeof v === "string" ? v.trim() : v instanceof Date ? v.toISOString() : "");
+const day = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : str(v));
+const REASONS = new Set(["added", "extended", "closed", "moved-from", "moved-to"]);
+
+export function validateAccessChange(raw: unknown): AccessChange {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("access change must be a mapping");
+  const r = raw as Record<string, unknown>;
+  const action = r.action;
+  if (action !== "grant" && action !== "end") throw new Error('action must be "grant" or "end"');
+  const out: AccessChange = { id: str(r.id), offering: str(r.offering), email: str(r.email).toLowerCase(), action, at: str(r.at), by: str(r.by).toLowerCase(), source: "platform" };
+  if (!ID_RE.test(out.id)) throw new Error("id must be access-<12 letters or digits>");
+  if (!isSafeSlug(out.offering)) throw new Error("offering must be a course slug");
+  if (!EMAIL_RE.test(out.email)) throw new Error("email is not an email address");
+  if (!EMAIL_RE.test(out.by)) throw new Error("by is not an email address");
+  if (Number.isNaN(Date.parse(out.at)) || !/^\d{4}-\d{2}-\d{2}T/.test(out.at)) throw new Error("at must be a timestamp");
+  if (r.source !== "platform") throw new Error('source must be "platform"');
+  for (const k of ["until", "joined"] as const) {
+    if (r[k] === undefined) continue;
+    if (action !== "grant") throw new Error(`${k} is only for action: grant`);
+    if (!isIsoCalendarDate(day(r[k]))) throw new Error(`${k} must be YYYY-MM-DD`);
+    out[k] = day(r[k]);
+  }
+  if (r.reason !== undefined) {
+    if (typeof r.reason !== "string" || !REASONS.has(r.reason)) throw new Error("reason is not one of added, extended, closed, moved-from, moved-to");
+    out.reason = r.reason as AccessChange["reason"];
+  }
+  return out;
+}
+
+const q = (s: string) => JSON.stringify(s);
+
+export function serializeAccessChange(c: AccessChange): string {
+  validateAccessChange(c);
+  return [
+    "# Written by the course platform (Admin → Enrollments → Student access). The latest change for an email wins.",
+    `id: ${c.id}`,
+    `offering: ${q(c.offering)}`,
+    `email: ${q(c.email)}`,
+    `action: ${c.action}`,
+    ...(c.until ? [`until: "${c.until}"`] : []),
+    ...(c.joined ? [`joined: "${c.joined}"`] : []),
+    ...(c.reason ? [`reason: ${c.reason}`] : []),
+    `at: "${c.at}"`,
+    `by: ${q(c.by)}`,
+    "source: platform",
+    "",
+  ].join("\n");
+}
+
+const key = (email: string, offering: string) => `${email.trim().toLowerCase()}\n${offering}`;
+
+/** The latest change per email and offering (ties: the later id, so the result never depends on file order). */
+export function latestAccessChanges(changes: readonly AccessChange[]): Map<string, AccessChange> {
+  const out = new Map<string, AccessChange>();
+  for (const c of changes) {
+    const k = key(c.email, c.offering);
+    const prev = out.get(k);
+    if (!prev || c.at > prev.at || (c.at === prev.at && c.id > prev.id)) out.set(k, c);
+  }
+  return out;
+}
+
+/** The latest change for this email and offering, if any. */
+export function accessChangeFor(latest: ReadonlyMap<string, AccessChange>, email: string, offering: string): AccessChange | undefined {
+  return latest.get(key(email, offering));
+}
+
+/** A student row from one source; `since` is when that way in started (none: always before any change). */
+type Row = {
+  email: string;
+  offerings: string[];
+  until?: Record<string, string>;
+  recordings?: Record<string, { joined?: string; recordingsUntil?: string }[]>;
+  alumni?: boolean;
+};
+
+/**
+ * Drops from each row the offerings that a later access change overrides. `since(i)` gives when the
+ * row's way in started (a payment's time; undefined for students.yaml rows, which any change overrides).
+ */
+export function withoutOverridden<T extends Row>(rows: readonly T[], latest: ReadonlyMap<string, AccessChange>, since: (row: T, i: number) => string | undefined = () => undefined): T[] {
+  if (!latest.size) return [...rows];
+  const out: T[] = [];
+  rows.forEach((row, i) => {
+    const started = since(row, i);
+    const keep = row.offerings.filter((o) => {
+      const c = latest.get(key(row.email, o));
+      return !c || (started !== undefined && started > c.at);
+    });
+    if (keep.length === row.offerings.length) return void out.push(row);
+    if (!keep.length) return;
+    const pick = <V,>(m: Record<string, V> | undefined) => (m ? Object.fromEntries(Object.entries(m).filter(([o]) => keep.includes(o))) : undefined);
+    const next: T = { ...row, offerings: keep };
+    const until = pick(row.until);
+    const recordings = pick(row.recordings);
+    if (until && Object.keys(until).length) next.until = until;
+    else delete next.until;
+    if (recordings && Object.keys(recordings).length) next.recordings = recordings;
+    else delete next.recordings;
+    out.push(next);
+  });
+  return out;
+}
+
+/** Rows for the access the latest changes give (grants only; an `end` gives nothing). */
+export function grantRows(latest: ReadonlyMap<string, AccessChange>): Row[] {
+  return [...latest.values()]
+    .filter((c) => c.action === "grant")
+    .map((c) => ({
+      email: c.email,
+      offerings: [c.offering],
+      ...(c.until ? { until: { [c.offering]: c.until } } : {}),
+      recordings: { [c.offering]: [{ joined: c.joined ?? c.at.slice(0, 10) }] },
+    }));
+}

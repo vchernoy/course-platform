@@ -7,6 +7,7 @@ import { isIsoCalendarDate } from "./dates";
 import { isSafeSlug } from "@/lib/slug";
 import { foldHousehold, HOUSEHOLD_DIR, validateHouseholdEvent, type Household, type HouseholdEvent } from "@/lib/household";
 import { CREDIT_ENROLLMENTS_DIR, CREDITS_DIR, validateCredit, validateCreditEnrollment, type Credit, type CreditEnrollment } from "@/lib/credits";
+import { ACCESS_CHANGES_DIR, validateAccessChange, type AccessChange } from "@/lib/access-changes";
 import { REFERRAL_PAYOUTS_DIR, validateReferralPayout, type ReferralPayout } from "@/lib/referral-rewards";
 
 /**
@@ -254,12 +255,12 @@ export function loadHouseholds(customer: string): Map<string, Household> {
  * (`joined`, for limited recordings). A household whose payment record is missing or for another offering
  * grants nothing.
  */
-export function householdAccessRows(records: readonly EnrollmentRecord[], households: ReadonlyMap<string, Household>): { email: string; offering: string; until?: string; joined: string; payer: string }[] {
-  const out: { email: string; offering: string; until?: string; joined: string; payer: string }[] = [];
+export function householdAccessRows(records: readonly EnrollmentRecord[], households: ReadonlyMap<string, Household>): { email: string; offering: string; until?: string; joined: string; payer: string; approvedAt: string }[] {
+  const out: { email: string; offering: string; until?: string; joined: string; payer: string; approvedAt: string }[] = [];
   for (const r of records) {
     const h = households.get(r.stripeSession);
     if (!h || h.offering !== r.offering) continue;
-    for (const m of h.members) out.push({ email: m.email, offering: r.offering, ...(r.until ? { until: r.until } : {}), joined: r.paidAt.slice(0, 10), payer: r.email });
+    for (const m of h.members) out.push({ email: m.email, offering: r.offering, ...(r.until ? { until: r.until } : {}), joined: r.paidAt.slice(0, 10), payer: r.email, approvedAt: m.approvedAt });
   }
   return out;
 }
@@ -293,6 +294,11 @@ export function loadCredits(customer: string): Credit[] {
 /** Enrollments paid in full with a credit (lib/credits.ts), one per credit. */
 export function loadCreditEnrollments(customer: string): CreditEnrollment[] {
   return loadValidated(customer, CREDIT_ENROLLMENTS_DIR, validateCreditEnrollment, "credit-enrollments");
+}
+
+/** Owners' access changes (lib/access-changes.ts), all offerings of the customer. */
+export function loadAccessChanges(customer: string): AccessChange[] {
+  return loadValidated(customer, ACCESS_CHANGES_DIR, validateAccessChange, "access-changes");
 }
 
 /** Credits already used: towards a paid checkout (its `discounts`) or for a free enrollment. */

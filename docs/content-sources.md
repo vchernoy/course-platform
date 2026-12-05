@@ -124,6 +124,24 @@ With [platform checkout](./selling-a-course.md#platform-checkout), the Stripe we
 - **One target per customer.** This repository (`self`) can't be the target. A `dir:` source takes `enrollments: true`, and the webhook writes files to that folder; that's for local development and tests.
 - **How records count:** they are read together with `config/students.yaml`, and the most generous access wins. Records only ever apply to their own customer's offerings.
 
+### Student access changes in the admin
+
+Owners can change one student's access in **Admin → course → Enrollments → Student access**: give access
+(add someone without payment, extend or shorten, with an optional last day), close it, or move it to another
+email. Each change is one file in the same source as the payments,
+`config/access-changes/<course>/access-<id>.yaml` ([`lib/access-changes.ts`](../lib/access-changes.ts)),
+written once and never changed.
+
+- **The latest change wins** for that email and course, over every way in that started before it: a payment,
+  a household place, a credit enrollment, a `students.yaml` row (which has no date, so a change always wins
+  over it). A payment or credit enrollment made after the change counts as usual.
+- **Moving to another email** writes two changes: access for the new email (same last day and recordings
+  window), then no access for the old one. The payment and its history stay under the old email.
+- **Closing access refunds nothing:** refund in Stripe if needed. A refund closes access by itself.
+- User groups' `paidFor` still counts the payment (it's about who paid, not who has access now).
+- To undo, make another change (for example, give access again). Deleting a change file in the private
+  repository also works.
+
 ### Batched deploys (enrollments, students, content)
 
 Vercel builds only on pushes to this repository. A change in a source repository (a new enrollment record, a `students.yaml` edit, a lesson) goes live with the next build. A buyer gets in straight away regardless, through the signed cookie set after payment, which lasts 6 hours.

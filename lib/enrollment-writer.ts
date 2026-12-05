@@ -26,6 +26,7 @@ import {
 import { creditEnrollmentPath, creditPath, serializeCredit, serializeCreditEnrollment, validateCredit, validateCreditEnrollment, type Credit, type CreditEnrollment } from "@/lib/credits";
 import { referralPayoutPath, serializeReferralPayout, validateReferralPayout, type ReferralPayout } from "@/lib/referral-rewards";
 import { enrollmentsSource, sourceRootDir, type SourceSpec } from "@/lib/sources";
+import { accessChangePath, serializeAccessChange, type AccessChange } from "@/lib/access-changes";
 
 type Fetch = typeof fetch;
 
@@ -198,6 +199,11 @@ export async function writeCreditEnrollment(customer: string, e: CreditEnrollmen
 }
 
 /** Records a paid referral reward (#24). Write-once: a second payout of the same reward is "exists". */
+/** One owner's access change (lib/access-changes.ts); never overwrites. No email in the commit message. */
+export async function writeAccessChange(customer: string, change: AccessChange, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  return writeNewFile(customer, accessChangePath(change), serializeAccessChange(change), `Access ${change.action} for ${change.offering} (${change.id})`, deps);
+}
+
 export async function writeReferralPayout(customer: string, payout: ReferralPayout, deps: WriteDeps = {}): Promise<"created" | "exists"> {
   validateReferralPayout(payout);
   return writeNewFile(customer, referralPayoutPath(payout.referredSession), serializeReferralPayout(payout), `Referral reward for ${payout.offering} (Stripe ${payout.referredSession})`, deps);

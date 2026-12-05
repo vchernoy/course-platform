@@ -4,7 +4,9 @@ import { forbidden, notFound } from "next/navigation";
 import { canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
-import { loadAllEnrollmentRecords, loadCredits, loadHouseholds, usedCreditIds } from "@/lib/enrollment-records";
+import { loadAccessChanges, loadAllEnrollmentRecords, loadCredits, loadHouseholds, usedCreditIds } from "@/lib/enrollment-records";
+import { accessChangeFor, latestAccessChanges, type AccessChange } from "@/lib/access-changes";
+import { changeAccessAction } from "@/lib/access-actions";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { giveCreditAction } from "@/lib/credit-actions";
 import { enrollmentReport, type EnrollmentStatus } from "@/lib/enrollments-report";
@@ -14,9 +16,9 @@ import { householdSeats, RELATION_LABEL, RELATIONS } from "@/lib/household";
 import { isSafeSlug } from "@/lib/slug";
 import { codeLinkRows, readCodeStats, type CodeLinkRow } from "@/lib/code-link-stats";
 import { statsStore, topSources } from "@/lib/referral-stats";
-import { loadManualStudentsForCustomer, todayUtc } from "@/lib/students";
+import { loadManualStudentsForCustomer, loadStudentsForCustomer, studentAccessUntil, studentAllowsOffering, todayUtc } from "@/lib/students";
 
-type Props = { params: Promise<{ offeringSlug: string }>; searchParams?: Promise<{ household?: string | string[]; credit?: string }> };
+type Props = { params: Promise<{ offeringSlug: string }>; searchParams?: Promise<{ household?: string | string[]; credit?: string; access?: string }> };
 
 export const metadata: Metadata = { title: "Enrollments · Admin", robots: { index: false, follow: false } };
 
@@ -44,11 +46,33 @@ const CREDIT_MESSAGES: Record<string, string> = {
   error: "Something went wrong; nothing was recorded.",
 };
 
+const ACCESS_MESSAGES: Record<string, string> = {
+  "done-grant": "Access given. It takes effect with the next deploy (about 15 minutes).",
+  "done-end": "Access closed. It takes effect with the next deploy (about 15 minutes). Refund the payment in Stripe separately if needed.",
+  "done-move": "Access moved to the new email. It takes effect with the next deploy (about 15 minutes); they sign in with the new email.",
+  email: "That isn't an email address.",
+  to: "The new email isn't an email address.",
+  same: "The new email is the same as the old one.",
+  until: "The last day must be a date like 2027-12-31.",
+  "no-access": "This email has no access to this course (yet), so there is nothing to close or move. Changes from the last 15 minutes may not show yet.",
+  unavailable: "Access changes can't be recorded right now (no writable enrollments source).",
+  error: "Something went wrong; nothing was recorded.",
+};
+
+const REASON: Record<NonNullable<AccessChange["reason"]>, string> = {
+  added: "added",
+  extended: "access set",
+  closed: "closed",
+  "moved-from": "moved to another email",
+  "moved-to": "moved here from another email",
+};
+
 export default async function AdminEnrollmentsPage({ params, searchParams }: Props) {
   const { offeringSlug } = await params;
   const query = (await searchParams) ?? {};
   const householdResult = query.household;
   const creditState = query.credit;
+  const accessState = query.access;
   if (!isSafeSlug(offeringSlug)) notFound();
   if (!canAdminSeeEnrollments(await getCurrentUserEmail(), offeringSlug)) forbidden();
   let offering;
@@ -77,6 +101,14 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
     .filter((c) => c.fromOffering === offeringSlug)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const writable = enrollmentsWritable(customer);
+  // Owners' access changes for this course, newest first, with each person's access now.
+  const allChanges = loadAccessChanges(customer);
+  const latestChanges = latestAccessChanges(allChanges);
+  const effective = loadStudentsForCustomer(customer);
+  const today = todayUtc();
+  const changes = allChanges.filter((c) => c.offering === offeringSlug).sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
+  const accessNow = (email: string) =>
+    studentAllowsOffering(effective, email, offeringSlug, today) ? `has access${studentAccessUntil(effective, email, offeringSlug) ? ` until ${studentAccessUntil(effective, email, offeringSlug)}` : ""}` : "no access";
   const revenue = Object.entries(report.revenue).map(([c, m]) => money(m, c)).join(" + ") || "—";
   const sum = (by: Record<string, number>) => Object.entries(by).map(([c, m]) => money(m, c)).join(" + ") || "—";
   const seats = householdSeats(offering);
@@ -178,6 +210,14 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
                         <div className="mt-1 text-xs font-medium text-amber-800">Paid {r.paidTimes === 2 ? "twice" : `${r.paidTimes} times`}</div>
                       ) : null}
                       {r.refundedAt ? <div className="mt-1 text-xs">{r.refundedAt.slice(0, 10)}</div> : null}
+                      {(() => {
+                        const c = accessChangeFor(latestChanges, r.email, offeringSlug);
+                        return c && c.at > r.paidAt ? (
+                          <div className="mt-1 text-xs font-medium text-zinc-700" data-access-changed>
+                            Owner {c.action === "end" ? "closed access" : `set access${c.until ? ` until ${c.until}` : ", no end"}`} {c.at.slice(0, 10)}
+                          </div>
+                        ) : null;
+                      })()}
                     </td>
                   </tr>
                 ))}
@@ -289,6 +329,59 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
             ))}
           </ul>
         )}
+      </section>
+
+      <section id="access" className="mt-10">
+        <h2 className="text-lg font-semibold text-zinc-900">Student access</h2>
+        <p className="mt-1 max-w-3xl text-sm text-zinc-600">
+          Add a student without payment, extend or shorten their access, close it, or move it to another email (when they want to sign in
+          with a different address). The latest change for an email wins over their payment, household place or <code>students.yaml</code>{" "}
+          row; if they pay again later, that payment counts as usual. Closing access doesn&apos;t refund anything: refund in Stripe if needed.
+        </p>
+        {accessState && ACCESS_MESSAGES[accessState] ? (
+          <p className="mt-2 rounded bg-zinc-100 px-3 py-2 text-sm text-zinc-800">{ACCESS_MESSAGES[accessState]}</p>
+        ) : null}
+        {writable ? (
+          <form action={changeAccessAction} className="mt-3 grid max-w-xl gap-2 rounded-xl border border-zinc-200 bg-white p-4 text-sm" data-access-form>
+            <input type="hidden" name="offering" value={offeringSlug} />
+            <label className="grid gap-1">
+              <span className="text-zinc-700">Student&apos;s email (the one they sign in with)</span>
+              <input name="email" type="email" required className="rounded border border-zinc-300 px-2 py-1" />
+            </label>
+            <fieldset className="grid gap-1">
+              <legend className="text-zinc-700">Change</legend>
+              <label className="flex flex-wrap items-center gap-2">
+                <input type="radio" name="change" value="grant" defaultChecked /> Give access (add or extend), last day:
+                <input name="until" type="date" className="w-44 rounded border border-zinc-300 px-2 py-1" />
+                <span className="text-xs text-zinc-500">empty: no end</span>
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="radio" name="change" value="end" /> Close access now
+              </label>
+              <label className="flex flex-wrap items-center gap-2">
+                <input type="radio" name="change" value="move" /> Move access to the email:
+                <input name="to" type="email" className="w-64 rounded border border-zinc-300 px-2 py-1" />
+              </label>
+            </fieldset>
+            <button type="submit" className="mt-1 justify-self-start rounded bg-zinc-900 px-3 py-1.5 font-medium text-white hover:bg-zinc-700">
+              Save change
+            </button>
+          </form>
+        ) : null}
+        {changes.length ? (
+          <ul className="mt-3 divide-y divide-zinc-100 rounded-xl border border-zinc-200 bg-white text-sm" data-access-changes>
+            {changes.map((c) => (
+              <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                <span className="text-zinc-900">{c.email}</span>
+                <span className="text-zinc-600">
+                  {c.reason ? REASON[c.reason] : c.action === "end" ? "closed" : "access set"}
+                  {c.action === "grant" ? (c.until ? ` until ${c.until}` : ", no end") : ""} · {c.at.slice(0, 10)} by {c.by}
+                  {accessChangeFor(latestChanges, c.email, offeringSlug)?.id === c.id ? ` · now: ${accessNow(c.email)}` : " · replaced by a later change"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </section>
 
       <section id="credits" className="mt-10">

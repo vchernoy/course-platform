@@ -67,7 +67,7 @@ describe("household members (#96)", () => {
 
   it("access: members get the payer's offering and until; a refunded or missing payment grants nothing", () => {
     const households = foldHousehold([ev({ kind: "approve", by: "owner@x.com" })]);
-    assert.deepEqual(householdAccessRows([rec()], households), [{ email: "pat@mail.net", offering: "c", until: "2027-07-01", joined: "2027-03-01", payer: "payer@mail.net" }]);
+    assert.deepEqual(householdAccessRows([rec()], households), [{ email: "pat@mail.net", offering: "c", until: "2027-07-01", joined: "2027-03-01", payer: "payer@mail.net", approvedAt: "2027-03-02T10:00:00.000Z" }]);
     assert.deepEqual(householdAccessRows([], households), []); // refunded records aren't passed in
     assert.deepEqual(householdAccessRows([rec({ offering: "other" })], households), []);
   });
