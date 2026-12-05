@@ -7,29 +7,8 @@
 # frozen copy of the previous file for comparison: docs/examples/admins-legacy-format.yaml
 
 admins:
-  - email: vchernoy@gmail.com
-    assignments:
-      - role: owner
-        scope:
-          type: platform
-
-  - email: vchernoy2@gmail.com
-    assignments:
-      - role: editor
-        scope:
-          type: platform
-
-  - email: alenatravel@gmail.com
-    assignments:
-      - role: editor
-        scope:
-          type: platform
-
-  - email: natalya.fominykh@gmail.com
-    assignments:
-      - role: editor
-        scope:
-          type: platform
+  # Real admins live in the private users repository (vchernoy/investing-users, config/admins.yaml).
+  # This public file keeps only example.com samples and QA accounts.
 
   # QA test account for development (password sign-in; password kept outside the repo).
   - email: claude-test+clerk_test1@example.com
