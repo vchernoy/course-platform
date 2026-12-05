@@ -11,14 +11,15 @@ import {
   type DiscountsConfig,
   type Quote,
 } from "@/lib/discounts";
-import { loadCreditEnrollments, loadCredits, loadEnrollmentRecords, usedCreditIds } from "@/lib/enrollment-records";
+import { activeDiscountCodes, type LoadedDiscountCode } from "@/lib/discount-codes";
+import { loadCreditEnrollments, loadCredits, loadDiscountCodes, loadEnrollmentRecords, usedCreditIds } from "@/lib/enrollment-records";
 import { bestCredit } from "@/lib/credits";
 import { creditReserver } from "@/lib/credit-reserve";
 import type { OfferingMeta } from "@/lib/offerings";
 import { loadStudentsForCustomer, normalizeEmail } from "@/lib/students";
 
 /** A customer's discounts plus the members listed in group files (resolved per source). */
-type LoadedDiscounts = { config: DiscountsConfig; fileMembers: Map<string, Set<string>> };
+type LoadedDiscounts = { config: DiscountsConfig; fileMembers: Map<string, Set<string>>; adminCodes: LoadedDiscountCode[] };
 
 /** Emails from a group file: a YAML list of emails, or of mappings with `email:` (e.g. an import). */
 export function emailsFromGroupFile(raw: unknown, where: string): string[] {
@@ -32,7 +33,8 @@ export function emailsFromGroupFile(raw: unknown, where: string): string[] {
 }
 
 /**
- * Every `config/discounts.yaml` of the customer's sources, merged. Group `file:` paths are relative
+ * Every `config/discounts.yaml` of the customer's sources, merged, plus the discounts made in the
+ * admin (lib/discount-codes.ts; one with an id or code already taken is skipped and logged). Group `file:` paths are relative
  * to that source's `config/` folder and must stay inside it.
  */
 export function loadDiscountsForCustomer(customer: string): LoadedDiscounts {
@@ -55,7 +57,13 @@ export function loadDiscountsForCustomer(customer: string): LoadedDiscounts {
     }
     configs.push(config);
   }
-  return { config: configs.length ? mergeDiscountsConfigs(configs) : EMPTY_DISCOUNTS, fileMembers };
+  const merged = configs.length ? mergeDiscountsConfigs(configs) : EMPTY_DISCOUNTS;
+  const { codes, stops } = loadDiscountCodes(customer);
+  if (!codes.length) return { config: merged, fileMembers, adminCodes: [] };
+  const taken = { ids: new Set(merged.discounts.map((d) => d.id)), codes: new Set(merged.discounts.flatMap((d) => (d.code ? [d.code] : []))) };
+  const { loaded, skipped } = activeDiscountCodes(codes, stops, taken);
+  for (const s of skipped) console.error(`[discount-codes] skipped ${s.id}: ${s.why}`);
+  return { config: { ...merged, discounts: [...merged.discounts, ...loaded.map((c) => c.rule)] }, fileMembers, adminCodes: loaded };
 }
 
 /** Groups this email belongs to: listed, in a group file, or ever had access to one of the group's offerings. */
