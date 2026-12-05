@@ -12,6 +12,8 @@ import { formatMoney, loadOffering } from "@/lib/offerings";
 import { AdminHousehold } from "@/components/admin/AdminHousehold";
 import { householdSeats, RELATION_LABEL, RELATIONS } from "@/lib/household";
 import { isSafeSlug } from "@/lib/slug";
+import { codeLinkRows, readCodeStats, type CodeLinkRow } from "@/lib/code-link-stats";
+import { statsStore, topSources } from "@/lib/referral-stats";
 import { loadManualStudentsForCustomer, todayUtc } from "@/lib/students";
 
 type Props = { params: Promise<{ offeringSlug: string }>; searchParams?: Promise<{ household?: string | string[]; credit?: string }> };
@@ -58,7 +60,17 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
   const customer = customerOfOffering(offeringSlug);
   if (!customer) notFound();
 
-  const report = enrollmentReport(offeringSlug, loadAllEnrollmentRecords(customer), loadManualStudentsForCustomer(customer), todayUtc(), loadHouseholds(customer));
+  const allRecords = loadAllEnrollmentRecords(customer);
+  const report = enrollmentReport(offeringSlug, allRecords, loadManualStudentsForCustomer(customer), todayUtc(), loadHouseholds(customer));
+  // Discount-code links (lib/code-link-stats.ts): opens need Redis; paid uses come from the records.
+  const store = statsStore();
+  let codeRows: CodeLinkRow[] = [];
+  try {
+    codeRows = codeLinkRows(store ? await readCodeStats(store, offeringSlug) : [], allRecords, offeringSlug);
+  } catch (e) {
+    console.error(`[code-links] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
+    codeRows = codeLinkRows([], allRecords, offeringSlug);
+  }
   const money = (minor: number | undefined, currency = "usd") => (minor === undefined ? "—" : formatMoney(minor / 100, currency));
   const used = usedCreditIds(customer);
   const credits = loadCredits(customer)
@@ -221,6 +233,38 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
                   <td className="px-3 py-1 text-zinc-900">{d.id}</td>
                   <td className="px-3 py-1">{d.payments}</td>
                   <td className="px-3 py-1">{sum(d.off)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ) : null}
+
+      {codeRows.length ? (
+        <section className="mt-10">
+          <h2 className="text-lg font-semibold text-zinc-900">Discount codes</h2>
+          <p className="mt-1 max-w-3xl text-sm text-zinc-600">
+            Links like <code className="text-xs">/p/{offeringSlug}?code=WINTER10</code>: how often they were opened, by how many browsers,
+            how many people saw the code while signed in, and paid purchases with the code (typed or from a link, not refunded).
+            {store ? null : " Opens aren't counted: Upstash Redis isn't set up."}
+          </p>
+          <table className="mt-3 text-sm" data-code-links>
+            <thead className="text-xs uppercase tracking-wide text-zinc-500">
+              <tr>
+                {["Code", "Link opens", "People", "Signed in", "Paid", "Top sources"].map((h) => (
+                  <th key={h} className="px-3 py-1 text-left font-medium">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {codeRows.map((r) => (
+                <tr key={r.code}>
+                  <td className="px-3 py-1 font-mono text-zinc-900">{r.code}</td>
+                  <td className="px-3 py-1">{r.opens}</td>
+                  <td className="px-3 py-1">{r.people}</td>
+                  <td className="px-3 py-1">{r.signedIn}</td>
+                  <td className="px-3 py-1">{r.paid}</td>
+                  <td className="px-3 py-1 text-zinc-600">{topSources(r.sources).map(([h, n]) => `${h} (${n})`).join(", ") || "—"}</td>
                 </tr>
               ))}
             </tbody>

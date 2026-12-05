@@ -575,7 +575,7 @@ describe("EnrollmentSection with platform checkout", () => {
   });
   it("keeps codes from a ?code= link through sign-in, and says so", () => {
     const out = html({ signedIn: false, enrolled: false, paymentsReady: true, codes: ["WINTER10", "VIP_2"] });
-    assert.match(out, /redirect_url=%2Fp%2Fspring-2027%3Fcode%3DWINTER10%26code%3DVIP_2"/);
+    assert.match(out, /redirect_url=%2Fp%2Fspring-2027%3Fcode%3DWINTER10%26code%3DVIP_2%26via%3Dsignin"/);
     assert.match(out, /Your discount code <strong>WINTER10, VIP_2<\/strong> will be applied after you sign in/);
   });
   it("posts signed-in buyers to the checkout route", () => {

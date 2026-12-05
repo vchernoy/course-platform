@@ -45,6 +45,18 @@ export default clerkMiddleware(async (auth, req) => {
     if (visitor !== vid) res.cookies.set(VISITOR_COOKIE, visitor, opts);
     return res;
   }
+  // A discount-code link (lib/code-link-visit.ts): the same anonymous browser id, to count people.
+  if (offering && req.nextUrl.searchParams.has("code") && !req.nextUrl.searchParams.has("via")) {
+    const vid = req.cookies.get(VISITOR_COOKIE)?.value;
+    const visitor = vid && /^[0-9a-f-]{36}$/.test(vid) ? vid : crypto.randomUUID();
+    const headers = new Headers(req.headers);
+    headers.set("x-cp-visitor", visitor);
+    const res = NextResponse.next({ request: { headers } });
+    if (visitor !== vid) {
+      res.cookies.set(VISITOR_COOKIE, visitor, { httpOnly: true, sameSite: "lax", secure: req.nextUrl.protocol === "https:", path: "/", maxAge: REF_COOKIE_MAX_AGE });
+    }
+    return res;
+  }
 });
 
 export const config = {
