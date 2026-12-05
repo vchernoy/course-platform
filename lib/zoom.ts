@@ -196,7 +196,11 @@ export async function cancelRegistration(api: ZoomClient, meetingId: string, ema
  * webhook the moment it happens, because the deployed enrollment records lag by a deploy:
  * `paid` (recent checkouts) and `refunded` (refunded checkouts, with when the last refund came).
  */
-export type ZoomPayments = { paid: string[]; refunded: string[]; refundedAt?: string; paidAt?: Record<string, string> };
+/**
+ * `closedAt`: an owner closed this person's access in the admin (lib/access-actions.ts); it holds
+ * off a new registration until the closure is deployed (ZOOM_CLOSE_GRACE_MS) or a later payment.
+ */
+export type ZoomPayments = { paid: string[]; refunded: string[]; refundedAt?: string; paidAt?: Record<string, string>; closedAt?: string };
 const MAX_SESSIONS = 10;
 
 export function zoomPayments(meta: unknown, offeringSlug: string): ZoomPayments {
@@ -212,7 +216,22 @@ export function zoomPayments(meta: unknown, offeringSlug: string): ZoomPayments 
     refunded: list(f?.refunded),
     ...(typeof f?.refundedAt === "string" ? { refundedAt: f.refundedAt } : {}),
     ...(Object.keys(paidAt).length ? { paidAt } : {}),
+    ...(typeof f?.closedAt === "string" ? { closedAt: f.closedAt } : {}),
   };
+}
+
+/**
+ * How long an owner's closure in the live state holds off a new registration: past the deploy and
+ * past the post-payment access cookie (6 hours); after that the closed person can't open lessons.
+ */
+export const ZOOM_CLOSE_GRACE_MS = 7 * 3600_000;
+
+/** Whether an owner's recent closure keeps this person from a new Zoom registration (a later payment lifts it). */
+export function zoomClosed(live: ZoomPayments, nowMs: number = Date.now()): boolean {
+  if (!live.closedAt) return false;
+  const closed = Date.parse(live.closedAt);
+  if (!Number.isFinite(closed) || nowMs - closed > ZOOM_CLOSE_GRACE_MS) return false;
+  return !live.paid.some((s) => live.paidAt && Object.hasOwn(live.paidAt, s) && Date.parse(live.paidAt[s]!) > closed);
 }
 
 /** The state after one webhook event (idempotent: a retry changes nothing). */

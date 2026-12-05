@@ -3,7 +3,7 @@ import { customerOfOffering } from "@/lib/content-roots";
 import { hasHouseholdAccess, loadAllEnrollmentRecords, loadHouseholds } from "@/lib/enrollment-records";
 import { loadManualStudentsForCustomer, normalizeEmail, studentAllowsOffering, todayUtc } from "@/lib/students";
 import { formatMeetingId, type LiveSession } from "@/lib/live-sessions";
-import { cancelRegistration, personalJoin, ZoomClient, withPayment, zoomBlocked, zoomCredentials, zoomPayments, type ZoomPayments } from "@/lib/zoom";
+import { cancelRegistration, personalJoin, ZoomClient, withPayment, zoomBlocked, zoomClosed, zoomCredentials, zoomPayments, type ZoomPayments } from "@/lib/zoom";
 
 const clients = new Map<string, ZoomClient>();
 
@@ -43,7 +43,8 @@ export async function liveForViewer(
     // A refunded buyer may still open the lesson for a while (deploy lag, the post-payment grant):
     // registering them would undo the cancellation the refund made.
     const payments = zoomPayments(user?.privateMetadata, offeringSlug);
-    if (refundBlocks(customer!, offeringSlug, viewer.email, payments)) {
+    // So may someone whose access an owner just closed (lib/access-actions.ts).
+    if (zoomClosed(payments) || refundBlocks(customer!, offeringSlug, viewer.email, payments)) {
       return { live: rest, joinNote: "unavailable" };
     }
     const firstName = user?.firstName?.trim() || viewer.email.split("@")[0]!.slice(0, 60);
@@ -55,7 +56,7 @@ export async function liveForViewer(
     // undo the approval if access ended. The webhook records the refund before it cancels.
     if (approved && user) {
       const now = zoomPayments((await (await clerkClient()).users.getUser(user.id)).privateMetadata, offeringSlug);
-      if (refundBlocks(customer!, offeringSlug, viewer.email, now)) {
+      if (zoomClosed(now) || refundBlocks(customer!, offeringSlug, viewer.email, now)) {
         await cancelRegistration(api, reg.meetingId, viewer.email);
         return { live: rest, joinNote: "unavailable" };
       }
@@ -115,6 +116,23 @@ export async function recordZoomPayment(userId: string, offeringSlug: string, ki
     await clerk.users.updateUserMetadata(userId, { privateMetadata: { zoomPayments: { [offeringSlug]: after } } });
   }
   throw new Error(`zoom payment state for ${offeringSlug} could not be saved (concurrent updates)`);
+}
+
+/**
+ * An owner closed (or gave back) this email's access in the admin: mark it on every account with
+ * that email, so a lesson opened before the closure deploys doesn't register them again. Giving
+ * access back clears the mark. No account yet: nothing to mark (they can't have a registration).
+ */
+export async function recordZoomClosure(email: string, offeringSlug: string, closed: boolean): Promise<void> {
+  const clerk = await clerkClient();
+  const { data } = await clerk.users.getUserList({ emailAddress: [email], limit: 10 });
+  for (const u of data) {
+    const before = zoomPayments(u.privateMetadata, offeringSlug);
+    if (!closed && !before.closedAt) continue;
+    const { closedAt: _old, ...rest } = before;
+    const after = closed ? { ...rest, closedAt: new Date().toISOString() } : { ...rest, closedAt: null };
+    await clerk.users.updateUserMetadata(u.id, { privateMetadata: { zoomPayments: { [offeringSlug]: after } } });
+  }
 }
 
 /**

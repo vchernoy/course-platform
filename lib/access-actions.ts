@@ -9,7 +9,7 @@ import { isIsoCalendarDate } from "@/lib/dates";
 import { enrollmentsWritable, writeAccessChange } from "@/lib/enrollment-writer";
 import { loadOffering } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
-import { cancelZoomForRefund } from "@/lib/zoom-join";
+import { cancelZoomForRefund, recordZoomClosure } from "@/lib/zoom-join";
 import { loadStudentsForCustomer, normalizeEmail, studentAccessUntil, studentAllowsOffering, studentRecordingGrants } from "@/lib/students";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -38,15 +38,13 @@ export async function changeAccessAction(formData: FormData): Promise<void> {
   // Access as deployed now (changes from the last ~15 minutes may not be in yet).
   const students = loadStudentsForCustomer(customer);
   const has = studentAllowsOffering(students, email, slug, "0000-00-00");
-  const joined = studentRecordingGrants(students, email, slug)
-    .map((g) => g.joined)
-    .filter((d): d is string => Boolean(d))
-    .sort()[0];
+  // Every grant that opens their recordings now, so an extension or a move never shortens that window.
+  const recordings = studentRecordingGrants(students, email, slug).slice(0, 20);
   const at = new Date().toISOString();
   const base = { offering: slug, at, by: normalizeEmail(by), source: "platform" as const };
   const changes: AccessChange[] = [];
   if (kind === "grant") {
-    changes.push({ ...base, id: newAccessChangeId(), email, action: "grant", ...(until ? { until } : {}), ...(joined ? { joined } : {}), reason: has ? "extended" : "added" });
+    changes.push({ ...base, id: newAccessChangeId(), email, action: "grant", ...(until ? { until } : {}), ...(recordings.length ? { recordings } : {}), reason: has ? "extended" : "added" });
   } else if (kind === "end") {
     if (!has) back(slug, "no-access");
     changes.push({ ...base, id: newAccessChangeId(), email, action: "end", reason: "closed" });
@@ -57,7 +55,7 @@ export async function changeAccessAction(formData: FormData): Promise<void> {
     if (!has) back(slug, "no-access");
     const keep = studentAccessUntil(students, email, slug);
     // The new email first: if the second write fails, both have access rather than neither.
-    changes.push({ ...base, id: newAccessChangeId(), email: to, action: "grant", ...(keep ? { until: keep } : {}), ...(joined ? { joined } : {}), reason: "moved-to" });
+    changes.push({ ...base, id: newAccessChangeId(), email: to, action: "grant", ...(keep ? { until: keep } : {}), ...(recordings.length ? { recordings } : {}), reason: "moved-to" });
     changes.push({ ...base, id: newAccessChangeId(), email, action: "end", reason: "moved-from" });
   } else {
     back(slug, "error");
@@ -68,8 +66,15 @@ export async function changeAccessAction(formData: FormData): Promise<void> {
     console.error(`[access] ${slug}: ${e instanceof Error ? e.message : String(e)}`);
     back(slug, "error");
   }
-  // A closed email's personal Zoom link (#68) stops working, as after a refund. Best effort.
+  // Personal Zoom links (#68): a closed email's link stops working, as after a refund, and the
+  // closure is marked on their account first so a lesson opened before the deploy doesn't register
+  // them again; access given back clears the mark. Best effort: the access change itself is saved.
   for (const c of changes) {
+    try {
+      await recordZoomClosure(c.email, slug, c.action === "end");
+    } catch (e) {
+      console.error(`[access] ${slug}: zoom state: ${e instanceof Error ? e.message : String(e)}`);
+    }
     if (c.action !== "end") continue;
     try {
       await cancelZoomForRefund(customer, loadOffering(slug), c.email);

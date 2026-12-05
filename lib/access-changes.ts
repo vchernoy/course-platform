@@ -12,6 +12,8 @@
 import { isIsoCalendarDate } from "@/lib/dates";
 import { isSafeSlug } from "@/lib/slug";
 
+type RecordingGrant = { joined?: string; recordingsUntil?: string };
+
 export const ACCESS_CHANGES_DIR = "config/access-changes";
 
 const ID_RE = /^access-[a-z0-9]{12}$/;
@@ -25,8 +27,11 @@ export type AccessChange = {
   action: "grant" | "end";
   /** grant: the last day (YYYY-MM-DD, inclusive); none: no end date. */
   until?: string;
-  /** grant: the day the student counts as joined, for limited recordings (default: the change's day). */
-  joined?: string;
+  /**
+   * grant: what opens their limited recordings (#37), copied from the access it replaces so an
+   * extension or a move never shortens it (default: joined on the change's day).
+   */
+  recordings?: RecordingGrant[];
   at: string;
   /** The owner who made the change. */
   by: string;
@@ -50,6 +55,7 @@ export function accessChangePath(c: Pick<AccessChange, "id" | "offering">): stri
 
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : v instanceof Date ? v.toISOString() : "");
 const day = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : str(v));
+const MAX_GRANTS = 20;
 const REASONS = new Set(["added", "extended", "closed", "moved-from", "moved-to"]);
 
 export function validateAccessChange(raw: unknown): AccessChange {
@@ -64,11 +70,25 @@ export function validateAccessChange(raw: unknown): AccessChange {
   if (!EMAIL_RE.test(out.by)) throw new Error("by is not an email address");
   if (Number.isNaN(Date.parse(out.at)) || !/^\d{4}-\d{2}-\d{2}T/.test(out.at)) throw new Error("at must be a timestamp");
   if (r.source !== "platform") throw new Error('source must be "platform"');
-  for (const k of ["until", "joined"] as const) {
-    if (r[k] === undefined) continue;
-    if (action !== "grant") throw new Error(`${k} is only for action: grant`);
-    if (!isIsoCalendarDate(day(r[k]))) throw new Error(`${k} must be YYYY-MM-DD`);
-    out[k] = day(r[k]);
+  if (r.until !== undefined) {
+    if (action !== "grant") throw new Error("until is only for action: grant");
+    if (!isIsoCalendarDate(day(r.until))) throw new Error("until must be YYYY-MM-DD");
+    out.until = day(r.until);
+  }
+  if (r.recordings !== undefined) {
+    if (action !== "grant") throw new Error("recordings is only for action: grant");
+    if (!Array.isArray(r.recordings) || r.recordings.length > MAX_GRANTS) throw new Error(`recordings must be a list of at most ${MAX_GRANTS}`);
+    out.recordings = r.recordings.map((g) => {
+      if (!g || typeof g !== "object" || Array.isArray(g)) throw new Error("each recordings entry must be a mapping");
+      const e = g as Record<string, unknown>;
+      const grant: RecordingGrant = {};
+      for (const k of ["joined", "recordingsUntil"] as const) {
+        if (e[k] === undefined) continue;
+        if (!isIsoCalendarDate(day(e[k]))) throw new Error(`recordings ${k} must be YYYY-MM-DD`);
+        grant[k] = day(e[k]);
+      }
+      return grant;
+    });
   }
   if (r.reason !== undefined) {
     if (typeof r.reason !== "string" || !REASONS.has(r.reason)) throw new Error("reason is not one of added, extended, closed, moved-from, moved-to");
@@ -88,7 +108,7 @@ export function serializeAccessChange(c: AccessChange): string {
     `email: ${q(c.email)}`,
     `action: ${c.action}`,
     ...(c.until ? [`until: "${c.until}"`] : []),
-    ...(c.joined ? [`joined: "${c.joined}"`] : []),
+    ...(c.recordings ? [`recordings: [${c.recordings.map((g) => `{ ${Object.entries(g).map(([k, v]) => `${k}: "${v}"`).join(", ")} }`.replace("{  }", "{}")).join(", ")}]`] : []),
     ...(c.reason ? [`reason: ${c.reason}`] : []),
     `at: "${c.at}"`,
     `by: ${q(c.by)}`,
@@ -160,6 +180,6 @@ export function grantRows(latest: ReadonlyMap<string, AccessChange>): Row[] {
       email: c.email,
       offerings: [c.offering],
       ...(c.until ? { until: { [c.offering]: c.until } } : {}),
-      recordings: { [c.offering]: [{ joined: c.joined ?? c.at.slice(0, 10) }] },
+      recordings: { [c.offering]: c.recordings?.length ? c.recordings : [{ joined: c.at.slice(0, 10) }] },
     }));
 }

@@ -137,7 +137,11 @@ written once and never changed.
   over it). A payment or credit enrollment made after the change counts as usual.
 - **Moving to another email** writes two changes: access for the new email (same last day and recordings
   window), then no access for the old one. The payment and its history stay under the old email.
-- **Closing access refunds nothing:** refund in Stripe if needed. A refund closes access by itself.
+- **Closing access refunds nothing:** refund in Stripe if needed. A refund closes access by itself. Closing
+  cancels the person's personal Zoom registration (#68) at once, and marks the closure on their account so a
+  lesson opened before the deploy doesn't register them again.
+- **Extending or moving keeps the recordings window:** the change copies the grants that open their limited
+  recordings (`joined`, `recordingsUntil`), so it never shortens it.
 - User groups' `paidFor` still counts the payment (it's about who paid, not who has access now).
 - To undo, make another change (for example, give access again). Deleting a change file in the private
   repository also works.

@@ -30,7 +30,7 @@ const ch = (over: Partial<AccessChange> = {}): AccessChange => ({
 
 describe("owners' access changes (student access in the admin)", () => {
   it("validated and round-tripped; stored per course without an email in the path", () => {
-    const c = ch({ email: " Pat@Mail.net ", until: "2027-12-31", joined: "2027-03-01", reason: "extended" });
+    const c = ch({ email: " Pat@Mail.net ", until: "2027-12-31", recordings: [{ joined: "2027-03-01" }, { recordingsUntil: "2028-01-01" }, {}], reason: "extended" });
     const v = validateAccessChange(c);
     assert.equal(v.email, "pat@mail.net");
     assert.deepEqual(validateAccessChange(yaml.parse(serializeAccessChange(v))), v);
@@ -113,16 +113,17 @@ describe("owners' access changes (student access in the admin)", () => {
       assert.ok(loadManualStudentsForCustomer("acme").students.some((s) => s.email === "new@mail.net"));
 
       // Shorten: the owner's date wins over the payment's (not the most generous one).
-      await writeAccessChange("acme", ch({ id: "access-000000000004", at: "2027-06-01T00:00:00.000Z", until: "2099-01-15", joined: "2027-03-01", reason: "extended" }));
+      await writeAccessChange("acme", ch({ id: "access-000000000004", at: "2027-06-01T00:00:00.000Z", until: "2099-01-15", recordings: [{ joined: "2027-03-01" }], reason: "extended" }));
       assert.equal(emailAccessUntil("pat@mail.net", "c"), "2099-01-15");
       assert.deepEqual(loadStudentsForCustomer("acme").students.find((s) => s.email === "pat@mail.net")?.recordings, { c: [{ joined: "2027-03-01" }] });
 
       // Move to another email: grant the new one, end the old one.
       const at = "2027-07-01T00:00:00.000Z";
-      await writeAccessChange("acme", ch({ id: "access-000000000005", at, email: "pat.new@mail.net", until: "2099-01-15", joined: "2027-03-01", reason: "moved-to" }));
+      await writeAccessChange("acme", ch({ id: "access-000000000005", at, email: "pat.new@mail.net", until: "2099-01-15", recordings: [{ joined: "2027-03-01" }], reason: "moved-to" }));
       await writeAccessChange("acme", ch({ id: "access-000000000006", at, action: "end", reason: "moved-from" }));
       assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), false);
       assert.equal(emailAccessUntil("pat.new@mail.net", "c"), "2099-01-15");
+      assert.deepEqual(loadStudentsForCustomer("acme").students.find((s) => s.email === "pat.new@mail.net")?.recordings, { c: [{ joined: "2027-03-01" }] });
       // A rewrite of the same change is refused.
       assert.equal(await writeAccessChange("acme", ch({ id: "access-000000000006", at, action: "end" })), "exists");
     });

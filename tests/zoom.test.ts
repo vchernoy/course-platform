@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
-import { cancelRegistration, clearZoomCache, personalJoin, personalJoinUrl, ZoomClient, withPayment, zoomBlocked, zoomCredentials, zoomPayments } from "../lib/zoom";
+import { cancelRegistration, clearZoomCache, personalJoin, personalJoinUrl, ZoomClient, withPayment, zoomBlocked, zoomClosed, zoomCredentials, zoomPayments, ZOOM_CLOSE_GRACE_MS } from "../lib/zoom";
 
 type Reg = { id: string; email: string; join_url: string; status: "approved" | "pending" | "denied" | "cancelled" };
 
@@ -95,6 +95,22 @@ describe("zoom registration (#68)", () => {
     const api = new ZoomClient({ accountId: "a", clientId: "c", clientSecret: "s" }, (async (u: string | URL | Request) =>
       String(u).includes("oauth") ? new Response(JSON.stringify({ access_token: "t" })) : new Response("{}", { status: 500 })) as typeof fetch);
     await assert.rejects(personalJoinUrl(api, "83212345678", pat), (e: Error) => /HTTP 500/.test(e.message) && !e.message.includes("pat@"));
+  });
+
+  it("an owner's closure holds off a new registration until it deploys, or until they pay again", () => {
+    const closedAt = "2027-01-01T00:00:00.000Z";
+    const t = Date.parse(closedAt) + 3600_000;
+    const closed = { ...zoomPayments({ zoomPayments: { spring: { paid: [], refunded: [], closedAt } } }, "spring") };
+    assert.equal(closed.closedAt, closedAt);
+    assert.equal(zoomPayments({ zoomPayments: { spring: { paid: [], refunded: [], closedAt: null } } }, "spring").closedAt, undefined);
+    assert.equal(zoomClosed(closed, t), true);
+    assert.equal(zoomClosed(closed, Date.parse(closedAt) + ZOOM_CLOSE_GRACE_MS + 1), false);
+    assert.equal(zoomClosed({ paid: [], refunded: [] }, t), false);
+    // A payment kept from before the closure doesn't lift it; one after it does.
+    const before = withPayment(closed, { kind: "paid", session: "cs_1", at: "2026-12-01T00:00:00.000Z" });
+    assert.equal(before.closedAt, closedAt, "payments keep the mark");
+    assert.equal(zoomClosed(before, t), true);
+    assert.equal(zoomClosed(withPayment(before, { kind: "paid", session: "cs_2", at: "2027-01-01T00:30:00.000Z" }), t), false);
   });
 
   it("a refund blocks new registrations until access is restored", () => {
