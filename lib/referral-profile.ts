@@ -1,0 +1,190 @@
+/**
+ * Server side of referral links (#24): settings, who may share, moving clicks from the browser into
+ * the profile, and the referrer credited at checkout. Server-only.
+ */
+import yaml from "yaml";
+import { clerkClient } from "@clerk/nextjs/server";
+import { customerConfigFiles, readContentFile } from "@/lib/content-roots";
+import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
+import { loadManualStudentsForCustomer, normalizeEmail } from "@/lib/students";
+import { referralCredit, verifyReferralCode } from "@/lib/referrals";
+import {
+  countingTouch,
+  mergeProfileEntry,
+  parseRefCookie,
+  profileReferrals,
+  referralSecret,
+  touchValid,
+  type ProfileEntry,
+  type ProfileTouch,
+  type Touch,
+} from "@/lib/referral-attribution";
+import {
+  buyerEligible,
+  maySharePolicy,
+  mergeReferralSettings,
+  rulesFor,
+  rewardsFor,
+  parseReferralSettingsFile,
+  type ReferralSettings,
+} from "@/lib/referral-settings";
+import { recordSignup, statsStore } from "@/lib/referral-stats";
+import { rateAt, REFERRAL_DISCOUNT_ID } from "@/lib/referral-rewards";
+import type { DiscountRule } from "@/lib/discounts";
+
+export function loadReferralSettings(customer: string): ReferralSettings {
+  return mergeReferralSettings(customerConfigFiles(customer, "referrals.yaml").map((f) => parseReferralSettingsFile(yaml.parse(readContentFile(f)))));
+}
+
+export type PersonCourses = {
+  /** Paid and not refunded, or a students.yaml row, for this course. */
+  enrolledThis: boolean;
+  /** The same, for any course of this customer. */
+  enrolledAny: boolean;
+  /** Ever bought this course (refunded too) or had a students.yaml row for it. */
+  hadThisCourse: boolean;
+};
+
+export function personCourses(customer: string, offering: string, person: { email: string | null; userId: string | null }): PersonCourses {
+  const e = person.email ? normalizeEmail(person.email) : null;
+  const rows = e ? loadManualStudentsForCustomer(customer).students.filter((s) => normalizeEmail(s.email) === e) : [];
+  const records = loadAllEnrollmentRecords(customer).filter((r) => (e && normalizeEmail(r.email) === e) || (person.userId && r.userId === person.userId));
+  const manualThis = rows.some((s) => s.offerings.includes(offering));
+  return {
+    enrolledThis: manualThis || records.some((r) => r.offering === offering && !r.refund),
+    enrolledAny: rows.some((s) => s.offerings.length > 0) || records.some((r) => !r.refund),
+    hadThisCourse: manualThis || records.some((r) => r.offering === offering),
+  };
+}
+
+/** Whether this user's link counts for this course now. */
+export function mayShare(customer: string, offering: string, person: { email: string | null; userId: string }, settings = loadReferralSettings(customer)): boolean {
+  return maySharePolicy(settings, rulesFor(settings, offering), { email: person.email, ...personCourses(customer, offering, person) });
+}
+
+type ClerkUserLike = { id: string; createdAt: number; privateMetadata: unknown };
+
+/** The browser's clicks that may go into this user's profile: each signed by us, our code, not their own link. */
+async function cookieClicks(userId: string, cookieValue: string | undefined): Promise<Record<string, ProfileEntry>> {
+  const entries = parseRefCookie(cookieValue);
+  const secret = referralSecret();
+  const adds: Record<string, ProfileEntry> = Object.create(null);
+  if (!entries.length || !secret) return adds;
+  const valid = async (offering: string, t: Touch): Promise<ProfileTouch | null> => {
+    const referrer = verifyReferralCode(secret, t.code);
+    return referrer && referrer !== userId && (await touchValid(secret, offering, t)) ? { referrer, at: t.at } : null;
+  };
+  for (const e of entries) {
+    const first = await valid(e.offering, e.first);
+    const last = e.last === e.first ? first : await valid(e.offering, e.last);
+    if (first || last) adds[e.offering] = { first: (first ?? last)!, last: (last ?? first)! };
+  }
+  return adds;
+}
+
+/** The profile's clicks with the browser's merged in, without writing anything (for showing a price). */
+export async function referralsWithCookie(user: ClerkUserLike, cookieValue: string | undefined): Promise<Record<string, ProfileEntry>> {
+  const out: Record<string, ProfileEntry> = Object.create(null);
+  const current = profileReferrals(user.privateMetadata);
+  for (const [o, e] of Object.entries(current)) out[o] = e;
+  for (const [o, add] of Object.entries(await cookieClicks(user.id, cookieValue))) out[o] = mergeProfileEntry(Object.hasOwn(out, o) ? out[o] : undefined, add);
+  return out;
+}
+
+/**
+ * Moves referral clicks from the browser cookie into the signed-in user's profile (bad codes and
+ * self-referrals dropped), and counts a sign-up for a referrer the first time a course's click
+ * reaches an account created after it. Writes only when something changed. Returns the profile's
+ * clicks. Never throws (referrals must not break a page).
+ */
+export async function syncReferralProfile(
+  user: ClerkUserLike,
+  cookieValue: string | undefined,
+  /** Pass one made before `after()`: request APIs aren't available there. */
+  client?: Awaited<ReturnType<typeof clerkClient>>
+): Promise<Record<string, ProfileEntry>> {
+  const current = profileReferrals(user.privateMetadata);
+  const adds = await cookieClicks(user.id, cookieValue);
+  // What our clicks change, against a given copy of the profile.
+  const needed = (have: Record<string, ProfileEntry>) => {
+    const out: Record<string, ProfileEntry> = {};
+    for (const [offering, add] of Object.entries(adds)) {
+      const prev = Object.hasOwn(have, offering) ? have[offering] : undefined;
+      const want = mergeProfileEntry(prev, add);
+      if (JSON.stringify(want) !== JSON.stringify(prev)) out[offering] = want;
+    }
+    return out;
+  };
+  if (!Object.keys(needed(current)).length) return current;
+  try {
+    const clerk = client ?? (await clerkClient());
+    // The copy the page has may be stale (another tab may have just synced): merge against a fresh
+    // read, write, and read back until the stored entries hold our clicks. Clerk has no
+    // compare-and-set; merging only moves "first" earlier and "last" later, so this converges.
+    let stored = profileReferrals((await clerk.users.getUser(user.id)).privateMetadata);
+    const before = stored;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const pending = needed(stored);
+      if (!Object.keys(pending).length) break;
+      if (attempt > 0) await new Promise((r) => setTimeout(r, 200 + Math.random() * 300));
+      // privateMetadata deep-merges: only the courses that change are sent.
+      await clerk.users.updateUserMetadata(user.id, { privateMetadata: { referrals: pending } });
+      stored = profileReferrals((await clerk.users.getUser(user.id)).privateMetadata);
+    }
+    // A sign-up from a link: the first click reaching an account created after it.
+    const store = statsStore();
+    if (store) {
+      const signups = Object.entries(adds).flatMap(([offering]) => {
+        const entry = Object.hasOwn(stored, offering) ? stored[offering]! : null;
+        return !Object.hasOwn(before, offering) && entry && user.createdAt >= entry.first.at * 1000 ? [recordSignup(store, offering, entry.first.referrer, user.id)] : [];
+      });
+      await Promise.all(signups).catch(() => undefined);
+    }
+    return stored;
+  } catch (e) {
+    console.error(`[referrals] profile update failed: ${e instanceof Error ? e.message : String(e)}`);
+    return current;
+  }
+}
+
+/**
+ * The referred buyer's discount for a purchase now (rewards.referred in config/referrals.yaml), or
+ * null when the rate is 0. A discount rule for lib/discounts.ts, so the usual limits apply.
+ */
+export function referralDiscountRule(settings: ReferralSettings, offering: string, nowMs: number = Date.now()): DiscountRule | null {
+  const amountMinor = rateAt(rewardsFor(settings, offering).referred, nowMs);
+  if (amountMinor <= 0) return null;
+  return { id: REFERRAL_DISCOUNT_ID, label: "Referral", amountMinor, who: { everyone: true }, offerings: [offering], exclusive: false };
+}
+
+/**
+ * The referrer credited for this purchase, or null: no counting click in the window, the
+ * referrer's link doesn't count (disabled, may not share), the buyer referred themselves, or the
+ * buyer isn't new (see config/referrals.yaml). Never throws.
+ */
+export async function referrerForPurchase(
+  customer: string,
+  offering: string,
+  buyer: { userId: string; email: string; createdAtMs: number | null; referrals: Record<string, ProfileEntry> },
+  nowMs: number = Date.now()
+): Promise<string | null> {
+  try {
+    const settings = loadReferralSettings(customer);
+    const rules = rulesFor(settings, offering);
+    const touch = countingTouch(Object.hasOwn(buyer.referrals, offering) ? buyer.referrals[offering] : undefined, rules.attribution, rules.windowDays, nowMs);
+    if (!touch || touch.referrer === buyer.userId) return null;
+    const referrer = await (await clerkClient()).users.getUser(touch.referrer);
+    const referrerEmail = referrer.primaryEmailAddress?.emailAddress ?? null;
+    if (!mayShare(customer, offering, { email: referrerEmail, userId: touch.referrer }, settings)) return null;
+    const { hadThisCourse } = personCourses(customer, offering, { email: buyer.email, userId: buyer.userId });
+    return referralCredit({
+      referrerUserId: touch.referrer,
+      referrerEmail,
+      buyerUserId: buyer.userId,
+      buyerEmail: buyer.email,
+      buyerWasStudent: !buyerEligible(rules, { hadThisCourse, createdAtMs: buyer.createdAtMs }, touch.at),
+    });
+  } catch {
+    return null; // deleted referrer, bad settings file, Clerk unreachable: no credit
+  }
+}

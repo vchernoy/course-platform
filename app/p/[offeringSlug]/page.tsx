@@ -12,16 +12,44 @@ import {
 } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
 import { groupModules } from "@/lib/module-groups";
-import { auth } from "@clerk/nextjs/server";
+import { auth, currentUser } from "@clerk/nextjs/server";
+import { cookies } from "next/headers";
+import { REF_COOKIE } from "@/lib/referral-attribution";
+import { loadReferralSettings, referralDiscountRule, referralsWithCookie, referrerForPurchase } from "@/lib/referral-profile";
 import { canAccessOfferingNow, canEditOffering, getCurrentUserEmail, viewAsFor } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
+import { kitApiKey } from "@/lib/kit";
 import type { OfferingEnrollment } from "@/lib/offerings";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { stripeCheckoutConfigured } from "@/lib/stripe";
 import { modulesForLanding } from "@/lib/offering-release";
 import { parseCodesInput } from "@/lib/discounts";
 import { quoteForBuyer } from "@/lib/discounts-load";
+import { creditPeek, quoteWithFreeCredit } from "@/lib/credit-reserve";
+import { isCreditId } from "@/lib/credits";
 import { formatMoney, type OfferingMeta } from "@/lib/offerings";
+import { trackReferralVisit } from "@/lib/referral-visit";
+import { trackCodeLinkVisit } from "@/lib/code-link-visit";
+
+/**
+ * The referral discount this signed-in buyer would get now (#24): the same check as checkout, with
+ * the browser's clicks counted even before they reach the profile. Null when not referred.
+ */
+async function referralDiscountFor(customer: string, offeringSlug: string, email: string) {
+  try {
+    const user = await currentUser();
+    if (!user) return null;
+    const referrals = await referralsWithCookie(user, (await cookies()).get(REF_COOKIE)?.value);
+    if (!Object.hasOwn(referrals, offeringSlug)) return null;
+    const settings = loadReferralSettings(customer);
+    const rule = referralDiscountRule(settings, offeringSlug);
+    if (!rule) return null;
+    const referrer = await referrerForPurchase(customer, offeringSlug, { userId: user.id, email, createdAtMs: user.createdAt, referrals });
+    return referrer ? rule : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Who is looking at the page, for the enrollment button (only computed for platform checkout). */
 async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, enrollment: OfferingEnrollment | undefined, codeInput: unknown) {
@@ -29,7 +57,11 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
   const customer = customerOfOffering(offeringSlug);
   const paymentsReady = stripeCheckoutConfigured() && Boolean(customer && enrollmentsWritable(customer));
   const { userId } = await auth();
-  if (!userId) return { signedIn: false, enrolled: false, paymentsReady };
+  if (!userId) {
+    // A link with ?code=… opened before signing in: carry the codes through sign-in (shown back to them).
+    const codes = parseCodesInput(codeInput).filter((c) => /^[A-Z0-9_-]{4,64}$/.test(c));
+    return { signedIn: false, enrolled: false, paymentsReady, ...(codes.length ? { codes } : {}) };
+  }
   const email = await getCurrentUserEmail();
   // Previewing editors: as a student they're enrolled, as a visitor they aren't.
   const viewAs = await viewAsFor(email, offeringSlug);
@@ -39,7 +71,16 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
   // groups and other codes stay on the server.
   let price;
   try {
-    const q = quoteForBuyer(offeringSlug, offering, email ?? null, parseCodesInput(codeInput));
+    const referral = customer && email ? await referralDiscountFor(customer, offeringSlug, email) : null;
+    const now = Date.now();
+    const codes = parseCodesInput(codeInput);
+    const peek = creditPeek();
+    // A credit held by another of this buyer's checkouts is shown as the next best one (as checkout does).
+    const { quote: q } = await quoteWithFreeCredit(
+      (excluded) => quoteForBuyer(offeringSlug, offering, email ?? null, codes, now, referral ? [referral] : [], excluded),
+      isCreditId,
+      async (id) => !peek || !(await peek(id, `${userId}|${offeringSlug}`).catch(() => false))
+    );
     if (q) {
       const currency = enrollment.currency ?? "usd";
       const money = (minor: number) => formatMoney(minor / 100, currency);
@@ -49,17 +90,19 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
         lines: q.applied.map((a) => ({ label: a.label, saved: money(a.savedMinor) })),
         codes: q.applied.flatMap((a) => (a.code ? [a.code] : [])),
         invalidCodes: q.invalidCodes,
+        ...(q.totalMinor === 0 ? { free: true } : {}),
       };
     }
   } catch (e) {
     console.error(`[discounts] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
   }
-  return { signedIn: true, enrolled, paymentsReady, price };
+  // The "email me about future classes" box, only when this customer has a mailing list (Kit).
+  return { signedIn: true, enrolled, paymentsReady, price, ...(customer && kitApiKey(customer) ? { newsletter: true } : {}) };
 }
 
 type Props = {
   params: Promise<{ offeringSlug: string }>;
-  searchParams: Promise<{ checkout?: string | string[]; code?: string | string[] }>;
+  searchParams: Promise<{ checkout?: string | string[]; code?: string | string[]; ref?: string | string[]; via?: string | string[] }>;
 };
 
 function formatBadgeLabel(format: OfferingFormat): string {
@@ -118,6 +161,13 @@ export default async function PublicOfferingLandingPage({ params, searchParams }
   const teamPreview = !isPublicOfferingLanding(offering) && hasOfferingLanding(offering) && canEditOffering(viewerEmail, offeringSlug);
   if (!isPublicOfferingLanding(offering) && !teamPreview) {
     notFound();
+  }
+
+  // Referral links (#24): count the click, keep it in a signed-in visitor's profile.
+  if (!teamPreview) {
+    const sp = await searchParams;
+    await trackReferralVisit(offeringSlug, sp.ref);
+    await trackCodeLinkVisit(offeringSlug, sp.code, sp.via);
   }
 
   const viewAs = await viewAsFor(viewerEmail, offeringSlug);

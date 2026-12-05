@@ -94,6 +94,8 @@ export type OfferingMeta = {
   opensAt?: string;
   /** Email enrolled students the day before each live session (lib/session-reminders.ts). Off by default. */
   liveReminders?: boolean;
+  /** Household members one payment covers (#96); default 1, 0 turns them off. */
+  householdSeats?: number;
   /** The stream's private Telegram group (#97); the bot lets only people with access in. */
   telegram?: { chatId: string };
   /** Who gets questions from the Help page, per topic (lib/questions.ts). Default: the owners. */
@@ -225,6 +227,9 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
 
   if ("published" in o && o.published !== undefined && typeof o.published !== "boolean") {
     throw new Error(prefix('"published" must be a boolean when set'));
+  }
+  if (o.householdSeats !== undefined && (typeof o.householdSeats !== "number" || !Number.isInteger(o.householdSeats) || o.householdSeats < 0 || o.householdSeats > 10)) {
+    throw new Error(prefix('"householdSeats" must be a whole number from 0 to 10'));
   }
   if (o.telegram !== undefined) {
     const t = o.telegram as Record<string, unknown> | null;
@@ -389,6 +394,7 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
     out.published = o.published;
   }
   if (o.liveReminders === true) out.liveReminders = true;
+  if (typeof o.householdSeats === "number") out.householdSeats = o.householdSeats;
   const release = parseReleaseFields(o, "");
   if (release.draft) out.draft = true;
   if (release.opensAt) out.opensAt = release.opensAt;

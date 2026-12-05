@@ -14,7 +14,8 @@ let project: string;
 function run(env: Record<string, string | undefined> = {}) {
   const clean = { ...process.env };
   for (const k of ["VERCEL", "SOURCES_STRICT", "TEST_SYNC_TOKEN"]) delete clean[k];
-  return spawnSync(tsx, [script], {
+  // The script imports lib/ modules that use the @/ alias; the temp project has no tsconfig.
+  return spawnSync(tsx, ["--tsconfig", path.join(repoRoot, "tsconfig.json"), script], {
     cwd: project,
     encoding: "utf8",
     env: { ...clean, NODE_ENV: "production", ...env },
@@ -57,5 +58,20 @@ describe("scripts/sync-sources.ts", () => {
     fs.writeFileSync(path.join(project, ".env.production"), "SOURCES_STRICT=1\n");
     const r = run();
     assert.equal(r.status, 1, r.stdout + r.stderr);
+  });
+
+  it("stops the build when a customer's admins.yaml has a mistake, and passes once it is fixed", () => {
+    fs.writeFileSync(path.join(project, "config/sources.yaml"), "customers:\n  - id: me\n    sources:\n      - dir: users\n");
+    fs.mkdirSync(path.join(project, "users/config"), { recursive: true });
+    const admins = path.join(project, "users/config/admins.yaml");
+    fs.writeFileSync(admins, "admins:\n  - email: owner@example.com\n    assignments:\n      - role: owner\n        scope: { type: offering }\n");
+    let r = run();
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /me admins\.yaml: .*scope\.slug is required when type is offering/);
+    assert.match(r.stderr, /stopping the build/);
+    fs.writeFileSync(admins, "admins:\n  - email: owner@example.com\n    assignments:\n      - role: owner\n        scope: { type: platform }\n");
+    r = run();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /config files checked/);
   });
 });

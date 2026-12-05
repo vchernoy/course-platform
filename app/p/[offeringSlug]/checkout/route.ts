@@ -1,14 +1,24 @@
-import { auth } from "@clerk/nextjs/server";
+import { auth, clerkClient } from "@clerk/nextjs/server";
 import { NextResponse, type NextRequest } from "next/server";
 import { canAccessOfferingNow, getCurrentUserEmail, viewAsFor } from "@/lib/authz";
-import { buildCheckoutSessionParams } from "@/lib/checkout";
+import { buildCheckoutSessionParams, recentPaymentFor } from "@/lib/checkout";
 import { parseCodesInput } from "@/lib/discounts";
 import { quoteForBuyer } from "@/lib/discounts-load";
 import { customerOfOffering } from "@/lib/content-roots";
-import { isPublicOfferingLanding, loadOffering } from "@/lib/offerings";
+import { isPublicOfferingLanding, loadOffering, type OfferingMeta } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
-import { stripeCheckoutConfigured, stripeClient } from "@/lib/stripe";
+import { stripeCheckoutConfigured, stripeClient, stripeWebhookSecret } from "@/lib/stripe";
+import { isCreditId } from "@/lib/credits";
+import { creditReserver, quoteWithFreeCredit, releaseCredit } from "@/lib/credit-reserve";
+import { addDuration } from "@/lib/dates";
+import type { Quote } from "@/lib/discounts";
+import { writeCreditEnrollment } from "@/lib/enrollment-writer";
+import { grantCookieName, GRANT_TTL_SECONDS, signGrant } from "@/lib/paid-access-grant";
+import { normalizeEmail } from "@/lib/students";
+import { REF_COOKIE } from "@/lib/referrals";
+import { welcomeCreditEnrollment } from "@/lib/credit-welcome";
+import { loadReferralSettings, referralDiscountRule, referrerForPurchase, syncReferralProfile } from "@/lib/referral-profile";
 
 /**
  * "Pay & enroll" (a form POST from /p/<slug>): creates a Stripe Checkout Session for the signed-in
@@ -52,27 +62,143 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (await canAccessOfferingNow(email, offeringSlug)) {
     return NextResponse.redirect(new URL(`/offerings/${offeringSlug}`, origin), 303);
   }
+  // Paid in the last day, but the record isn't deployed yet (another device, no grant cookie there):
+  // no second payment. If Stripe can't be asked, checkout goes on as before.
+  try {
+    const search = async (query: string) =>
+      (await stripe.paymentIntents.search({ query, limit: 10, expand: ["data.latest_charge"] })).data.map((pi) => ({
+        created: pi.created,
+        refunded: typeof pi.latest_charge === "object" && pi.latest_charge !== null && pi.latest_charge.refunded,
+      }));
+    if (await recentPaymentFor(search, userId, offeringSlug)) return back("already-paid");
+  } catch (e) {
+    console.error(`[checkout] ${offeringSlug}: payment search: ${e instanceof Error ? e.message : String(e)}`);
+  }
 
   // The price is computed here, on the server, from the private discount rules and the codes the
   // buyer entered; nothing from the form decides the amount.
-  const codes = parseCodesInput((await request.formData().catch(() => null))?.getAll("codes") ?? []);
+  const form = await request.formData().catch(() => null);
+  const codes = parseCodesInput(form?.getAll("codes") ?? []);
+  // The buyer's own unticked-by-default box: consent to the mailing list. Nothing else adds them to it.
+  const newsOptIn = form?.get("news") === "1";
+  // The referrer first: a referred buyer gets the referral discount (rewards.referred), under the
+  // same limits as the other discounts.
+  const referredBy = await referrerFor(request, { customer, offeringSlug, userId, email });
+  // A credit is held for this user and course while they pay (or enroll), so it can't go to another
+  // checkout before this one's record is deployed. One held by another checkout of theirs is
+  // skipped for the next best credit.
   let quote;
   try {
-    quote = quoteForBuyer(offeringSlug, offering, email, codes) ?? undefined;
+    const referral = referredBy ? referralDiscountRule(loadReferralSettings(customer), offeringSlug) : null;
+    const now = Date.now();
+    const quoteFor = (excluded: ReadonlySet<string>) => quoteForBuyer(offeringSlug, offering, email, codes, now, referral ? [referral] : [], excluded);
+    // Codes first: a mistyped code sends the buyer back without holding their credit.
+    if (quoteFor(new Set())?.invalidCodes.length) return back("code");
+    const reserve = creditReserver();
+    const held = await quoteWithFreeCredit(quoteFor, isCreditId, async (id) => !reserve || (await reserve(id, `${userId}|${offeringSlug}`)));
+    if (held.heldElsewhere) return back("credit-used");
+    quote = held.quote ?? undefined;
+    // Without Redis, quoteForBuyer only uses a credit that covers the whole price (write-once below).
+    if (!reserve && quote?.applied.some((a) => isCreditId(a.id)) && quote.totalMinor > 0) return back("unavailable");
   } catch (e) {
     console.error(`[checkout] ${offeringSlug}: discounts: ${e instanceof Error ? e.message : String(e)}`);
     return back("unavailable");
   }
-  if (quote?.invalidCodes.length) return back("code");
+  // No checkout came of it: the credit's hold ends, so another checkout of theirs can use it.
+  const heldCredit = quote?.applied.map((a) => a.id).find(isCreditId);
+  const failed = async (reason: string) => {
+    if (heldCredit) await releaseCredit(heldCredit, `${userId}|${offeringSlug}`);
+    return back(reason);
+  };
+  if (quote?.invalidCodes.length) return failed("code");
+  // A credit covers the whole price: no payment, the credit's redemption is the enrollment.
+  if (quote && quote.totalMinor === 0) return enrollWithCredit(request, { customer, offeringSlug, offering, userId, email, quote, newsOptIn });
 
   try {
     const session = await stripe.checkout.sessions.create(
-      buildCheckoutSessionParams({ offeringSlug, offering, customer, userId, email, origin, quote })
+      buildCheckoutSessionParams({ offeringSlug, offering, customer, userId, email, origin, quote, referredBy, newsOptIn })
     );
-    if (!session.url) return back("unavailable");
+    if (!session.url) return failed("unavailable");
     return NextResponse.redirect(session.url, 303);
   } catch (e) {
     console.error(`[checkout] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
+    return failed("unavailable");
+  }
+}
+
+/**
+ * The referrer of this purchase (#24): the browser's clicks are moved into the buyer's profile
+ * first, then the counting click decides (lib/referral-profile.ts). Never blocks checkout.
+ */
+async function referrerFor(
+  request: NextRequest,
+  buyer: { customer: string; offeringSlug: string; userId: string; email: string }
+): Promise<string | null> {
+  try {
+    const user = await (await clerkClient()).users.getUser(buyer.userId);
+    const referrals = await syncReferralProfile(user, request.cookies.get(REF_COOKIE)?.value);
+    return await referrerForPurchase(buyer.customer, buyer.offeringSlug, { userId: buyer.userId, email: buyer.email, createdAtMs: user.createdAt, referrals });
+  } catch {
+    return null; // Clerk unreachable: no credit
+  }
+}
+
+/**
+ * Enrolls with a credit that covers the price (lib/credits.ts): writes the redemption (write-once per
+ * credit, so it is used once), then gives the same short access grant as a payment until the
+ * record is deployed.
+ */
+async function enrollWithCredit(
+  request: NextRequest,
+  input: { customer: string; offeringSlug: string; offering: OfferingMeta; userId: string; email: string; quote: Quote; newsOptIn: boolean }
+): Promise<Response> {
+  const { customer, offeringSlug, offering, userId, email, quote, newsOptIn } = input;
+  const origin = request.nextUrl.origin;
+  const back = (reason: string) => NextResponse.redirect(new URL(`/p/${offeringSlug}?checkout=${reason}`, origin), 303);
+  const creditId = quote.applied.map((a) => a.id).find(isCreditId);
+  const secret = stripeWebhookSecret();
+  if (!creditId || !secret) return back("unavailable");
+  const now = new Date();
+  const course = offering.access?.course;
+  const until = course ? addDuration(now.toISOString().slice(0, 10), course) : undefined;
+  let written;
+  try {
+    written = await writeCreditEnrollment(customer, {
+      creditId,
+      email: normalizeEmail(email),
+      userId,
+      offering: offeringSlug,
+      enrolledAt: now.toISOString(),
+      ...(until ? { until } : {}),
+      // Other discounts that applied count as used, as on a paid record.
+      ...(quote.applied.some((a) => !isCreditId(a.id)) ? { discounts: quote.applied.map((a) => a.id).filter((id) => !isCreditId(id)) } : {}),
+      ...(newsOptIn ? { newsOptIn: true as const } : {}),
+      source: "credit",
+    });
+  } catch (e) {
+    console.error(`[checkout] ${offeringSlug}: credit enrollment: ${e instanceof Error ? e.message : String(e)}`);
+    await releaseCredit(creditId, `${userId}|${offeringSlug}`);
     return back("unavailable");
   }
+  if (written === "exists") return back("credit-used");
+  // As for a paid buyer: the welcome email, and the mailing list only if they asked (best effort).
+  await welcomeCreditEnrollment({
+    customer,
+    email: normalizeEmail(email),
+    offering: offeringSlug,
+    ...(until ? { until } : {}),
+    newsOptIn,
+    siteOrigin: origin,
+  });
+  const nowSec = Math.floor(now.getTime() / 1000);
+  const expires = nowSec + GRANT_TTL_SECONDS;
+  const response = NextResponse.redirect(new URL(`/p/${offeringSlug}/thanks?status=enrolled`, origin), 303);
+  response.cookies.set(grantCookieName(offeringSlug), signGrant(secret, offeringSlug, userId, expires), {
+    httpOnly: true,
+    secure: origin.startsWith("https:"),
+    sameSite: "lax",
+    path: "/",
+    maxAge: GRANT_TTL_SECONDS,
+  });
+  return response;
 }

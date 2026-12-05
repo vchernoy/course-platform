@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import yaml from "yaml";
 import { assertNoCrossSourceLink } from "@/lib/content-roots";
-import { validateSiteContent, type SiteMeta } from "@/lib/sites";
+import { validateSiteContent, type SiteAccess, type SiteMeta } from "@/lib/sites";
 import { assertSafeSlug, isSafeSlug, SLUG_MAX_LENGTH } from "@/lib/slug";
 
 const PAGE_TITLE_MAX = 240;
@@ -59,6 +59,11 @@ export function tryReadSiteMetaFromYaml(projectRoot: string, siteSlug: string): 
   }
 }
 
+/** `access` as written in site.yaml: `public`, `members`, or a list of `group:<id>`. */
+export function siteAccessToYaml(a: SiteAccess): string | string[] {
+  return a.kind === "groups" ? a.groups.map((g) => `group:${g}`) : a.kind;
+}
+
 export function writeSiteYaml(projectRoot: string, siteSlug: string, meta: SiteMeta): void {
   assertSafeSlug("siteSlug", siteSlug);
   const yamlPath = siteYamlFilePath(projectRoot, siteSlug);
@@ -76,6 +81,9 @@ export function writeSiteYaml(projectRoot: string, siteSlug: string, meta: SiteM
   if (meta.draft) doc.draft = true;
   if (meta.opensAt !== undefined) doc.opensAt = meta.opensAt;
   if (meta.sharedWith?.length) doc.sharedWith = [...meta.sharedWith];
+  if (meta.language) doc.language = meta.language;
+  // Who may read (#47): dropping it would open group-only pages to everyone.
+  if (meta.access) doc.access = siteAccessToYaml(meta.access);
   if (meta.pages && Object.keys(meta.pages).length > 0) {
     doc.pages = Object.fromEntries(
       Object.entries(meta.pages).map(([slug, p]) => [
@@ -85,6 +93,8 @@ export function writeSiteYaml(projectRoot: string, siteSlug: string, meta: SiteM
           ...(p.draft ? { draft: true } : {}),
           ...(p.opensAt !== undefined ? { opensAt: p.opensAt } : {}),
           ...(p.sharedWith?.length ? { sharedWith: [...p.sharedWith] } : {}),
+          ...(p.language ? { language: p.language } : {}),
+          ...(p.access ? { access: siteAccessToYaml(p.access) } : {}),
         },
       ])
     );

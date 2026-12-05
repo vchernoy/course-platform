@@ -1,7 +1,8 @@
 import yaml from "yaml";
 import { customerConfigFiles, readContentFile } from "@/lib/content-roots";
 import { isIsoCalendarDate } from "@/lib/dates";
-import { loadEnrollmentRecords, type EnrollmentRecord } from "@/lib/enrollment-records";
+import { loadEnrollmentRecords, loadHouseholds, type EnrollmentRecord } from "@/lib/enrollment-records";
+import type { Household } from "@/lib/household";
 import { isSafeSlug } from "@/lib/slug";
 import { normalizeEmail, todayUtc, validateStudentsContent, type StudentEntry } from "@/lib/students";
 
@@ -77,18 +78,30 @@ export function loadGroupsForCustomer(customer: string): GroupsConfig {
   return out;
 }
 
-export type GroupMember = { email: string; via: "email" | "paid" | "alumni"; offering?: string; stripeSession?: string; until?: string };
+export type GroupMember = { email: string; via: "email" | "paid" | "household" | "alumni"; offering?: string; stripeSession?: string; until?: string };
 
 /**
  * Every member of a group and why (for the admin page). `records`: paid, non-refunded enrollment
- * records; `manual`: hand-written students.yaml rows (only `alumni: true` rows count).
+ * records; `manual`: hand-written students.yaml rows (only `alumni: true` rows count); `households`:
+ * members a payment covers (#96), who count for `paidFor` like the payer, and lose it with a refund.
  */
-export function groupMembers(group: UserGroup, records: readonly EnrollmentRecord[], manual: readonly StudentEntry[], today: string = todayUtc()): GroupMember[] {
+export function groupMembers(
+  group: UserGroup,
+  records: readonly EnrollmentRecord[],
+  manual: readonly StudentEntry[],
+  today: string = todayUtc(),
+  households: ReadonlyMap<string, Household> = new Map()
+): GroupMember[] {
   if (group.until && group.until < today) return [];
   const paidFor = new Set(group.paidFor);
   const out: GroupMember[] = [];
   for (const e of group.emails) if (!e.until || e.until >= today) out.push({ email: e.email, via: "email", ...(e.until ? { until: e.until } : {}) });
   for (const r of records) if (paidFor.has(r.offering)) out.push({ email: normalizeEmail(r.email), via: "paid", offering: r.offering, stripeSession: r.stripeSession });
+  for (const r of records) {
+    const h = households.get(r.stripeSession);
+    if (!paidFor.has(r.offering) || !h || h.offering !== r.offering) continue;
+    for (const m of h.members) out.push({ email: normalizeEmail(m.email), via: "household", offering: r.offering, stripeSession: r.stripeSession });
+  }
   for (const s of manual) {
     if (!s.alumni) continue;
     for (const o of s.offerings) if (paidFor.has(o)) out.push({ email: normalizeEmail(s.email), via: "alumni", offering: o });
@@ -97,10 +110,17 @@ export function groupMembers(group: UserGroup, records: readonly EnrollmentRecor
 }
 
 /** The groups this email is in (pure: tests and loaders). */
-export function groupsOf(email: string, groups: GroupsConfig, records: readonly EnrollmentRecord[], manual: readonly StudentEntry[], today: string = todayUtc()): Set<string> {
+export function groupsOf(
+  email: string,
+  groups: GroupsConfig,
+  records: readonly EnrollmentRecord[],
+  manual: readonly StudentEntry[],
+  today: string = todayUtc(),
+  households: ReadonlyMap<string, Household> = new Map()
+): Set<string> {
   const e = normalizeEmail(email);
   const out = new Set<string>();
-  for (const g of Object.values(groups)) if (groupMembers(g, records, manual, today).some((m) => m.email === e)) out.add(g.id);
+  for (const g of Object.values(groups)) if (groupMembers(g, records, manual, today, households).some((m) => m.email === e)) out.add(g.id);
   return out;
 }
 
@@ -113,5 +133,5 @@ export function manualStudentRows(customer: string): StudentEntry[] {
 export function emailGroups(customer: string, email: string): Set<string> {
   const groups = loadGroupsForCustomer(customer);
   if (!Object.keys(groups).length) return new Set();
-  return groupsOf(email, groups, loadEnrollmentRecords(customer), manualStudentRows(customer));
+  return groupsOf(email, groups, loadEnrollmentRecords(customer), manualStudentRows(customer), todayUtc(), loadHouseholds(customer));
 }

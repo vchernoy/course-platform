@@ -1,4 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
+import { syncReferralsFromCookie } from "@/lib/referral-visit";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { PortalHeader } from "@/components/portal/PortalHeader";
@@ -196,6 +197,8 @@ export default async function DashboardPage() {
     redirect("/sign-in");
   }
 
+  // Clicks on referral links made before signing in move into the profile (#24).
+  await syncReferralsFromCookie();
   const email = await getCurrentUserEmail();
   const allSlugs = listOfferingSlugs();
   const accessible: string[] = [];
@@ -284,6 +287,12 @@ export default async function DashboardPage() {
           </div>
         )}
         <AvailableSection offerings={available} sites={sites} />
+        <p className="mt-10 text-sm text-zinc-600">
+          Know someone who&apos;d like a course?{" "}
+          <Link href="/dashboard/referrals" className="font-medium text-zinc-900 underline underline-offset-2" data-share-course>
+            Share a course
+          </Link>
+        </p>
       </main>
     </>
   );

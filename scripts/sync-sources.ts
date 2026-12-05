@@ -17,6 +17,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { loadEnvConfig } from "@next/env";
+import { checkCustomerConfig } from "../lib/config-check";
 import { keepOnlyPlatformFolders } from "../lib/source-prune";
 import { EXTERNAL_CONTENT_DIR, githubCloneDir, loadSourcesConfig, sourceRootDir } from "../lib/sources";
 import { BUILD_INFO_FILE, sourcesFingerprint } from "../lib/source-fingerprint";
@@ -150,3 +151,14 @@ if (problems.length && strict) {
   console.error(`[content-sources] ${problems.length} source(s) failed; stopping the build.`);
   process.exit(1);
 }
+
+// Check each customer's admins, students, discounts and referral settings now: the site reads them at
+// request time, and one bad entry would break the admin (or checkout) on the live site. A failed
+// build leaves the last good deploy live. See lib/config-check.ts.
+const configProblems = config.customers.flatMap((c) => checkCustomerConfig(c.id));
+for (const p of configProblems) console.error(`[content-sources] ERROR ${p}`);
+if (configProblems.length) {
+  console.error(`[content-sources] ${configProblems.length} config file(s) have mistakes; stopping the build. Fix them in the users repo.`);
+  process.exit(1);
+}
+log("config files checked: admins, students, discounts, referrals.");

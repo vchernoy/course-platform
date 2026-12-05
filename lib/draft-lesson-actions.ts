@@ -1,14 +1,14 @@
 "use server";
 
 import { forbidden } from "next/navigation";
-import { canAdminMutateOffering } from "@/lib/admin-auth";
+import { canAdminMutateOffering, canAdminPublishOffering } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import {
   LOCAL_PUBLISH_BLOCKED_ON_VERCEL_MESSAGE,
   isVercelDeployment,
   vercelFilesystemDraftMutationBlockedReason,
 } from "@/lib/drafts/deployment-policy";
-import { createDraftRepository, tryPublishLocalDraft } from "@/lib/drafts";
+import { createDraftRepository, hashPublishedMdxSource, tryPublishLocalDraft } from "@/lib/drafts";
 import type { DraftMutationResult } from "@/lib/draft-action-result";
 import type { DraftRepository, DraftTarget } from "@/lib/drafts/types";
 import {
@@ -18,6 +18,7 @@ import {
   loadOffering,
 } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
+import { normalizeEmail } from "@/lib/students";
 
 type DraftRepoInit =
   | { kind: "ok"; repo: DraftRepository }
@@ -87,17 +88,29 @@ export async function saveLessonDraftAction(
   return { ok: true };
 }
 
+/**
+ * Publish a draft: the owner's own, or (with `author`) the draft another admin of this item saved,
+ * so editors hand their work to an owner (#7).
+ */
 export async function publishLessonDraftLocally(
   offeringSlug: string,
-  lessonSlug: string
+  lessonSlug: string,
+  author?: string,
+  /** With `author`: hash of the draft source the owner reviewed; a newer save is not published. */
+  expectedSourceHash?: string
 ): Promise<DraftMutationResult> {
   if (isVercelDeployment()) {
     return { ok: false, error: LOCAL_PUBLISH_BLOCKED_ON_VERCEL_MESSAGE };
   }
 
   const email = await getCurrentUserEmail();
-  if (!email || !canAdminMutateOffering(email, offeringSlug)) {
+  if (!email || !canAdminPublishOffering(email, offeringSlug)) {
     forbidden();
+  }
+  if (author !== undefined && typeof author !== "string") return { ok: false, error: "Invalid author." };
+  const from = author === undefined ? email : normalizeEmail(author);
+  if (from !== email && !canAdminMutateOffering(from, offeringSlug)) {
+    return { ok: false, error: "That person can't edit drafts here." };
   }
 
   if (!isSafeSlug(offeringSlug) || !isSafeSlug(lessonSlug)) {
@@ -133,14 +146,19 @@ export async function publishLessonDraftLocally(
   if (init.kind === "err") return { ok: false, error: init.error };
   const { repo } = init;
 
-  const draft = await repo.getDraft(target, email);
+  const draft = await repo.getDraft(target, from);
+  if (from !== email) {
+    if (typeof expectedSourceHash !== "string" || !draft || hashPublishedMdxSource(draft.source) !== expectedSourceHash) {
+      return { ok: false, error: "That draft changed since you opened this page. Reload to review the latest version." };
+    }
+  }
   const publishedFilePath = getLessonFilePath(offeringSlug, hit.moduleSlug, lessonSlug);
 
   return tryPublishLocalDraft({
     draft,
     publishedSource,
     publishedFilePath,
-    onDeleteDraft: () => repo.deleteDraft(target, email),
+    onDeleteDraft: () => repo.deleteDraft(target, from),
   });
 }
 

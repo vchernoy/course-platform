@@ -30,6 +30,9 @@ export default async function AdminLayout({ children }: { children: ReactNode })
             <Link href="/admin/groups" className="hover:text-zinc-900">
               Groups
             </Link>
+            <Link href="/admin/guide" className="hover:text-zinc-900">
+              Team guide
+            </Link>
             <Link href="/dashboard" className="hover:text-zinc-900">
               Dashboard
             </Link>

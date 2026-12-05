@@ -90,6 +90,12 @@ export default async function AdminOfferingDetailPage({ params }: Props) {
           >
             Telegram group
           </Link>
+          <Link
+            href={`/admin/offerings/${offeringSlug}/referrals`}
+            className="inline-flex rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-50"
+          >
+            Referrals
+          </Link>
           </>
         ) : null}
         {canAdminMutateOffering(email, offeringSlug) ? (
@@ -98,6 +104,14 @@ export default async function AdminOfferingDetailPage({ params }: Props) {
             className="inline-flex rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-50"
           >
             Questions
+          </Link>
+        ) : null}
+        {canAdminMutateOffering(email, offeringSlug) ? (
+          <Link
+            href={`/admin/offerings/${offeringSlug}/selftests`}
+            className="inline-flex rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-50"
+          >
+            Self-test results
           </Link>
         ) : null}
       </p>

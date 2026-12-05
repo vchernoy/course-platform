@@ -3,7 +3,7 @@ import { stat } from "fs/promises";
 import { Readable } from "node:stream";
 import { auth } from "@clerk/nextjs/server";
 import { logDevWarning, logProdDiagnostic } from "@/lib/logger";
-import { mimeForFile } from "@/lib/offering-assets";
+import { assetSecurityHeaders, mimeForFile } from "@/lib/offering-assets";
 import { safeSiteAssetFilePath } from "@/lib/site-assets";
 import { loadSite } from "@/lib/sites";
 import { siteAssetAccess } from "@/lib/site-access";
@@ -67,6 +67,7 @@ export async function GET(_req: Request, ctx: RouteCtx) {
       status: 200,
       headers: {
         "Content-Type": mimeForFile(filePath),
+        ...assetSecurityHeaders(filePath),
         "Cache-Control": cacheControl,
         "Content-Length": String(st.size),
       },

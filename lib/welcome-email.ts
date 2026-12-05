@@ -29,6 +29,8 @@ export type WelcomeInput = {
   modules: readonly { slug: string; title: string; live?: LiveSession }[];
   intro?: string;
   nowMs?: number;
+  /** For a household member (#96): the payer's name, or "" when unknown. */
+  householdOf?: string;
 };
 
 function envKey(prefix: string, customer: string): string {
@@ -76,7 +78,10 @@ export function composeWelcomeEmail(input: WelcomeInput): { subject: string; tex
   const next = nextSession(input.modules, input.nowMs ?? Date.now());
   const paragraphs: string[] = [];
   if (input.intro) paragraphs.push(...input.intro.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean));
-  paragraphs.push(`You're enrolled in ${input.offeringTitle}.`);
+  if (input.householdOf !== undefined) {
+    const who = input.householdOf.trim();
+    paragraphs.push(`${who ? `${who} added you` : "You've been added"} to ${input.offeringTitle} as a member of ${who ? "their" : "a"} household.`);
+  } else paragraphs.push(`You're enrolled in ${input.offeringTitle}.`);
   paragraphs.push(`Open the course: ${course}\nSign in with this email address (${input.record.email}), or with Google if it's the same address.`);
   if (next) {
     const times = SESSION_ZONES.map((z) => `${sessionTimeRange(next.live, z.timeZone)} ${z.label}`).join(" · ");

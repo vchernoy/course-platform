@@ -26,6 +26,8 @@ export type SitePageSettings = {
   sharedWith?: string[];
   /** Who may read it (#47): see {@link SiteAccess}. Overrides the site's `access`. */
   access?: SiteAccess;
+  /** This page's language, when it differs from the site's (`language`). */
+  language?: "en" | "ru";
 };
 
 /**
@@ -49,6 +51,8 @@ export type SiteMeta = {
   pages?: Record<string, SitePageSettings>;
   /** Who may read its pages (#47); a page's own `access` overrides it. */
   access?: SiteAccess;
+  /** The pages' language (`lang` of the page text); default English. Optional notes are in the other one. */
+  language?: "en" | "ru";
 };
 
 
@@ -153,6 +157,10 @@ export function validateSiteContent(raw: unknown): SiteMeta {
   };
   if (siteVisibility) out.visibility = siteVisibility;
   const effective = siteVisibility ?? "private";
+  if (o.language !== undefined) {
+    if (o.language !== "en" && o.language !== "ru") throw new Error(prefix('"language" must be "en" or "ru"'));
+    out.language = o.language;
+  }
 
   Object.assign(out, parseReleaseFields(o, "", "site.yaml"));
   const siteAccess = parseSiteAccess(o.access, '"access"');
@@ -172,12 +180,12 @@ export function validateSiteContent(raw: unknown): SiteMeta {
       const where = `pages.${slug}`;
       if (slug !== "index" && !isSafeSlug(slug)) throw new Error(prefix(`"pages" has an invalid page slug ${JSON.stringify(slug)}`));
       if (value === null || typeof value !== "object" || Array.isArray(value)) {
-        throw new Error(prefix(`${where} must be a mapping (visibility, draft, opensAt, sharedWith, access)`));
+        throw new Error(prefix(`${where} must be a mapping (visibility, draft, opensAt, sharedWith, access, language)`));
       }
       const row = value as Record<string, unknown>;
       for (const key of Object.keys(row)) {
-        if (!["visibility", "draft", "opensAt", "sharedWith", "access"].includes(key)) {
-          throw new Error(prefix(`${where}.${key} is not a page setting (use visibility, draft, opensAt, sharedWith, access)`));
+        if (!["visibility", "draft", "opensAt", "sharedWith", "access", "language"].includes(key)) {
+          throw new Error(prefix(`${where}.${key} is not a page setting (use visibility, draft, opensAt, sharedWith, access, language)`));
         }
       }
       const settings: SitePageSettings = parseReleaseFields(row, where, "site.yaml");
@@ -195,6 +203,10 @@ export function validateSiteContent(raw: unknown): SiteMeta {
       }
       const pageAccess = parseSiteAccess(row.access, `${where}.access`);
       if (pageAccess) settings.access = pageAccess;
+      if (row.language !== undefined) {
+        if (row.language !== "en" && row.language !== "ru") throw new Error(prefix(`${where}.language must be "en" or "ru"`));
+        settings.language = row.language;
+      }
       pages[slug] = settings;
     }
     out.pages = pages;
@@ -330,4 +342,9 @@ export function effectiveSiteVisibility(meta: SiteMeta): SiteVisibility {
 export function isPublicSite(meta: SiteMeta): boolean {
   const v = effectiveSiteVisibility(meta);
   return v === "public" || v === "unlisted";
+}
+
+/** The language of a site page's text: the page's own setting, else the site's, else English. */
+export function sitePageLanguage(meta: SiteMeta, pageSlug: string): "en" | "ru" {
+  return meta.pages?.[pageSlug]?.language ?? meta.language ?? "en";
 }

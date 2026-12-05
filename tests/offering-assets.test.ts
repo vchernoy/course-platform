@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { resolveUnderAssetsRoot, safeAssetFilePath } from "../lib/offering-assets";
+import { assetSecurityHeaders, resolveUnderAssetsRoot, safeAssetFilePath } from "../lib/offering-assets";
 import { assertSafeAssetSegments, isSafeAssetSegment } from "../lib/slug";
 
 describe("isSafeAssetSegment", () => {
@@ -61,5 +61,18 @@ describe("safeAssetFilePath", () => {
 
   it("returns null for traversal segment before filesystem check", () => {
     assert.equal(safeAssetFilePath("investing-basics-2026-05", ["..", "x"]), null);
+  });
+});
+
+describe("assetSecurityHeaders", () => {
+  it("sandboxes SVG files so one opened directly can't run script (#88)", () => {
+    const csp = assetSecurityHeaders("/x/assets/chart.SVG")["Content-Security-Policy"];
+    assert.ok(csp?.includes("sandbox"));
+    assert.ok(csp?.includes("default-src 'none'"));
+  });
+
+  it("adds nothing for images and PDFs", () => {
+    assert.deepEqual(assetSecurityHeaders("/x/assets/a.png"), {});
+    assert.deepEqual(assetSecurityHeaders("/x/assets/a.pdf"), {});
   });
 });

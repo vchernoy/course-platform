@@ -7,7 +7,10 @@ import {
   canAdminAccessSiteFromConfig,
   canAdminMutateOfferingFromConfig,
   canAdminMutateSiteFromConfig,
+  canAdminPublishOfferingFromConfig,
+  canAdminPublishSiteFromConfig,
   canAdminSeeEnrollmentsFromConfig,
+  canAdminOwnAllOfferingsFromConfig,
   listAdminAllowedOfferingSlugsFromConfig,
   listAdminAllowedSiteSlugsFromConfig,
   type AdminAccess,
@@ -62,6 +65,25 @@ export function canAdminMutateOffering(email: string | undefined, offeringSlug: 
 }
 
 /** Enrollments and payments of an offering: owners only (lib/admins.ts). */
+/** Publish a lesson draft: owners of the offering only (#7); editors save and discard drafts. */
+export function canAdminPublishOffering(email: string | undefined, offeringSlug: string): boolean {
+  const config = adminsForOffering(offeringSlug);
+  return config ? canAdminPublishOfferingFromConfig(config, email, offeringSlug) : false;
+}
+
+/**
+ * Giving a credit (lib/credits.ts) usable for these courses: owner of each of them; for "all" (any
+ * course, future ones too), owner of every course of the customer.
+ */
+export function canAdminGiveCredit(email: string | undefined, fromOffering: string, offerings: "all" | readonly string[]): boolean {
+  if (!canAdminSeeEnrollments(email, fromOffering)) return false;
+  if (offerings === "all") {
+    const config = adminsForOffering(fromOffering);
+    return config ? canAdminOwnAllOfferingsFromConfig(config, email) : false;
+  }
+  return offerings.length > 0 && offerings.every((o) => customerOfOffering(o) === customerOfOffering(fromOffering) && canAdminSeeEnrollments(email, o));
+}
+
 export function canAdminSeeEnrollments(email: string | undefined, offeringSlug: string): boolean {
   const config = adminsForOffering(offeringSlug);
   return config ? canAdminSeeEnrollmentsFromConfig(config, email, offeringSlug) : false;
@@ -94,6 +116,12 @@ export function canAdminMutateSite(email: string | undefined, siteSlug: string):
   return config ? canAdminMutateSiteFromConfig(config, email, siteSlug) : false;
 }
 
+/** Publish a site page draft: owners of the site only (#7). */
+export function canAdminPublishSite(email: string | undefined, siteSlug: string): boolean {
+  const config = adminsForSite(siteSlug);
+  return config ? canAdminPublishSiteFromConfig(config, email, siteSlug) : false;
+}
+
 export function listAdminAllowedSiteSlugs(
   email: string | undefined,
   allSiteSlugs: readonly string[]
@@ -113,4 +141,16 @@ export function listAdminAllowedSiteSlugs(
 export function isAnyOfferingOwner(email: string | undefined): boolean {
   if (!email) return false;
   return listAdminAllowedOfferingSlugs(email, listOfferingSlugs()).some((s) => canAdminSeeEnrollments(email, s));
+}
+
+/** Admins who may save drafts of this offering: whose drafts an owner may publish (#7). */
+export function offeringDraftAuthors(offeringSlug: string): string[] {
+  const config = adminsForOffering(offeringSlug);
+  return config ? config.admins.map((a) => a.email).filter((e) => canAdminMutateOfferingFromConfig(config, e, offeringSlug)) : [];
+}
+
+/** Admins who may save drafts of this site's pages. */
+export function siteDraftAuthors(siteSlug: string): string[] {
+  const config = adminsForSite(siteSlug);
+  return config ? config.admins.map((a) => a.email).filter((e) => canAdminMutateSiteFromConfig(config, e, siteSlug)) : [];
 }

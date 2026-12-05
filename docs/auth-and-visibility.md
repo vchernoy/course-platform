@@ -45,7 +45,7 @@ Restart `npm run dev` after changing `.env.local`.
   ```
 - Legacy **`courses`** array is accepted and normalized to **`offerings`**.
 - Emails are trimmed and compared case-insensitively.
-- [`getCurrentUserEmail`](../lib/authz.ts) prefers Clerk primary email, else first verified email.
+- [`getCurrentUserEmail`](../lib/authz.ts) uses the Clerk primary email when it is verified, else the first verified email; an unverified address never grants access ([`lib/verified-email.ts`](../lib/verified-email.ts), also used by the calendar feed).
 - [`canAccessOffering`](../lib/authz.ts) gates `/offerings/*` layouts and asset API access.
 
 No database sync: edit YAML and reload.
@@ -86,6 +86,22 @@ Require a signed-in Clerk user; authorization uses **[`config/admins.yaml`](../c
 - **`/admin/sites/[siteSlug]`**
 
 See [Admin authoring](./admin-authoring.md) for validation rules and helpers.
+
+### Authorization matrix (#7)
+
+Every check runs on the server, in the page or server action itself, and is scoped to the exact offering or site. A role on one assignment never applies to another: an owner of course B who edits course A can't publish A. The default is deny.
+
+| Action | Offering: owner | Offering: editor | Offering: viewer | Check |
+|---|:-:|:-:|:-:|---|
+| `content.read`: admin pages, preview | ✓ | ✓ | ✓ | `canAdminAccessOffering` |
+| `content.edit`: save and discard drafts | ✓ | ✓ | — | `canAdminMutateOffering` |
+| `content.publish`: publish a draft (local) | ✓ | — | — | `canAdminPublishOffering` |
+| `enrollment.read`: enrollments, payments, household, Telegram setup | ✓ | — | — | `canAdminSeeEnrollments` |
+| Help questions inbox, self-test results | ✓ | ✓ | — | `canAdminMutateOffering` |
+
+Sites work the same way with `canAdminAccessSite`, `canAdminMutateSite` and `canAdminPublishSite`. A `platform` assignment grants every offering and site of that customer, with its role.
+
+The table is tested in [`tests/rbac-matrix.test.ts`](../tests/rbac-matrix.test.ts), together with forged slugs, mixed assignments and signed-out callers. The same file fails if any exported server action in a `"use server"` file makes no policy check.
 
 ## Owners and editors on course pages
 
@@ -137,7 +153,7 @@ friends:
   until: 2027-12-31                     # optional, the whole group
 ```
 
-- **`paidFor`:** anyone with a paid, **non-refunded** enrollment in one of these offerings, **for life** (the course's own access end date doesn't matter; a refund removes them). Hand-added `students.yaml` rows count only with `alumni: true` on the row, so a free guest seat doesn't become lifetime access by accident.
+- **`paidFor`:** anyone with a paid, **non-refunded** enrollment in one of these offerings, **for life** (the course's own access end date doesn't matter; a refund removes them). Hand-added `students.yaml` rows count only with `alumni: true` on the row, so a free guest seat doesn't become lifetime access by accident. Approved household members of a payment ([household](./household.md)) count like the payer, and drop out with a refund or when removed.
 - **`emails`:** listed people, each with an optional `until`.
 - **Admin → Groups** lists every group's members and why each is in, to the customer's **platform-wide owners** (`role: owner`, `scope: { type: platform }` in its admins.yaml): a group can show who paid for any course.
 - A page naming a group that doesn't exist stays locked for everyone but the team (the server logs it).

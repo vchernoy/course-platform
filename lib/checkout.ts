@@ -5,6 +5,8 @@ import type { EnrollmentRecord, RefundRecord } from "@/lib/enrollment-records";
 import type { OfferingMeta } from "@/lib/offerings";
 import { GRANT_TTL_SECONDS } from "@/lib/paid-access-grant";
 import { CHECKOUT_SOURCE } from "@/lib/stripe";
+import { REWARD_REFUND_KIND } from "@/lib/referral-rewards";
+import { isSafeSlug } from "@/lib/slug";
 
 /** How long a created checkout stays payable; must leave most of GRANT_TTL_SECONDS after payment. */
 export const CHECKOUT_EXPIRES_SECONDS = 60 * 60;
@@ -49,8 +51,12 @@ export function buildCheckoutSessionParams(input: {
   nowSeconds?: number;
   /** This buyer's price after discounts (lib/discounts-load.ts); omitted means the list price. */
   quote?: Quote;
+  /** Who referred this buyer (already checked: lib/referrals.ts referralCredit). */
+  referredBy?: string | null;
+  /** The buyer ticked "email me about future classes" (consent to the mailing list). */
+  newsOptIn?: boolean;
 }): Stripe.Checkout.SessionCreateParams {
-  const { offeringSlug, offering, customer, userId, email, origin, quote } = input;
+  const { offeringSlug, offering, customer, userId, email, origin, quote, referredBy, newsOptIn } = input;
   const now = input.nowSeconds ?? Math.floor(Date.now() / 1000);
   const amount = offering.enrollment?.amount;
   if (offering.enrollment?.status !== "open" || amount === undefined) {
@@ -67,6 +73,8 @@ export function buildCheckoutSessionParams(input: {
     user_id: userId,
     email,
     access_course: course ? `${course.count} ${course.unit}` : "unlimited",
+    ...(referredBy ? { referred_by: referredBy } : {}),
+    ...(newsOptIn ? { news_opt_in: "1" } : {}),
     // What was discounted, for the enrollment record (counting uses, reports). Ids and codes only.
     ...(quote && quote.applied.length
       ? {
@@ -114,6 +122,8 @@ export function platformCheckoutMetadata(session: Pick<Stripe.Checkout.Session, 
   listAmount?: number;
   discounts?: string[];
   codes?: string[];
+  referredBy?: string;
+  newsOptIn?: true;
 } | null {
   const m = session.metadata ?? {};
   if (m.source !== CHECKOUT_SOURCE || !m.offering || !m.customer || !m.user_id || !m.email) return null;
@@ -133,6 +143,8 @@ export function platformCheckoutMetadata(session: Pick<Stripe.Checkout.Session, 
     ...(listAmount !== undefined ? { listAmount } : {}),
     ...(list("discounts").length ? { discounts: list("discounts") } : {}),
     ...(list("codes").length ? { codes: list("codes") } : {}),
+    ...(m.referred_by && /^user_[A-Za-z0-9]{10,64}$/.test(m.referred_by) ? { referredBy: m.referred_by } : {}),
+    ...(m.news_opt_in === "1" ? { newsOptIn: true as const } : {}),
   };
 }
 
@@ -143,6 +155,8 @@ export type WebhookDeps = {
   /** The checkout session that created a payment intent (for refunds), or null when there is none. */
   findCheckoutSession?(paymentIntent: string): Promise<Pick<Stripe.Checkout.Session, "id" | "metadata"> | null>;
   writeRefund?(customer: string, refund: RefundRecord): Promise<"created" | "exists">;
+  /** The refunds of a payment intent (to tell a referral cashback from a refund of the course). */
+  listRefunds?(paymentIntent: string): Promise<Pick<Stripe.Refund, "amount" | "created" | "metadata" | "status">[]>;
   /** After a new enrollment is written (e.g. add the buyer to the email list). Never fails the webhook. */
   afterRecorded?(customer: string, record: EnrollmentRecord): Promise<void>;
 };
@@ -188,6 +202,8 @@ export async function handleStripeEvent(event: Stripe.Event, deps: WebhookDeps):
   if (session.customer_details?.name) record.name = session.customer_details.name;
   if (typeof session.amount_total === "number") record.amount = session.amount_total;
   if (session.currency) record.currency = session.currency;
+  if (meta.referredBy) record.referredBy = meta.referredBy;
+  if (meta.newsOptIn) record.newsOptIn = true;
   if (meta.discounts) {
     record.discounts = meta.discounts;
     if (meta.listAmount !== undefined) record.listAmount = meta.listAmount;
@@ -223,6 +239,20 @@ async function handleRefund(event: Stripe.Event, deps: WebhookDeps): Promise<Web
   const paymentIntent = typeof charge.payment_intent === "string" ? charge.payment_intent : charge.payment_intent?.id;
   if (!paymentIntent) return { result: "ignored", reason: "charge without a payment intent" };
   if (!deps.findCheckoutSession || !deps.writeRefund) throw new Error("refunds are not wired up");
+  // A referral cashback (lib/referral-payouts.ts) is a partial refund that leaves part of the payment;
+  // if cashbacks ever add up to the whole charge, the last refund is a cashback: that is a reward
+  // paid, not a refund of the course, so access stays. A refund made by hand after them still counts.
+  // A key that can't read refunds (the minimal checkout key) can't have made cashbacks either (they
+  // need Refunds: Write and list refunds first), so the refund is recorded as before.
+  if (deps.listRefunds) {
+    const listed = await deps.listRefunds(paymentIntent).catch((e: unknown) => {
+      console.warn(`[stripe] refunds of ${paymentIntent} not readable (${e instanceof Error ? e.message : "error"}); treating as a refund of the course`);
+      return [];
+    });
+    const done = listed.filter((r) => r.status !== "failed" && r.status !== "canceled");
+    const last = done.sort((a, b) => b.created - a.created)[0];
+    if (last?.metadata?.kind === REWARD_REFUND_KIND) return { result: "ignored", reason: "referral cashback" };
+  }
   const session = await deps.findCheckoutSession(paymentIntent);
   if (!session) return { result: "ignored", reason: "no checkout session for this payment" };
   const meta = platformCheckoutMetadata(session);
@@ -241,4 +271,30 @@ async function handleRefund(event: Stripe.Event, deps: WebhookDeps): Promise<Web
   if (charge.currency) refund.currency = charge.currency;
   const written = await deps.writeRefund(meta.customer, refund);
   return { result: written === "created" ? "refunded" : "already-refunded", customer: meta.customer, offering: meta.offering, session: session.id };
+}
+
+/** How far back a payment by the same user for the same course blocks a new checkout (seconds). */
+export const REPEAT_PAYMENT_WINDOW_SECONDS = 24 * 3600;
+
+/** A platform payment found in Stripe: when it was made, and whether it was refunded in full. */
+export type FoundPayment = { created: number; refunded: boolean };
+
+/**
+ * A recent, not refunded payment by this user for this offering (our checkouts tag each payment
+ * with `user_id` and `offering`), or null. Covers the minutes before the payment's record is
+ * deployed, e.g. when the buyer pays again from another device. Stripe's search is a little behind
+ * (up to about a minute), so it is a guard, not a lock.
+ */
+export async function recentPaymentFor(
+  search: (query: string) => Promise<FoundPayment[]>,
+  userId: string,
+  offeringSlug: string,
+  nowSec: number = Math.floor(Date.now() / 1000)
+): Promise<FoundPayment | null> {
+  // Both go into the query as they are: only safe characters.
+  if (!/^user_[A-Za-z0-9]{10,64}$/.test(userId) || !isSafeSlug(offeringSlug)) return null;
+  const since = nowSec - REPEAT_PAYMENT_WINDOW_SECONDS;
+  const query = `status:"succeeded" AND metadata["source"]:"${CHECKOUT_SOURCE}" AND metadata["user_id"]:"${userId}" AND metadata["offering"]:"${offeringSlug}" AND created>${since}`;
+  const found = (await search(query)).filter((p) => !p.refunded && p.created > since);
+  return found.sort((a, b) => b.created - a.created)[0] ?? null;
 }

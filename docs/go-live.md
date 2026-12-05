@@ -22,7 +22,10 @@ Steps for the owner to take the site from test mode (Clerk development keys, Str
 1. Stripe dashboard: finish account activation (business details, bank account) so live payments are allowed.
 2. **Restricted key** (Developers → API keys → Create restricted key), live mode:
    - *Checkout Sessions*: **Write**. Write includes reading sessions, which refunds need to find the purchase.
+   - *Payment Intents*: **Read** and *Charges*: **Read**. Before a second checkout, the site asks Stripe whether this account already paid for the course in the last day ([Paying twice](selling-a-course.md#paying-twice)). Without them that check is skipped.
+   - To pay referral rewards ([Discounts](discounts.md#rewards)): also *Refunds*: **Read**, or **Write** to pay them as cashback.
    - Everything else: **None**.
+   - The sandbox key needs the same permissions. You can edit a key's permissions later without rolling it.
 3. **Webhook** (Developers → Webhooks → Add endpoint), live mode:
    - URL: `https://activepress.app/api/stripe/webhook`
    - Stripe does **not** follow redirects. An endpoint on the old `course-platform.vchernoy.xyz` stops receiving events once that address redirects, so add the new endpoint (and its secret) first, check a test payment, and only then turn on the redirect.
@@ -67,3 +70,7 @@ Turn on the past-student discount in `vchernoy/investing-users/config/discounts.
 ## 6. Retire XL
 
 When the new site has worked for a full purchase cycle: stop selling on XL, and link students from XL to the new course page.
+
+## Site analytics (optional)
+
+Page views, referrers and countries come from **Vercel Web Analytics** (no cookies, no personal data). Turn it on in Vercel: the project → **Analytics** → **Enable**. The site loads it only on the production deployment ([`lib/web-analytics.ts`](../lib/web-analytics.ts)). Admin, sign-in, sign-up and API pages are never sent, and URLs keep only `code` and `utm_*` parameters. Set `WEB_ANALYTICS=off` to stop loading it.

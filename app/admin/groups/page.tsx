@@ -4,12 +4,12 @@ import { forbidden } from "next/navigation";
 import { isCustomerOwnerFromConfig, loadAdminsForCustomer } from "@/lib/admins";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { listCustomerIds } from "@/lib/content-roots";
-import { loadEnrollmentRecords } from "@/lib/enrollment-records";
+import { loadEnrollmentRecords, loadHouseholds } from "@/lib/enrollment-records";
 import { groupMembers, loadGroupsForCustomer, manualStudentRows, type GroupMember } from "@/lib/user-groups";
 
 export const metadata: Metadata = { title: "Groups · Admin", robots: { index: false, follow: false } };
 
-const VIA: Record<GroupMember["via"], string> = { email: "Listed", paid: "Paid", alumni: "students.yaml (alumni)" };
+const VIA: Record<GroupMember["via"], string> = { email: "Listed", paid: "Paid", household: "Household of a payer", alumni: "students.yaml (alumni)" };
 
 /**
  * Customer-wide owners (platform scope): the user groups of their customers (#47, config/groups.yaml in the users source) and who
@@ -29,7 +29,8 @@ export default async function AdminGroupsPage() {
       const groups = Object.values(loadGroupsForCustomer(customer));
       const records = loadEnrollmentRecords(customer);
       const manual = manualStudentRows(customer);
-      return { customer, groups: groups.map((g) => ({ g, members: groupMembers(g, records, manual) })) };
+      const households = loadHouseholds(customer);
+      return { customer, groups: groups.map((g) => ({ g, members: groupMembers(g, records, manual, undefined, households) })) };
     } catch (e) {
       return { customer, error: e instanceof Error ? e.message : String(e) };
     }

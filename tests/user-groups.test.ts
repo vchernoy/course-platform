@@ -46,6 +46,29 @@ describe("user groups (#47)", () => {
     assert.deepEqual([...groupsOf("c@mail.net", groups, [rec("c@mail.net", "constructor")], [], today)], ["alumni"]);
   });
 
+  it("household members of a payment count for paidFor like the payer; not for another course; gone with the payment", () => {
+    const r = rec("buyer@mail.net", "basics-2026", "2026-08-01");
+    const households = new Map([
+      [
+        r.stripeSession,
+        {
+          stripeSession: r.stripeSession,
+          offering: "basics-2026",
+          members: [{ email: "Spouse@mail.net", relation: "spouse" as const, approvedAt: "2026-05-01T00:00:00Z", approvedBy: "o@x.com" }],
+          pending: [],
+          declined: [],
+        },
+      ],
+    ]);
+    assert.deepEqual([...groupsOf("spouse@mail.net", groups, [r], manual, today, households)], ["alumni"]);
+    assert.deepEqual([...groupsOf("spouse@mail.net", groups, [r], manual, today)], []);
+    // A refunded payment isn't passed in: its household drops out too.
+    assert.deepEqual([...groupsOf("spouse@mail.net", groups, [], manual, today, households)], []);
+    // A household recorded for another course than the payment grants nothing.
+    const wrong = new Map([[r.stripeSession, { ...households.get(r.stripeSession)!, offering: "unrelated" }]]);
+    assert.deepEqual([...groupsOf("spouse@mail.net", groups, [r], manual, today, wrong)], []);
+  });
+
   it("listed emails, with per-email and per-group end dates", () => {
     assert.deepEqual([...groupsOf("guest@mail.net", groups, [], [], today)], ["friends"]);
     assert.deepEqual([...groupsOf("old@mail.net", groups, [], [], today)], []);

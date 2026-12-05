@@ -7,10 +7,13 @@ import {
   mergeDiscountsConfigs,
   quote,
   validateDiscountsContent,
+  type DiscountRule,
   type DiscountsConfig,
   type Quote,
 } from "@/lib/discounts";
-import { loadEnrollmentRecords } from "@/lib/enrollment-records";
+import { loadCreditEnrollments, loadCredits, loadEnrollmentRecords, usedCreditIds } from "@/lib/enrollment-records";
+import { bestCredit } from "@/lib/credits";
+import { creditReserver } from "@/lib/credit-reserve";
 import type { OfferingMeta } from "@/lib/offerings";
 import { loadStudentsForCustomer, normalizeEmail } from "@/lib/students";
 
@@ -71,7 +74,8 @@ export function groupsForEmail(customer: string, email: string, loaded: LoadedDi
 export function discountUses(customer: string): { usesById: Map<string, number>; usesByIdAndEmail: Map<string, number> } {
   const usesById = new Map<string, number>();
   const usesByIdAndEmail = new Map<string, number>();
-  for (const r of loadEnrollmentRecords(customer)) {
+  const uses = [...loadEnrollmentRecords(customer), ...loadCreditEnrollments(customer)];
+  for (const r of uses) {
     for (const id of r.discounts ?? []) {
       usesById.set(id, (usesById.get(id) ?? 0) + 1);
       const k = `${id}|${normalizeEmail(r.email)}`;
@@ -86,24 +90,53 @@ export function discountUses(customer: string): { usesById: Map<string, number>;
  * customer's discounts and the codes they entered. Null when the offering has no platform price.
  * Server-only: rules, groups and codes never reach the browser; only this buyer's result does.
  */
-export function quoteForBuyer(offeringSlug: string, offering: OfferingMeta, email: string | null, codes: readonly string[], nowMs = Date.now()): Quote | null {
+export function quoteForBuyer(
+  offeringSlug: string,
+  offering: OfferingMeta,
+  email: string | null,
+  codes: readonly string[],
+  nowMs = Date.now(),
+  /** Discounts decided elsewhere for this buyer (the referral discount), combined with the rules under the same limits. */
+  extra: readonly DiscountRule[] = [],
+  /** Credits not to use: held by another of this buyer's checkouts (lib/credit-reserve.ts). */
+  excludeCredits: ReadonlySet<string> = new Set()
+): Quote | null {
   const amount = offering.enrollment?.amount;
   if (amount === undefined) return null;
   const listMinor = Math.round(amount * 100);
   const customer = customerOfOffering(offeringSlug);
   if (!customer) return { listMinor, totalMinor: listMinor, discountMinor: 0, applied: [], invalidCodes: [...codes] };
-  const loaded = loadDiscountsForCustomer(customer);
-  if (!loaded.config.discounts.length) {
-    return { listMinor, totalMinor: listMinor, discountMinor: 0, applied: [], invalidCodes: [...codes] };
-  }
-  const uses = discountUses(customer);
-  return quote(loaded.config, {
-    offeringSlug,
-    listMinor,
-    email: email ? normalizeEmail(email) : null,
-    groups: email ? groupsForEmail(customer, email, loaded) : new Set(),
-    codes,
-    nowMs,
-    ...uses,
-  });
+  const files = loadDiscountsForCustomer(customer);
+  const loaded = extra.length ? { ...files, config: { ...files.config, discounts: [...files.config.discounts, ...extra] } } : files;
+  const base: Quote = loaded.config.discounts.length
+    ? quote(loaded.config, {
+        offeringSlug,
+        listMinor,
+        email: email ? normalizeEmail(email) : null,
+        groups: email ? groupsForEmail(customer, email, loaded) : new Set(),
+        codes,
+        nowMs,
+        ...discountUses(customer),
+      })
+    : { listMinor, totalMinor: listMinor, discountMinor: 0, applied: [], invalidCodes: [...codes] };
+  return email ? withCredit(base, customer, offeringSlug, offering.enrollment?.currency ?? "usd", email, nowMs, excludeCredits) : base;
+}
+
+/**
+ * The buyer's own credit (lib/credits.ts) comes off last, after the other discounts and their
+ * limits: it is money they already paid. One per purchase, the one worth the most.
+ */
+function withCredit(q: Quote, customer: string, offeringSlug: string, currency: string, email: string, nowMs: number, exclude: ReadonlySet<string>): Quote {
+  const credits = loadCredits(customer);
+  if (!credits.length || q.totalMinor <= 0) return q;
+  const best = bestCredit(credits, new Set([...usedCreditIds(customer), ...exclude]), { email: normalizeEmail(email), offering: offeringSlug, currency, priceMinor: q.totalMinor, nowMs });
+  // Partly covered: the rest is paid with Stripe, and only a hold in Redis keeps the credit from a
+  // second checkout before the payment is deployed. Without Redis, credits only cover whole prices.
+  if (!best || (best.totalMinor > 0 && !creditReserver())) return q;
+  return {
+    ...q,
+    totalMinor: best.totalMinor,
+    discountMinor: q.listMinor - best.totalMinor,
+    applied: [...q.applied, { id: best.credit.id, label: "Your credit", savedMinor: best.savedMinor }],
+  };
 }

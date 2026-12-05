@@ -145,7 +145,7 @@ export function customerOfSite(siteSlug: string): string | null {
 }
 
 /** Every existing `config/<name>` in the customer's sources, in `sources.yaml` order. */
-export function customerConfigFiles(customer: string, name: "students.yaml" | "admins.yaml" | "groups.yaml"): string[] {
+export function customerConfigFiles(customer: string, name: "students.yaml" | "admins.yaml" | "referrals.yaml" | "groups.yaml"): string[] {
   return contentRoots()
     .filter((r) => r.customer === customer)
     .map((r) => path.join(/*turbopackIgnore: true*/ r.dir, "config", name))

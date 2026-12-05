@@ -1,8 +1,10 @@
 name: Import known people into Kit
 
-# One-time (re-runnable) import of past students, buyers and students.yaml into the customer's Kit
-# list, with tags (scripts/kit-sync.ts). Run it by hand: Actions → this workflow → Run workflow.
-# Dry run (default) only prints counts. People who unsubscribed in Kit are never re-subscribed.
+# Import into the customer's Kit list, with tags (scripts/kit-sync.ts): buyers who ticked "email me
+# about future classes". "Also lists" adds discount groups (past XL students) and students.yaml:
+# only after checking they agreed to emails and moving the old service's unsubscribes into Kit.
+# Run it by hand: Actions → this workflow → Run workflow. Dry run (default) only prints counts.
+# People who unsubscribed in Kit are never re-subscribed.
 #
 # Secrets (Settings → Secrets and variables → Actions):
 #   SOURCES_READ_TOKEN     read-only token for the private source repositories (already set)
@@ -14,6 +16,10 @@ on:
       customer:
         description: Customer id (sources.yaml)
         default: vchernoy
+      lists:
+        description: Also discount groups and students.yaml (only after checking consent and unsubscribes)
+        type: boolean
+        default: false
       apply:
         description: Send to Kit (unchecked = dry run, counts only)
         type: boolean
@@ -32,6 +38,7 @@ jobs:
       KIT_API_KEY_VCHERNOY: ${{ secrets.KIT_API_KEY_VCHERNOY }}
       CUSTOMER: ${{ inputs.customer }}
       APPLY: ${{ inputs.apply && '--apply' || '' }}
+      LISTS: ${{ inputs.lists && '--lists' || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,4 +51,4 @@ jobs:
       - run: npx tsx scripts/sync-sources.ts
       - run: |
           case "$CUSTOMER" in *[!a-z0-9-]*|"") echo "bad customer id"; exit 1;; esac
-          npx tsx scripts/kit-sync.ts "$CUSTOMER" $APPLY
+          npx tsx scripts/kit-sync.ts "$CUSTOMER" $LISTS $APPLY

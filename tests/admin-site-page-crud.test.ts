@@ -209,6 +209,36 @@ describe("site.yaml rewrites keep visibility settings (#73)", () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  it("create keeps who may read (access) and the language, for the site and each page", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "site-crud-"));
+    try {
+      const siteSlug = "test-site";
+      const root = path.join(tmp, "content", "sites", siteSlug);
+      fs.mkdirSync(path.join(root, "pages"), { recursive: true });
+      for (const p of ["index", "club"]) fs.writeFileSync(path.join(root, "pages", `${p}.mdx`), "# P\n", "utf8");
+      fs.writeFileSync(
+        path.join(root, "site.yaml"),
+        yaml.stringify({
+          title: "T",
+          visibility: "public",
+          access: "members",
+          language: "ru",
+          navigation: [{ title: "Home", page: "index" }],
+          pages: { club: { access: ["group:alumni", "group:vip"], language: "en" }, index: { access: "public" } },
+        }),
+        "utf8"
+      );
+      assert.equal(createSitePageOnDisk(tmp, siteSlug, { title: "New", slug: "new-page", addToNavigation: false }).ok, true);
+      const meta = tryReadSiteMetaFromYaml(tmp, siteSlug)!;
+      assert.deepEqual(meta.access, { kind: "members" });
+      assert.equal(meta.language, "ru");
+      assert.deepEqual(meta.pages?.club, { access: { kind: "groups", groups: ["alumni", "vip"] }, language: "en" });
+      assert.deepEqual(meta.pages?.index, { access: { kind: "public" } });
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("sitePageFilesystemMutationBlockedReason", () => {
