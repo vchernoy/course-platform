@@ -13,10 +13,29 @@ export type ViewerPrice = {
   /** Codes that applied, carried to checkout. */
   codes: string[];
   invalidCodes: string[];
+  /** A credit covers the whole price: enrolling needs no payment. */
+  free?: boolean;
 };
 
 /** Who is viewing, for the platform's own checkout (`enrollment.amount`). */
-export type EnrollmentViewer = { signedIn: boolean; enrolled: boolean; paymentsReady: boolean; price?: ViewerPrice };
+export type EnrollmentViewer = {
+  signedIn: boolean;
+  enrolled: boolean;
+  paymentsReady: boolean;
+  price?: ViewerPrice;
+  /** The customer has a mailing list: offer the (unticked) "email me about future classes" box. */
+  newsletter?: boolean;
+  /** Signed out, from a link with ?code=…: the codes to keep through sign-in. */
+  codes?: string[];
+};
+
+/**
+ * `?code=A&code=B&via=signin` for the page after sign-in (codes are already checked to be letters,
+ * digits, - and _). `via` keeps the return from being counted as another link open.
+ */
+export function codeQuery(codes: readonly string[] | undefined): string {
+  return codes?.length ? `?${codes.map((c) => `code=${encodeURIComponent(c)}`).join("&")}&via=signin` : "";
+}
 
 const PROBLEMS: Record<string, string> = {
   unavailable: "Payments are not available right now. Please try again later, or contact us.",
@@ -24,6 +43,8 @@ const PROBLEMS: Record<string, string> = {
   "no-email": "Your account has no verified email address. Add one in your profile, then try again.",
   preview: "You're previewing as a visitor, so payments are turned off. Switch back to the editor view to pay for real.",
   code: "That discount code isn't valid for your account or this class. Please check it and try again.",
+  "credit-used": "That credit has already been used. If you think this is a mistake, contact us.",
+  "already-paid": "You've already paid for this class. Your access opens within about 15 minutes; if it doesn't, contact us.",
 };
 
 /**
@@ -75,7 +96,7 @@ export function EnrollmentSection({
       action = <span className={muted}>Enrollment opens soon</span>;
     } else if (!viewer.signedIn) {
       action = (
-        <Link href={signInHref(`/p/${offeringSlug}`)} className={primary}>
+        <Link href={signInHref(`/p/${offeringSlug}${codeQuery(viewer.codes)}`)} className={primary}>
           Sign in to enroll · {enrollment.price}
         </Link>
       );
@@ -83,6 +104,12 @@ export function EnrollmentSection({
         <p className="text-sm text-zinc-600">
           Sign in or create an account first, so the class is added to your account as soon as you pay. Your
           price, with any discount you qualify for or a discount code, is shown after you sign in.
+          {viewer.codes?.length ? (
+            <>
+              {" "}
+              Your discount code <strong>{viewer.codes.join(", ")}</strong> will be applied after you sign in.
+            </>
+          ) : null}
         </p>
       );
       secondary = null;
@@ -93,8 +120,15 @@ export function EnrollmentSection({
         <form action={`/p/${offeringSlug}/checkout`} method="post">
           {price?.codes.map((c) => <input key={c} type="hidden" name="codes" value={c} />)}
           <button type="submit" className={primary}>
-            {price ? `Pay & enroll · ${price.total}` : label}
+            {price?.free ? "Enroll with your credit" : price ? `Pay & enroll · ${price.total}` : label}
           </button>
+          {viewer.newsletter ? (
+            // Unticked by default: buying a class is not consent to a mailing list.
+            <label className="mt-3 flex items-start gap-2 text-sm text-zinc-700">
+              <input type="checkbox" name="news" value="1" className="mt-0.5" />
+              <span>Email me about future classes. You can unsubscribe at any time.</span>
+            </label>
+          ) : null}
         </form>
       );
       after = (
@@ -121,6 +155,8 @@ export function EnrollmentSection({
           ) : null}
           <form method="get" action={`/p/${offeringSlug}`} className="flex max-w-sm gap-2" aria-label="Discount code">
             {price?.codes.map((c) => <input key={c} type="hidden" name="code" value={c} />)}
+            {/* Typed, not a link: not counted as a code-link open (lib/code-link-visit.ts). */}
+            <input type="hidden" name="via" value="apply" />
             <label htmlFor="discount-code" className="sr-only">
               Discount code
             </label>

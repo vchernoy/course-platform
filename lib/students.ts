@@ -1,7 +1,8 @@
 import fs from "fs";
 import yaml from "yaml";
 import { customerConfigFiles, customerOfOffering, readContentFile } from "@/lib/content-roots";
-import { loadEnrollmentRecords, type EnrollmentRecord } from "@/lib/enrollment-records";
+import { householdAccessRows, loadCreditEnrollments, loadEnrollmentRecords, loadHouseholds, type EnrollmentRecord } from "@/lib/enrollment-records";
+import type { CreditEnrollment } from "@/lib/credits";
 import { isIsoCalendarDate } from "./dates";
 import { isSafeSlug } from "@/lib/slug";
 
@@ -255,19 +256,50 @@ export function studentsFromEnrollmentRecords(records: readonly EnrollmentRecord
   };
 }
 
-/** Only the hand-written `config/students.yaml` files of a customer (no paid records), merged. */
+/** Enrollments paid with a credit (lib/credits.ts), as a students config. */
+export function studentsFromCreditEnrollments(rows: readonly CreditEnrollment[]): StudentsConfig {
+  return {
+    students: rows.map((r) => ({
+      email: r.email,
+      offerings: [r.offering],
+      ...(r.until ? { until: { [r.offering]: r.until } } : {}),
+      recordings: { [r.offering]: [{ joined: r.enrolledAt.slice(0, 10) }] },
+    })),
+  };
+}
+
+/**
+ * Hand-written `config/students.yaml` files of a customer, plus enrollments paid with a credit (the
+ * owner's grants), merged; no paid checkouts.
+ */
 export function loadManualStudentsForCustomer(customer: string): StudentsConfig {
-  return mergeStudentsConfigs(customerConfigFiles(customer, "students.yaml").map(readStudentsFile));
+  return mergeStudentsConfigs([
+    ...customerConfigFiles(customer, "students.yaml").map(readStudentsFile),
+    studentsFromCreditEnrollments(loadCreditEnrollments(customer)),
+  ]);
 }
 
 /**
  * All `config/students.yaml` files of one customer's sources, plus the paid enrollment records the
  * Stripe webhook wrote (`config/enrollments/**`), merged: the most generous access wins.
+ * `household: false` leaves out household members (#96), e.g. for the mailing-list import: the payer
+ * gave their address, they didn't agree to emails.
  */
-export function loadStudentsForCustomer(customer: string): StudentsConfig {
+export function loadStudentsForCustomer(customer: string, opts: { household?: boolean } = {}): StudentsConfig {
+  const records = loadEnrollmentRecords(customer);
   return mergeStudentsConfigs([
     ...customerConfigFiles(customer, "students.yaml").map(readStudentsFile),
-    studentsFromEnrollmentRecords(loadEnrollmentRecords(customer)),
+    studentsFromEnrollmentRecords(records),
+    // Household members (#96): the payer's access, same offering, `until` and recordings window.
+    {
+      students: (opts.household === false ? [] : householdAccessRows(records, loadHouseholds(customer))).map((m) => ({
+        email: m.email,
+        offerings: [m.offering],
+        ...(m.until ? { until: { [m.offering]: m.until } } : {}),
+        recordings: { [m.offering]: [{ joined: m.joined }] },
+      })),
+    },
+    studentsFromCreditEnrollments(loadCreditEnrollments(customer)),
   ]);
 }
 

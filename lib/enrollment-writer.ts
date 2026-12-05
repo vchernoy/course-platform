@@ -12,6 +12,7 @@ import {
   type EnrollmentRecord,
   type RefundRecord,
 } from "@/lib/enrollment-records";
+import { HOUSEHOLD_DIR, householdEventPath, householdEventSeq, serializeHouseholdEvent, validateHouseholdEvent, type HouseholdEvent } from "@/lib/household";
 import {
   DAILY_LIMIT,
   questionId,
@@ -22,6 +23,8 @@ import {
   type Question,
   type QuestionStatusEvent,
 } from "@/lib/questions";
+import { creditEnrollmentPath, creditPath, serializeCredit, serializeCreditEnrollment, validateCredit, validateCreditEnrollment, type Credit, type CreditEnrollment } from "@/lib/credits";
+import { referralPayoutPath, serializeReferralPayout, validateReferralPayout, type ReferralPayout } from "@/lib/referral-rewards";
 import { enrollmentsSource, sourceRootDir, type SourceSpec } from "@/lib/sources";
 
 type Fetch = typeof fetch;
@@ -68,6 +71,79 @@ export async function writeRefundRecord(customer: string, refund: RefundRecord, 
 }
 
 /**
+ * The household events of one payment as they are stored now (not as of the last deploy), and the
+ * number the next event takes. Read from the same source writes go to: the folder, or GitHub.
+ */
+export async function readHouseholdEvents(
+  customer: string,
+  stripeSession: string,
+  deps: WriteDeps = {}
+): Promise<{ events: HouseholdEvent[]; nextSeq: number }> {
+  if (!/^cs_(test|live)_[A-Za-z0-9]{10,200}$/.test(stripeSession)) throw new Error("not a checkout session id");
+  const projectRoot = deps.projectRoot ?? process.cwd();
+  const source = enrollmentsSource(customer, projectRoot);
+  if (!source) throw new Error(`customer ${customer} has no source with "enrollments:" in sources.yaml`);
+  const dir = `${HOUSEHOLD_DIR}/${stripeSession}`;
+  const files: { name: string; text: string }[] = [];
+  if (source.type === "dir") {
+    const full = path.join(/*turbopackIgnore: true*/ sourceRootDir(projectRoot, customer, source), dir);
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(/*turbopackIgnore: true*/ full);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    }
+    for (const name of names) {
+      if (householdEventSeq(name) === null) continue;
+      const file = path.join(/*turbopackIgnore: true*/ full, name);
+      if (!fs.lstatSync(/*turbopackIgnore: true*/ file).isFile()) continue;
+      files.push({ name, text: fs.readFileSync(/*turbopackIgnore: true*/ file, "utf8") });
+    }
+  } else {
+    const env = deps.env ?? process.env;
+    const fetchImpl = deps.fetch ?? fetch;
+    const tokenEnv = source.enrollments?.tokenEnv;
+    const token = tokenEnv ? env[tokenEnv]?.trim() : undefined;
+    if (!token) throw new Error(`enrollments token ${tokenEnv ?? "(none)"} is not set`);
+    const repoPath = source.path ? `${source.path}/${dir}` : dir;
+    const base = `https://api.github.com/repos/${source.repo}/contents/${repoPath.split("/").map(encodeURIComponent).join("/")}`;
+    const ref = source.ref ? `?ref=${encodeURIComponent(source.ref)}` : "";
+    const headers = { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "course-platform" };
+    const list = await fetchImpl(`${base}${ref}`, { headers, cache: "no-store" });
+    if (list.status !== 404) {
+      if (!list.ok) throw new Error(`GitHub listing of household events failed (HTTP ${list.status})`);
+      const entries = (await list.json()) as { name?: string; type?: string }[];
+      for (const entry of Array.isArray(entries) ? entries : []) {
+        if (entry.type !== "file" || !entry.name || householdEventSeq(entry.name) === null) continue;
+        const res = await fetchImpl(`${base}/${encodeURIComponent(entry.name)}${ref}`, { headers: { ...headers, accept: "application/vnd.github.raw" }, cache: "no-store" });
+        if (!res.ok) throw new Error(`GitHub read of a household event failed (HTTP ${res.status})`);
+        files.push({ name: entry.name, text: await res.text() });
+      }
+    }
+  }
+  const events: HouseholdEvent[] = [];
+  let maxSeq = 0;
+  for (const f of files) {
+    maxSeq = Math.max(maxSeq, householdEventSeq(f.name)!);
+    try {
+      const e = validateHouseholdEvent(yaml.parse(f.text));
+      if (e.stripeSession === stripeSession) events.push(e);
+    } catch (err) {
+      console.error(`[household] skipped ${stripeSession}/${f.name}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return { events, nextSeq: maxSeq + 1 };
+}
+
+/**
+ * Writes one household event (#96) as number `seq` of its payment; never overwrites, so "exists" means
+ * another change took that number first (re-read and try again). No email in the commit message.
+ */
+export async function writeHouseholdEvent(customer: string, event: HouseholdEvent, seq: number, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  return writeNewFile(customer, householdEventPath(event, seq), serializeHouseholdEvent(event), `Household ${event.kind} for ${event.offering} (Stripe ${event.stripeSession})`, deps);
+}
+
+/**
  * Our own copy of a subscription to announcements (the list itself lives in Kit):
  * config/subscribers/<topic>/<sha256(email)[0..16]>.yaml in the enrollments source. Written once;
  * a repeat is "exists". No email in the path or the commit message.
@@ -108,6 +184,52 @@ export async function writeQuestionStatus(customer: string, e: QuestionStatusEve
 }
 
 type WriteDeps = { fetch?: Fetch; env?: Record<string, string | undefined>; projectRoot?: string };
+
+/** Records a credit the owner gave (no email in the commit message). */
+export async function writeCredit(customer: string, credit: Credit, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  validateCredit(credit);
+  return writeNewFile(customer, creditPath(credit.id), serializeCredit(credit), `Credit ${credit.id}`, deps);
+}
+
+/** An enrollment paid with a credit. Write-once per credit: a second use of it is "exists". */
+export async function writeCreditEnrollment(customer: string, e: CreditEnrollment, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  validateCreditEnrollment(e);
+  return writeNewFile(customer, creditEnrollmentPath(e.creditId), serializeCreditEnrollment(e), `Enroll in ${e.offering} with ${e.creditId}`, deps);
+}
+
+/** Records a paid referral reward (#24). Write-once: a second payout of the same reward is "exists". */
+export async function writeReferralPayout(customer: string, payout: ReferralPayout, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  validateReferralPayout(payout);
+  return writeNewFile(customer, referralPayoutPath(payout.referredSession), serializeReferralPayout(payout), `Referral reward for ${payout.offering} (Stripe ${payout.referredSession})`, deps);
+}
+
+/**
+ * Whether a reward's payout record is already in the enrollments source now: a fresh look (the
+ * deployed copy lags until the next deploy), so a reward isn't paid twice in between.
+ */
+export async function referralPayoutRecorded(customer: string, referredSession: string, deps: WriteDeps = {}): Promise<boolean> {
+  const relative = referralPayoutPath(referredSession);
+  const projectRoot = deps.projectRoot ?? process.cwd();
+  const source = enrollmentsSource(customer, projectRoot);
+  if (!source) throw new Error(`customer ${customer} has no source with "enrollments:" in sources.yaml`);
+  if (source.type === "dir") {
+    try {
+      return fs.lstatSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ sourceRootDir(projectRoot, customer, source), relative)).isFile();
+    } catch {
+      return false;
+    }
+  }
+  const env = deps.env ?? process.env;
+  const tokenEnv = source.enrollments?.tokenEnv;
+  const token = tokenEnv ? env[tokenEnv]?.trim() : undefined;
+  if (!token) throw new Error(`enrollments token ${tokenEnv ?? "(none)"} is not set`);
+  const repoPath = source.path ? `${source.path}/${relative}` : relative;
+  const url = `https://api.github.com/repos/${source.repo}/contents/${repoPath.split("/").map(encodeURIComponent).join("/")}${source.ref ? `?ref=${encodeURIComponent(source.ref)}` : ""}`;
+  const res = await (deps.fetch ?? fetch)(url, { headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "course-platform" } });
+  if (res.status === 200) return true;
+  if (res.status === 404) return false;
+  throw new Error(`GitHub: could not check ${source.repo} (HTTP ${res.status})`);
+}
 
 async function writeNewFile(customer: string, relative: string, body: string, message: string, deps: WriteDeps): Promise<"created" | "exists"> {
   const projectRoot = deps.projectRoot ?? process.cwd();

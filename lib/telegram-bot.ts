@@ -8,12 +8,27 @@ import { inviteName, userFromInviteName, verifyStartToken, type TelegramLink } f
 export type BotUser = { id: string; email?: string; telegram: TelegramLink | null };
 export type GroupOffering = { slug: string; title: string; chatId: string };
 
+/**
+ * Group chats that more than one offering names in offering.yaml. One platform bot serves every
+ * customer, so a chat id copied into another offering must not let that offering's students in, nor
+ * make the daily cleanup remove the group's real members. Such chats get no invites, no approvals and
+ * no removals until the conflict is fixed.
+ */
+export function sharedChats(groups: readonly GroupOffering[]): Set<string> {
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const g of groups) (seen.has(g.chatId) ? shared : seen).add(g.chatId);
+  return shared;
+}
+
 export type BotDeps = {
   call: (method: string, body: Record<string, unknown>) => Promise<unknown>;
   getUser: (userId: string) => Promise<BotUser | null>;
   /** Deep-merges into privateMetadata.telegram (null removes a key, as in Clerk). */
   saveTelegram: (userId: string, patch: Record<string, unknown>) => Promise<void>;
   hasAccess: (email: string, offering: string) => boolean;
+  /** Whether new students may join now (a draft or not-yet-open offering: no, #73). Default yes. Members already in stay. */
+  joinOpen?: (offering: string) => boolean;
   groups: () => GroupOffering[];
   notifyOwner: (text: string) => Promise<void>;
   linkSecret: string;
@@ -92,7 +107,8 @@ async function onMessage(msg: NonNullable<Update["message"]>, deps: BotDeps): Pr
     ...(user.telegram && user.telegram.id !== msg.from.id ? { chats: null } : {}),
   });
   const name = inviteName(userId);
-  const mine = deps.groups().filter((g) => deps.hasAccess(user.email!, g.slug));
+  const shared = sharedChats(deps.groups());
+  const mine = deps.groups().filter((g) => !shared.has(g.chatId) && (deps.joinOpen?.(g.slug) ?? true) && deps.hasAccess(user.email!, g.slug));
   if (!name || !mine.length) {
     await deps.call("sendMessage", { chat_id: msg.chat.id, text: "Your Telegram is linked, but none of your courses has a Telegram group right now." });
     return;
@@ -117,11 +133,12 @@ async function onMessage(msg: NonNullable<Update["message"]>, deps: BotDeps): Pr
 
 async function onJoinRequest(req: NonNullable<Update["chat_join_request"]>, deps: BotDeps): Promise<void> {
   const chatId = String(req.chat.id);
+  if (sharedChats(deps.groups()).has(chatId)) return; // named by two offerings: nobody is let in
   const group = deps.groups().find((g) => g.chatId === chatId);
   if (!group) return; // not a course group: leave it to the group's admins
   const userId = userFromInviteName(req.invite_link?.name);
   const user = userId ? await deps.getUser(userId) : null;
-  const ok = Boolean(user?.email && user.telegram?.id === req.from.id && deps.hasAccess(user.email, group.slug));
+  const ok = Boolean(user?.email && user.telegram?.id === req.from.id && deps.hasAccess(user.email, group.slug) && (deps.joinOpen?.(group.slug) ?? true));
   if (ok && user && userId) {
     // Record first, approve second: if the record can't be saved, nobody gets in untracked (the
     // request stays pending for another try). If approving fails, the record stays: the approval may
@@ -180,11 +197,13 @@ async function removeFromChat(deps: BotDeps, chatId: string, telegramId: number)
  */
 export async function removeExpiredMembers(users: readonly BotUser[], deps: BotDeps): Promise<number> {
   const groups = new Map(deps.groups().map((g) => [g.chatId, g]));
+  const shared = sharedChats(deps.groups());
   let removed = 0;
   for (const u of users) {
     const chats = u.telegram?.chats;
     if (!u.telegram || !chats) continue;
     for (const [chatId, offering] of Object.entries(chats)) {
+      if (shared.has(chatId)) continue; // named by two offerings: remove nobody until that is fixed
       const g = groups.get(chatId);
       const stillIn = Boolean(u.email && g && g.slug === offering && deps.hasAccess(u.email, offering));
       if (stillIn) continue;

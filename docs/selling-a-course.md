@@ -73,7 +73,7 @@ Example: the course ends 2027-04-26 with `recordings: 4 months`. Someone who joi
 
 | What | Where |
 | --- | --- |
-| `STRIPE_SECRET_KEY` | A Stripe **restricted key** with *Checkout Sessions: Write* (which includes reading sessions, used to match refunds) and everything else *None*. Use the sandbox key (`rk_test_…`) for testing. |
+| `STRIPE_SECRET_KEY` | A Stripe **restricted key** with *Checkout Sessions: Write* (which includes reading sessions, used to match refunds), *PaymentIntents: Read* and *Charges: Read* (to find an earlier payment before a second checkout, see [Paying twice](#paying-twice)), and everything else *None*. To pay referral rewards (see [Discounts](./discounts.md#rewards)) also *Refunds: Read* (*Refunds: Write* for cashback). Use the sandbox key (`rk_test_…`) for testing. |
 | `STRIPE_WEBHOOK_SECRET` | The signing secret (`whsec_…`) of the Stripe webhook endpoint `https://<site>/api/stripe/webhook`, listening to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and `charge.refunded` |
 | Users repository | In `config/sources.yaml`, mark the customer's **private** users repo with `enrollments: { tokenEnv: GITHUB_TOKEN_ENROLLMENTS_<CUSTOMER> }`. See [Content sources](./content-sources.md#paid-enrollments). |
 | `GITHUB_TOKEN_ENROLLMENTS_<CUSTOMER>` | A fine-grained GitHub token with **Contents: Read and write** on that one repository |
@@ -95,6 +95,14 @@ Past-student prices, personal codes, public codes with limits and early-bird pri
   - The buyer's 6-hour post-payment pass, if still valid, isn't cut short.
 - **Extend access:** add a `students.yaml` row with a later `until`. The most generous access wins.
 - **End access early:** change `until` in the record to a past date, or delete the record.
+
+### Paying twice
+
+- **Before payment:** "Pay & enroll" first asks Stripe whether this account paid for this course in the last 24 hours (and wasn't refunded in full). If so, there's no second checkout: the buyer sees "You've already paid", and access opens with the next deploy. This covers paying again from another device before the record is deployed. If Stripe can't be asked (for example, the key lacks *PaymentIntents: Read* and *Charges: Read*), checkout goes on as usual and the reason is logged.
+  - When testing: after deleting a test record, buy again with another test account, or wait a day.
+- **On the admin page:** a buyer (email) with more than one active payment for the course is marked "Paid twice", with a note above the table. Refund the extra payment in Stripe, or give a credit for a later class. Buying again after access ended is a renewal and isn't marked.
+- **One record per checkout:** a record file is named after its Stripe checkout and written once, so a repeated Stripe event never adds a second one, and never overwrites a record you corrected by hand. If the same checkout is in two files (say, a copy in another folder), it counts once.
+  - A record you deleted comes back if Stripe sends that payment's event again (for example, "Resend" in the Stripe dashboard).
 
 ## Payment link (manual)
 

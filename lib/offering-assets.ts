@@ -50,6 +50,16 @@ const EXT_MIME: Record<string, string> = {
   ".pdf": "application/pdf",
 };
 
+/**
+ * Extra headers for a served asset. An SVG opened directly is a document on this origin and could
+ * run its own script (#88); this CSP stops that and has no effect on SVGs shown with <img>.
+ */
+export function assetSecurityHeaders(filePath: string): Record<string, string> {
+  return path.extname(filePath).toLowerCase() === ".svg"
+    ? { "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox" }
+    : {};
+}
+
 export function mimeForFile(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
   return EXT_MIME[ext] ?? "application/octet-stream";

@@ -14,7 +14,7 @@ import { hashPublishedMdxSource } from "../lib/drafts/source-hash";
 
 describe("sanitizeDraftEmailBasename", () => {
   it("maps typical gmail addresses to hyphenated basename", () => {
-    assert.equal(sanitizeDraftEmailBasename("vchernoy@gmail.com"), "vchernoy-gmail-com");
+    assert.equal(sanitizeDraftEmailBasename("jane.doe@gmail.com"), "jane-doe-gmail-com");
     assert.equal(sanitizeDraftEmailBasename("User.Name@Example.COM"), "user-name-example-com");
   });
 

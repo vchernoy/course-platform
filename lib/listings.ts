@@ -2,6 +2,7 @@ import { canAdminMutateSite } from "@/lib/admin-auth";
 import { canEditOfferingNow, viewAsFor } from "@/lib/authz";
 import {
   effectiveOfferingVisibility,
+  hasOfferingLanding,
   isPublicOfferingLanding,
   listOfferingSlugs,
   loadOffering,
@@ -10,7 +11,8 @@ import {
 import { effectiveSiteVisibility, listSiteSlugs, loadSite } from "@/lib/sites";
 import { siteListedPublicly, siteRelease, siteStateLabel } from "@/lib/site-access";
 
-export type ListedOffering = { slug: string; offering: OfferingMeta; unlisted: boolean };
+/** `label` (Draft, Opens …) is set only for offerings listed because the viewer edits them (#73). */
+export type ListedOffering = { slug: string; offering: OfferingMeta; unlisted: boolean; label?: string };
 /** `label` (Draft, Opens …, Private, Unlisted) is set only for sites listed because the viewer edits them. */
 export type ListedSite = { slug: string; title: string; unlisted: boolean; label?: string };
 
@@ -36,7 +38,14 @@ export async function listedOfferings(email: string | undefined, exclude: Readon
     } catch {
       continue; // an invalid offering never breaks a listing
     }
-    if (!isPublicOfferingLanding(offering)) continue;
+    if (!isPublicOfferingLanding(offering)) {
+      // A draft or scheduled offering is listed for its owners and editors only, marked, so they
+      // can find its landing preview (#73).
+      if (hasOfferingLanding(offering) && (await canEditOfferingNow(email, slug))) {
+        out.push({ slug, offering, unlisted: true, label: offering.draft ? "Draft" : `Opens ${offering.opensAt}` });
+      }
+      continue;
+    }
     const v = listingVisible(effectiveOfferingVisibility(offering), await canEditOfferingNow(email, slug));
     if (v.show) out.push({ slug, offering, unlisted: v.unlisted });
   }

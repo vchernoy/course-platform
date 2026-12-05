@@ -120,6 +120,13 @@ describe("telegram bot (#97)", () => {
     await handleUpdate(join(111), plain.deps);
     assert.equal(plain.calls[0]!.method, "declineChatJoinRequest");
 
+    // The offering is a draft or not open yet (#73): no new members.
+    const draft = fakeDeps(users, { "pat@mail.net": ["basics"] });
+    draft.deps.joinOpen = (o) => o !== "basics";
+    await handleUpdate(join(111, inviteName(UID)!), draft.deps);
+    assert.equal(draft.calls[0]!.method, "declineChatJoinRequest");
+    assert.equal(draft.saved.length, 0);
+
     // Not a course group: left alone.
     const other = fakeDeps(users, {});
     await handleUpdate(join(111, inviteName(UID)!, "-1005555555555"), other.deps);
@@ -207,6 +214,29 @@ describe("telegram bot (#97)", () => {
     const g = fakeDeps({ [UID]: { id: UID, email: "pat@mail.net", telegram: null } }, {}, [], true);
     await assert.rejects(handleUpdate(start(`/start ${signStartToken(SECRET, UID, NOW)}`), g.deps));
     assert.match(String(g.calls.at(-1)!.body.text), /try again/);
+  });
+
+  it("a group chat named by two offerings (another customer copied its id) is paused: no invites, approvals or removals", async () => {
+    const shared = (f: ReturnType<typeof fakeDeps>) => {
+      f.deps.groups = () => [
+        { slug: "intruder", title: "Copied", chatId: CHAT },
+        { slug: "basics", title: "Investing basics", chatId: CHAT },
+      ];
+      return f;
+    };
+    const users = { [UID]: { id: UID, email: "pat@mail.net", telegram: { id: 111, linkedAt: "x" } } };
+    const j = shared(fakeDeps(users, { "pat@mail.net": ["intruder"] }));
+    await handleUpdate(join(111, inviteName(UID)!), j.deps);
+    assert.ok(!j.calls.some((c) => c.method === "approveChatJoinRequest"));
+
+    const s = shared(fakeDeps({ [UID]: { id: UID, email: "pat@mail.net", telegram: null } }, { "pat@mail.net": ["intruder"] }));
+    await handleUpdate(start(`/start ${signStartToken(SECRET, UID, NOW)}`), s.deps);
+    assert.ok(!s.calls.some((c) => c.method === "createChatInviteLink"));
+
+    const members: BotUser[] = [{ id: "user_a1234567890", email: "real@mail.net", telegram: { id: 1, linkedAt: "x", chats: { [CHAT]: "basics" } } }];
+    const c = shared(fakeDeps({}, { "real@mail.net": ["basics"] }));
+    assert.equal(await removeExpiredMembers(members, c.deps), 0);
+    assert.deepEqual(c.calls, []);
   });
 
   it("when made an admin of a group, the bot posts the group's id there", async () => {

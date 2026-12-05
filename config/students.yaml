@@ -1,10 +1,7 @@
 students:
-  - email: vchernoy@gmail.com
-    offerings:
+  # Real students live in the private users repository (vchernoy/investing-users): config/students.yaml
+  # and paid enrollments. This public file keeps only example.com samples and QA accounts.
       # Next course draft (private): owner, content helpers and QA review it as students.
-      - investing-basics-next
-      - investing-basics-2026-05
-      - roth-ira-webinar-2026-04
 
   - email: student1@example.com
     offerings:
@@ -15,33 +12,16 @@ students:
     offerings:
       - investing-basics-2026-05
       - roth-ira-webinar-2026-04
-
-  - email: alenatravel@gmail.com
-    offerings:
       # Next course draft (private): owner, content helpers and QA review it as students.
-      - investing-basics-next
-      - investing-basics-2026-05
-      - roth-ira-webinar-2026-04
       # Content helpers: test course (with the Bunny test video) and test webinar.
-      - test-course-2027-01
-      - test-webinar-2027-02
-  
-  - email: natalya.fominykh@gmail.com
-    offerings:
-      # Next course draft (private): owner, content helpers and QA review it as students.
-      - investing-basics-next
-      - investing-basics-2026-05
-      # Content helpers: test course (with the Bunny test video) and test webinar.
-      - test-course-2027-01
-      - test-webinar-2027-02
 
   # QA test account for development (password sign-in; password kept outside the repo).
   - email: claude-test+clerk_test1@example.com
     offerings:
-      # Next course draft (private): owner, content helpers and QA review it as students.
       - investing-basics-next
       - investing-basics-2026-05
       - roth-ira-webinar-2026-04
+      # Next course draft (private): owner, content helpers and QA review it as students.
 
   # QA test account for development (password sign-in; password kept outside the repo).
   - email: codex-test+clerk_test1@example.com
