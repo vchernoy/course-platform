@@ -119,6 +119,11 @@ describe("zoom registration (#68)", () => {
     assert.equal(zoomBlocked(again, [{ stripeSession: "cs_1", refund: {} }], false, t), false);
     // ... but not once the deploy grace is over: a record still missing then was deleted.
     assert.equal(zoomBlocked(again, [{ stripeSession: "cs_1", refund: {} }], false, later), true);
+    // Re-enrolled with a credit (its id stands in for a checkout id), before the credit file deploys.
+    const credit = withPayment(ref1, { kind: "paid", session: "credit-abcdefghijkl", at });
+    assert.equal(zoomBlocked(credit, [{ stripeSession: "cs_1", refund: {} }], false, t), false);
+    // Once deployed, the credit enrollment counts as a manual grant.
+    assert.equal(zoomBlocked(credit, [{ stripeSession: "cs_1", refund: {} }], true, later), false);
     // An undeployed purchase with no time (older state) doesn't stand.
     assert.equal(zoomBlocked({ ...again, paidAt: undefined }, [{ stripeSession: "cs_1", refund: {} }], false, t), true);
     assert.equal(withPayment(again, { kind: "paid", session: "cs_3", at: "2027-03-01T00:00:00Z" }), again, "a paid retry keeps the first time");

@@ -18,6 +18,7 @@ import { grantCookieName, GRANT_TTL_SECONDS, signGrant } from "@/lib/paid-access
 import { normalizeEmail } from "@/lib/students";
 import { REF_COOKIE } from "@/lib/referrals";
 import { welcomeCreditEnrollment } from "@/lib/credit-welcome";
+import { recordZoomPayment } from "@/lib/zoom-join";
 import { loadReferralSettings, referralDiscountRule, referrerForPurchase, syncReferralProfile } from "@/lib/referral-profile";
 
 /**
@@ -181,6 +182,11 @@ async function enrollWithCredit(
     return back("unavailable");
   }
   if (written === "exists") return back("credit-used");
+  // Like a paid checkout's webhook: the new enrollment stands against an earlier refund's Zoom block
+  // at once, before the credit enrollment file deploys (#68). Best effort: access itself is granted.
+  await recordZoomPayment(userId, offeringSlug, "paid", creditId).catch((e) =>
+    console.error(`[checkout] ${offeringSlug}: zoom state: ${e instanceof Error ? e.message : String(e)}`)
+  );
   // As for a paid buyer: the welcome email, and the mailing list only if they asked (best effort).
   await welcomeCreditEnrollment({
     customer,
