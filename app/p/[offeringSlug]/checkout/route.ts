@@ -17,7 +17,7 @@ import { writeCreditEnrollment } from "@/lib/enrollment-writer";
 import { grantCookieName, GRANT_TTL_SECONDS, signGrant } from "@/lib/paid-access-grant";
 import { normalizeEmail } from "@/lib/students";
 import { REF_COOKIE } from "@/lib/referrals";
-import { kitSubscribe, kitTags } from "@/lib/kit";
+import { welcomeCreditEnrollment } from "@/lib/credit-welcome";
 import { loadReferralSettings, referralDiscountRule, referrerForPurchase, syncReferralProfile } from "@/lib/referral-profile";
 
 /**
@@ -160,6 +160,7 @@ async function enrollWithCredit(
   if (!creditId || !secret) return back("unavailable");
   const now = new Date();
   const course = offering.access?.course;
+  const until = course ? addDuration(now.toISOString().slice(0, 10), course) : undefined;
   let written;
   try {
     written = await writeCreditEnrollment(customer, {
@@ -168,7 +169,7 @@ async function enrollWithCredit(
       userId,
       offering: offeringSlug,
       enrolledAt: now.toISOString(),
-      ...(course ? { until: addDuration(now.toISOString().slice(0, 10), course) } : {}),
+      ...(until ? { until } : {}),
       // Other discounts that applied count as used, as on a paid record.
       ...(quote.applied.some((a) => !isCreditId(a.id)) ? { discounts: quote.applied.map((a) => a.id).filter((id) => !isCreditId(id)) } : {}),
       ...(newsOptIn ? { newsOptIn: true as const } : {}),
@@ -180,12 +181,15 @@ async function enrollWithCredit(
     return back("unavailable");
   }
   if (written === "exists") return back("credit-used");
-  // Asked for news of future classes: join the mailing list, as a paid buyer does (best effort).
-  if (newsOptIn) {
-    await kitSubscribe(customer, email, [kitTags.student(offeringSlug)]).catch((e) =>
-      console.error(`[checkout] ${offeringSlug}: Kit: ${e instanceof Error ? e.message : String(e)}`)
-    );
-  }
+  // As for a paid buyer: the welcome email, and the mailing list only if they asked (best effort).
+  await welcomeCreditEnrollment({
+    customer,
+    email: normalizeEmail(email),
+    offering: offeringSlug,
+    ...(until ? { until } : {}),
+    newsOptIn,
+    siteOrigin: origin,
+  });
   const nowSec = Math.floor(now.getTime() / 1000);
   const expires = nowSec + GRANT_TTL_SECONDS;
   const response = NextResponse.redirect(new URL(`/p/${offeringSlug}/thanks?status=enrolled`, origin), 303);
