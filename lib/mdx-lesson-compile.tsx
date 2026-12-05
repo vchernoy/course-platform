@@ -21,6 +21,8 @@ import { createOfferingResourceLink } from "@/components/mdx/ResourceLink";
 import { Quiz } from "@/components/mdx/Quiz";
 import { SelfTest } from "@/components/mdx/SelfTest";
 import { createLessonVideoPlayer } from "@/components/mdx/VideoPlayer";
+import { createGlossaryComponents } from "@/components/mdx/Term";
+import { EMPTY_GLOSSARY, loadOfferingGlossary, type Glossary } from "@/lib/glossary";
 import { rewriteLessonAssetUrls } from "@/lib/offering-assets";
 import { remarkCalloutDirectives } from "@/lib/mdx-callouts";
 import { remarkRuNotes } from "@/lib/mdx-ru-notes";
@@ -151,8 +153,16 @@ function lessonMdxComponents(
   const VideoPlayerMdx = createLessonVideoPlayer(videos, offeringSlug, recordings);
   const ResourceLinkMdx = createOfferingResourceLink(resources, offeringSlug);
   const LessonMdxAnchor = createMdxAnchor(offeringSlug);
+  let glossary: Glossary = EMPTY_GLOSSARY;
+  try {
+    glossary = loadOfferingGlossary(offeringSlug);
+  } catch (e) {
+    // A broken glossary.yaml shows terms as plain text rather than breaking the lesson.
+    console.error(`[glossary] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
+  }
 
   return {
+    ...createGlossaryComponents(offeringSlug, glossary),
     Anchor,
     ActiveDocument: createActiveDocument(offeringSlug),
     ActiveDocumentInline: createInlineActiveDocument(),

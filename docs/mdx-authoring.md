@@ -125,6 +125,7 @@ The remote MDX pipeline removes JSX attributes whose values are JavaScript expre
 | `<DownloadFile assetId="..." />` | Signed-offering file delivery hook |
 | `<Quiz … />` | Client-only MCQ; see below |
 | ```` ```selftest ```` | Several questions, a score and feedback; see [Self-tests](#self-tests-several-questions-with-a-score) |
+| `<Term>ETF</Term>`, `<Glossary />` | An English term the reader taps for its Russian card; the course's whole glossary. See [Glossary](#glossary-english-terms-with-a-russian-card) |
 | `:ru[…]`, `:::ru` | Optional Russian explanations, shown when the reader turns them on; see [Russian explanations](#russian-explanations-optional-reader-controlled) |
 | Markdown `[text](url)` | `<a>` via [`MdxAnchor`](../components/mdx/MdxAnchor.tsx); supports `lesson:` / `offering:` pseudo-URLs |
 | `<Anchor id="…">…</Anchor>` | Manual inline fragment target — [Manual anchors](#manual-anchors) |
@@ -166,6 +167,35 @@ Lessons and site pages are written in English. Russian help for readers who want
 - **Hidden by default.** Readers turn them on with **Пояснения на русском**. The switch appears at the top of any page that uses them, and in the course menu next to Style. The choice is remembered in their browser and applies on every page.
 - **Admin preview** always shows them, dimmed, so editors can check the Russian text.
 - Not available inside ```` ```selftest ```` YAML. Write self-test explanations in English, or put a `:::ru` block right after the self-test.
+
+## Glossary (English terms with a Russian card)
+
+For readers who know everyday English but not the financial terms. The term stays in English in the text; a tap shows what it means in Russian. Write each term once, in `content/offerings/<course>/glossary.yaml`:
+
+```yaml
+terms:
+  - en: exchange-traded fund        # the main English name
+    also: [ETF]                     # other names and abbreviations (optional)
+    ru: биржевой инвестиционный фонд
+    note: Фонд, который торгуется на бирже как акция; внутри сразу много компаний.   # optional
+    section: Funds                  # heading in <Glossary /> (optional)
+    lesson: lesson-03-funds         # lesson page that explains it: "Подробнее в уроке" (optional)
+```
+
+Then in any lesson of the course:
+
+```mdx
+Most investors start with <Term>ETFs</Term> rather than single <Term of="stock">equities</Term>.
+
+<Glossary />                    {/* every term, by section, A–Z */}
+<Glossary section="Funds" />    {/* one section */}
+```
+
+- `<Term>` finds the term by its `en` name or any `also` name, ignoring case and a plural ending (`ETFs`, `shares`). When the text differs, name it: `<Term of="stock">equities</Term>`.
+- The term is dotted-underlined; a tap or click opens a card with the English names, the Russian, the note and the lesson link. Esc, a tap outside or × closes it. No JavaScript: it's a native popover, so it works in the admin preview too. Older browsers show the Russian as a tooltip.
+- The card is always in Russian, whether or not the reader turned on **Пояснения на русском**.
+- A term that isn't in glossary.yaml shows as plain text (wavy red underline in the admin preview), and the server logs it. A broken glossary.yaml shows every term as plain text and logs the error.
+- Each name may be used by one term only.
 
 ## A Russian site with optional English
 
