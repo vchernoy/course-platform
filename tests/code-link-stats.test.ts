@@ -44,6 +44,29 @@ describe("discount-code link counters (lib/code-link-stats.ts)", () => {
     assert.deepEqual(await readCodeStats(s, "other"), []);
   });
 
+  it("a Redis outage rejects the call and leaves no unhandled rejection", async () => {
+    const down = (async () => {
+      throw new Error("redis down");
+    }) as never;
+    const store = { sadd: down, smembers: down, hincrby: down, hgetall: down, pfadd: down, pfcount: down } as StatsStore;
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => unhandled.push(e);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      for (const visit of [
+        { open: true, visitorId: "v1", source: "direct", userId: "user_abc" },
+        { open: false, visitorId: null, source: "direct", userId: "user_abc" },
+        { open: true, visitorId: null, source: "direct", userId: null },
+      ]) {
+        await assert.rejects(recordCodeVisit(store, "spring", "WINTER10", visit), /redis down/);
+      }
+      await new Promise((r) => setTimeout(r, 20));
+      assert.deepEqual(unhandled, []);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
   it("joins paid uses on this course, not refunded; codes paid but never opened from a link show too", () => {
     const stats = [{ code: "WINTER10", opens: 5, people: 4, signedIn: 2, sources: {} }];
     const records = [

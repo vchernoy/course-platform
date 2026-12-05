@@ -48,18 +48,18 @@ export type CodeVisit = {
 
 export async function recordCodeVisit(store: StatsStore, offering: string, code: string, visit: CodeVisit): Promise<void> {
   const k = key(offering, code);
-  const writes: Promise<unknown>[] = [store.sadd(`ap:code:${offering}`, code)];
-  if (visit.open) {
-    const sources = await store.hgetall<Record<string, number>>(`${k}:s`);
-    const host = !sources || Object.hasOwn(sources, visit.source) || Object.keys(sources).length < MAX_SOURCES ? visit.source : "other";
-    writes.push(store.hincrby(k, "opens", 1), store.hincrby(`${k}:s`, host, 1));
-    if (visit.visitorId) writes.push(store.pfadd(`${k}:v`, visit.visitorId));
-  }
-  if (visit.userId) {
-    const account = createHash("sha256").update(`ap-code:${visit.userId}`).digest("base64url").slice(0, 22);
-    if ((await store.sadd(`${k}:u`, account)) === 1) writes.push(store.hincrby(k, "signedIn", 1));
-  }
-  await Promise.all(writes);
+  // Reads first, then all writes at once: every started request is awaited together, so a Redis
+  // outage rejects this call (caught by the caller) instead of leaving a rejection unhandled.
+  const sources = visit.open ? await store.hgetall<Record<string, number>>(`${k}:s`) : null;
+  const account = visit.userId ? createHash("sha256").update(`ap-code:${visit.userId}`).digest("base64url").slice(0, 22) : null;
+  const newAccount = account ? (await store.sadd(`${k}:u`, account)) === 1 : false;
+  const host = !sources || Object.hasOwn(sources, visit.source) || Object.keys(sources).length < MAX_SOURCES ? visit.source : "other";
+  await Promise.all([
+    store.sadd(`ap:code:${offering}`, code),
+    ...(visit.open ? [store.hincrby(k, "opens", 1), store.hincrby(`${k}:s`, host, 1)] : []),
+    ...(visit.open && visit.visitorId ? [store.pfadd(`${k}:v`, visit.visitorId)] : []),
+    ...(newAccount ? [store.hincrby(k, "signedIn", 1)] : []),
+  ]);
 }
 
 export type CodeLinkStats = { code: string; opens: number; people: number; signedIn: number; sources: Record<string, number> };
