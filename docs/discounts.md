@@ -126,7 +126,7 @@ Instead of a refund (a student missed the class, something happened), the owner 
 - **Covers part:** they pay the rest with Stripe; the credit is recorded in that payment's `discounts`. While they pay, the credit is held for that student and course for a day (Upstash Redis), so it can't go to a second checkout before the payment is deployed. Without Redis, credits apply only when they cover the whole price.
 - Each credit is a file, `config/credits/<id>.yaml`, in the private enrollments source. Delete an unused one to take it back. The ids `credit-…` are reserved in discounts.yaml.
 - A credit isn't a refund: a referral reward for the original purchase stays.
-- Not yet: no welcome email or email-list signup for an enrollment paid with a credit.
+- An enrollment with a credit gets the same welcome email as a payment (with a Resend key), and joins the Kit list only if they ticked "Email me about future classes".
 
 ## Referral links
 
