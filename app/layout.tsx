@@ -5,6 +5,7 @@ import "katex/dist/katex.min.css";
 import "@vchernoy/active-runtime/style.css";
 import "./styles.css";
 import { EN_NOTES_BOOT_SCRIPT, RU_NOTES_BOOT_SCRIPT } from "@/lib/ru-notes";
+import { ANALYTICS_BOOT_SCRIPT, webAnalyticsEnabled } from "@/lib/web-analytics";
 import { STYLE_BOOT_SCRIPT } from "@/lib/styles";
 import { PLATFORM_NAME, PLATFORM_TAGLINE, PLATFORM_URL } from "@/lib/brand";
 
@@ -35,6 +36,12 @@ export default function RootLayout({
       <html lang="en" suppressHydrationWarning>
         <head>
           <script dangerouslySetInnerHTML={{ __html: STYLE_BOOT_SCRIPT + RU_NOTES_BOOT_SCRIPT + EN_NOTES_BOOT_SCRIPT }} />
+          {webAnalyticsEnabled() ? (
+            <>
+              <script dangerouslySetInnerHTML={{ __html: ANALYTICS_BOOT_SCRIPT }} />
+              <script defer src="/_vercel/insights/script.js" />
+            </>
+          ) : null}
         </head>
         <body className="min-h-screen bg-zinc-50 antialiased">{children}</body>
       </html>

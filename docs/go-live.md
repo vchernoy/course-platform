@@ -70,3 +70,7 @@ Turn on the past-student discount in `vchernoy/investing-users/config/discounts.
 ## 6. Retire XL
 
 When the new site has worked for a full purchase cycle: stop selling on XL, and link students from XL to the new course page.
+
+## Site analytics (optional)
+
+Page views, referrers and countries come from **Vercel Web Analytics** (no cookies, no personal data). Turn it on in Vercel: the project → **Analytics** → **Enable**. The site loads it only on the production deployment ([`lib/web-analytics.ts`](../lib/web-analytics.ts)). Admin, sign-in, sign-up and API pages are never sent, and URLs keep only `code` and `utm_*` parameters. Set `WEB_ANALYTICS=off` to stop loading it.

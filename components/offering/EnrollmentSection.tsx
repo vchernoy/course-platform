@@ -29,9 +29,12 @@ export type EnrollmentViewer = {
   codes?: string[];
 };
 
-/** `?code=A&code=B` for the page after sign-in (codes are already checked to be letters, digits, - and _). */
+/**
+ * `?code=A&code=B&via=signin` for the page after sign-in (codes are already checked to be letters,
+ * digits, - and _). `via` keeps the return from being counted as another link open.
+ */
 export function codeQuery(codes: readonly string[] | undefined): string {
-  return codes?.length ? `?${codes.map((c) => `code=${encodeURIComponent(c)}`).join("&")}` : "";
+  return codes?.length ? `?${codes.map((c) => `code=${encodeURIComponent(c)}`).join("&")}&via=signin` : "";
 }
 
 const PROBLEMS: Record<string, string> = {
@@ -152,6 +155,8 @@ export function EnrollmentSection({
           ) : null}
           <form method="get" action={`/p/${offeringSlug}`} className="flex max-w-sm gap-2" aria-label="Discount code">
             {price?.codes.map((c) => <input key={c} type="hidden" name="code" value={c} />)}
+            {/* Typed, not a link: not counted as a code-link open (lib/code-link-visit.ts). */}
+            <input type="hidden" name="via" value="apply" />
             <label htmlFor="discount-code" className="sr-only">
               Discount code
             </label>

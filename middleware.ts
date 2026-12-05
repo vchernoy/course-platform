@@ -12,6 +12,7 @@ import {
   VISITOR_COOKIE,
   withClick,
 } from "@/lib/referral-attribution";
+import { isCodeLinkOpen } from "@/lib/code-link-via";
 
 // Referral links (#24; lib/referral-attribution.ts): /p/<course>?ref=<code> adds the click to the
 // cookie (first and last per course), each click signed with its time so it can't be backdated.
@@ -43,6 +44,18 @@ export default clerkMiddleware(async (auth, req) => {
     const entries = withClick(parseRefCookie(req.cookies.get(REF_COOKIE)?.value), offering, touch);
     res.cookies.set(REF_COOKIE, serializeRefCookie(entries), opts);
     if (visitor !== vid) res.cookies.set(VISITOR_COOKIE, visitor, opts);
+    return res;
+  }
+  // A discount-code link (lib/code-link-visit.ts): the same anonymous browser id, to count people.
+  if (offering && req.nextUrl.searchParams.has("code") && isCodeLinkOpen(req.nextUrl.searchParams.get("via"))) {
+    const vid = req.cookies.get(VISITOR_COOKIE)?.value;
+    const visitor = vid && /^[0-9a-f-]{36}$/.test(vid) ? vid : crypto.randomUUID();
+    const headers = new Headers(req.headers);
+    headers.set("x-cp-visitor", visitor);
+    const res = NextResponse.next({ request: { headers } });
+    if (visitor !== vid) {
+      res.cookies.set(VISITOR_COOKIE, visitor, { httpOnly: true, sameSite: "lax", secure: req.nextUrl.protocol === "https:", path: "/", maxAge: REF_COOKIE_MAX_AGE });
+    }
     return res;
   }
 });

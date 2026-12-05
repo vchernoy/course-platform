@@ -29,6 +29,7 @@ import { creditPeek, quoteWithFreeCredit } from "@/lib/credit-reserve";
 import { isCreditId } from "@/lib/credits";
 import { formatMoney, type OfferingMeta } from "@/lib/offerings";
 import { trackReferralVisit } from "@/lib/referral-visit";
+import { trackCodeLinkVisit } from "@/lib/code-link-visit";
 
 /**
  * The referral discount this signed-in buyer would get now (#24): the same check as checkout, with
@@ -101,7 +102,7 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
 
 type Props = {
   params: Promise<{ offeringSlug: string }>;
-  searchParams: Promise<{ checkout?: string | string[]; code?: string | string[]; ref?: string | string[] }>;
+  searchParams: Promise<{ checkout?: string | string[]; code?: string | string[]; ref?: string | string[]; via?: string | string[] }>;
 };
 
 function formatBadgeLabel(format: OfferingFormat): string {
@@ -163,7 +164,11 @@ export default async function PublicOfferingLandingPage({ params, searchParams }
   }
 
   // Referral links (#24): count the click, keep it in a signed-in visitor's profile.
-  if (!teamPreview) await trackReferralVisit(offeringSlug, (await searchParams).ref);
+  if (!teamPreview) {
+    const sp = await searchParams;
+    await trackReferralVisit(offeringSlug, sp.ref);
+    await trackCodeLinkVisit(offeringSlug, sp.code, sp.via);
+  }
 
   const viewAs = await viewAsFor(viewerEmail, offeringSlug);
   const dateLine = [offering.startDate, offering.endDate].filter(Boolean).join(" → ");
