@@ -106,6 +106,8 @@ describe("zoom registration (#68)", () => {
     assert.equal(zoomClosed(closed, t), true);
     assert.equal(zoomClosed(closed, Date.parse(closedAt) + ZOOM_CLOSE_GRACE_MS + 1), false);
     assert.equal(zoomClosed({ paid: [], refunded: [] }, t), false);
+    // Given back: the hold is gone, the history stays (a cached link may be a cancelled one).
+    assert.deepEqual(zoomPayments({ zoomPayments: { spring: { paid: [], refunded: [], closedAt: null, wasClosed: true } } }, "spring"), { paid: [], refunded: [], wasClosed: true });
     // A payment kept from before the closure doesn't lift it; one after it does.
     const before = withPayment(closed, { kind: "paid", session: "cs_1", at: "2026-12-01T00:00:00.000Z" });
     assert.equal(before.closedAt, closedAt, "payments keep the mark");

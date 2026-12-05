@@ -199,8 +199,9 @@ export async function cancelRegistration(api: ZoomClient, meetingId: string, ema
 /**
  * `closedAt`: an owner closed this person's access in the admin (lib/access-actions.ts); it holds
  * off a new registration until the closure is deployed (ZOOM_CLOSE_GRACE_MS) or a later payment.
+ * `wasClosed`: access was closed at some point, so a cached join link may have been cancelled.
  */
-export type ZoomPayments = { paid: string[]; refunded: string[]; refundedAt?: string; paidAt?: Record<string, string>; closedAt?: string };
+export type ZoomPayments = { paid: string[]; refunded: string[]; refundedAt?: string; paidAt?: Record<string, string>; closedAt?: string; wasClosed?: true };
 const MAX_SESSIONS = 10;
 
 export function zoomPayments(meta: unknown, offeringSlug: string): ZoomPayments {
@@ -217,6 +218,7 @@ export function zoomPayments(meta: unknown, offeringSlug: string): ZoomPayments 
     ...(typeof f?.refundedAt === "string" ? { refundedAt: f.refundedAt } : {}),
     ...(Object.keys(paidAt).length ? { paidAt } : {}),
     ...(typeof f?.closedAt === "string" ? { closedAt: f.closedAt } : {}),
+    ...(f?.wasClosed === true ? { wasClosed: true as const } : {}),
   };
 }
 

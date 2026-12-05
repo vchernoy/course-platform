@@ -49,9 +49,9 @@ export async function liveForViewer(
     }
     const firstName = user?.firstName?.trim() || viewer.email.split("@")[0]!.slice(0, 60);
     const lastName = user?.lastName?.trim() || undefined;
-    // Anyone with a refund on record (access since restored) gets a fresh look at Zoom: a cached
-    // link may have been cancelled by the refund webhook on another server.
-    const { url, approved } = await personalJoin(api, reg.meetingId, { email: viewer.email, firstName, lastName }, Date.now(), { fresh: payments.refunded.length > 0 });
+    // Anyone with a refund or an owner's closure on record (access since restored) gets a fresh look
+    // at Zoom: a cached link may have been cancelled on another server.
+    const { url, approved } = await personalJoin(api, reg.meetingId, { email: viewer.email, firstName, lastName }, Date.now(), { fresh: payments.refunded.length > 0 || Boolean(payments.wasClosed || payments.closedAt) });
     // A refund may have landed (and cancelled) while this request was registering: look again and
     // undo the approval if access ended. The webhook records the refund before it cancels.
     if (approved && user) {
@@ -130,7 +130,8 @@ export async function recordZoomClosure(email: string, offeringSlug: string, clo
     const before = zoomPayments(u.privateMetadata, offeringSlug);
     if (!closed && !before.closedAt) continue;
     const { closedAt: _old, ...rest } = before;
-    const after = closed ? { ...rest, closedAt: new Date().toISOString() } : { ...rest, closedAt: null };
+    // `wasClosed` stays: once closed, a cached link may be a cancelled one, so look Zoom up afresh.
+    const after = closed ? { ...rest, closedAt: new Date().toISOString(), wasClosed: true as const } : { ...rest, closedAt: null, wasClosed: true as const };
     await clerk.users.updateUserMetadata(u.id, { privateMetadata: { zoomPayments: { [offeringSlug]: after } } });
   }
 }
