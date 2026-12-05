@@ -239,6 +239,7 @@ export default async function PublicOfferingLandingPage({ params, searchParams }
         viewer={await enrollmentViewer(offeringSlug, offering, offering.enrollment, (await searchParams).code)}
         checkoutProblem={typeof checkoutParam === "string" ? checkoutParam : viewAs === "visitor" ? "preview" : undefined}
         previewing={viewAs !== null || teamPreview}
+        notifyMe={Boolean(customerOfOffering(offeringSlug) && kitApiKey(customerOfOffering(offeringSlug)!))}
       />
       <NotifyMe offering={offeringSlug} />
     </main>

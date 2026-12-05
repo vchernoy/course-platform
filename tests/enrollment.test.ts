@@ -109,7 +109,12 @@ describe("EnrollmentSection", () => {
     assert.match(html({ status: "closed", price: "$299" }), /Enrollment closed/);
     assert.match(html({ status: "closed", price: "$299" }), /Price <\/span>\$299/);
     assert.match(html({ status: "waitlist", waitlistUrl: "https://forms.example.com/w" }), /href="https:\/\/forms\.example\.com\/w"[^>]*>Join the waitlist/);
-    assert.match(html({ status: "waitlist" }), /Waitlist only/);
+    // Without its own link: "soon", or a link to the page's notify-me form when there is one.
+    assert.match(html({ status: "waitlist" }), /Enrollment opens soon/);
+    assert.match(
+      renderToStaticMarkup(createElement(EnrollmentSection, { offeringSlug: "spring-2027", enrollment: { status: "waitlist" }, notifyMe: true })),
+      /<a href="#notify-me"[^>]*>Get notified when enrollment opens<\/a>/
+    );
     assert.match(html(undefined), /Enrollment opens soon/);
     assert.doesNotMatch(html(undefined), /<a href="https/);
   });

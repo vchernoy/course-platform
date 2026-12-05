@@ -126,4 +126,4 @@ Past-student prices, personal codes, public codes with limits and early-bird pri
 
 ## Closing enrollment
 
-Set `enrollment.status: closed` (the page then shows "Enrollment closed"), or `waitlist` with a `waitlistUrl` form link.
+Set `enrollment.status: closed` (the page then shows "Enrollment closed"), or `waitlist` with a `waitlistUrl` form link. Before dates and a price are announced, use `waitlist` without `waitlistUrl` and without `amount`: the page shows **Get notified when enrollment opens**, which jumps to the "notify me" form (when the customer has Kit set up; otherwise "Enrollment opens soon").
