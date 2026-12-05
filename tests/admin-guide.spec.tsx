@@ -15,6 +15,12 @@ describe("team guide Markdown (compileAdminGuideMarkdown)", () => {
     expect(out).toMatch(/<h2 id="[^"]+"/);
   });
 
+  it("renders :::details blocks", async () => {
+    const out = await html(":::details[Подробнее]\nСкрытый текст.\n:::\n");
+    expect(out).toContain("<details");
+    expect(out).toContain("Скрытый текст.");
+  });
+
   it("doesn't run raw HTML, expressions or components", async () => {
     const out = await html('<script>alert(1)</script>\n\n<img src=x onerror="alert(1)">\n\n{1+1}\n\n<Quiz />\n');
     expect(out).not.toContain("<script");

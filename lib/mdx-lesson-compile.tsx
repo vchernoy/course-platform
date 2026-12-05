@@ -259,7 +259,8 @@ export async function compileAdminGuideMarkdown(source: string): Promise<ReactEl
         rehypePlugins: [rehypeSlug, rehypeScrollableTables],
       },
     },
-    components: { Callout } as ComponentProps<typeof MDXProvider>["components"],
+    // Every component the callout directives can produce (`:::tip`, `:::details[…]`).
+    components: { Callout, Details } as ComponentProps<typeof MDXProvider>["components"],
   });
   return content;
 }
