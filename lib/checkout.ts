@@ -159,6 +159,10 @@ export type WebhookDeps = {
   listRefunds?(paymentIntent: string): Promise<Pick<Stripe.Refund, "amount" | "created" | "metadata" | "status">[]>;
   /** After a new enrollment is written (e.g. add the buyer to the email list). Never fails the webhook. */
   afterRecorded?(customer: string, record: EnrollmentRecord): Promise<void>;
+  /** After a paid checkout is recorded (new or a retry): idempotent, access-critical; a failure makes Stripe retry. */
+  afterPaid?(customer: string, record: EnrollmentRecord): Promise<void>;
+  /** After a full refund is recorded (new or a retry): idempotent revocations; a failure makes Stripe retry. */
+  afterRefunded?(customer: string, refund: RefundRecord, buyer: { email: string; userId: string; stripeSession: string }): Promise<void>;
 };
 
 export type WebhookOutcome =
@@ -219,6 +223,9 @@ export async function handleStripeEvent(event: Stripe.Event, deps: WebhookDeps):
       console.error(`[stripe] after-record step for ${session.id} failed: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
+  // After the one-time steps (so a failure here can't skip them on the retry): runs on every
+  // delivery, also when the record already exists, and fails the webhook on error.
+  if (deps.afterPaid) await deps.afterPaid(meta.customer, record);
   return {
     result: written === "created" ? "recorded" : "already-recorded",
     customer: meta.customer,
@@ -270,6 +277,10 @@ async function handleRefund(event: Stripe.Event, deps: WebhookDeps): Promise<Web
   };
   if (charge.currency) refund.currency = charge.currency;
   const written = await deps.writeRefund(meta.customer, refund);
+  // Revoking what the refund ends (e.g. the Zoom registration) must not be lost to a transient
+  // failure: it runs on every delivery, also when the refund was already recorded, and a failure
+  // fails the webhook so Stripe retries. Each step is idempotent.
+  if (deps.afterRefunded) await deps.afterRefunded(meta.customer, refund, { email: meta.email, userId: meta.userId, stripeSession: session.id });
   return { result: written === "created" ? "refunded" : "already-refunded", customer: meta.customer, offering: meta.offering, session: session.id };
 }
 

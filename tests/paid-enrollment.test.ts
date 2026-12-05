@@ -267,6 +267,20 @@ describe("checkout session and webhook", () => {
     assert.equal(platformCheckoutMetadata({ metadata: { source: "course-platform" } }), null);
   });
 
+  it("runs the paid step on every delivery, and its failure makes Stripe retry", async () => {
+    const seen: string[] = [];
+    let fail = true;
+    const base = deps("acme");
+    const d = { ...base, afterPaid: async (_c: string, r: EnrollmentRecord) => {
+      seen.push(r.stripeSession);
+      if (fail) throw new Error("Clerk down");
+    } };
+    await assert.rejects(handleStripeEvent(event("checkout.session.completed", {}), d), /Clerk down/);
+    fail = false;
+    await handleStripeEvent(event("checkout.session.completed", {}), d);
+    assert.equal(seen.length, 2);
+  });
+
   it("fails loudly (so Stripe retries) when the offering's customer does not match", async () => {
     await assert.rejects(handleStripeEvent(event("checkout.session.completed", {}), deps("other")), /belongs to other/);
     await assert.rejects(handleStripeEvent(event("checkout.session.completed", {}), deps(null)), /no customer/);
@@ -323,6 +337,19 @@ describe("refunds (charge.refunded)", () => {
     });
     assert.equal((await handleStripeEvent(refundEvent({}), d)).result, "already-refunded");
     assert.equal(refundRecordPath(d.refunds[0]!.refund), `config/refunds/2027-03/${SESSION}.yaml`);
+  });
+
+  it("runs the after-refund step on every delivery, and its failure makes Stripe retry", async () => {
+    const calls: string[] = [];
+    let fail = true;
+    const d = { ...deps(), afterRefunded: async (customer: string, refund: RefundRecord, buyer: { email: string; userId: string; stripeSession: string }) => {
+      calls.push(`${customer} ${refund.offering} ${buyer.email} ${buyer.userId} ${buyer.stripeSession}`);
+      if (fail) throw new Error("Zoom down");
+    } };
+    await assert.rejects(handleStripeEvent(refundEvent({}), d), /Zoom down/);
+    fail = false;
+    assert.equal((await handleStripeEvent(refundEvent({}), d)).result, "already-refunded");
+    assert.deepEqual(calls, [`acme spring-2027 buyer@example.com user_123 ${SESSION}`, `acme spring-2027 buyer@example.com user_123 ${SESSION}`]);
   });
 
   it("keeps access when referral cashbacks add up to the whole charge, not after a refund by hand", async () => {

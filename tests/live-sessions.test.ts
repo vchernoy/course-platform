@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   liveState,
+  withoutZoom,
   nextSession,
   parseLiveSession,
   parseSessionDuration,
@@ -37,6 +38,14 @@ describe("live sessions: offering.yaml", () => {
     assert.throws(() => parseLiveSession({ at: "2027-06-20" }, "lessons[1].live"), /lessons\[1\]\.live\.at .*offset/);
     assert.throws(() => parseLiveSession({ at: "2027-06-20T09:00:00" }, "l"), /offset/);
     assert.throws(() => parseLiveSession({ at: "2027-06-20T09:00:00Z", zoom: { url: "http://zoom.us/j/1" } }, "l"), /zoom\.url must be an https link/);
+    // Zoom registration (#68): a meeting ID only; no shared link or passcode.
+    const reg = parseLiveSession({ at: "2027-06-20T09:00:00Z", zoom: { registration: true, meetingId: "832 1234 5678" } }, "l");
+    assert.deepEqual(reg.zoomRegistration, { meetingId: "83212345678" });
+    assert.equal(reg.zoom, undefined);
+    assert.throws(() => parseLiveSession({ at: "2027-06-20T09:00:00Z", zoom: { registration: true, meetingId: "83212345678", url: "https://zoom.us/j/1" } }, "l"), /leave out url and passcode/);
+    assert.throws(() => parseLiveSession({ at: "2027-06-20T09:00:00Z", zoom: { registration: true, meetingId: "12" } }, "l"), /9–12 digit/);
+    assert.throws(() => parseLiveSession({ at: "2027-06-20T09:00:00Z", zoom: { registration: "yes", meetingId: "83212345678" } }, "l"), /true or false/);
+    assert.equal(withoutZoom({ live: reg }).live!.zoomRegistration, undefined);
     assert.throws(() => parseLiveSession({ at: "2027-06-20T09:00:00Z", zoom: { url: "javascript:alert(1)" } }, "l"), /https/);
     assert.throws(() => parseLiveSession({ at: "2027-06-20T09:00:00Z", duration: "all day" }, "l"), /duration/);
   });

@@ -28,7 +28,7 @@ import { stripDuplicateTitleHeading } from "@/lib/mdx-lesson-title";
 import { isSafeSlug } from "@/lib/slug";
 import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
 import { hasRuNotes } from "@/lib/ru-notes";
-import { getCurrentUserEmail, hasPaidAccessGrant, loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
+import { canEditOffering, getCurrentUserEmail, hasPaidAccessGrant, loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
 import { viewerRecordings } from "@/lib/recordings";
 import { loadStudentsForCustomer, todayUtc } from "@/lib/students";
@@ -36,6 +36,7 @@ import type { ViewerLesson } from "@/lib/offering-release";
 import { releaseLabel } from "@/components/course/ReleaseBadge";
 import { LiveSessionCard } from "@/components/course/LiveSessionCard";
 import { currentLiveSession } from "@/lib/live-sessions-load";
+import { liveForViewer } from "@/lib/zoom-join";
 import { googleCalendarUrl } from "@/lib/live-sessions";
 import { requestOrigin } from "@/lib/request-origin";
 import { loadLessonSource as loadLiveNoteSource } from "@/lib/offerings";
@@ -58,6 +59,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   } catch {
     return { title: "Offering not found" };
   }
+}
+
+/** Who is asking for a Zoom link: the team (raw role, even when viewing as a student) never registers. */
+async function viewerForZoom(offeringSlug: string): Promise<{ email: string; isTeam: boolean }> {
+  const email = (await getCurrentUserEmail()) ?? "";
+  return { email, isTeam: !email || canEditOffering(email, offeringSlug) };
 }
 
 export default async function LessonPage({ params }: Props) {
@@ -141,7 +148,10 @@ export default async function LessonPage({ params }: Props) {
 
   // The live session leads the lesson's first page until it ends (#60). Zoom details come from the
   // raw offering.yaml, on the server, after requireOfferingAccess above; the viewer offering has none.
-  const session = where?.isFirstPage ? currentLiveSession(offeringSlug, where.module.slug) : null;
+  const rawSession = where?.isFirstPage ? currentLiveSession(offeringSlug, where.module.slug) : null;
+  // With Zoom registration (#68), each student's own link; the team gets a note instead.
+  const viewerLive = rawSession ? await liveForViewer(offeringSlug, rawSession.live, await viewerForZoom(offeringSlug)) : null;
+  const session = rawSession && viewerLive ? { ...rawSession, live: viewerLive.live } : null;
   let liveNote = null;
   let noteSource: string | null = null;
   if (session && where) {
@@ -180,12 +190,14 @@ export default async function LessonPage({ params }: Props) {
               live={session.live}
               state={session.state}
               note={liveNote}
+              joinNote={viewerLive?.joinNote}
               calendar={{
                 googleUrl: googleCalendarUrl({
                   offeringSlug,
                   offeringTitle: offering.title,
                   siteOrigin: await requestOrigin(),
-                  session: { moduleSlug: where.module.slug, title: where.module.title, firstPage: lessonSlug, live: session.live },
+                  // The raw session: a personal Zoom link (#68) must never go into a calendar event.
+                  session: { moduleSlug: where.module.slug, title: where.module.title, firstPage: lessonSlug, live: rawSession!.live },
                   withZoom: true,
                 }),
                 icsUrl: `/offerings/${offeringSlug}/calendar?lesson=${where.module.slug}`,

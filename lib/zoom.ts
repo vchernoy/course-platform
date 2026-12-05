@@ -1,0 +1,268 @@
+/**
+ * Zoom meeting registration (#68): each student gets their own join link instead of one shared
+ * link. The owner sets up one recurring meeting with registration required ("register once, attend
+ * all"), manual approval and one device per link; offering.yaml names it:
+ *
+ *   live:
+ *     zoom: { registration: true, meetingId: "832 1234 5678" }
+ *
+ * The platform registers and approves an enrolled student the first time their lesson page shows
+ * the session, and cancels the registration on a full refund. Strangers who register with the
+ * meeting ID stay pending. Server-only. Credentials of a Server-to-Server OAuth app, per customer:
+ *
+ *   ZOOM_ACCOUNT_ID_<CUSTOMER>, ZOOM_CLIENT_ID_<CUSTOMER>, ZOOM_CLIENT_SECRET_<CUSTOMER>
+ *
+ * No email in errors or logs: the HTTP status and the API path only.
+ */
+export { normalizeMeetingId } from "@/lib/live-sessions";
+
+export const ZOOM_API_BASE = "https://api.zoom.us/v2";
+export const ZOOM_TOKEN_URL = "https://zoom.us/oauth/token";
+
+type Fetch = typeof fetch;
+type Env = Record<string, string | undefined>;
+
+export type ZoomCredentials = { accountId: string; clientId: string; clientSecret: string };
+
+function envSuffix(customer: string): string {
+  return customer.toUpperCase().replace(/[^A-Z0-9]/g, "_");
+}
+
+export function zoomCredentials(customer: string, env: Env = process.env): ZoomCredentials | null {
+  const s = envSuffix(customer);
+  const accountId = env[`ZOOM_ACCOUNT_ID_${s}`]?.trim();
+  const clientId = env[`ZOOM_CLIENT_ID_${s}`]?.trim();
+  const clientSecret = env[`ZOOM_CLIENT_SECRET_${s}`]?.trim();
+  return accountId && clientId && clientSecret ? { accountId, clientId, clientSecret } : null;
+}
+
+type Registrant = { id: string; email: string; join_url?: string; status?: string };
+
+export class ZoomClient {
+  private token: { value: string; expiresMs: number } | null = null;
+
+  constructor(
+    private readonly creds: ZoomCredentials,
+    private readonly fetchImpl: Fetch = fetch,
+    private readonly now: () => number = Date.now
+  ) {}
+
+  private async accessToken(): Promise<string> {
+    if (this.token && this.token.expiresMs > this.now() + 60_000) return this.token.value;
+    const basic = Buffer.from(`${this.creds.clientId}:${this.creds.clientSecret}`).toString("base64");
+    const res = await this.fetchImpl(`${ZOOM_TOKEN_URL}?grant_type=account_credentials&account_id=${encodeURIComponent(this.creds.accountId)}`, {
+      method: "POST",
+      headers: { authorization: `Basic ${basic}` },
+    });
+    if (!res.ok) throw new Error(`Zoom token request failed (HTTP ${res.status})`);
+    const body = (await res.json()) as { access_token?: string; expires_in?: number };
+    if (!body.access_token) throw new Error("Zoom token response had no token");
+    this.token = { value: body.access_token, expiresMs: this.now() + (body.expires_in ?? 3600) * 1000 };
+    return this.token.value;
+  }
+
+  async call(method: string, path: string, body?: unknown): Promise<unknown> {
+    const res = await this.fetchImpl(`${ZOOM_API_BASE}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${await this.accessToken()}`, accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    if (!res.ok) throw new ZoomError(method, path.replace(/\?.*$/, ""), res.status);
+    return res.status === 204 ? null : res.json().catch(() => null);
+  }
+
+  /** Every registrant of a meeting with this status (approved, pending, denied). */
+  async registrants(meetingId: string, status: "approved" | "pending" | "denied"): Promise<Registrant[]> {
+    const out: Registrant[] = [];
+    let next = "";
+    for (let page = 0; page < 50; page++) {
+      const q = new URLSearchParams({ status, page_size: "300", ...(next ? { next_page_token: next } : {}) });
+      const r = (await this.call("GET", `/meetings/${meetingId}/registrants?${q}`)) as { registrants?: Registrant[]; next_page_token?: string } | null;
+      out.push(...(r?.registrants ?? []).map((x) => ({ ...x, status })));
+      next = r?.next_page_token ?? "";
+      if (!next) break;
+    }
+    return out;
+  }
+
+  async register(meetingId: string, person: { email: string; firstName: string; lastName?: string }): Promise<Registrant> {
+    const r = (await this.call("POST", `/meetings/${meetingId}/registrants`, {
+      email: person.email,
+      first_name: person.firstName,
+      ...(person.lastName ? { last_name: person.lastName } : {}),
+    })) as { registrant_id?: string; id?: number | string; join_url?: string } | null;
+    const id = r?.registrant_id;
+    if (!id) throw new Error(`Zoom POST /meetings/${meetingId}/registrants returned no registrant`);
+    return { id, email: person.email, join_url: r?.join_url, status: "pending" };
+  }
+
+  async setStatus(meetingId: string, action: "approve" | "cancel" | "deny", registrants: { id: string; email: string }[]): Promise<void> {
+    if (!registrants.length) return;
+    await this.call("PUT", `/meetings/${meetingId}/registrants/status`, { action, registrants: registrants.map((r) => ({ id: r.id, email: r.email })) });
+  }
+}
+
+export class ZoomError extends Error {
+  constructor(
+    readonly method: string,
+    readonly path: string,
+    readonly status: number
+  ) {
+    super(`Zoom ${method} ${path} failed (HTTP ${status})`);
+  }
+}
+
+const sameEmail = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Approved join links by meeting and email, for a few minutes: one Zoom list call per page burst. */
+const CACHE_MS = 10 * 60_000;
+const cache = new Map<string, { atMs: number; links: Map<string, string> }>();
+
+export function clearZoomCache(): void {
+  cache.clear();
+}
+
+async function approvedLinks(api: ZoomClient, meetingId: string, nowMs: number, fresh = false): Promise<Map<string, string>> {
+  const hit = cache.get(meetingId);
+  if (hit && !fresh && nowMs - hit.atMs < CACHE_MS) return hit.links;
+  const links = new Map<string, string>();
+  for (const r of await api.registrants(meetingId, "approved")) if (r.join_url) links.set(r.email.trim().toLowerCase(), r.join_url);
+  cache.set(meetingId, { atMs: nowMs, links });
+  return links;
+}
+
+/**
+ * This student's own join link: registered and approved on first use. Call only for someone who may
+ * join (enrolled; not the host). Throws ZoomError / Error when Zoom can't be reached.
+ */
+export async function personalJoinUrl(
+  api: ZoomClient,
+  meetingId: string,
+  person: { email: string; firstName: string; lastName?: string },
+  nowMs: number = Date.now(),
+  /** Skip this server's cache (after a refund another server may have cancelled the cached link). */
+  opts: { fresh?: boolean } = {}
+): Promise<string> {
+  return (await personalJoin(api, meetingId, person, nowMs, opts)).url;
+}
+
+/** personalJoinUrl, also saying whether this call approved a registration (vs. an existing link). */
+export async function personalJoin(
+  api: ZoomClient,
+  meetingId: string,
+  person: { email: string; firstName: string; lastName?: string },
+  nowMs: number = Date.now(),
+  opts: { fresh?: boolean } = {}
+): Promise<{ url: string; approved: boolean }> {
+  const key = person.email.trim().toLowerCase();
+  const known = opts.fresh ? undefined : (await approvedLinks(api, meetingId, nowMs)).get(key);
+  if (known) return { url: known, approved: false };
+  // Not in the (possibly cached) approved list: look again, then register.
+  const fresh = (await approvedLinks(api, meetingId, nowMs, true)).get(key);
+  if (fresh) return { url: fresh, approved: false };
+
+  let mine: Registrant | undefined;
+  try {
+    mine = await api.register(meetingId, person);
+  } catch (e) {
+    // Already registered (pending or denied, e.g. registered themselves): find that registration.
+    if (!(e instanceof ZoomError) || e.status >= 500) throw e;
+    for (const status of ["pending", "denied"] as const) {
+      mine = (await api.registrants(meetingId, status)).find((r) => sameEmail(r.email, person.email));
+      if (mine) break;
+    }
+    if (!mine) throw e;
+  }
+  await api.setStatus(meetingId, "approve", [{ id: mine.id, email: person.email }]);
+  const url = mine.join_url ?? (await approvedLinks(api, meetingId, nowMs, true)).get(key);
+  if (!url) throw new Error(`Zoom registrant for meeting ${meetingId} has no join link`);
+  cache.get(meetingId)?.links.set(key, url);
+  return { url, approved: true };
+}
+
+/** Cancels this person's registration (their link stops working). True when one was cancelled. */
+export async function cancelRegistration(api: ZoomClient, meetingId: string, email: string): Promise<boolean> {
+  const found: Registrant[] = [];
+  for (const status of ["approved", "pending"] as const) {
+    found.push(...(await api.registrants(meetingId, status)).filter((r) => sameEmail(r.email, email)));
+  }
+  await api.setStatus(meetingId, "cancel", found.map((r) => ({ id: r.id, email: r.email })));
+  cache.get(meetingId)?.links.delete(email.trim().toLowerCase());
+  return found.length > 0;
+}
+
+/**
+ * Live payment state per offering in Clerk privateMetadata.zoomPayments (#68), written by the Stripe
+ * webhook the moment it happens, because the deployed enrollment records lag by a deploy:
+ * `paid` (recent checkouts) and `refunded` (refunded checkouts, with when the last refund came).
+ */
+export type ZoomPayments = { paid: string[]; refunded: string[]; refundedAt?: string; paidAt?: Record<string, string> };
+const MAX_SESSIONS = 10;
+
+export function zoomPayments(meta: unknown, offeringSlug: string): ZoomPayments {
+  const m = meta && typeof meta === "object" ? (meta as Record<string, unknown>).zoomPayments : undefined;
+  const f = m && typeof m === "object" && Object.hasOwn(m, offeringSlug) ? ((m as Record<string, unknown>)[offeringSlug] as Record<string, unknown> | null) : null;
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  const paid = list(f?.paid);
+  const rawAt = f?.paidAt && typeof f.paidAt === "object" ? (f.paidAt as Record<string, unknown>) : null;
+  const paidAt: Record<string, string> = Object.create(null);
+  for (const s of paid) if (rawAt && Object.hasOwn(rawAt, s) && typeof rawAt[s] === "string") paidAt[s] = rawAt[s] as string;
+  return {
+    paid,
+    refunded: list(f?.refunded),
+    ...(typeof f?.refundedAt === "string" ? { refundedAt: f.refundedAt } : {}),
+    ...(Object.keys(paidAt).length ? { paidAt } : {}),
+  };
+}
+
+/** The state after one webhook event (idempotent: a retry changes nothing). */
+export function withPayment(state: ZoomPayments, event: { kind: "paid" | "refunded"; session: string; at: string }): ZoomPayments {
+  const add = (xs: string[]) => (xs.includes(event.session) ? xs : [...xs, event.session].slice(-MAX_SESSIONS));
+  if (event.kind === "paid") {
+    if (state.paid.includes(event.session)) return state;
+    const paid = add(state.paid);
+    const paidAt: Record<string, string> = Object.create(null);
+    for (const s of paid) if (state.paidAt && Object.hasOwn(state.paidAt, s)) paidAt[s] = state.paidAt[s]!;
+    paidAt[event.session] = event.at;
+    return { ...state, paid, paidAt };
+  }
+  if (state.refunded.includes(event.session)) return state;
+  return { ...state, refunded: add(state.refunded), refundedAt: event.at };
+}
+
+/** How long the live refund state outranks the deployed records (deploys land within ~15 minutes). */
+export const REFUND_FLAG_GRACE_MS = 2 * 3600_000;
+
+/**
+ * Whether a refund keeps this person from a new Zoom registration. Grants that still stand lift it:
+ * a live students.yaml row; a purchase (deployed record, or one the webhook just saw) that isn't
+ * refunded, by either source, and isn't past its `until` (one only the webhook saw stands for the
+ * deploy grace: still undeployed after that, its record was deleted). A refunded purchase whose deployed record
+ * shows it as not refunded long after the refund (the owner deleted the refund file) counts again.
+ * Without any refund anywhere, nothing is blocked.
+ */
+export function zoomBlocked(
+  live: ZoomPayments,
+  mine: readonly { stripeSession: string; refund?: unknown; until?: string }[],
+  hasManualAccess: boolean,
+  nowMs: number = Date.now()
+): boolean {
+  const deployedRefunds = mine.filter((r) => r.refund).map((r) => r.stripeSession);
+  if (!live.refunded.length && !deployedRefunds.length) return false;
+  if (hasManualAccess) return false;
+  const today = new Date(nowMs).toISOString().slice(0, 10);
+  const pastGrace = live.refundedAt ? nowMs - Date.parse(live.refundedAt) > REFUND_FLAG_GRACE_MS : true;
+  const refundedNow = (session: string, deployed?: { refund?: unknown }) =>
+    Boolean(deployed?.refund) || (live.refunded.includes(session) && !(deployed && pastGrace));
+  for (const r of mine) {
+    if (!refundedNow(r.stripeSession, r) && (!r.until || r.until >= today)) return false;
+  }
+  // A fresh purchase the webhook saw, not deployed yet (its access length isn't known here; it's new).
+  // Only within the deploy grace: a record still absent after that was removed by the owner.
+  for (const s of live.paid) {
+    if (mine.some((r) => r.stripeSession === s) || live.refunded.includes(s)) continue;
+    const at = live.paidAt && Object.hasOwn(live.paidAt, s) ? Date.parse(live.paidAt[s]!) : NaN;
+    if (Number.isFinite(at) && nowMs - at <= REFUND_FLAG_GRACE_MS) return false;
+  }
+  return true;
+}

@@ -8,6 +8,8 @@ import { parseOpensAt } from "@/lib/offering-release";
  *     duration: 2h                      # default 2h; e.g. 90m, 1h30m
  *     topics: [Robo-advisors, Tax Harvesting]
  *     zoom: { url: https://zoom.us/j/…, meetingId: "832 …", passcode: "…" }
+ *     # or, a personal link per student through Zoom registration (#68; lib/zoom.ts):
+ *     zoom: { registration: true, meetingId: "832 1234 5678" }
  *
  * Before and during the session the lesson's first page leads with a "Live session" block; after
  * it ends the block is gone (the recording, `video:`, takes its place). Zoom details are for
@@ -21,6 +23,8 @@ export type LiveSession = {
   endMs: number;
   topics: string[];
   zoom?: ZoomDetails;
+  /** Registration required (#68): each student's own link comes from Zoom; nothing shared here. */
+  zoomRegistration?: { meetingId: string };
 };
 export type LiveState = "upcoming" | "live" | "ended";
 
@@ -77,6 +81,16 @@ export function parseLiveSession(raw: unknown, where: string): LiveSession {
   if (r.zoom !== undefined) {
     if (r.zoom === null || typeof r.zoom !== "object" || Array.isArray(r.zoom)) throw new Error(`offering.yaml: ${where}.zoom must be a mapping`);
     const z = r.zoom as Record<string, unknown>;
+    if (z.registration !== undefined && z.registration !== false) {
+      if (z.registration !== true) throw new Error(`offering.yaml: ${where}.zoom.registration must be true or false`);
+      if (z.url !== undefined || z.passcode !== undefined) {
+        throw new Error(`offering.yaml: ${where}.zoom: with registration: true, leave out url and passcode (each student gets their own link)`);
+      }
+      const meetingId = normalizeMeetingId(z.meetingId);
+      if (!meetingId) throw new Error(`offering.yaml: ${where}.zoom.meetingId must be the meeting's 9–12 digit ID`);
+      out.zoomRegistration = { meetingId };
+      return out;
+    }
     const url = httpsUrl(z.url);
     if (!url) throw new Error(`offering.yaml: ${where}.zoom.url must be an https link`);
     const zoom: ZoomDetails = { url };
@@ -96,9 +110,20 @@ export function liveState(live: Pick<LiveSession, "startMs" | "endMs">, nowMs: n
 
 /** The same session without Zoom details: for anything that reaches the browser or the public page. */
 export function withoutZoom<T extends { live?: LiveSession }>(mod: T): T {
-  if (!mod.live?.zoom) return mod;
-  const { zoom: _zoom, ...live } = mod.live;
+  if (!mod.live?.zoom && !mod.live?.zoomRegistration) return mod;
+  const { zoom: _zoom, zoomRegistration: _reg, ...live } = mod.live;
   return { ...mod, live };
+}
+
+/** "832 1234 5678" → "83212345678"; null unless 9–12 digits. */
+export function normalizeMeetingId(raw: unknown): string | null {
+  const v = typeof raw === "number" ? String(raw) : typeof raw === "string" ? raw.replace(/[\s-]/g, "") : "";
+  return /^\d{9,12}$/.test(v) ? v : null;
+}
+
+/** "83212345678" → "832 1234 5678", as Zoom shows it. */
+export function formatMeetingId(id: string): string {
+  return id.length === 11 ? `${id.slice(0, 3)} ${id.slice(3, 7)} ${id.slice(7)}` : id.length === 10 ? `${id.slice(0, 3)} ${id.slice(3, 6)} ${id.slice(6)}` : id;
 }
 
 /** US time zones shown next to each session (the audience of the first customer). */

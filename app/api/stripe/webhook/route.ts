@@ -7,6 +7,7 @@ import { kitSubscribe, kitTags } from "@/lib/kit";
 import { loadOffering } from "@/lib/offerings";
 import { loadWelcomeIntro, sendWelcomeEmail } from "@/lib/welcome-email";
 import { stripeClient, stripeWebhookSecret } from "@/lib/stripe";
+import { recordZoomPayment, zoomAfterRefund } from "@/lib/zoom-join";
 
 export const runtime = "nodejs";
 
@@ -38,6 +39,11 @@ export async function POST(request: Request) {
       customerOfOffering,
       writeRecord: (customer, record) => writeEnrollmentRecord(customer, record),
       writeRefund: (customer, refund) => writeRefundRecord(customer, refund),
+      // A new purchase stands against an earlier refund's Zoom block at once (#68). Retried by Stripe
+      // on failure; a no-op for buyers without a refund on record.
+      afterPaid: async (_customer, record) => {
+        if (record.userId) await recordZoomPayment(record.userId, record.offering, "paid", record.stripeSession);
+      },
       // Buyers who ticked "email me about future classes" join the customer's Kit list, tagged with the
       // course (no-op without a Kit key); a purchase alone is not consent to a mailing list. Everyone
       // gets the welcome email (no-op without a Resend key). Independent: one failing doesn't skip the other.
@@ -56,6 +62,11 @@ export async function POST(request: Request) {
           })(),
         ]);
         if (kit.status === "rejected") throw kit.reason;
+      },
+      // The buyer's personal Zoom link stops working (#68; no-op without Zoom registration).
+      afterRefunded: async (customer, refund, buyer) => {
+        // Durable at once (the deployed records lag); the link is cancelled only if access ended (#68).
+        await zoomAfterRefund(customer, refund.offering, loadOffering(refund.offering), buyer);
       },
       findCheckoutSession: async (paymentIntent) => (await stripe.checkout.sessions.list({ payment_intent: paymentIntent, limit: 1 })).data[0] ?? null,
       listRefunds: (paymentIntent) => stripe.refunds.list({ payment_intent: paymentIntent, limit: 100 }).autoPagingToArray({ limit: 10_000 }),
