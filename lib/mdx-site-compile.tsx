@@ -75,13 +75,20 @@ function siteMdxComponents(siteSlug: string, preview: boolean) {
     AnchorBlock,
     Callout,
     Details,
-    // <NotifyMe /> (optional title, text, topic): the "email me about new classes" form. The site is
+    // <NotifyMe /> (optional title, text, topic, button, lang="ru"): the "email me about new classes" form. The site is
     // always this page's own, so a page can't subscribe people to another customer's list.
-    NotifyMe: (props: { title?: string; text?: string; topic?: string }) =>
+    NotifyMe: (props: { title?: string; text?: string; topic?: string; button?: string; lang?: string }) =>
       preview ? (
         <p className="rounded-md border border-dashed border-zinc-300 p-3 text-sm text-zinc-500">[Notify-me form]</p>
       ) : (
-        <NotifyMe site={siteSlug} title={props.title} text={props.text} topic={typeof props.topic === "string" ? props.topic : undefined} />
+        <NotifyMe
+          site={siteSlug}
+          title={typeof props.title === "string" ? props.title : undefined}
+          text={typeof props.text === "string" ? props.text : undefined}
+          button={typeof props.button === "string" ? props.button : undefined}
+          lang={props.lang === "ru" ? "ru" : "en"}
+          topic={typeof props.topic === "string" ? props.topic : undefined}
+        />
       ),
     img: (props: ImgHTMLAttributes<HTMLImageElement>) => (
       <SiteImage

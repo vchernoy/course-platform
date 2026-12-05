@@ -66,3 +66,10 @@ Turn on the import's **lists** option only after both steps:
 ```
 
 `topic` (optional, a slug) becomes the tag `interested: <topic>`; the default is `all`.
+`lang="ru"` gives the form's own words (title, text, button, the messages after sending) in Russian;
+`title`, `text` and `button` override them:
+
+```mdx
+<NotifyMe lang="ru" />
+<NotifyMe lang="ru" title="Узнать о старте курса" button="Сообщить мне" />
+```

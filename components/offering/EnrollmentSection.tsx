@@ -126,7 +126,7 @@ export function EnrollmentSection({
             // Unticked by default: buying a class is not consent to a mailing list.
             <label className="mt-3 flex items-start gap-2 text-sm text-zinc-700">
               <input type="checkbox" name="news" value="1" className="mt-0.5" />
-              <span>Email me about future classes. You can unsubscribe at any time.</span>
+              <span>Also email me about future classes and new courses. You get this class&apos;s emails either way; unsubscribe from the news at any time.</span>
             </label>
           ) : null}
         </form>
