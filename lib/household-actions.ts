@@ -15,6 +15,7 @@ import { requestOrigin } from "@/lib/request-origin";
 import { isSafeSlug } from "@/lib/slug";
 import { emailHasOfferingAccess } from "@/lib/students";
 import { loadWelcomeIntro, sendWelcomeEmail } from "@/lib/welcome-email";
+import { recordZoomClosure } from "@/lib/zoom-join";
 
 function done(offering: string, result: string): never {
   redirect(`/admin/offerings/${offering}/enrollments?household=${encodeURIComponent(result)}#household`);
@@ -151,6 +152,11 @@ export async function decideHouseholdAction(formData: FormData): Promise<void> {
   }
   if (written === "exists") done(offering, BUSY);
   if (eventKind === "approve") {
+    // Access an owner closed earlier is back through this household place: lift the hold on a new
+    // personal Zoom registration (lib/access-actions.ts). Best effort.
+    await recordZoomClosure(email, offering, false).catch((e) =>
+      console.error(`[household] ${offering}: zoom state: ${e instanceof Error ? e.message : "error"}`)
+    );
     const siteOrigin = process.env.VERCEL_ENV === "production" ? PLATFORM_URL : await requestOrigin();
     // Only the welcome email: the member never agreed to the mailing list (the payer gave their
     // address), so they are not added to Kit. They can sign up themselves with "Notify me".

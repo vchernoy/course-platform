@@ -1,7 +1,8 @@
 import fs from "fs";
 import yaml from "yaml";
 import { customerConfigFiles, customerOfOffering, readContentFile } from "@/lib/content-roots";
-import { householdAccessRows, loadCreditEnrollments, loadEnrollmentRecords, loadHouseholds, type EnrollmentRecord } from "@/lib/enrollment-records";
+import { householdAccessRows, loadAccessChanges, loadCreditEnrollments, loadEnrollmentRecords, loadHouseholds, type EnrollmentRecord } from "@/lib/enrollment-records";
+import { grantRows, latestAccessChanges, withoutOverridden } from "@/lib/access-changes";
 import type { CreditEnrollment } from "@/lib/credits";
 import { isIsoCalendarDate } from "./dates";
 import { isSafeSlug } from "@/lib/slug";
@@ -279,9 +280,13 @@ export function studentsFromCreditEnrollments(rows: readonly CreditEnrollment[])
  * owner's grants), merged; no paid checkouts.
  */
 export function loadManualStudentsForCustomer(customer: string): StudentsConfig {
+  const latest = latestAccessChanges(loadAccessChanges(customer));
+  const credits = loadCreditEnrollments(customer);
   return mergeStudentsConfigs([
-    ...customerConfigFiles(customer, "students.yaml").map(readStudentsFile),
-    studentsFromCreditEnrollments(loadCreditEnrollments(customer)),
+    ...customerConfigFiles(customer, "students.yaml").map((f) => ({ students: withoutOverridden(readStudentsFile(f).students, latest) })),
+    { students: withoutOverridden(studentsFromCreditEnrollments(credits).students, latest, (_r, i) => credits[i]!.enrolledAt) },
+    // Owners' grants in the admin (lib/access-changes.ts) count as added by hand.
+    { students: grantRows(latest) },
   ]);
 }
 
@@ -293,19 +298,28 @@ export function loadManualStudentsForCustomer(customer: string): StudentsConfig 
  */
 export function loadStudentsForCustomer(customer: string, opts: { household?: boolean } = {}): StudentsConfig {
   const records = loadEnrollmentRecords(customer);
+  // Owners' access changes (lib/access-changes.ts) override every way in that started before them.
+  const latest = latestAccessChanges(loadAccessChanges(customer));
+  const household = opts.household === false ? [] : householdAccessRows(records, loadHouseholds(customer));
+  const credits = loadCreditEnrollments(customer);
   return mergeStudentsConfigs([
-    ...customerConfigFiles(customer, "students.yaml").map(readStudentsFile),
-    studentsFromEnrollmentRecords(records),
+    ...customerConfigFiles(customer, "students.yaml").map((f) => ({ students: withoutOverridden(readStudentsFile(f).students, latest) })),
+    { students: withoutOverridden(studentsFromEnrollmentRecords(records).students, latest, (_r, i) => records[i]!.paidAt) },
     // Household members (#96): the payer's access, same offering, `until` and recordings window.
     {
-      students: (opts.household === false ? [] : householdAccessRows(records, loadHouseholds(customer))).map((m) => ({
-        email: m.email,
-        offerings: [m.offering],
-        ...(m.until ? { until: { [m.offering]: m.until } } : {}),
-        recordings: { [m.offering]: [{ joined: m.joined }] },
-      })),
+      students: withoutOverridden(
+        household.map((m) => ({
+          email: m.email,
+          offerings: [m.offering],
+          ...(m.until ? { until: { [m.offering]: m.until } } : {}),
+          recordings: { [m.offering]: [{ joined: m.joined }] },
+        })),
+        latest,
+        (_r, i) => household[i]!.approvedAt
+      ),
     },
-    studentsFromCreditEnrollments(loadCreditEnrollments(customer)),
+    { students: withoutOverridden(studentsFromCreditEnrollments(credits).students, latest, (_r, i) => credits[i]!.enrolledAt) },
+    { students: grantRows(latest) },
   ]);
 }
 
