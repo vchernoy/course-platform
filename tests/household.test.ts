@@ -6,7 +6,7 @@ import path from "node:path";
 import { readHouseholdEvents, writeEnrollmentRecord, writeHouseholdEvent, writeRefundRecord } from "../lib/enrollment-writer";
 import { emailAccessUntil, emailHasOfferingAccess, loadStudentsForCustomer } from "../lib/students";
 import { kitSyncPlan } from "../lib/kit-sync";
-import { householdAccessRows, type EnrollmentRecord, type RefundRecord } from "../lib/enrollment-records";
+import { hasHouseholdAccess, householdAccessRows, type EnrollmentRecord, type RefundRecord } from "../lib/enrollment-records";
 import { enrollmentReport, paidRowsCsv } from "../lib/enrollments-report";
 import { foldHousehold, householdEventPath, householdEventSeq, householdProblem, householdSeats, serializeHouseholdEvent, validateHouseholdEvent, type HouseholdEvent } from "../lib/household";
 import { payerRecord } from "../lib/household-payer";
@@ -70,6 +70,16 @@ describe("household members (#96)", () => {
     assert.deepEqual(householdAccessRows([rec()], households), [{ email: "pat@mail.net", offering: "c", until: "2027-07-01", joined: "2027-03-01", payer: "payer@mail.net" }]);
     assert.deepEqual(householdAccessRows([], households), []); // refunded records aren't passed in
     assert.deepEqual(householdAccessRows([rec({ offering: "other" })], households), []);
+  });
+
+  it("a member's own refund doesn't end the access their household place gives (Zoom, #68)", () => {
+    const households = foldHousehold([ev({ kind: "approve", by: "owner@x.com" })]);
+    const own = rec({ email: "pat@mail.net", stripeSession: "cs_test_bbbbbbbbbbbb", refund: { stripeSession: "cs_test_bbbbbbbbbbbb", offering: "c", refundedAt: "2027-03-05T00:00:00.000Z", amount: 1, currency: "usd", source: "stripe" } });
+    assert.equal(hasHouseholdAccess([rec(), own], households, " Pat@Mail.net", "c", "2027-04-01"), true);
+    assert.equal(hasHouseholdAccess([rec(), own], households, "pat@mail.net", "c", "2027-08-01"), false); // payer's access over
+    assert.equal(hasHouseholdAccess([rec({ refund: own.refund! }), own], households, "pat@mail.net", "c", "2027-04-01"), false); // payer refunded
+    assert.equal(hasHouseholdAccess([rec()], households, "pat@mail.net", "other", "2027-04-01"), false);
+    assert.equal(hasHouseholdAccess([rec()], households, "payer@mail.net", "c", "2027-04-01"), false);
   });
 
   it("only the payer of a counting payment can ask", () => {

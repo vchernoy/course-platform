@@ -97,7 +97,7 @@ lessons:
 
   Each enrolled student then sees **their own** Join on Zoom link on the lesson page. The first time
   they open it, the platform registers them in that meeting and approves them; a full refund cancels
-  the registration, so the link stops working (unless another purchase or a `students.yaml` row
+  the registration, so the link stops working (unless another purchase, a `students.yaml` row or a place in another buyer's household
   still gives access). The course team sees a note instead (start the
   meeting from your Zoom app). Calendar entries and emails carry the lesson link only.
 

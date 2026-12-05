@@ -1,6 +1,6 @@
 import { clerkClient, currentUser } from "@clerk/nextjs/server";
 import { customerOfOffering } from "@/lib/content-roots";
-import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
+import { hasHouseholdAccess, loadAllEnrollmentRecords, loadHouseholds } from "@/lib/enrollment-records";
 import { loadManualStudentsForCustomer, normalizeEmail, studentAllowsOffering, todayUtc } from "@/lib/students";
 import { formatMeetingId, type LiveSession } from "@/lib/live-sessions";
 import { cancelRegistration, personalJoin, ZoomClient, withPayment, zoomBlocked, zoomCredentials, zoomPayments, type ZoomPayments } from "@/lib/zoom";
@@ -71,10 +71,13 @@ export async function liveForViewer(
 /** zoomBlocked with this person's deployed records and students.yaml rows. */
 export function refundBlocks(customer: string, offeringSlug: string, email: string, live: ZoomPayments): boolean {
   const e = normalizeEmail(email);
-  const mine = loadAllEnrollmentRecords(customer).filter((r) => r.offering === offeringSlug && normalizeEmail(r.email) === e);
+  const all = loadAllEnrollmentRecords(customer);
+  const mine = all.filter((r) => r.offering === offeringSlug && normalizeEmail(r.email) === e);
   // A hand-added row counts only while it still grants access (its `until`, if any, not passed).
   const manual = studentAllowsOffering(loadManualStudentsForCustomer(customer), e, offeringSlug);
-  return zoomBlocked(live, mine, manual);
+  // So does a place in another buyer's household (#96), while that purchase isn't refunded or over.
+  const household = hasHouseholdAccess(all, loadHouseholds(customer), e, offeringSlug, todayUtc());
+  return zoomBlocked(live, mine, manual || household);
 }
 
 /**

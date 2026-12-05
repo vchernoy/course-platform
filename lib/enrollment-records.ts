@@ -263,6 +263,23 @@ export function householdAccessRows(records: readonly EnrollmentRecord[], househ
   }
   return out;
 }
+/**
+ * A place in another buyer's household (#96) for this offering, from a purchase that isn't refunded
+ * and whose access hasn't ended (`today`, YYYY-MM-DD). Emails compare trimmed and lowercased.
+ */
+export function hasHouseholdAccess(
+  records: readonly (EnrollmentRecord & { refund?: unknown })[],
+  households: ReadonlyMap<string, Household>,
+  email: string,
+  offering: string,
+  today: string
+): boolean {
+  const norm = (s: string) => s.trim().toLowerCase();
+  const e = norm(email);
+  return householdAccessRows(records.filter((r) => !r.refund), households).some(
+    (m) => m.offering === offering && norm(m.email) === e && norm(m.payer) !== e && (!m.until || m.until >= today)
+  );
+}
 /** Paid referral rewards (#24), by the referred checkout session id. */
 export function loadReferralPayouts(customer: string): Map<string, ReferralPayout> {
   return new Map(loadValidated(customer, REFERRAL_PAYOUTS_DIR, validateReferralPayout, "referral-payouts").map((p) => [p.referredSession, p]));
