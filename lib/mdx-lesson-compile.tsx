@@ -244,6 +244,27 @@ export async function compileAnnouncementMarkdown(params: CompileLessonMdxParams
   return content;
 }
 
+/**
+ * The team page (/admin/guide, lib/admin-guide.ts): plain Markdown, no MDX components or
+ * expressions, raw HTML is not parsed. Tables, links, headings with anchors, callouts and Russian
+ * notes work.
+ */
+export async function compileAdminGuideMarkdown(source: string): Promise<ReactElement> {
+  const { content } = await compileMDX({
+    source,
+    options: {
+      mdxOptions: {
+        format: "md",
+        remarkPlugins: [[remarkGfm, { singleTilde: false }], remarkDirective, remarkColonText, remarkRuNotes, remarkCalloutDirectives],
+        rehypePlugins: [rehypeSlug, rehypeScrollableTables],
+      },
+    },
+    // Every component the callout directives can produce (`:::tip`, `:::details[…]`).
+    components: { Callout, Details } as ComponentProps<typeof MDXProvider>["components"],
+  });
+  return content;
+}
+
 /** Same pipeline as {@link compileLessonMdxContent}, with placeholders for HTML serialization preview. */
 export async function compileLessonMdxContentForHtmlPreview(
   params: CompileLessonMdxParams
