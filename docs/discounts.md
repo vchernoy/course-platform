@@ -113,7 +113,7 @@ On `/p/<course>`, signed in and not yet enrolled:
 
 ## Making discounts in the admin
 
-Owners can also make a discount without editing files: **Admin → the course → Enrollments → Discounts and promo codes**. The section lists every discount that can apply to the course, from `discounts.yaml` and from the admin, with its uses, limits, dates and status (active, not started yet, ended, used up, stopped).
+Owners can also make a discount without editing files: **Admin → the course → Enrollments → Promo codes and discounts**. The section lists every discount that can apply to the course, from `discounts.yaml` and from the admin, with its uses, limits, dates and status (active, not started yet, ended, used up, stopped).
 
 - **Promo code** (optional): what buyers type or get in a link, `/p/<course>?code=CODE`. Empty: no code; the discount applies by itself, so it must be limited to listed emails.
 - **Discount:** a percent or an amount in the course's currency.

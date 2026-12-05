@@ -1,5 +1,5 @@
 /**
- * Discounts and promo codes made by an owner in Admin → Enrollments → Discounts and promo codes.
+ * Discounts and promo codes made by an owner in Admin → Enrollments → Promo codes and discounts.
  * One file per discount in the customer's enrollments source, `config/discount-codes/<id>.yaml`,
  * never overwritten; stopping one adds `config/discount-code-stops/<id>.yaml`. They work exactly
  * like the rules of config/discounts.yaml (lib/discounts.ts) and are loaded together with them
@@ -124,7 +124,7 @@ const q = (s: string) => JSON.stringify(s);
 export function serializeDiscountCode(c: AdminDiscountCode): string {
   validateDiscountCode(c);
   return [
-    "# Written by the course platform (Admin → Enrollments → Discounts and promo codes). Works like a rule of discounts.yaml.",
+    "# Written by the course platform (Admin → Enrollments → Promo codes and discounts). Works like a rule of discounts.yaml.",
     `id: ${c.id}`,
     ...(c.label ? [`label: ${q(c.label)}`] : []),
     ...(c.code ? [`code: ${q(c.code)}`] : []),
