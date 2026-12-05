@@ -43,6 +43,11 @@ customers:
       - repo: vchernoy/investing-courses
         id: courses
         tokenEnv: GITHUB_TOKEN_VCHERNOY_USERS
+        # Owners publish lesson and page drafts from the admin as commits to this repo, with a separate
+        # write token (Contents: Read and write on this repo only). Until it is set in Vercel, Publish
+        # stays off and says the token is missing.
+        publish:
+          tokenEnv: GITHUB_TOKEN_PUBLISH_VCHERNOY
 
       # Examples: uncomment and adjust after creating the repos.
       #

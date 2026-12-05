@@ -1,6 +1,6 @@
 # Admin authoring (preview, local drafts, Git-backed publishing)
 
-This document describes the **admin authoring architecture**. The app ships: [`/admin`](../app/admin/layout.tsx), [`config/admins.yaml`](../config/admins.yaml), [`lib/content-repository/`](../lib/content-repository/), YAML-driven admin **assignments** (scopes on offerings and sites), shared lesson and site MDX compilation, **sites** admin UI, **lesson/site preview**, **Phase 4A create/delete site pages**, **Save draft** via [`createDraftRepository()`](../lib/drafts/index.ts) (**`DRAFT_BACKEND`**: filesystem **`.data/drafts/`** or **Vercel Blob** — production-compatible drafts when **`blob`**), **Phase 3B Publish locally** (overwrites **only** one **`content/***.mdx`** after **`baseHash`** checks — **local / self-hosted only**; **blocked on Vercel** serverless — use Git-backed publish later). No GitHub publish API, Monaco/TipTap, or collaborative editing yet.
+This document describes the **admin authoring architecture**. The app ships: [`/admin`](../app/admin/layout.tsx), [`config/admins.yaml`](../config/admins.yaml), [`lib/content-repository/`](../lib/content-repository/), YAML-driven admin **assignments** (scopes on offerings and sites), shared lesson and site MDX compilation, **sites** admin UI, **lesson/site preview**, **Phase 4A create/delete site pages**, **Save draft** via [`createDraftRepository()`](../lib/drafts/index.ts) (**`DRAFT_BACKEND`**: filesystem **`.data/drafts/`** or **Vercel Blob** — production-compatible drafts when **`blob`**), **Phase 3B Publish locally** (overwrites **only** one **`content/***.mdx`** after **`baseHash`** checks — local / self-hosted only), and **publishing as a commit** to a GitHub content source with `publish:` ([below](#git-backed-publish); works on Vercel). No Monaco/TipTap or collaborative editing yet.
 
 Related: [Architecture](./architecture.md), [Auth and visibility](./auth-and-visibility.md), [Content layout](./content-layout.md).
 
@@ -117,7 +117,27 @@ If the check passes, the action writes **draft body only** (plain MDX, **no** YA
 
 Status helper for the edit UI: [`getDraftStatus`](../lib/drafts/draft-status.ts) (**async** — reads via **`DraftRepository`**).
 
-**Future GitHub publish** can reuse the same **baseHash vs head content** check before proposing a commit or PR.
+### Publishing as a commit to the content repository
+
+<a id="git-backed-publish"></a>
+
+When the published file comes from a GitHub source with **`publish: { tokenEnv: NAME }`** in
+[`config/sources.yaml`](../config/sources.yaml), **Publish** commits the draft to that repository through the GitHub
+Contents API ([`lib/drafts/git-publish.ts`](../lib/drafts/git-publish.ts)) instead of writing the file. This works on
+Vercel. The site serves the build's clone, so the change goes live with the next deploy: the scheduled redeploy
+([content-sources.md](./content-sources.md#batched-deploys-enrollments-students-content)) starts one within about 15 minutes.
+
+- Same checks as above (owner only, the draft's **`baseHash`**), and one more: the file in the repository must still be
+  exactly what this build serves. If it changed there (another publish, a commit by hand), nothing is written and the
+  draft stays: reload after the next deploy and publish again. GitHub's **`sha`** check covers a change between the read
+  and the write.
+- Commit message: `Publish lesson <course>/<lesson> from the admin` (or `page <site>/<page>`), no email. The commit's
+  author is the token's owner.
+- **Setup:** a fine-grained GitHub token with **Contents: Read and write** on that one repository, in Vercel as
+  *Sensitive* under the name given in `tokenEnv` (for this site: `GITHUB_TOKEN_PUBLISH_VCHERNOY` for
+  `vchernoy/investing-courses`). Keep it separate from the read-only clone token. Until it's set, Publish stays off and
+  says the token is missing.
+- Creating or deleting site pages (Phase 4A) still writes files and works off Vercel only.
 
 ### Future draft backends (planned only)
 
@@ -149,9 +169,10 @@ Edit + preview (optional)
 ↓
 Save draft → draft backend (`DraftRepository`) + baseHash snapshot
 ↓
-Publish locally (non-Vercel only; server re-checks draft + hash) → overwrite single content/**/*.mdx + delete draft
+Publish (server re-checks draft + hash) → a commit to the content repository when its source has `publish:`
+  (then live with the next deploy); otherwise, off Vercel only, overwrite the single content/**/*.mdx
 ↓
-Future: Git-backed publish replaces filesystem publish for production
+Delete the draft
 ```
 
 ## Why Git-native publishing

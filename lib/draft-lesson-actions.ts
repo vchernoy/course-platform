@@ -9,6 +9,7 @@ import {
   vercelFilesystemDraftMutationBlockedReason,
 } from "@/lib/drafts/deployment-policy";
 import { createDraftRepository, hashPublishedMdxSource, tryPublishLocalDraft } from "@/lib/drafts";
+import { usableGitPublishTarget } from "@/lib/drafts/git-publish";
 import type { DraftMutationResult } from "@/lib/draft-action-result";
 import type { DraftRepository, DraftTarget } from "@/lib/drafts/types";
 import {
@@ -99,10 +100,6 @@ export async function publishLessonDraftLocally(
   /** With `author`: hash of the draft source the owner reviewed; a newer save is not published. */
   expectedSourceHash?: string
 ): Promise<DraftMutationResult> {
-  if (isVercelDeployment()) {
-    return { ok: false, error: LOCAL_PUBLISH_BLOCKED_ON_VERCEL_MESSAGE };
-  }
-
   const email = await getCurrentUserEmail();
   if (!email || !canAdminPublishOffering(email, offeringSlug)) {
     forbidden();
@@ -154,11 +151,20 @@ export async function publishLessonDraftLocally(
   }
   const publishedFilePath = getLessonFilePath(offeringSlug, hit.moduleSlug, lessonSlug);
 
+  // A commit to the content repository when its source is set up for that; otherwise a direct
+  // write, which only works off Vercel.
+  const git = usableGitPublishTarget(publishedFilePath);
+  if (!git.target && (git.reason || isVercelDeployment())) {
+    return { ok: false, error: git.reason ?? LOCAL_PUBLISH_BLOCKED_ON_VERCEL_MESSAGE };
+  }
+
   return tryPublishLocalDraft({
     draft,
     publishedSource,
     publishedFilePath,
     onDeleteDraft: () => repo.deleteDraft(target, from),
+    // No email in the commit message: repositories (and their history) may be shared.
+    ...(git.target ? { git: { target: git.target, message: `Publish lesson ${offeringSlug}/${lessonSlug} from the admin` } } : {}),
   });
 }
 
