@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import type { EnrollmentRecord } from "../lib/enrollment-records";
+import { accessLock, sitePageView } from "../lib/site-access";
+import { parseSiteAccess, validateSiteContent } from "../lib/sites";
+import { validateStudentsContent } from "../lib/students";
+import { isCustomerOwnerFromConfig, validateAdminsContent } from "../lib/admins";
+import { groupMembers, groupsOf, validateGroupsContent } from "../lib/user-groups";
+
+const groups = validateGroupsContent({
+  alumni: { title: "Investing alumni", paidFor: ["basics-2026", "constructor"] },
+  friends: { emails: ["Guest@Mail.net", { email: "old@mail.net", until: "2026-01-01" }] },
+  past: { emails: ["x@mail.net"], until: "2026-01-01" },
+});
+const rec = (email: string, offering: string, until?: string): EnrollmentRecord => ({
+  email, offering, paidAt: "2026-05-01T00:00:00Z", stripeSession: "cs_test_aaaaaaaaaaaa", source: "stripe", ...(until ? { until } : {}),
+});
+const manual = validateStudentsContent({
+  students: [
+    { email: "guest-seat@mail.net", offerings: ["basics-2026"] },
+    { email: "alum@mail.net", offerings: ["basics-2026"], alumni: true },
+  ],
+}).students;
+const today = "2027-06-01";
+
+describe("user groups (#47)", () => {
+  it("validates groups.yaml", () => {
+    assert.equal(groups.alumni!.title, "Investing alumni");
+    assert.equal(groups.friends!.title, "friends");
+    assert.throws(() => validateGroupsContent({ "Bad Id": {} }), /invalid group id/);
+    assert.throws(() => validateGroupsContent({ g: { paidFor: "basics" } }), /paidFor must be a list/);
+    assert.throws(() => validateGroupsContent({ g: { emails: ["not-an-email"] } }), /must be an email/);
+    assert.throws(() => validateGroupsContent({ g: { members: [] } }), /not a group field/);
+    assert.throws(() => validateStudentsContent({ students: [{ email: "a@b.co", offerings: ["x"], alumni: "yes" }] }), /alumni must be true or false/);
+  });
+
+  it("paid is for life (an ended course access still counts); manual rows only with alumni: true", () => {
+    const records = [rec("buyer@mail.net", "basics-2026", "2026-08-01"), rec("other@mail.net", "unrelated")];
+    assert.deepEqual([...groupsOf("Buyer@mail.net", groups, records, manual, today)], ["alumni"]);
+    assert.deepEqual([...groupsOf("other@mail.net", groups, records, manual, today)], []);
+    assert.deepEqual([...groupsOf("guest-seat@mail.net", groups, records, manual, today)], []);
+    assert.deepEqual([...groupsOf("alum@mail.net", groups, records, manual, today)], ["alumni"]);
+    // A refunded record isn't passed in (loadEnrollmentRecords drops it): no membership.
+    assert.deepEqual([...groupsOf("buyer@mail.net", groups, [], manual, today)], []);
+    // A prototype-named offering is just a slug.
+    assert.deepEqual([...groupsOf("c@mail.net", groups, [rec("c@mail.net", "constructor")], [], today)], ["alumni"]);
+  });
+
+  it("household members of a payment count for paidFor like the payer; not for another course; gone with the payment", () => {
+    const r = rec("buyer@mail.net", "basics-2026", "2026-08-01");
+    const households = new Map([
+      [
+        r.stripeSession,
+        {
+          stripeSession: r.stripeSession,
+          offering: "basics-2026",
+          members: [{ email: "Spouse@mail.net", relation: "spouse" as const, approvedAt: "2026-05-01T00:00:00Z", approvedBy: "o@x.com" }],
+          pending: [],
+          declined: [],
+        },
+      ],
+    ]);
+    assert.deepEqual([...groupsOf("spouse@mail.net", groups, [r], manual, today, households)], ["alumni"]);
+    assert.deepEqual([...groupsOf("spouse@mail.net", groups, [r], manual, today)], []);
+    // A refunded payment isn't passed in: its household drops out too.
+    assert.deepEqual([...groupsOf("spouse@mail.net", groups, [], manual, today, households)], []);
+    // A household recorded for another course than the payment grants nothing.
+    const wrong = new Map([[r.stripeSession, { ...households.get(r.stripeSession)!, offering: "unrelated" }]]);
+    assert.deepEqual([...groupsOf("spouse@mail.net", groups, [r], manual, today, wrong)], []);
+  });
+
+  it("listed emails, with per-email and per-group end dates", () => {
+    assert.deepEqual([...groupsOf("guest@mail.net", groups, [], [], today)], ["friends"]);
+    assert.deepEqual([...groupsOf("old@mail.net", groups, [], [], today)], []);
+    assert.deepEqual([...groupsOf("x@mail.net", groups, [], [], today)], []);
+    assert.deepEqual(groupMembers(groups.friends!, [], [], today), [{ email: "guest@mail.net", via: "email" }]);
+  });
+
+  it("access on sites and pages", () => {
+    assert.deepEqual(parseSiteAccess("members", "a"), { kind: "members" });
+    assert.deepEqual(parseSiteAccess(["group:a", "group:b", "group:a"], "a"), { kind: "groups", groups: ["a", "b"] });
+    assert.throws(() => parseSiteAccess(["members", "group:a"], "a"), /must be public, members/);
+    assert.throws(() => parseSiteAccess("group:Bad", "a"), /must be public/);
+    const site = validateSiteContent({
+      title: "Articles",
+      visibility: "public",
+      navigation: [{ title: "Home", page: "index" }],
+      access: "members",
+      pages: { dictionary: { access: "group:alumni" }, about: { access: "public" } },
+    });
+    const now = Date.now();
+    const anon = { isTeam: false };
+    const member = { isTeam: false, email: "a@mail.net", groups: new Set(["alumni"]) };
+    const signedIn = { isTeam: false, email: "b@mail.net" };
+    assert.equal(sitePageView(site, "about", anon, now)!.locked, undefined);
+    assert.equal(sitePageView(site, "about", anon, now)!.indexable, true);
+    assert.equal(sitePageView(site, "index", anon, now)!.locked, "sign-in");
+    assert.equal(sitePageView(site, "index", signedIn, now)!.locked, undefined);
+    assert.equal(sitePageView(site, "index", signedIn, now)!.indexable, false);
+    assert.equal(sitePageView(site, "dictionary", signedIn, now)!.locked, "not-member");
+    assert.equal(sitePageView(site, "dictionary", member, now)!.locked, undefined);
+    assert.equal(sitePageView(site, "dictionary", { isTeam: true }, now)!.locked, undefined);
+    assert.equal(accessLock({ kind: "groups", groups: ["x"] }, anon), "sign-in");
+  });
+
+  it("the groups report is for platform-wide owners of the customer only", () => {
+    const admins = validateAdminsContent({
+      admins: [
+        { email: "boss@mail.net", assignments: [{ role: "owner", scope: { type: "platform" } }] },
+        { email: "one@mail.net", assignments: [{ role: "owner", scope: { type: "offering", slug: "basics" } }] },
+        { email: "ed@mail.net", assignments: [{ role: "editor", scope: { type: "platform" } }] },
+      ],
+    });
+    assert.equal(isCustomerOwnerFromConfig(admins, "Boss@mail.net"), true);
+    assert.equal(isCustomerOwnerFromConfig(admins, "one@mail.net"), false);
+    assert.equal(isCustomerOwnerFromConfig(admins, "ed@mail.net"), false);
+    assert.equal(isCustomerOwnerFromConfig(admins, undefined), false);
+  });
+});

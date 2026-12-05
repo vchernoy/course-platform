@@ -24,9 +24,19 @@ export type SitePageSettings = {
   opensAt?: string;
   /** Emails (normalized) who may open this page when it is private, besides the site's team. */
   sharedWith?: string[];
+  /** Who may read it (#47): see {@link SiteAccess}. Overrides the site's `access`. */
+  access?: SiteAccess;
   /** This page's language, when it differs from the site's (`language`). */
   language?: "en" | "ru";
 };
+
+/**
+ * Who may read a page once it is open and visible (#47), on top of `visibility` (which only decides
+ * listing and indexing): `public` (default), `members` (anyone signed in), or user groups of the
+ * customer (`group:<id>`, config/groups.yaml in the private users source; any of several).
+ * Everyone else sees the title, the first paragraph and how to get in; the page is not indexed.
+ */
+export type SiteAccess = { kind: "public" } | { kind: "members" } | { kind: "groups"; groups: string[] };
 
 /** Parsed `site.yaml` (filesystem checks happen in {@link loadSite}). */
 export type SiteMeta = {
@@ -39,6 +49,8 @@ export type SiteMeta = {
   sharedWith?: string[];
   /** Settings of single pages, keyed by page slug (`index` for the home page). */
   pages?: Record<string, SitePageSettings>;
+  /** Who may read its pages (#47); a page's own `access` overrides it. */
+  access?: SiteAccess;
   /** The pages' language (`lang` of the page text); default English. Optional notes are in the other one. */
   language?: "en" | "ru";
 };
@@ -76,6 +88,24 @@ function parseSharedWith(raw: unknown, where: string): string[] | undefined {
     if (!out.includes(email)) out.push(email);
   }
   return out;
+}
+
+/** `public` | `members` | `group:<id>` | a list of `group:<id>` (any of them). */
+export function parseSiteAccess(raw: unknown, where: string): SiteAccess | undefined {
+  if (raw === undefined) return undefined;
+  const items = Array.isArray(raw) ? raw : [raw];
+  const err = () => new Error(prefix(`${where} must be public, members, group:<id>, or a list of group:<id>`));
+  if (!items.length || !items.every((x) => typeof x === "string")) throw err();
+  const vals = (items as string[]).map((x) => x.trim());
+  if (vals.length === 1 && vals[0] === "public") return { kind: "public" };
+  if (vals.length === 1 && vals[0] === "members") return { kind: "members" };
+  const groups: string[] = [];
+  for (const v of vals) {
+    const m = /^group:(.+)$/.exec(v);
+    if (!m || !isSafeSlug(m[1]!)) throw err();
+    if (!groups.includes(m[1]!)) groups.push(m[1]!);
+  }
+  return { kind: "groups", groups };
 }
 
 /** Validates parsed YAML from `site.yaml` (shape only; disk checks in {@link loadSite}). */
@@ -133,6 +163,8 @@ export function validateSiteContent(raw: unknown): SiteMeta {
   }
 
   Object.assign(out, parseReleaseFields(o, "", "site.yaml"));
+  const siteAccess = parseSiteAccess(o.access, '"access"');
+  if (siteAccess) out.access = siteAccess;
   const sharedWith = parseSharedWith(o.sharedWith, '"sharedWith"');
   if (sharedWith) {
     if (effective !== "private") throw new Error(prefix('"sharedWith" only applies to a private site (visibility: private)'));
@@ -148,12 +180,12 @@ export function validateSiteContent(raw: unknown): SiteMeta {
       const where = `pages.${slug}`;
       if (slug !== "index" && !isSafeSlug(slug)) throw new Error(prefix(`"pages" has an invalid page slug ${JSON.stringify(slug)}`));
       if (value === null || typeof value !== "object" || Array.isArray(value)) {
-        throw new Error(prefix(`${where} must be a mapping (visibility, draft, opensAt, sharedWith, language)`));
+        throw new Error(prefix(`${where} must be a mapping (visibility, draft, opensAt, sharedWith, access, language)`));
       }
       const row = value as Record<string, unknown>;
       for (const key of Object.keys(row)) {
-        if (!["visibility", "draft", "opensAt", "sharedWith", "language"].includes(key)) {
-          throw new Error(prefix(`${where}.${key} is not a page setting (use visibility, draft, opensAt, sharedWith, language)`));
+        if (!["visibility", "draft", "opensAt", "sharedWith", "access", "language"].includes(key)) {
+          throw new Error(prefix(`${where}.${key} is not a page setting (use visibility, draft, opensAt, sharedWith, access, language)`));
         }
       }
       const settings: SitePageSettings = parseReleaseFields(row, where, "site.yaml");
@@ -169,6 +201,8 @@ export function validateSiteContent(raw: unknown): SiteMeta {
         if ((visibility ?? effective) !== "private") throw new Error(prefix(`${where}.sharedWith only applies to a private page (visibility: private)`));
         settings.sharedWith = pageShared;
       }
+      const pageAccess = parseSiteAccess(row.access, `${where}.access`);
+      if (pageAccess) settings.access = pageAccess;
       if (row.language !== undefined) {
         if (row.language !== "en" && row.language !== "ru") throw new Error(prefix(`${where}.language must be "en" or "ru"`));
         settings.language = row.language;

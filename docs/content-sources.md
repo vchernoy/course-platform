@@ -79,7 +79,7 @@ Without `config/sources.yaml`, this repository is the only source (customer `def
 
 **When a config file has a mistake**
 
-After fetching, the same script loads each customer's `admins.yaml`, `students.yaml`, `discounts.yaml` (with its group files) and `referrals.yaml`, the way the site does ([`lib/config-check.ts`](../lib/config-check.ts)). The site reads them on every request, and one bad entry makes the whole file unusable: a bad `admins.yaml` would lock every admin out. So any mistake stops the build, everywhere, and the previous deployment keeps serving. The log names the file and the entry, with email addresses shortened:
+After fetching, the same script loads each customer's `admins.yaml`, `students.yaml`, `discounts.yaml` (with its group files), `referrals.yaml` and `groups.yaml`, the way the site does ([`lib/config-check.ts`](../lib/config-check.ts)). The site reads them on every request, and one bad entry makes the whole file unusable: a bad `admins.yaml` would lock every admin out. So any mistake stops the build, everywhere, and the previous deployment keeps serving. The log names the file and the entry, with email addresses shortened:
 
 ```text
 [content-sources] ERROR vchernoy admins.yaml: … admins[0].assignments[0].scope.slug is required when type is offering

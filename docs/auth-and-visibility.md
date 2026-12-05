@@ -126,6 +126,38 @@ Private slugs are not confirmed via `/p` (404 avoids enumeration signal).
 
 **`visibility`**, **`draft`**, **`opensAt`**, **`sharedWith`** and per-page **`pages:`** settings gate **`/s/*`** ([`lib/site-access.ts`](../lib/site-access.ts)): omitted visibility → **`private`** (team and `sharedWith` only, others **404**); **`public`** / **`unlisted`** render for everyone once open; anything not public or not open adds **`robots: noindex, nofollow`** (see Route behavior above).
 
+### Who may read a page: `access` (#47)
+
+`visibility` decides whether a page is listed and indexed; **`access`** decides who may **read** it once it's open. Set it on the site (`access:` in `site.yaml`) or per page (`pages.<slug>.access`, which overrides the site's):
+
+```yaml
+access: public                                  # default: anyone
+access: members                                 # anyone signed in (free account)
+access: group:investing-alumni                  # a user group (below)
+access: [group:investing-alumni, group:friends] # any of these
+```
+
+Anyone else sees the page's title and first paragraph, then **Sign in to read** (signed out) or **This page is for <group title>** (signed in, not in a group). The content is never sent to them. Pages with `access` other than `public` are `noindex`. The team (admins.yaml) always reads them. Images under the site's `assets/` follow the site's visibility, not `access`: don't put anything secret in an image of a group page on a public site.
+
+### User groups
+
+Groups live in the customer's **private** users source, `config/groups.yaml`, so no personal email is ever written in a content repository:
+
+```yaml
+investing-alumni:
+  title: Investing course alumni        # shown to readers who aren't in it
+  paidFor: [investing-basics-2026-05, investing-basics-next]
+friends:
+  title: Friends and guests
+  emails: [someone@example.com, { email: guest@example.com, until: 2027-12-31 }]
+  until: 2027-12-31                     # optional, the whole group
+```
+
+- **`paidFor`:** anyone with a paid, **non-refunded** enrollment in one of these offerings, **for life** (the course's own access end date doesn't matter; a refund removes them). Hand-added `students.yaml` rows count only with `alumni: true` on the row, so a free guest seat doesn't become lifetime access by accident. Approved household members of a payment ([household](./household.md)) count like the payer, and drop out with a refund or when removed.
+- **`emails`:** listed people, each with an optional `until`.
+- **Admin → Groups** lists every group's members and why each is in, to the customer's **platform-wide owners** (`role: owner`, `scope: { type: platform }` in its admins.yaml): a group can show who paid for any course.
+- A page naming a group that doesn't exist stays locked for everyone but the team (the server logs it).
+
 ## Middleware
 
 [`middleware.ts`](../middleware.ts) uses `createRouteMatcher` for `/offerings(.*)`, `/dashboard(.*)`, `/courses(.*)`, `/admin(.*)` and runs `auth.protect()` on those paths only.

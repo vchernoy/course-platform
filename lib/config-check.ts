@@ -10,6 +10,7 @@ import { loadAdminsForCustomer } from "@/lib/admins";
 import { loadDiscountsForCustomer } from "@/lib/discounts-load";
 import { loadReferralSettings } from "@/lib/referral-profile";
 import { loadManualStudentsForCustomer } from "@/lib/students";
+import { loadGroupsForCustomer } from "@/lib/user-groups";
 
 /** Email addresses in an error message become `a…@host`, so build logs carry no full address. */
 export function maskEmails(text: string): string {
@@ -21,6 +22,7 @@ const CHECKS: { file: string; load: (customer: string) => unknown }[] = [
   { file: "students.yaml", load: loadManualStudentsForCustomer },
   { file: "discounts.yaml", load: loadDiscountsForCustomer },
   { file: "referrals.yaml", load: loadReferralSettings },
+  { file: "groups.yaml", load: loadGroupsForCustomer },
 ];
 
 /** Problems in one customer's config files, one message each (empty: all good). */

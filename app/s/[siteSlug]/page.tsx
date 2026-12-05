@@ -3,7 +3,8 @@ import { notFound } from "next/navigation";
 import { compileSitePageMdx } from "@/lib/mdx-site-compile";
 import { loadSitePageForViewer, sitePageSourceOrNull } from "@/lib/site-page-load";
 import { SitePageStateNote } from "@/components/site/SitePageStateNote";
-import { sitePageDescription } from "@/lib/site-page-meta";
+import { LockedSitePage } from "@/components/site/LockedSitePage";
+import { sitePageDescription, sitePageTitle } from "@/lib/site-page-meta";
 import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
 import { EnNotesToggle } from "@/components/theme/EnNotesToggle";
 import { hasEnNotes, hasRuNotes } from "@/lib/ru-notes";
@@ -33,6 +34,18 @@ export default async function SiteIndexPage({ params }: Props) {
   if (!hit) notFound();
   const source = sitePageSourceOrNull(siteSlug, "index");
   if (source === null) notFound();
+
+  if (hit.view.locked) {
+    return (
+      <LockedSitePage
+        title={sitePageTitle(hit.site, "index", source)}
+        intro={sitePageDescription(source)}
+        locked={hit.view.locked}
+        lockedFor={hit.lockedFor}
+        signInHref={`/sign-in?redirect_url=${encodeURIComponent(`/s/${siteSlug}`)}`}
+      />
+    );
+  }
 
   const content = await compileSitePageMdx({ siteSlug, source });
 
