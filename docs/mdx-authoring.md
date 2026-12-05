@@ -321,7 +321,7 @@ Escape literal dollar signs when needed (e.g. `\$100`) to avoid accidental math 
 - [Auth and visibility](./auth-and-visibility.md)
 - [Content layout](./content-layout.md)
 
-## Optional ActiveMD document (0.16.1)
+## Optional ActiveMD document (0.18.0)
 
 In a lesson or on a site page, use a **literal string** attribute:
 
@@ -418,6 +418,21 @@ Colors follow the slice's position. Since 0.15.0, `color=1`…`8` on a slice kee
 color across a course's charts. In investing-basics: US stocks (and "you keep") 1, international 2,
 bonds 3, cash 4, fees 6, lost growth 8, e.g. `::slice[Bonds]{value=bonds color=3}`.
 See ActiveMD's README for the details.
+
+Since 0.17.0 and 0.18.0, inside an `active-md` fence or an asset document:
+
+- **Bar charts:** `:::bars[Monthly costs]{format=fixed:0}` with `::bar[Rent]{value=rent}` rows, all on one
+  scale; `max=100` fixes the scale for "out of" charts.
+- **Flowcharts:** `:::flow[Loan decision]` with `::node[Check {{score}}]{id=check shape=diamond}` and
+  `::edge[yes]{from=check to=ok active=approved}`; `active=` highlights the path the reader's numbers take.
+- **Number lines, meters, grids and shapes:** `:::numberline[…]{min=0 max=1}` with `::point`/`::range`,
+  `::meter[Score]{value=score}`, `::grid[Chance]{total=100 filled=rain}`, and `::triangle`, `::rect`,
+  `::circle` drawn to scale.
+- **Tone:** `:value[gap]{good="gap < 0.05" bad="gap > 0.2"}` colors a result and adds ▲ / ▼.
+- An unquoted value with spaces (`value=a + b`) is now an error that shows the quoted fix (`value="a + b"`).
+
+The full syntax, with which attributes are constants and which are live, is ActiveMD's
+[docs/CONTROLS.md](https://github.com/vchernoy/active-md/blob/main/docs/CONTROLS.md).
 
 **Readers' values are remembered.** On lesson and site pages, what a reader enters in a block
 (numbers, sliders, selects) is kept in their browser, per page and block, and comes back after a
