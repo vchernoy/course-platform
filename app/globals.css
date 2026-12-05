@@ -184,6 +184,8 @@
 }
 .glossary-term:hover, .glossary-term:focus-visible { text-decoration-style: solid; }
 .glossary-card {
+  /* Shown only as an open popover; browsers without popovers keep just the term and its tooltip. */
+  display: none;
   inset: auto;
   top: 50%;
   left: 50%;
