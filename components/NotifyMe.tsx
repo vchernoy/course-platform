@@ -11,19 +11,42 @@ import { HONEYPOT_FIELD } from "@/lib/subscribe";
  * to the customer's Kit list. Renders nothing unless the customer has a Kit key, so pages look the
  * same until the owner sets it up. Signed-in people subscribe with one click (their account email).
  */
+const WORDS = {
+  en: {
+    title: "Get notified about new classes",
+    text: "Leave your email and we'll write when the next class is announced. No spam; unsubscribe in one click.",
+    button: "Notify me",
+    label: "Email address",
+    writeTo: "We'll write to",
+  },
+  ru: {
+    title: "Узнать о старте курса",
+    text: "Оставьте email, и мы напишем, когда объявим даты следующего потока. Без спама, отписаться можно в один клик.",
+    button: "Сообщить мне",
+    label: "Адрес email",
+    writeTo: "Напишем на",
+  },
+} as const;
+
 export async function NotifyMe({
   offering,
   site,
   topic = "all",
-  title = "Get notified about new classes",
-  text = "Leave your email and we'll write when the next class is announced. No spam; unsubscribe in one click.",
+  lang = "en",
+  title,
+  text,
+  button,
 }: {
   offering?: string;
   site?: string;
   topic?: string;
+  /** Language of the form's own words (title, text, button, messages); `title`, `text` and `button` override them. */
+  lang?: "en" | "ru";
   title?: string;
   text?: string;
+  button?: string;
 }) {
+  const w = WORDS[lang];
   const customer = offering ? customerOfOffering(offering) : site ? customerOfSite(site) : null;
   if (!customer || !kitApiKey(customer)) return null;
   const { userId } = await auth();
@@ -33,9 +56,9 @@ export async function NotifyMe({
   return (
     <section aria-labelledby="notify-me" className="not-prose my-8 rounded-xl border border-zinc-200 bg-white p-5" data-notify-me>
       <h2 id="notify-me" className="text-base font-semibold text-zinc-900">
-        {title}
+        {title ?? w.title}
       </h2>
-      <p className="mt-1 text-sm text-zinc-600">{text}</p>
+      <p className="mt-1 text-sm text-zinc-600">{text ?? w.text}</p>
       <form method="post" action="/api/subscribe" className="mt-3 flex flex-wrap items-center gap-2">
         {offering ? <input type="hidden" name="offering" value={offering} /> : <input type="hidden" name="site" value={site} />}
         <input type="hidden" name="topic" value={topic} />
@@ -48,7 +71,7 @@ export async function NotifyMe({
         </div>
         {email ? (
           <span className="text-sm text-zinc-700">
-            We&apos;ll write to <span className="font-medium">{email}</span>.
+            {w.writeTo} <span className="font-medium">{email}</span>.
           </span>
         ) : (
           <input
@@ -58,15 +81,15 @@ export async function NotifyMe({
             maxLength={254}
             autoComplete="email"
             placeholder="you@example.com"
-            aria-label="Email address"
+            aria-label={w.label}
             className="min-w-0 flex-1 rounded-lg border border-zinc-300 px-3 py-2 text-sm"
           />
         )}
         <button type="submit" className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800">
-          Notify me
+          {button ?? w.button}
         </button>
       </form>
-      <NotifyMeStatus />
+      <NotifyMeStatus lang={lang} />
     </section>
   );
 }

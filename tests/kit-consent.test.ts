@@ -47,7 +47,7 @@ describe("mailing-list consent at checkout", () => {
       );
     const on = html(true);
     assert.match(on, /name="news"/);
-    assert.match(on, /Email me about future classes/);
+    assert.match(on, /email me about future classes/);
     assert.doesNotMatch(on, /checked/);
     assert.doesNotMatch(html(), /name="news"/);
   });

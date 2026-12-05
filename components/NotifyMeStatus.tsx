@@ -2,6 +2,16 @@
 
 import { useSearchParams } from "next/navigation";
 
+const TEXT_RU: Record<string, { text: string; className: string }> = {
+  ok: { text: "Спасибо! Напишем, когда объявим следующий поток.", className: "text-emerald-800" },
+  invalid: { text: "Похоже, в адресе ошибка. Проверьте его и попробуйте ещё раз.", className: "text-red-700" },
+  inactive: {
+    text: "Этот адрес раньше отписался от наших писем, поэтому отсюда его не вернуть. Напишите нам, и мы восстановим подписку.",
+    className: "text-amber-800",
+  },
+  error: { text: "Не получилось сохранить. Попробуйте позже.", className: "text-red-700" },
+};
+
 const TEXT: Record<string, { text: string; className: string }> = {
   ok: { text: "Thank you! We'll email you when the next class is announced.", className: "text-emerald-800" },
   invalid: { text: "That email address doesn't look right. Please check it and try again.", className: "text-red-700" },
@@ -13,9 +23,10 @@ const TEXT: Record<string, { text: string; className: string }> = {
 };
 
 /** The result of the last "Notify me" submit (?subscribed=ok|invalid|error), read in the browser. */
-export function NotifyMeStatus() {
+export function NotifyMeStatus({ lang = "en" }: { lang?: "en" | "ru" }) {
   const state = useSearchParams()?.get("subscribed");
-  const t = state ? TEXT[state] : undefined;
+  const table = lang === "ru" ? TEXT_RU : TEXT;
+  const t = state && Object.hasOwn(table, state) ? table[state] : undefined;
   return t ? (
     <p role="status" className={`mt-2 text-sm ${t.className}`} data-subscribed={state}>
       {t.text}
