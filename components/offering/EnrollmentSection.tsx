@@ -59,7 +59,7 @@ export function EnrollmentSection({
   viewer,
   checkoutProblem,
   previewing = false,
-  notifyMe = false,
+  signedIn = false,
 }: {
   offeringSlug: string;
   enrollment?: OfferingEnrollment;
@@ -67,8 +67,8 @@ export function EnrollmentSection({
   checkoutProblem?: string;
   /** An editor viewing as a student or visitor: no real payment may start from this page. */
   previewing?: boolean;
-  /** The page shows the "notify me" form (#notify-me): a waitlist without its own link points to it. */
-  notifyMe?: boolean;
+  /** Signed in already: no "Already enrolled? Sign in" link. */
+  signedIn?: boolean;
 }) {
   const platformCheckout = enrollment?.status === "open" && enrollment.amount !== undefined;
   const label = enrollment?.price ? `Pay & enroll · ${enrollment.price}` : "Pay & enroll";
@@ -84,7 +84,7 @@ export function EnrollmentSection({
   );
 
   let action: React.ReactNode;
-  let secondary: React.ReactNode = signIn;
+  let secondary: React.ReactNode = signedIn || viewer?.signedIn ? null : signIn;
   let after: React.ReactNode = null;
 
   if (platformCheckout) {
@@ -204,12 +204,8 @@ export function EnrollmentSection({
       <a href={enrollment.waitlistUrl} rel="noopener" className={primary}>
         Join the waitlist
       </a>
-    ) : notifyMe ? (
-      // Before dates and a price are announced: sign up to hear when enrollment opens.
-      <a href="#notify-me" className={primary}>
-        Get notified when enrollment opens
-      </a>
     ) : (
+      // Before dates and a price are announced; the page's "notify me" form follows right below.
       <span className={muted}>Enrollment opens soon</span>
     );
   } else {

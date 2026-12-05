@@ -239,9 +239,17 @@ export default async function PublicOfferingLandingPage({ params, searchParams }
         viewer={await enrollmentViewer(offeringSlug, offering, offering.enrollment, (await searchParams).code)}
         checkoutProblem={typeof checkoutParam === "string" ? checkoutParam : viewAs === "visitor" ? "preview" : undefined}
         previewing={viewAs !== null || teamPreview}
-        notifyMe={Boolean(customerOfOffering(offeringSlug) && kitApiKey(customerOfOffering(offeringSlug)!))}
+        signedIn={Boolean((await auth()).userId)}
       />
-      <NotifyMe offering={offeringSlug} />
+      {offering.enrollment?.status === "waitlist" && !offering.enrollment.waitlistUrl ? (
+        <NotifyMe
+          offering={offeringSlug}
+          title="Get notified when enrollment opens"
+          text="Leave your email and we'll write when we announce the dates and price. No spam; unsubscribe in one click."
+        />
+      ) : (
+        <NotifyMe offering={offeringSlug} />
+      )}
     </main>
     </>
   );

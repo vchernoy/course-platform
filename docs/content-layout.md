@@ -22,7 +22,7 @@ Optional fields:
     status: open            # open | closed | waitlist
     price: "$299"           # display text
     paymentUrl: https://buy.stripe.com/...   # required when open; https only
-    waitlistUrl: https://forms.gle/...       # optional, for status: waitlist (without it: a link to the notify-me form)
+    waitlistUrl: https://forms.gle/...       # optional, for status: waitlist (without it: "opens soon" and the notify-me form)
     note: "Includes recordings for 3 months after the last lesson."
   ```
 
