@@ -50,8 +50,8 @@ an alert with the count. That's far above the class sizes here; bigger classes w
 
 Setup, once, in Vercel (Production):
 - `RESEND_API_KEY`, as for the welcome email;
-- `CRON_SECRET`: any long random string (e.g. from a password manager). Vercel Cron sends it with each
-  run; without it the job does nothing. The schedule is in `vercel.json`.
+- `CRON_SECRET`: any long random string (e.g. from a password manager). Vercel Schedules send it with each
+  run; without it the job does nothing. The schedule is in `vercel.json` (`schedules`, 16:00 UTC).
 
-If sending fails, you get an alert ([alerts.md](alerts.md)). Vercel → project → **Cron Jobs** shows
-the runs and lets you run it by hand.
+If sending fails, you get an alert ([alerts.md](alerts.md)). Vercel → project → **Schedules** →
+`session-reminders` shows the runs, and **Run Schedule** runs it by hand.
