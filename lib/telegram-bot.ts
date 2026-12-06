@@ -75,11 +75,13 @@ async function recoverFromFailure(update: Update, deps: BotDeps): Promise<void> 
 async function onMessage(msg: NonNullable<Update["message"]>, deps: BotDeps): Promise<void> {
   if (msg.chat.type !== "private" || !msg.from || msg.from.is_bot) return;
   const text = msg.text?.trim() ?? "";
-  if (!text.startsWith("/start")) {
+  const token = text.startsWith("/start") ? text.split(/\s+/)[1] : undefined;
+  // Anything but /start with a link token (a message, or a bare /start from Telegram's Start button):
+  // explain how to join instead of calling it an expired link.
+  if (!token) {
     await deps.call("sendMessage", { chat_id: msg.chat.id, text: "To join a course group, open the course page on the site and press “Join the Telegram group”." });
     return;
   }
-  const token = text.split(/\s+/)[1];
   const userId = verifyStartToken(deps.linkSecret, token, deps.nowSeconds());
   if (!userId) {
     await deps.call("sendMessage", { chat_id: msg.chat.id, text: "This link has expired or isn't valid. Open the course page again and press “Join the Telegram group”." });

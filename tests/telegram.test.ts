@@ -89,6 +89,14 @@ describe("telegram bot (#97)", () => {
     assert.match(String(f.calls.at(-1)!.body.text), /Investing basics: https:\/\/t\.me\/\+personal/);
   });
 
+  it("a bare /start (Telegram's Start button) explains how to join, not that a link expired", async () => {
+    const f = fakeDeps({}, {});
+    await handleUpdate(start("/start"), f.deps);
+    assert.equal(f.saved.length, 0);
+    assert.equal(f.calls.length, 1);
+    assert.match(String(f.calls[0]!.body.text), /open the course page on the site/);
+  });
+
   it("/start with a bad or expired token links nothing", async () => {
     const f = fakeDeps({}, {});
     await handleUpdate(start("/start nope"), f.deps);
