@@ -44,9 +44,9 @@ Keep the sandbox keys for Preview deployments if you want to keep testing there.
 In `vchernoy/investing-courses`, `content/offerings/investing-basics-next/offering.yaml`:
 
 - `visibility: public` when you want it listed on the home page and on everyone's dashboard. `unlisted` keeps it link-only, shown to admins with a mark.
-- `published: true`.
 - `enrollment.amount` (and `access.course`) as you want to sell it.
 - Lesson dates: `opensAt:` per lesson, or `draft: true` until a lesson is ready ([Content layout](./content-layout.md#draft-and-scheduled-pages)).
+- Live sessions: a `live:` block per lesson (`at` with an offset, `duration`, `topics`, `zoom`). Without it there is no calendar, no "Next live session" banner and no Zoom block. Add `liveReminders: true` for the reminder emails the day before ([student emails](./student-emails.md#reminders-the-day-before-a-live-session)).
 - The sales site `content/sites/investing-for-beginners/site.yaml`: `visibility: public` if it should be listed.
 
 Changes go live with the next deploy (the scheduled check runs every 15 minutes).

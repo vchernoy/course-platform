@@ -1,12 +1,12 @@
 # Course platform
 
-Git-backed LMS prototype: each **offering** is `content/offerings/<slug>/` with `offering.yaml` and lesson MDX. Student UI uses Next.js App Router, Clerk, and a YAML email allowlist — no database.
+Git-backed LMS: each **offering** is `content/offerings/<slug>/` with `offering.yaml` and lesson MDX. Student UI uses Next.js App Router and Clerk. There is no database: students, admins and paid enrollments are YAML files in Git; drafts are in Vercel Blob, progress in Clerk user metadata, and checkout credit holds in KV (Upstash).
 
 ## Architecture (summary)
 
 - **Content:** YAML defines modules and lesson slugs; `.mdx` files hold lesson bodies ([content layout](docs/content-layout.md)).
 - **Rendering:** Lessons compiled with [`next-mdx-remote/rsc`](https://github.com/hashicorp/next-mdx-remote); KaTeX for math ([MDX authoring](docs/mdx-authoring.md)).
-- **Routes:** Public **`/p/[slug]`** when offering `visibility` allows; public **`/s/[siteSlug]`** for simple sites when `site.yaml` allows; private **`/dashboard`** and **`/offerings/*`** require Clerk + [`config/students.yaml`](config/students.yaml) ([auth and visibility](docs/auth-and-visibility.md)). Admin URLs (see Key URLs) require Clerk + [`config/admins.yaml`](config/admins.yaml) **offering scopes** and **optional site scopes** ([admin authoring](docs/admin-authoring.md)).
+- **Routes:** Public **`/p/[slug]`** when offering `visibility` allows; public **`/s/[siteSlug]`** for simple sites when `site.yaml` allows; private **`/dashboard`** requires sign-in; **`/offerings/*`** require Clerk + access ([`config/students.yaml`](config/students.yaml), a paid enrollment or a household place) ([auth and visibility](docs/auth-and-visibility.md)). Admin URLs (see Key URLs) require Clerk + [`config/admins.yaml`](config/admins.yaml) **offering scopes** and **optional site scopes** ([admin authoring](docs/admin-authoring.md)).
 - **Assets:** `/api/offering-assets/...` streams files under `assets/` after the same auth checks as lessons ([architecture](docs/architecture.md)).
 
 Portal chrome: [`PortalHeader`](components/portal/PortalHeader.tsx), [`PortalBreadcrumbs`](components/portal/PortalBreadcrumbs.tsx), [`app/offerings/[offeringSlug]/layout.tsx`](app/offerings/%5BofferingSlug%5D/layout.tsx).
@@ -49,6 +49,15 @@ Open [http://localhost:3000](http://localhost:3000). In dev, offering footers ma
 | [docs/selling-a-course.md](docs/selling-a-course.md) | Paid enrollment: platform Stripe checkout with automatic enrollment, or a payment link; public course page, access length, extending access |
 | [docs/video-bunny.md](docs/video-bunny.md) | Lesson recordings on Bunny Stream: library setup, signed playback, checks, cost |
 | [docs/content-sources.md](docs/content-sources.md) | `config/sources.yaml`: customers, and the public and private repos their users and content come from |
+| [docs/go-live.md](docs/go-live.md) | Go-live checklist |
+| [docs/discounts.md](docs/discounts.md) | Discounts and discount codes |
+| [docs/household.md](docs/household.md) | Household members |
+| [docs/student-emails.md](docs/student-emails.md) | Emails to students |
+| [docs/email-list.md](docs/email-list.md) | Email list (Kit): "notify me about the next class" |
+| [docs/telegram.md](docs/telegram.md) | Telegram group for a stream |
+| [docs/help-questions.md](docs/help-questions.md) | Help page and students' questions |
+| [docs/alerts.md](docs/alerts.md) | Alerts: hear about problems before students do |
+| [docs/e2e-stripe.md](docs/e2e-stripe.md) | End-to-end checkout test (Stripe sandbox) |
 
 ## Scripts
 
@@ -64,8 +73,9 @@ Open [http://localhost:3000](http://localhost:3000). In dev, offering footers ma
 ## Current status / scope
 
 - Users and content come from any number of public and private repos per customer, listed in [`config/sources.yaml`](config/sources.yaml) and combined at build time ([content sources](docs/content-sources.md)).
-- Auth: Clerk + local YAML (`students.yaml` for learners, `admins.yaml` for read-only admin UI — **offering scopes** per row and **optional site scopes**).
+- Auth: Clerk + YAML (`students.yaml` for learners; `admins.yaml` for the admin UI with owner, editor and viewer roles — **offering scopes** per row and **optional site scopes**). Owners grant access, credits, discount codes and refunds; owners and editors save drafts and publish.
 - Filesystem-backed marketing/simple **sites** at **`/s/...`** (`content/sites/`); admin listing under **`/admin/sites`**.
 - Offering-scoped lesson search under `/offerings/.../search`.
-- No payments (Stripe), Telegram, or durable Git-backed drafts yet; **Phase 3A–3B** support **Save draft** via **`DRAFT_BACKEND`** (`local` filesystem under `.data/drafts`, or **`blob`** with **Vercel Blob** on production). **Publish locally** remains filesystem-only under `content/` (blocked on Vercel — future GitHub publish) ([admin authoring](docs/admin-authoring.md)).
+- Payments: Stripe Checkout; the webhook writes the enrollment to the customer's users repository ([selling a course](docs/selling-a-course.md)). Telegram groups per stream ([telegram](docs/telegram.md)).
+- Drafts: **Save draft** via **`DRAFT_BACKEND`** (`local` filesystem under `.data/drafts`, or **`blob`** with **Vercel Blob** on production). **Publish** commits to the content repository when its source has `publish.tokenEnv`; otherwise it writes under `content/`, which works only off Vercel ([admin authoring](docs/admin-authoring.md)).
 - `published` in `offering.yaml` is metadata-only at runtime.
