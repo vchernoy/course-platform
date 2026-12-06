@@ -134,7 +134,11 @@
 .active-document math[display="block"] { display: block math; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
 .active-document math { font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", math, serif; }
 .active-document output { font-variant-numeric: tabular-nums; }
-.active-document table { margin-block: 0 1rem; }
+/* A wide ActiveMD table (a year-by-year schedule) scrolls sideways inside the column. Cells break
+   only at spaces: the inherited `anywhere` would let a column shrink to one character and split
+   numbers like "$10,000" in the middle. */
+.active-document table { display: block; max-width: 100%; overflow-x: auto; margin-block: 0 1rem; }
+.active-document th, .active-document td { overflow-wrap: normal; }
 
 /* Optional Russian explanations (lib/ru-notes.ts): hidden unless the reader switched them on.
    Colors derive from the surrounding text (currentColor), so every style (Chalkboard, Notebook, …)

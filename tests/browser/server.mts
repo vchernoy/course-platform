@@ -1,5 +1,6 @@
 // Test-only isolated host: no Clerk, learner routes, private config or production data.
 import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
 import { build } from "esbuild";
 import { renderActive } from "@vchernoy/remark-active";
 import { createRequire } from "node:module";
@@ -23,6 +24,10 @@ questions:
     unit: dollars
 `));
 const html = renderActive(readActiveDocument("investing-basics-2026-05", "../assets/compound-interest.md"), { locale: "en-US" }).html;
+// The platform's own one-line `.active-document` rules from globals.css, for layout checks.
+const activeCss = readFileSync("app/globals.css", "utf8").split("\n").filter(line => line.startsWith(".active-document")).join("\n");
+const wideRow = (age: number) => `| ${age} | $10,000 | 1 | 1 | $10,450 | $227,996 | $275,935 | $207,875 | $41,024 |`;
+const wideTable = renderActive(["| age | income | dependent | 8615 | standard deduction | balance before conversion | Roth Conversion | taxable | tax |", "|" + "---|".repeat(9), ...[18, 19, 23].map(wideRow)].join("\n"), { locale: "en-US" }).html;
 async function start() {
 const bundle = await build({ entryPoints: ["tests/browser/entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
 const persistBundle = await build({ entryPoints: ["tests/browser/persist-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
@@ -40,6 +45,11 @@ createServer((req, res) => {
   if (req.url?.startsWith("/persist")) {
     res.setHeader("Content-Type", "text/html");
     res.end('<!doctype html><meta name="viewport" content="width=device-width"><div id="root"></div><script type="application/json" id="payload">' + JSON.stringify(html).replace(/</g, "\\u003c") + '</script><script type="module" src="/persist.js"></script>');
+    return;
+  }
+  if (req.url === "/wide-table") {
+    res.setHeader("Content-Type", "text/html");
+    res.end('<!doctype html><meta name="viewport" content="width=device-width"><style>body{margin:0;padding:16px;font:16px sans-serif}' + activeCss + '</style><main style="max-width:640px"><div class="active-document">' + wideTable + '</div></main>');
     return;
   }
   if (req.url === "/bundle.js") { res.setHeader("Content-Type", "text/javascript"); res.end(bundle.outputFiles[0].text); return; }
