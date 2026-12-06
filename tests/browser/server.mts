@@ -32,6 +32,11 @@ const wideTable = renderActive(["| age | income | dependent | 8615 | standard de
 async function start() {
 const bundle = await build({ entryPoints: ["tests/browser/entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
 const persistBundle = await build({ entryPoints: ["tests/browser/persist-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
+// The admin editor with every server action throwing; esbuild swaps the action modules for stubs.
+const stub = { name: "editor-failure-stubs", setup(b: import("esbuild").PluginBuild) {
+  b.onResolve({ filter: /^(@\/lib\/(admin-preview-(site|lesson)-action|draft-(site|lesson)-actions)|next\/navigation)$/ }, () => ({ path: new URL("./editor-failure-stubs.ts", import.meta.url).pathname }));
+} };
+const editorBundle = await build({ entryPoints: ["tests/browser/editor-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", plugins: [stub], define: { "process.env.NODE_ENV": '"development"' } });
 const selfTestBundle = await build({ entryPoints: ["tests/browser/self-test-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
 createServer((req, res) => {
   // Some browser builds ask for a favicon; answer it so their console stays free of 404s.
@@ -46,6 +51,12 @@ createServer((req, res) => {
   if (req.url?.startsWith("/persist")) {
     res.setHeader("Content-Type", "text/html");
     res.end('<!doctype html><meta name="viewport" content="width=device-width"><div id="root"></div><script type="application/json" id="payload">' + JSON.stringify(html).replace(/</g, "\\u003c") + '</script><script type="module" src="/persist.js"></script>');
+    return;
+  }
+  if (req.url === "/editor.js") { res.setHeader("Content-Type", "text/javascript"); res.end(editorBundle.outputFiles[0].text); return; }
+  if (req.url === "/editor") {
+    res.setHeader("Content-Type", "text/html");
+    res.end('<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module" src="/editor.js"></script>');
     return;
   }
   if (req.url === "/formatted-inputs") {
