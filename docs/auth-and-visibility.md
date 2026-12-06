@@ -46,7 +46,7 @@ Restart `npm run dev` after changing `.env.local`.
 - Legacy **`courses`** array is accepted and normalized to **`offerings`**.
 - Emails are trimmed and compared case-insensitively.
 - [`getCurrentUserEmail`](../lib/authz.ts) uses the Clerk primary email when it is verified, else the first verified email; an unverified address never grants access ([`lib/verified-email.ts`](../lib/verified-email.ts), also used by the calendar feed).
-- [`canAccessOffering`](../lib/authz.ts) gates `/offerings/*` layouts and asset API access.
+- [`canAccessOffering`](../lib/authz.ts) answers "is this email enrolled" (a `students.yaml` row, a paid enrollment record or a household place). Course pages, their layout and the asset API use [`canViewOffering`](../lib/authz.ts), which builds on it ([Owners and editors on course pages](#owners-and-editors-on-course-pages)).
 
 No database sync: edit YAML and reload.
 
@@ -54,7 +54,7 @@ No database sync: edit YAML and reload.
 
 ### `/s/[siteSlug]`, `/s/[siteSlug]/[pageSlug]`
 
-- Not behind Clerk middleware — anonymous requests reach the route handler ([`middleware.ts`](../middleware.ts) does not match `/s/*`).
+- No sign-in required — anonymous requests reach the page. Clerk middleware runs on `/s/*` (its matcher covers every page path), but `/s/*` is not in its protected routes, so it never calls `auth.protect()` there ([Middleware](#middleware)).
 - Each page and its metadata check the viewer with [`sitePageView`](../lib/site-access.ts) (#73): `draft` / `opensAt` (site or page) admit only the site's team (`canAdminAccessSite`: owners, editors, viewers); `private` admits the team plus `sharedWith` emails (signed in with Clerk); `public` and `unlisted` admit everyone. Anyone else → **404**. Omitted visibility is private. Rules and examples: [Content layout — Who sees a site and its pages](./content-layout.md#who-sees-a-site-and-its-pages).
 - Not public or not open: page metadata sets **`robots: noindex, nofollow`** (same pattern as `/p`).
 - Anonymous visitors cost no Clerk user lookup ([`currentSiteViewer`](../lib/site-viewer.ts) reads the session first).
@@ -62,14 +62,15 @@ No database sync: edit YAML and reload.
 
 ### `/p/[offeringSlug]`
 
-- Not behind Clerk middleware ([`middleware.ts`](../middleware.ts) excludes `/p/*` from `auth.protect()`).
+- No sign-in required: Clerk middleware runs, but `/p/*` is not a protected route, so there is no `auth.protect()` ([`middleware.ts`](../middleware.ts)).
 - Renders only if [`isPublicOfferingLanding`](../lib/offerings.ts) is true (`visibility` is `public` or `unlisted`).
 - Response body uses **`offering.yaml` metadata only** — module and lesson **titles**, not `.mdx` bodies.
 
 ### `/dashboard`, `/offerings/*`, legacy `/courses/*`
 
 - Middleware requires signed-in user.
-- Offering layout additionally calls `canAccessOffering`; mismatch yields **403** ([`app/forbidden.tsx`](../app/forbidden.tsx)).
+- `/dashboard` needs only a signed-in user; it lists the offerings that user may open.
+- The offering layout ([`app/offerings/[offeringSlug]/layout.tsx`](../app/offerings/%5BofferingSlug%5D/layout.tsx)) calls [`requireOfferingAccess`](../lib/authz.ts), which uses `canViewOffering`: enrolled (`canAccessOffering`, or the short post-payment grant) once the offering is open, or an owner/editor of it. Otherwise **403** ([`app/forbidden.tsx`](../app/forbidden.tsx)); an editor in "view as visitor" mode goes to `/p/<slug>`. Each page under it (lesson, help, search) calls `requireOfferingAccess` too, because Next.js can render a page without re-running its layout.
 
 ### Dashboard
 
@@ -160,7 +161,7 @@ friends:
 
 ## Middleware
 
-[`middleware.ts`](../middleware.ts) uses `createRouteMatcher` for `/offerings(.*)`, `/dashboard(.*)`, `/courses(.*)`, `/admin(.*)` and runs `auth.protect()` on those paths only.
+[`middleware.ts`](../middleware.ts) is Clerk's `clerkMiddleware`. Its `config.matcher` runs it on every path except `_next` internals and paths with a dot (static files), plus `/` and all `/api` routes, so `auth()` works in pages and route handlers everywhere. Inside it, `isProtectedRoute` (`createRouteMatcher` for `/offerings(.*)`, `/dashboard(.*)`, `/courses(.*)`, `/admin(.*)`) decides where it runs `auth.protect()`, which sends anonymous visitors to sign-in. Other paths (`/`, `/p/*`, `/s/*`, `/api/*`) are not protected there; each page or route handler checks access itself. The middleware also records referral clicks on `/p/<slug>?ref=…` ([discounts](./discounts.md)).
 
 ## Security boundaries
 
