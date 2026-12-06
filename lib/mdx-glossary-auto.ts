@@ -46,7 +46,8 @@ function matcherFor(glossary: Glossary): Matcher | null {
   if (!names.length) return null;
   // Longest first, so "exchange-traded fund" wins over "exchange" at the same place.
   const sorted = [...new Set(names)].sort((a, b) => b.length - a.length);
-  const alternatives = sorted.map((n) => `${namePattern(n)}(?:'?s|es)?`);
+  // Plurals: "ETFs", "bonds", "taxes", and consonant + y → "ies" ("securities", "equities").
+  const alternatives = sorted.map((n) => (/[^aeiou]y$/i.test(n) ? `${namePattern(n.slice(0, -1))}(?:y|ies)` : `${namePattern(n)}(?:'?s|es)?`));
   // Whole words, and not part of a hyphenated word: "term" isn't found in "long-term", nor
   // "interest" in "high-interest".
   const before = `(?<![\\p{L}\\p{N}])(?<![\\p{L}\\p{N}][${DASHES}])`;
