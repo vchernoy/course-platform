@@ -10,5 +10,5 @@ export async function sendTestAlertAction(): Promise<void> {
   const email = await getCurrentUserEmail();
   if (!isAnyOfferingOwner(email)) redirect("/admin");
   const sent = await sendAlert({ title: "Test alert", details: { Note: "Sent from the admin page to check that alerts arrive. Nothing is wrong." } });
-  redirect(`/admin?alert=${sent.length ? sent.join("+") : "none"}`);
+  redirect(`/admin?alert=${sent.length ? sent.join(",") : "none"}`);
 }
