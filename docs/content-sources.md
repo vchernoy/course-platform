@@ -188,4 +188,4 @@ Or point a `dir:` source at a checkout you already have (for example `dir: ../in
 
 ## Admin editing
 
-**Local publish** in `/admin` writes into whichever source holds the offering or site. For a cloned GitHub source that's the throw-away copy in `external-content/`, so use a `dir:` source pointing at a real checkout when editing locally. On Vercel, local publish is disabled as before. Publishing to GitHub is tracked in #19.
+**Local publish** in `/admin` writes into whichever source holds the offering or site. For a cloned GitHub source that's the throw-away copy in `external-content/`, so use a `dir:` source pointing at a real checkout when editing locally. On Vercel, local publish is disabled; a source with `publish.tokenEnv` publishes as commits instead ([admin authoring](admin-authoring.md)).
