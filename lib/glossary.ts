@@ -11,6 +11,10 @@
  *       note: Фонд, который торгуется на бирже как акция; внутри сразу много компаний.  # optional
  *       section: Funds                 # heading in <Glossary /> (optional)
  *       lesson: lesson-03-funds        # the lesson that explains it (optional)
+ *       auto: false                    # only with <Term>, not found in the text by itself (optional);
+ *                                      # or a list: only these names are found by themselves, e.g. [stock]
+ *
+ * The first mention of each term on a lesson page is marked automatically (lib/mdx-glossary-auto.ts).
  */
 import fs from "fs";
 import path from "path";
@@ -25,6 +29,11 @@ export type GlossaryTerm = {
   note?: string;
   section?: string;
   lesson?: string;
+  /**
+   * Which names are found in the text automatically (lib/mdx-glossary-auto.ts): all (default),
+   * none (false: only by hand with <Term>), or the listed ones.
+   */
+  auto?: false | string[];
 };
 
 export type Glossary = { terms: GlossaryTerm[] };
@@ -81,6 +90,17 @@ export function validateGlossaryContent(raw: unknown): Glossary {
     if (r.lesson !== undefined && r.lesson !== null) {
       if (typeof r.lesson !== "string" || !isSafeSlug(r.lesson.trim())) throw new Error(`glossary.yaml: ${w}.lesson must be a lesson slug`);
       out.lesson = r.lesson.trim();
+    }
+    if (r.auto !== undefined && r.auto !== null) {
+      if (r.auto === false) out.auto = false;
+      else if (Array.isArray(r.auto)) {
+        const own = new Set([en, ...also].map(termKey));
+        out.auto = r.auto.map((a, j) => {
+          const name = text(a, `${w}.auto[${j}]`, 120, true)!;
+          if (!own.has(termKey(name))) throw new Error(`glossary.yaml: ${w}.auto[${j}] "${name}" must be one of this term's names (en or also)`);
+          return name;
+        });
+      } else if (r.auto !== true) throw new Error(`glossary.yaml: ${w}.auto must be true, false or a list of this term's names`);
     }
     for (const name of [en, ...also]) {
       const k = termKey(name);

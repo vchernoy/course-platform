@@ -23,6 +23,7 @@ import { SelfTest } from "@/components/mdx/SelfTest";
 import { createLessonVideoPlayer } from "@/components/mdx/VideoPlayer";
 import { createGlossaryComponents } from "@/components/mdx/Term";
 import { EMPTY_GLOSSARY, loadOfferingGlossary, type Glossary } from "@/lib/glossary";
+import { remarkGlossaryTerms } from "@/lib/mdx-glossary-auto";
 import { rewriteLessonAssetUrls } from "@/lib/offering-assets";
 import { remarkCalloutDirectives } from "@/lib/mdx-callouts";
 import { remarkRuNotes } from "@/lib/mdx-ru-notes";
@@ -77,10 +78,21 @@ export function lessonRemarkPlugins() {
   return [[remarkGfm, { singleTilde: false }], remarkActiveBlocks, remarkSelfTestBlocks, remarkDirective, remarkColonText, remarkRuNotes, remarkCalloutDirectives, remarkMath] as const;
 }
 
-function lessonMdxOptions(): NonNullable<MDXRemoteProps["options"]> {
+/** The course's glossary, or none when glossary.yaml is broken (logged; terms show as plain text). */
+function glossaryFor(offeringSlug: string): Glossary {
+  try {
+    return loadOfferingGlossary(offeringSlug);
+  } catch (e) {
+    console.error(`[glossary] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
+    return EMPTY_GLOSSARY;
+  }
+}
+
+function lessonMdxOptions(glossary: Glossary = EMPTY_GLOSSARY): NonNullable<MDXRemoteProps["options"]> {
   return {
     mdxOptions: {
-      remarkPlugins: [...lessonRemarkPlugins()] as NonNullable<NonNullable<MDXRemoteProps["options"]>["mdxOptions"]>["remarkPlugins"],
+      // Last: glossary terms are found in the text once callouts, notes and math are in place.
+      remarkPlugins: [...lessonRemarkPlugins(), remarkGlossaryTerms(glossary)] as NonNullable<NonNullable<MDXRemoteProps["options"]>["mdxOptions"]>["remarkPlugins"],
       rehypePlugins: [
         // First: HTML typed into MDX is limited before other plugins add their own markup (#88).
         rehypeMdxHtmlAllowlist,
@@ -153,13 +165,7 @@ function lessonMdxComponents(
   const VideoPlayerMdx = createLessonVideoPlayer(videos, offeringSlug, recordings);
   const ResourceLinkMdx = createOfferingResourceLink(resources, offeringSlug);
   const LessonMdxAnchor = createMdxAnchor(offeringSlug);
-  let glossary: Glossary = EMPTY_GLOSSARY;
-  try {
-    glossary = loadOfferingGlossary(offeringSlug);
-  } catch (e) {
-    // A broken glossary.yaml shows terms as plain text rather than breaking the lesson.
-    console.error(`[glossary] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
-  }
+  const glossary = glossaryFor(offeringSlug);
 
   return {
     ...createGlossaryComponents(offeringSlug, glossary),
@@ -224,7 +230,7 @@ export async function compileLessonMdxContent(params: CompileLessonMdxParams): P
 
   const { content } = await compileMDX({
     source: mdxSource,
-    options: lessonMdxOptions(),
+    options: lessonMdxOptions(glossaryFor(offeringSlug)),
     components: lessonMdxComponents(offeringSlug, videos, resources, recordings) as ComponentProps<
       typeof MDXProvider
     >["components"],
@@ -284,7 +290,7 @@ export async function compileLessonMdxContentForHtmlPreview(
 
   const { content } = await compileMDX({
     source: mdxSource,
-    options: lessonMdxOptions(),
+    options: lessonMdxOptions(glossaryFor(offeringSlug)),
     components: lessonMdxComponentsForHtmlPreview(offeringSlug, videos, resources) as ComponentProps<
       typeof MDXProvider
     >["components"],

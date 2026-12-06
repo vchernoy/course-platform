@@ -23,6 +23,10 @@ describe("course glossary", () => {
     expect(() => validateGlossaryContent({ terms: [{ en: "ETF", ru: "a" }, { en: "fund", also: ["etf"], ru: "b" }] })).toThrow(/already used/);
     expect(() => validateGlossaryContent({ terms: [{ en: "a", ru: "b", lesson: "../x" }] })).toThrow(/lesson slug/);
     expect(() => validateGlossaryContent({ terms: "nope" })).toThrow(/list/);
+    expect(validateGlossaryContent({ terms: [{ en: "term", ru: "срок", auto: false }] }).terms[0]!.auto).toBe(false);
+    expect(() => validateGlossaryContent({ terms: [{ en: "a", ru: "b", auto: "no" }] })).toThrow(/auto/);
+    expect(validateGlossaryContent({ terms: [{ en: "stock", also: ["share"], ru: "акция", auto: ["Stock"] }] }).terms[0]!.auto).toEqual(["Stock"]);
+    expect(() => validateGlossaryContent({ terms: [{ en: "stock", ru: "акция", auto: ["bond"] }] })).toThrow(/one of this term's names/);
   });
 
   it("finds a term by any name, ignoring case and plurals", () => {
@@ -70,5 +74,92 @@ describe("course glossary", () => {
   it("renders in the admin HTML preview (no hooks)", async () => {
     const r = await serializeLessonMdxPreviewHtml({ offeringSlug: "investing-basics-2026-05", source: "A **<Term>stock</Term>** here.", videos: {}, resources: {} });
     expect(r).toEqual({ ok: true, html: expect.stringContaining("data-term-missing") });
+  });
+});
+
+describe("glossary terms marked automatically", () => {
+  const g = validateGlossaryContent({
+    terms: [
+      { en: "exchange-traded fund", also: ["ETF"], ru: "биржевой фонд" },
+      { en: "stock exchange", also: ["exchange"], ru: "биржа" },
+      { en: "bond", ru: "облигация" },
+      { en: "stock", also: ["share"], ru: "акция", auto: ["stock"] },
+      { en: "interest", ru: "процентный доход" },
+      { en: "asset-backed security", also: ["ABS"], ru: "ценная бумага, обеспеченная активами" },
+      { en: "term", ru: "срок обращения", auto: false },
+      { en: "price–earnings ratio", also: ["P/E ratio", "P/E"], ru: "цена/прибыль" },
+    ],
+  });
+  const render = async (source: string) => {
+    const { compileMDX } = await import("next-mdx-remote/rsc");
+    const { lessonRemarkPlugins } = await import("../lib/mdx-lesson-compile");
+    const { remarkGlossaryTerms } = await import("../lib/mdx-glossary-auto");
+    const { content } = await compileMDX({
+      source,
+      options: { mdxOptions: { remarkPlugins: [...lessonRemarkPlugins(), remarkGlossaryTerms(g)] as never } },
+      components: {
+        Term: ({ of, children }: { of?: string; children?: React.ReactNode }) => <mark data-of={of ?? ""}>{children}</mark>,
+        Callout: ({ children }: { children?: React.ReactNode }) => <aside>{children}</aside>,
+      },
+    });
+    return renderToStaticMarkup(content);
+  };
+
+  it("marks the first mention of each term only, in plural and any case", async () => {
+    const html = await render("Buy ETFs. An ETF again. Exchange-Traded  Funds too.\n\nA Bond and bonds.");
+    expect(html).toContain('<mark data-of="exchange-traded fund">ETFs</mark>');
+    expect(html.match(/<mark/g)).toHaveLength(2);
+    expect(html).toContain('<mark data-of="bond">Bond</mark>');
+  });
+
+  it("not inside hyphenated words; auto: [names] limits the names found", async () => {
+    const html = await render("High-interest debt. Share of the result. Interest-bearing. Pay interest. Buy a stock.");
+    expect(html.match(/data-of="interest"/g)).toHaveLength(1);
+    expect(html).toContain('Pay <mark data-of="interest">interest</mark>');
+    expect(html).not.toContain(">Share</mark>");
+    expect(html).toContain('<mark data-of="stock">stock</mark>');
+  });
+
+  it("longest name wins; abbreviations only in capitals; auto: false and P/E", async () => {
+    const html = await render("The exchange-traded fund trades on an exchange. Do abs count? ABS do. Long term. The P/E ratio is 20.");
+    expect(html).toContain('<mark data-of="exchange-traded fund">exchange-traded fund</mark>');
+    expect(html).toContain('<mark data-of="stock exchange">exchange</mark>');
+    expect(html).not.toContain(">abs</mark>");
+    expect(html).toContain('<mark data-of="asset-backed security">ABS</mark>');
+    expect(await render("Some asset-backed securities.")).toContain('<mark data-of="asset-backed security">asset-backed securities</mark>');
+    expect(await render("An ETF's holdings.")).toContain('<mark data-of="exchange-traded fund">ETF</mark>&#x27;s holdings');
+    expect(html).not.toContain(">term</mark>");
+    expect(html).toContain('<mark data-of="price–earnings ratio">P/E ratio</mark>');
+  });
+
+  it("skips headings, links, code, Russian notes and hand-marked terms; works in callouts and tables", async () => {
+    const html = await render(
+      [
+        "## Bonds",
+        "",
+        "[ETF](https://example.com) and `ETF`.",
+        "",
+        ":::ru",
+        "ETF по-русски",
+        ":::",
+        "",
+        "<Term of=\"bond\">bonds</Term> here, bond there.",
+        "",
+        ":::tip",
+        "An ETF in a tip.",
+        ":::",
+        "",
+        "| A | B |",
+        "| --- | --- |",
+        "| ABS | x |",
+      ].join("\n")
+    );
+    expect(html).toMatch(/<h2[^>]*>Bonds<\/h2>/);
+    expect(html).toContain('<a href="https://example.com">ETF</a>');
+    expect(html).toContain("<code>ETF</code>");
+    expect(html).toContain("ETF по-русски");
+    expect(html.match(/data-of="bond"/g)).toHaveLength(1);
+    expect(html).toContain('<aside><p>An <mark data-of="exchange-traded fund">ETF</mark> in a tip.</p></aside>');
+    expect(html).toContain('<td><mark data-of="asset-backed security">ABS</mark></td>');
   });
 });
