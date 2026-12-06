@@ -59,6 +59,12 @@ export type AdminMdxDraftEditorProps =
       helpText: string;
     };
 
+/** A server action that threw or never answered (timeout, network, deploy) instead of returning an error. */
+function failureMessage(what: string, err: unknown): string {
+  const detail = err instanceof Error && err.message ? ` (${err.message})` : "";
+  return `${what} failed${detail}. Reload the page to see what was saved, then try again.`;
+}
+
 export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
   const {
     initialSource,
@@ -85,6 +91,11 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
     draftStatus.isStale ||
     draftStatus.baseHash === null;
 
+  function showFailure(err: unknown) {
+    setNoticeTone("err");
+    setNotice(failureMessage("The server request", err));
+  }
+
   function runPreview() {
     setNotice(null);
     startTransition(() => {
@@ -92,7 +103,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
         props.variant === "lesson"
           ? previewLessonMdxAction(props.offeringSlug, props.lessonSlug, mdx)
           : previewSiteMdxAction(props.siteSlug, props.pageSlug, mdx);
-      void promise.then(setPreview);
+      void promise.then(setPreview, (err: unknown) => setPreview({ ok: false, error: failureMessage("Preview", err) }));
     });
   }
 
@@ -112,7 +123,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
         setNoticeTone("ok");
         setNotice("Draft saved (not published).");
         router.refresh();
-      });
+      }, showFailure);
     });
   }
 
@@ -135,7 +146,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
         setNoticeTone("ok");
         setNotice("Draft discarded. Showing published source.");
         router.refresh();
-      });
+      }, showFailure);
     });
   }
 
@@ -165,7 +176,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
         setNoticeTone("ok");
         setNotice(r.message ?? "Published locally: content MDX updated and draft removed.");
         router.refresh();
-      });
+      }, showFailure);
     });
   }
 
