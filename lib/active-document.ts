@@ -3,12 +3,15 @@ import path from "node:path";
 import { assertSafeAssetSegments, assertSafeSlug } from "./slug";
 import { containedFileRealPath, offeringDir, siteDir } from "./content-roots";
 
-const MAX_BYTES = 64 * 1024;
+/** Largest ActiveDocument source, in bytes: room for a long multi-year calculator (an ActiveMD
+ * calc block is itself capped at 64K characters) plus its Russian prose. */
+export const ACTIVE_DOCUMENT_MAX_BYTES = 128 * 1024;
+const MAX_BYTES = ACTIVE_DOCUMENT_MAX_BYTES;
 
 /**
  * Read `../assets/<file>.md` from an offering's or site's own assets folder. Server-only; the
  * caller must already have authorized the page. No symlinks inside assets/ (nor assets/ itself),
- * the real path must stay in that folder and its content source, and files are capped at 64 KiB.
+ * the real path must stay in that folder and its content source, and files are capped at 128 KiB.
  */
 function readFromItemAssets(itemDir: string | null, kind: "offering" | "site", source: string): string {
   if (typeof source !== "string" || !source.startsWith("../assets/") || !source.endsWith(".md")) {
@@ -31,10 +34,10 @@ function readFromItemAssets(itemDir: string | null, kind: "offering" | "site", s
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
   try {
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.size > MAX_BYTES) throw new Error("ActiveDocument must be a file of at most 64 KiB");
+    if (!stat.isFile() || stat.size > MAX_BYTES) throw new Error("ActiveDocument must be a file of at most 128 KiB");
     const buffer = Buffer.alloc(MAX_BYTES + 1);
     const size = fs.readSync(fd, buffer, 0, buffer.length, 0);
-    if (size > MAX_BYTES) throw new Error("ActiveDocument exceeds 64 KiB");
+    if (size > MAX_BYTES) throw new Error("ActiveDocument exceeds 128 KiB");
     return buffer.subarray(0, size).toString("utf8");
   } finally {
     fs.closeSync(fd);

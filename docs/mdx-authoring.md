@@ -363,7 +363,7 @@ In a lesson or on a site page, use a **literal string** attribute:
 ```
 
 The source is a UTF-8 Markdown file in that offering's (or, on site pages, that site's) `assets/` directory,
-limited to 64 KiB. Nested safe filenames work; URLs, absolute paths, traversal,
+limited to 128 KiB. Nested safe filenames work; URLs, absolute paths, traversal,
 symlinks and `.mdx` files are rejected. No browser endpoint fetches the source.
 The component inherits the enclosing page's authorization: lessons need an
 enrolled learner or admin; site pages follow the site's visibility (public sites
@@ -476,7 +476,7 @@ editing is safe. Nothing is sent to the server, and admin previews don't remembe
 Each fence is an independent ActiveMD document. Variables do not flow between
 fences, asset-backed documents or surrounding MDX. Inside it, write ActiveMD
 Markdown, controls and math; platform JSX components such as `VideoPlayer` stay
-outside the fence. The same 64 KiB source limit, sanitized renderer and client
+outside the fence. The same 128 KiB source limit, sanitized renderer and client
 lifecycle apply. Diagnostics use line/column positions within the embedded block.
 
 This form works with MDX `blockJS` enabled: code content is passed as a literal
