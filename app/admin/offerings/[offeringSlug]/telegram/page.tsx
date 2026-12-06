@@ -131,7 +131,7 @@ export default async function AdminTelegramPage({ params, searchParams }: Props)
           </Check>
         </ul>
         {apiError ? <p className="mt-3 text-amber-800">Telegram: {apiError}</p> : null}
-        <p className="mt-3 text-zinc-600">In the group&apos;s settings, turn on “Approve new members”, so every join goes through the bot.</p>
+        <p className="mt-3 text-zinc-600">The bot&apos;s invite links ask for approval, so it lets in only the student each link was made for. Don&apos;t share the group&apos;s own invite link: revoke it in the group&apos;s Invite Links. (“Approve new members” only exists for public groups.)</p>
       </section>
 
       <section className="mt-8">

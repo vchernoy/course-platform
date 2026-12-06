@@ -170,7 +170,7 @@ async function onBotMembership(m: NonNullable<Update["my_chat_member"]>, deps: B
   if (m.new_chat_member.status !== "administrator" || (m.chat.type !== "supergroup" && m.chat.type !== "group")) return;
   await deps.call("sendMessage", {
     chat_id: m.chat.id,
-    text: `This group's id is ${m.chat.id}. Put it in the course's offering.yaml:\ntelegram:\n  chatId: "${m.chat.id}"\nand turn on “Approve new members” in the group settings.`,
+    text: `This group's id is ${m.chat.id}. Put it in the course's offering.yaml:\ntelegram:\n  chatId: "${m.chat.id}"\nand don't share the group's own invite link (revoke it in Invite Links): students join through the course page.`,
   });
 }
 
