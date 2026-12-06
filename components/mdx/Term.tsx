@@ -1,4 +1,4 @@
-import { Children, isValidElement, useId, type ReactNode } from "react";
+import { Children, isValidElement, type ReactNode } from "react";
 import { findTerm, glossarySections, type Glossary, type GlossaryTerm } from "@/lib/glossary";
 import { resolveLessonMdxHref } from "@/lib/mdx-internal-links";
 
@@ -20,8 +20,13 @@ function names(t: GlossaryTerm): string {
  * the admin's HTML preview. Browsers without popovers still show the Russian in the tooltip.
  */
 export function createGlossaryComponents(offeringSlug: string, glossary: Glossary) {
+  // Card ids without hooks: the admin preview renders with react-dom/server outside the React
+  // instance of the app, where useId has no dispatcher. A random prefix keeps two compiles on one
+  // page (a lesson and its live note) apart.
+  const prefix = `term-${Math.random().toString(36).slice(2, 8)}`;
+  let count = 0;
   function Term({ children, of }: { children?: ReactNode; of?: string }) {
-    const id = `term-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+    const id = `${prefix}-${++count}`;
     const shown = plainText(children);
     const term = findTerm(glossary, of ?? shown);
     if (!term) {

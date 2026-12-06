@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createGlossaryComponents } from "../components/mdx/Term";
 import { findTerm, glossarySections, validateGlossaryContent } from "../lib/glossary";
 import { compileLessonMdxContent } from "../lib/mdx-lesson-compile";
+import { serializeLessonMdxPreviewHtml } from "../lib/mdx-lesson-preview-serialize";
 
 const glossary = validateGlossaryContent({
   terms: [
@@ -64,5 +65,10 @@ describe("course glossary", () => {
       await compileLessonMdxContent({ offeringSlug: "investing-basics-2026-05", source: "A <Term>stock</Term> here.\n\n<Glossary />", videos: {}, resources: {} })
     );
     expect(html).toContain('<span data-term-missing="">stock</span>');
+  });
+
+  it("renders in the admin HTML preview (no hooks)", async () => {
+    const r = await serializeLessonMdxPreviewHtml({ offeringSlug: "investing-basics-2026-05", source: "A **<Term>stock</Term>** here.", videos: {}, resources: {} });
+    expect(r).toEqual({ ok: true, html: expect.stringContaining("data-term-missing") });
   });
 });
