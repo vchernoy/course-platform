@@ -180,9 +180,12 @@ terms:
     note: Фонд, который торгуется на бирже как акция; внутри сразу много компаний.   # optional
     section: Funds                  # heading in <Glossary /> (optional)
     lesson: lesson-03-funds         # lesson page that explains it: "Подробнее в уроке" (optional)
+    auto: false                     # optional: only marked by hand (see below); or a list of names, e.g. [stock]
 ```
 
-Then in any lesson of the course:
+**Found automatically.** The first mention of each term on a lesson page becomes a term card by itself; later mentions on that page stay plain, and a term marked by hand anywhere on the page isn't marked again. Names match whole words in any case with a plural ending (`ETFs`, `bonds`). Abbreviations in capitals (ETF, IRA) match in capitals only, and parts of hyphenated words are skipped ("term" in "long-term", "interest" in "high-interest"). Headings, links, code, math, Russian/English notes and components other than callouts and details are left alone. For a word that often means something else in the text ("option" as a choice, "Social Security"), set `auto: false`; to find only some of a term's names, list them (`auto: [stock]` keeps "share of the result" plain).
+
+To mark a term by hand (another place on the page, or a term with `auto: false`), in any lesson of the course:
 
 ```mdx
 Most investors start with <Term>ETFs</Term> rather than single <Term of="stock">equities</Term>.
