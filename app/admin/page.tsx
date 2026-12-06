@@ -2,9 +2,8 @@ import Link from "next/link";
 import { isAnyOfferingOwner } from "@/lib/admin-auth";
 import { sendTestAlertAction } from "@/lib/alert-actions";
 import { alertChannels } from "@/lib/alerts";
+import { CHANNEL_LABEL, alertChannelLabels } from "@/lib/alert-labels";
 import { getCurrentUserEmail } from "@/lib/authz";
-
-const CHANNEL_LABEL = { slack: "Slack", email: "email" } as const;
 
 export default async function AdminHomePage({ searchParams }: { searchParams: Promise<{ alert?: string }> }) {
   const owner = isAnyOfferingOwner(await getCurrentUserEmail());
@@ -14,10 +13,8 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Pr
     <main>
       <h1 className="text-2xl font-bold tracking-tight text-zinc-900">Admin</h1>
       <p className="mt-2 max-w-xl text-sm text-zinc-600">
-        Draft editing, preview, and local publish are available for supported offering lessons and site pages.
-        Local filesystem publishing (writes under <code className="text-xs">content/</code> from drafts under{" "}
-        <code className="text-xs">.data/drafts/</code>) is for development and self-hosted setups only—not typical
-        serverless production. Git-backed publishing is planned; see{" "}
+        Edit a course lesson or a site page as a draft, preview it, then publish. Publishing commits the page to
+        the course repository, and it goes live with the next deploy (about 15 minutes). See{" "}
         <span className="font-medium text-zinc-800">docs/admin-authoring.md</span>.
       </p>
       <div className="mt-8 flex flex-wrap gap-3">
@@ -53,7 +50,7 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Pr
           </p>
           {alert ? (
             <p className="mt-2 font-medium text-zinc-900" role="status">
-              {alert === "none" ? "Test alert: nothing was delivered." : `Test alert sent by ${alert.split("+").map((c) => CHANNEL_LABEL[c as keyof typeof CHANNEL_LABEL] ?? c).join(" and ")}.`}
+              {alert === "none" ? "Test alert: nothing was delivered." : `Test alert sent by ${alertChannelLabels(alert).join(" and ")}.`}
             </p>
           ) : null}
           {channels.length ? (
