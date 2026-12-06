@@ -33,6 +33,7 @@ Steps for the owner to take the site from test mode (Clerk development keys, Str
 4. Vercel (Production):
    - `STRIPE_SECRET_KEY` = the live restricted key (`rk_live_…`)
    - `STRIPE_WEBHOOK_SECRET` = the live endpoint's signing secret (`whsec_…`)
+   - `GITHUB_TOKEN_ENROLLMENTS_VCHERNOY` = a fine-grained GitHub token with **Contents: Read and write** on `vchernoy/investing-users` only (the name is `enrollments.tokenEnv` in [`config/sources.yaml`](../config/sources.yaml)). The webhook writes each paid enrollment there. Without it the course page shows "Enrollment opens soon" instead of the pay button ([selling a course](selling-a-course.md#once-per-platform-secrets-go-in-vercel-only-never-in-a-repository-or-chat)).
 5. Redeploy.
 6. Alerts: set up Slack and/or email ([alerts.md](alerts.md)) and press **Send a test alert** on /admin,
    so a payment that can't be recorded reaches you right away, not days later from Stripe.
@@ -40,6 +41,21 @@ Steps for the owner to take the site from test mode (Clerk development keys, Str
 Keep the sandbox keys for Preview deployments if you want to keep testing there.
 
 ## 3. The course
+
+Before the course itself, check that these are set (each once per platform):
+
+- Vercel (Production):
+  - `GITHUB_TOKEN_VCHERNOY_USERS` = the read-only token (**Contents: Read-only**) for the private users and courses repositories; the name is `tokenEnv` in [`config/sources.yaml`](../config/sources.yaml). Without it the build can't read students, enrollments or lessons ([content sources](content-sources.md)).
+  - `RESEND_API_KEY`: welcome emails, the reminders the day before a live session, question notices and alert emails ([student emails](student-emails.md), [alerts](alerts.md)). Without it nothing is emailed.
+  - `CRON_SECRET`: any long random string. Vercel Cron sends it to the daily jobs in [`vercel.json`](../vercel.json) (session reminders, Telegram cleanup); without it they do nothing.
+- GitHub, this repository → Settings → Secrets and variables → Actions, for the scheduled redeploy ([`.github/workflows/redeploy-on-source-change.yml`](../.github/workflows/redeploy-on-source-change.yml); [batched deploys](content-sources.md#batched-deploys-enrollments-students-content)):
+  - `VERCEL_DEPLOY_HOOK` (secret): a Vercel deploy hook for branch `main`;
+  - `SOURCES_READ_TOKEN` (secret): a read-only token for the private source repositories;
+  - `SITE_URL` (variable, optional): defaults to `https://activepress.app`.
+
+  Without them, new enrollments, refunds and content changes in the other repositories don't reach the site until someone redeploys by hand.
+
+The full list of variables is in [`.env.example`](../.env.example).
 
 In `vchernoy/investing-courses`, `content/offerings/investing-basics-next/offering.yaml`:
 
