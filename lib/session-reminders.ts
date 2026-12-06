@@ -1,5 +1,5 @@
 /**
- * "Tomorrow: live session" emails (#62). Once a day (Vercel Cron → /api/cron/session-reminders) the
+ * "Tomorrow: live session" emails (#62). Once a day (Vercel Schedules → /api/cron/session-reminders) the
  * platform emails every enrolled student of an offering with `liveReminders: true` about each live
  * session that starts 12–36 hours later, so with one run a day every session gets exactly one
  * reminder, the day before. Sent through Resend (RESEND_API_KEY); nothing is sent without it.

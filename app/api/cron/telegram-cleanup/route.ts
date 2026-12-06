@@ -13,7 +13,7 @@ function authorized(request: Request, secret: string): boolean {
 }
 
 /**
- * Daily (vercel.json crons): removes from course Telegram groups everyone who has no access to that
+ * Daily (vercel.json schedules): removes from course Telegram groups everyone who has no access to that
  * offering any more (lib/telegram-bot.ts). Bearer CRON_SECRET, like the other cron jobs. Counts only.
  */
 export async function GET(request: Request) {
