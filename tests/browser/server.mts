@@ -26,6 +26,7 @@ questions:
 const html = renderActive(readActiveDocument("investing-basics-2026-05", "../assets/compound-interest.md"), { locale: "en-US" }).html;
 // The platform's own one-line `.active-document` rules from globals.css, for layout checks.
 const activeCss = readFileSync("app/globals.css", "utf8").split("\n").filter(line => line.startsWith(".active-document")).join("\n");
+const formattedInputs = renderActive("```calc\ninput amount = 10000\ninput years = 30\n```\n\n- Amount :edit[Amount]{input=amount format=int}\n- Years :edit[Years]{input=years}\n", { locale: "en-US" }).html;
 const wideRow = (age: number) => `| ${age} | $10,000 | 1 | 1 | $10,450 | $227,996 | $275,935 | $207,875 | $41,024 |`;
 const wideTable = renderActive(["| age | income | dependent | 8615 | standard deduction | balance before conversion | Roth Conversion | taxable | tax |", "|" + "---|".repeat(9), ...[18, 19, 23].map(wideRow)].join("\n"), { locale: "en-US" }).html;
 async function start() {
@@ -45,6 +46,11 @@ createServer((req, res) => {
   if (req.url?.startsWith("/persist")) {
     res.setHeader("Content-Type", "text/html");
     res.end('<!doctype html><meta name="viewport" content="width=device-width"><div id="root"></div><script type="application/json" id="payload">' + JSON.stringify(html).replace(/</g, "\\u003c") + '</script><script type="module" src="/persist.js"></script>');
+    return;
+  }
+  if (req.url === "/formatted-inputs") {
+    res.setHeader("Content-Type", "text/html");
+    res.end('<!doctype html><meta name="viewport" content="width=device-width"><style>body{margin:0;padding:16px;font:16px sans-serif}' + activeCss + '</style><div class="active-document">' + formattedInputs + '</div>');
     return;
   }
   if (req.url === "/wide-table") {
