@@ -58,7 +58,7 @@ A **reference copy** of an all-legacy admins file (same shape as an earlier `con
 
 **Students vs admins:** [`students.yaml`](../config/students.yaml) controls learner access to **`/offerings/*`**. Admin UI uses **`admins.yaml`** only. The same person may appear in both files with different scopes.
 
-**Multi-tenant future:** Today there is a single YAML file and one content tree. Later, **tenant id** can select which repo / DB / bucket backs a `ContentRepository` without changing lesson URLs.
+**Customers and sources:** Several customers can share the platform. Each lists its sources (this repo, GitHub repos, local folders) in [`config/sources.yaml`](../config/sources.yaml); [`lib/sources.ts`](../lib/sources.ts) loads that file and the build combines each customer's `config/` and `content/` ([content sources](./content-sources.md)). Each customer has its own `admins.yaml` and `students.yaml` (merged across its sources), and they apply only to that customer's offerings and sites.
 
 ### Phase 4A: Create / delete published site pages
 
@@ -67,14 +67,14 @@ A **reference copy** of an all-legacy admins file (same shape as an earlier `con
 - **Where:** [`/admin/sites/[siteSlug]`](../app/admin/sites/[siteSlug]/page.tsx) — form to create a page (title, slug, optional **add to navigation**); per-page **Delete** (not **`index`** / home).
 - **What it writes:** `content/sites/<siteSlug>/pages/<slug>.mdx` with a minimal starter body; optional append to **`site.yaml` `navigation`**. **Delete** removes the MDX file and drops a matching **`navigation` `page`** entry if present. **Assets are not deleted.**
 - **Who:** [`canAdminMutateSite`](../lib/admin-auth.ts) plus signed-in user. Evaluated **per assignment** (same site-grant predicate as site access, but **excluding** `viewer` and **excluding** assignments that do not grant this site).
-- **Where it runs:** Local / self-hosted only — same guard as **Publish locally**: [`sitePageFilesystemMutationBlockedReason()`](../lib/drafts/deployment-policy.ts) on Vercel (`VERCEL=1`) returns the same message as blocked local publish (`LOCAL_PUBLISH_BLOCKED_ON_VERCEL_MESSAGE`). Server actions: [`lib/admin-site-page-actions.ts`](../lib/admin-site-page-actions.ts); filesystem helpers: [`lib/admin-site-page-crud.ts`](../lib/admin-site-page-crud.ts).
-- **Out of scope:** No automatic draft cleanup when deleting a published page (orphan drafts remain possible). No GitHub publishing, DB, offering/lesson CRUD, rename, or drag/drop nav reorder.
+- **Where it runs:** Local / self-hosted only — same guard as the filesystem **Publish**: [`sitePageFilesystemMutationBlockedReason()`](../lib/drafts/deployment-policy.ts) on Vercel (`VERCEL=1`) returns the same message as blocked local publish (`LOCAL_PUBLISH_BLOCKED_ON_VERCEL_MESSAGE`). Server actions: [`lib/admin-site-page-actions.ts`](../lib/admin-site-page-actions.ts); filesystem helpers: [`lib/admin-site-page-crud.ts`](../lib/admin-site-page-crud.ts).
+- **Out of scope:** No automatic draft cleanup when deleting a published page (orphan drafts remain possible). No commit to a content repository (unlike draft [Publish](#git-backed-publish)), DB, offering/lesson CRUD, rename, or drag/drop nav reorder.
 
 ## Draft vs published vs preview (today)
 
 | Kind | Storage | Notes |
 |------|---------|-------|
-| **Published lessons** | Git / filesystem (`content/offerings/…/*.mdx`) | Source of truth for learners. **Publish locally** may overwrite **only** that `.mdx` after hash checks — **no Git commit** — **not available on Vercel** (`VERCEL=1`). |
+| **Published lessons** | Git / filesystem (`content/offerings/…/*.mdx`) | Source of truth for learners. **Publish** overwrites **only** that `.mdx` after hash checks: as a **commit** to the content repository when its source has `publish:` ([below](#git-backed-publish)); otherwise a filesystem write, **not available on Vercel** (`VERCEL=1`). |
 | **Published site pages** | Git / filesystem (`content/sites/…/pages/*.mdx`) | Same publish semantics as lessons. |
 | **Per-admin drafts** | **`DraftRepository`** backend ([`createDraftRepository()`](../lib/drafts/index.ts)) | **`DRAFT_BACKEND=local`** (default): **`.data/drafts/`**. **`DRAFT_BACKEND=blob`**: Vercel Blob pathnames `drafts/{offerings|sites}/…/*.mdx`. Same YAML frontmatter + **`baseHash`**. Blob drafts work on **Vercel**; filesystem drafts do **not**. |
 | **Preview-only textarea** | In-memory | **`…/preview`** lesson route starts from **published** Git source each load; does not read `.data` drafts. |
@@ -94,14 +94,14 @@ Frontmatter includes **`updatedAt`**, **`updatedBy`**, **`baseHash`** (hex SHA-2
 
 **Admin routes:**
 
-- **Edit draft (lesson):** `/admin/offerings/[offeringSlug]/lessons/[lessonSlug]/edit` — loads published source unless this admin has a draft; **Save draft** / **Discard draft** touch **only** draft storage; **Publish locally** overwrites **`content/offerings/.../<lesson>.mdx`** when allowed (never on Vercel serverless).
+- **Edit draft (lesson):** `/admin/offerings/[offeringSlug]/lessons/[lessonSlug]/edit` — loads published source unless this admin has a draft; **Save draft** / **Discard draft** touch **only** draft storage; **Publish** (owners) replaces **`content/offerings/.../<lesson>.mdx`**: a commit to the content repository when its source has `publish:`, otherwise a filesystem write (not on Vercel serverless).
 - **Edit draft (site page):** `/admin/sites/[siteSlug]/pages/[pageSlug]/edit` — same semantics for **`content/sites/.../pages/*.mdx`**.
 
 **Preview** compiles the **current textarea** via the same pipelines as learners (then HTML serialization for display — see below).
 
-### Phase 3B: local publish + conflict detection
+### Publish and conflict detection
 
-**Trust boundary:** **`publishLessonDraftLocally`** / **`publishSitePageDraftLocally`** (server actions in [`lib/draft-lesson-actions.ts`](../lib/draft-lesson-actions.ts) / [`lib/draft-site-actions.ts`](../lib/draft-site-actions.ts)) are the **source of truth**. On **Vercel** they reject immediately (filesystem publish unsupported). Elsewhere each request **re-loads** the draft from **`DraftRepository`** and **re-reads** the published MDX from disk, then **only** proceeds if:
+**Trust boundary:** **`publishLessonDraftLocally`** / **`publishSitePageDraftLocally`** (server actions in [`lib/draft-lesson-actions.ts`](../lib/draft-lesson-actions.ts) / [`lib/draft-site-actions.ts`](../lib/draft-site-actions.ts)) are the **source of truth**. When the file's source has no usable `publish:` target, they reject on **Vercel** (filesystem publish unsupported); with one, they commit to the content repository ([below](#git-backed-publish)). Each request **re-loads** the draft from **`DraftRepository`** and **re-reads** the published MDX from disk, then **only** proceeds if:
 
 1. Draft exists for this admin/target.  
 2. Draft has a non-empty **`baseHash`**.  
@@ -109,7 +109,7 @@ Frontmatter includes **`updatedAt`**, **`updatedBy`**, **`baseHash`** (hex SHA-2
 
 Otherwise the action returns an error and **does not write**. The UI may disable **Publish locally** when stale, but **never** rely on client state for safety.
 
-If the check passes, the action writes **draft body only** (plain MDX, **no** YAML frontmatter) to the single target path, then **deletes** the draft via **`DraftRepository`**. It **does not** modify `offering.yaml`, `site.yaml`, `videos.yaml`, `resources.yaml`, assets, or create commits.
+If the check passes, the action writes **draft body only** (plain MDX, **no** YAML frontmatter) to the single target path, then **deletes** the draft via **`DraftRepository`**. It **does not** modify `offering.yaml`, `site.yaml`, `videos.yaml`, `resources.yaml` or assets. With a `publish:` source, the write is one commit of that file to the content repository; otherwise it is a filesystem write.
 
 **Stale** means the published file on disk no longer matches the hash frozen on the draft — e.g. another process edited Git-tracked content. Message shown in UI and server:
 
@@ -148,7 +148,7 @@ Vercel. The site serves the build's clone, so the change goes live with the next
 | **`DatabaseDraftRepository`** | Planned — durable drafts / review workflows. |
 | **`GitHubDraftRepository`** | Planned — branches or PRs. |
 
-Published content remains **Git-tracked** / reproducible for teams that commit after local publish.
+Published content remains **Git-tracked** / reproducible: publish commits to the content repository, or (filesystem publish) the team commits afterwards.
 
 ## Preview implementation: skeleton vs final architecture
 
@@ -179,7 +179,7 @@ Delete the draft
 
 - **Published** content stays **reviewable and reproducible** (PRs, blame, rollback).
 - **Filesystem writes on multi-instance hosts** are insufficient for published content: races, no audit trail.
-- **Operational shape:** a future **Publish** action should produce a **commit** (GitHub API or CI), then deploy from Git.
+- **Operational shape:** **Publish** produces a **commit** through the GitHub Contents API when the source has `publish:` ([`lib/drafts/git-publish.ts`](../lib/drafts/git-publish.ts)); the site then deploys from Git.
 
 This matches the principle that **Git/files remain source of truth for published content** ([architecture](./architecture.md)).
 
@@ -195,23 +195,23 @@ Lesson routes **do not** use `ContentRepository` yet; they call `lib/offerings` 
 
 | Implementation | Role |
 |----------------|------|
-| **GitContentRepository** | Current disk + YAML + MDX under `content/offerings/` (read; later publish via Git). |
+| **GitContentRepository** | Current disk + YAML + MDX under `content/offerings/` of the build's sources (read; publish goes through the draft actions). |
 | **DatabaseContentRepository** | Metadata / drafts / review; **published** snapshot promoted to Git. |
-| **CustomerGitHubRepository** | Per-tenant repo / branch — not implemented. |
+| **CustomerGitHubRepository** | A repository class per customer — not implemented (customers already have their own source repos via `config/sources.yaml`). |
 
 Object storage would hold **large binaries** while **MDX** stays searchable.
 
 ## Explicit non-goals (current phase)
 
 - Rich browser editor (Monaco, TipTap, etc.)
-- GitHub API writes for publish, production DB schema for drafts
+- Production DB schema for drafts
 - Collaborative editing, autosave, AI authoring flows
 
 These stay out of scope until local authoring UX and publish design are validated.
 
 ## See also
 
-- [Architecture](./architecture.md) — routes, MDX, Phase 3B local publish note
+- [Architecture](./architecture.md) — routes, MDX, drafts and publish
 - [Auth and visibility](./auth-and-visibility.md) — Clerk, middleware, `students.yaml`
 - [`lib/drafts/draft-frontmatter.ts`](../lib/drafts/draft-frontmatter.ts) — YAML frontmatter parse/format used by draft files
 - [`lib/drafts/publish-local.ts`](../lib/drafts/publish-local.ts) — publish precondition checks and safe path guard for `content/`
