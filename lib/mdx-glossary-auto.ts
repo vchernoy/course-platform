@@ -46,8 +46,9 @@ function matcherFor(glossary: Glossary): Matcher | null {
   if (!names.length) return null;
   // Longest first, so "exchange-traded fund" wins over "exchange" at the same place.
   const sorted = [...new Set(names)].sort((a, b) => b.length - a.length);
-  // Plurals: "ETFs", "bonds", "taxes", and consonant + y → "ies" ("securities", "equities").
-  const alternatives = sorted.map((n) => (/[^aeiou]y$/i.test(n) ? `${namePattern(n.slice(0, -1))}(?:y|ies)` : `${namePattern(n)}(?:'?s|es)?`));
+  // Plurals: "ETFs", "bonds", "taxes", and consonant + y → "ies" ("securities", "equities"). A
+  // possessive stays outside the match: "stock's" marks "stock".
+  const alternatives = sorted.map((n) => (/[^aeiou]y$/i.test(n) ? `${namePattern(n.slice(0, -1))}(?:y|ies)` : `${namePattern(n)}(?:s|es)?`));
   // Whole words, and not part of a hyphenated word: "term" isn't found in "long-term", nor
   // "interest" in "high-interest".
   const before = `(?<![\\p{L}\\p{N}])(?<![\\p{L}\\p{N}][${DASHES}])`;
@@ -61,7 +62,7 @@ function termOf(glossary: Glossary, matcher: Matcher, text: string): GlossaryTer
   const term = findTerm(glossary, text);
   if (!term) return undefined;
   // An abbreviation (ETF, ABS) counts only in capitals, with an optional lowercase plural (ETFs).
-  const bare = text.replace(/(?:'?s|es)$/, "");
+  const bare = text.replace(/(?:s|es)$/, "");
   for (const abbr of matcher.caseSensitive) {
     const lower = abbr.toLowerCase();
     if (lower === text.toLowerCase()) return text === abbr ? term : undefined;

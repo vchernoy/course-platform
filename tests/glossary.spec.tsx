@@ -127,6 +127,7 @@ describe("glossary terms marked automatically", () => {
     expect(html).not.toContain(">abs</mark>");
     expect(html).toContain('<mark data-of="asset-backed security">ABS</mark>');
     expect(await render("Some asset-backed securities.")).toContain('<mark data-of="asset-backed security">asset-backed securities</mark>');
+    expect(await render("An ETF's holdings.")).toContain('<mark data-of="exchange-traded fund">ETF</mark>&#x27;s holdings');
     expect(html).not.toContain(">term</mark>");
     expect(html).toContain('<mark data-of="price–earnings ratio">P/E ratio</mark>');
   });
