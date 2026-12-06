@@ -1,4 +1,5 @@
 import fs from "fs";
+import { cache } from "react";
 import yaml from "yaml";
 import { customerConfigFiles, customerOfOffering, readContentFile } from "@/lib/content-roots";
 import { householdAccessRows, loadAccessChanges, loadCreditEnrollments, loadEnrollmentRecords, loadHouseholds, type EnrollmentRecord } from "@/lib/enrollment-records";
@@ -280,6 +281,17 @@ export function studentsFromCreditEnrollments(rows: readonly CreditEnrollment[])
  * owner's grants), merged; no paid checkouts.
  */
 export function loadManualStudentsForCustomer(customer: string): StudentsConfig {
+  return manualStudentsForCustomer(customer);
+}
+
+/*
+ * The loaders below read every students file and enrollment, household, credit and access-change
+ * record of a customer. Access checks call them several times while one page renders, so each
+ * request reads them once: React's `cache` keeps a result for the rest of the server render (a
+ * Server Component or server action). Outside a render (route handlers, scripts, tests) it doesn't
+ * keep anything, so every call reads the files again. Treat the returned config as read-only.
+ */
+const manualStudentsForCustomer = cache((customer: string): StudentsConfig => {
   const latest = latestAccessChanges(loadAccessChanges(customer));
   const credits = loadCreditEnrollments(customer);
   return mergeStudentsConfigs([
@@ -288,7 +300,7 @@ export function loadManualStudentsForCustomer(customer: string): StudentsConfig 
     // Owners' grants in the admin (lib/access-changes.ts) count as added by hand.
     { students: grantRows(latest) },
   ]);
-}
+});
 
 /**
  * All `config/students.yaml` files of one customer's sources, plus the paid enrollment records the
@@ -297,10 +309,14 @@ export function loadManualStudentsForCustomer(customer: string): StudentsConfig 
  * gave their address, they didn't agree to emails.
  */
 export function loadStudentsForCustomer(customer: string, opts: { household?: boolean } = {}): StudentsConfig {
+  return studentsForCustomer(customer, opts.household !== false);
+}
+
+const studentsForCustomer = cache((customer: string, withHousehold: boolean): StudentsConfig => {
   const records = loadEnrollmentRecords(customer);
   // Owners' access changes (lib/access-changes.ts) override every way in that started before them.
   const latest = latestAccessChanges(loadAccessChanges(customer));
-  const household = opts.household === false ? [] : householdAccessRows(records, loadHouseholds(customer));
+  const household = !withHousehold ? [] : householdAccessRows(records, loadHouseholds(customer));
   const credits = loadCreditEnrollments(customer);
   return mergeStudentsConfigs([
     ...customerConfigFiles(customer, "students.yaml").map((f) => ({ students: withoutOverridden(readStudentsFile(f).students, latest) })),
@@ -321,7 +337,7 @@ export function loadStudentsForCustomer(customer: string, opts: { household?: bo
     { students: withoutOverridden(studentsFromCreditEnrollments(credits).students, latest, (_r, i) => credits[i]!.enrolledAt) },
     { students: grantRows(latest) },
   ]);
-}
+});
 
 export function canAccessOfferingWithConfig(
   email: string | undefined,
