@@ -9,7 +9,7 @@ import { loadReferralRewards, markRewardPaidManually, payRewardAsCashback, type 
 import { isSafeSlug } from "@/lib/slug";
 
 /** ?paid= states shown on the admin referrals page. */
-export type PaidState = "cashback" | "manual" | "offset" | "already" | "pending" | "not-due" | "no-cashback" | "unavailable" | "error" | "batch";
+export type PaidState = "cashback" | "manual" | "offset" | "already" | "pending" | "not-due" | "no-cashback" | "no-lock" | "unavailable" | "error" | "batch";
 
 const SESSION_RE = /^cs_(test|live)_[A-Za-z0-9]{10,200}$/;
 
@@ -35,7 +35,8 @@ async function ownerCustomer(slug: string): Promise<string> {
 /** One reward of this course: as cashback, or recorded as paid by hand. */
 export async function payReferralRewardAction(formData: FormData): Promise<void> {
   const slug = String(formData.get("offering") ?? "");
-  if (!canAdminSeeEnrollments(await getCurrentUserEmail(), slug)) redirect("/admin");
+  const admin = await getCurrentUserEmail();
+  if (!canAdminSeeEnrollments(admin, slug)) redirect("/admin");
   const customer = await ownerCustomer(slug);
   const session = String(formData.get("session") ?? "");
   const how = String(formData.get("how") ?? "");
@@ -45,7 +46,7 @@ export async function payReferralRewardAction(formData: FormData): Promise<void>
   if (!row || row.offering !== slug) back(slug, "not-due");
   let result: PayResult;
   try {
-    result = how === "cashback" ? await payRewardAsCashback(customer, session) : await markRewardPaidManually(customer, session);
+    result = how === "cashback" ? await payRewardAsCashback(customer, session, admin) : await markRewardPaidManually(customer, session);
   } catch (e) {
     console.error(`[referral-rewards] ${slug}: ${e instanceof Error ? e.message : String(e)}`);
     back(slug, "error");
@@ -56,21 +57,27 @@ export async function payReferralRewardAction(formData: FormData): Promise<void>
 /** Every due reward of this course as cashback; those that can't be paid that way stay due. */
 export async function payDueCashbacksAction(formData: FormData): Promise<void> {
   const slug = String(formData.get("offering") ?? "");
-  if (!canAdminSeeEnrollments(await getCurrentUserEmail(), slug)) redirect("/admin");
+  const admin = await getCurrentUserEmail();
+  if (!canAdminSeeEnrollments(admin, slug)) redirect("/admin");
   const customer = await ownerCustomer(slug);
   const due = loadReferralRewards(customer).filter((r) => r.offering === slug && r.status === "due");
+  let noLock = 0;
   let paid = 0;
   let left = 0;
   let failed = 0;
   for (const r of due) {
     try {
-      const res = await payRewardAsCashback(customer, r.referredSession);
-      if (res.result === "paid") paid++;
+      const res = await payRewardAsCashback(customer, r.referredSession, admin);
+      // No shared lock (Upstash Redis): no new money went out for it. The others (offsets, cashbacks
+      // already made) are still recorded, so keep going.
+      if (res.result === "no-lock") noLock++;
+      else if (res.result === "paid") paid++;
       else if (res.result !== "already-paid") left++;
     } catch (e) {
       failed++;
       console.error(`[referral-rewards] ${slug}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
-  back(slug, "batch", { n: String(paid), left: String(left), failed: String(failed) });
+  if (noLock && !paid && !left && !failed) back(slug, "no-lock");
+  back(slug, "batch", { n: String(paid), left: String(left), failed: String(failed), ...(noLock ? { nolock: String(noLock) } : {}) });
 }

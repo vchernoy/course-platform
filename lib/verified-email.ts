@@ -15,3 +15,11 @@ export function verifiedAccountEmail(user: ClerkUserEmails): string | undefined 
   const addr = isVerified(user.primaryEmailAddress) ? user.primaryEmailAddress : user.emailAddresses?.find(isVerified);
   return addr ? normalizeEmail(addr.emailAddress) : undefined;
 }
+
+/** Every verified address of the account (and the primary one with `withPrimary`, verified or not). */
+export function accountEmails(user: ClerkUserEmails, opts: { withPrimary?: boolean } = {}): string[] {
+  const out = new Set<string>();
+  if (opts.withPrimary && user.primaryEmailAddress?.emailAddress) out.add(normalizeEmail(user.primaryEmailAddress.emailAddress));
+  for (const a of [user.primaryEmailAddress, ...(user.emailAddresses ?? [])]) if (isVerified(a)) out.add(normalizeEmail(a.emailAddress));
+  return [...out];
+}
