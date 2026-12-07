@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
 import { SitePageCreateForm } from "@/components/admin/SitePageCreateForm";
 import { SitePageDeleteButton } from "@/components/admin/SitePageDeleteButton";
-import { canAdminAccessSite, canAdminMutateSite } from "@/lib/admin-auth";
+import { canAdminAccessSite, canAdminMutateSite, canAdminPublishSite } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { getSitePageDisplayTitle } from "@/lib/admin-site-pages";
 import { sitePageFilesystemMutationBlockedReason } from "@/lib/drafts/deployment-policy";
@@ -61,10 +61,12 @@ export default async function AdminSiteDetailPage({ params }: Props) {
   const siteLabel = siteStateLabel({ visibility, release: siteRelease(site, now) });
 
   const canMutatePages = Boolean(email && canAdminMutateSite(email, siteSlug));
+  // Create/delete change published files directly: owners only, like publishing a draft (#118).
+  const canPublishPages = Boolean(email && canAdminPublishSite(email, siteSlug));
   const siteFsBlocked = sitePageFilesystemMutationBlockedReason();
   const createDeleteDisabledReason: string | null =
     siteFsBlocked ??
-    (!canMutatePages ? "Viewers cannot create or delete published pages." : null);
+    (!canPublishPages ? "Only site owners can create or delete published pages." : null);
   const mutateControlsDisabled = createDeleteDisabledReason !== null;
 
   return (
