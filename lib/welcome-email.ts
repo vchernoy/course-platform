@@ -31,6 +31,8 @@ export type WelcomeInput = {
   nowMs?: number;
   /** For a household member (#96): the payer's name, or "" when unknown. */
   householdOf?: string;
+  /** Access an owner just gave by hand (lib/access-actions.ts): it opens with the next deploy. */
+  opensSoon?: boolean;
 };
 
 function envKey(prefix: string, customer: string): string {
@@ -83,6 +85,7 @@ export function composeWelcomeEmail(input: WelcomeInput): { subject: string; tex
     paragraphs.push(`${who ? `${who} added you` : "You've been added"} to ${input.offeringTitle} as a member of ${who ? "their" : "a"} household.`);
   } else paragraphs.push(`You're enrolled in ${input.offeringTitle}.`);
   paragraphs.push(`Open the course: ${course}\nSign in with this email address (${input.record.email}), or with Google if it's the same address.`);
+  if (input.opensSoon) paragraphs.push("Your access opens within about 15 minutes. If the course isn't there yet, try again a little later.");
   if (next) {
     const times = SESSION_ZONES.map((z) => `${sessionTimeRange(next.live, z.timeZone)} ${z.label}`).join(" · ");
     paragraphs.push(`Next live session: ${next.module.title}, ${sessionDate(next.live)}\n${times}\nThe Zoom link and "Add to calendar" are on the course page once you sign in.`);
