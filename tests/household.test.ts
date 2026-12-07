@@ -8,8 +8,12 @@ import { emailAccessUntil, emailHasOfferingAccess, loadStudentsForCustomer } fro
 import { kitSyncPlan } from "../lib/kit-sync";
 import { hasHouseholdAccess, householdAccessRows, type EnrollmentRecord, type RefundRecord } from "../lib/enrollment-records";
 import { enrollmentReport, paidRowsCsv } from "../lib/enrollments-report";
-import { foldHousehold, householdEventPath, householdEventSeq, householdProblem, householdSeats, serializeHouseholdEvent, validateHouseholdEvent, type HouseholdEvent } from "../lib/household";
+import { foldHousehold, householdHostKey, isHostKey, householdEventPath, householdEventSeq, householdProblem, householdSeats, serializeHouseholdEvent, validateHouseholdEvent, type HouseholdEvent } from "../lib/household";
 import { payerRecord } from "../lib/household-payer";
+import { hostedHouseholdsOf } from "../lib/household-hosted";
+import { hostedHouseholdRows } from "../lib/students";
+import { newAccessChangeId } from "../lib/access-changes";
+import { writeAccessChange } from "../lib/enrollment-writer";
 import { validateOfferingContent } from "../lib/offerings";
 import yaml from "yaml";
 
@@ -107,6 +111,45 @@ describe("household members (#96)", () => {
     assert.equal(householdProblem({ ...base, email: "kid@mail.net", household: full, seats: 2, countPending: false }), null);
   });
 
+  it("a household of a student who didn't pay: keyed by a hash, carries the host, owners only", () => {
+    const key = householdHostKey("c", " Host@Mail.net ");
+    assert.ok(isHostKey(key));
+    assert.equal(key, householdHostKey("c", "host@mail.net"));
+    assert.notEqual(key, householdHostKey("other", "host@mail.net"));
+    assert.ok(!key.includes("mail"));
+    const e = ev({ stripeSession: key, host: "Host@Mail.net", kind: "approve", by: "owner@x.com" });
+    const v = validateHouseholdEvent(e);
+    assert.equal(v.host, "host@mail.net");
+    assert.equal(householdEventPath(v, 1), `config/household/${key}/0001.yaml`);
+    assert.deepEqual(validateHouseholdEvent(yaml.parse(serializeHouseholdEvent(v))), v);
+    assert.throws(() => validateHouseholdEvent({ ...e, host: undefined }), /host/);
+    assert.throws(() => validateHouseholdEvent({ ...e, host: "someone@mail.net" }), /match/);
+    assert.throws(() => validateHouseholdEvent({ ...e, offering: "other" }), /match/);
+    assert.throws(() => validateHouseholdEvent({ ...e, kind: "request", by: "payer" }), /no requests/);
+    assert.throws(() => validateHouseholdEvent({ ...ev({}), host: "host@mail.net" }), /only for/);
+    assert.equal(foldHousehold([v]).get(key)!.host, "host@mail.net");
+  });
+
+  it("hosted members get the host's own access now; none when the host has none", () => {
+    const key = householdHostKey("c", "host@mail.net");
+    const households = foldHousehold([ev({ stripeSession: key, host: "host@mail.net", kind: "approve", by: "o@x.com" })]);
+    const own = { students: [{ email: "Host@mail.net", offerings: ["c"], until: { c: "2027-07-01" }, recordings: { c: [{ joined: "2027-01-01" }] } }] };
+    assert.deepEqual(hostedHouseholdRows(own, households, "2027-04-01"), [
+      { row: { email: "pat@mail.net", offerings: ["c"], until: { c: "2027-07-01" }, recordings: { c: [{ joined: "2027-01-01" }] } }, host: "host@mail.net", approvedAt: "2027-03-02T10:00:00.000Z" },
+    ]);
+    assert.deepEqual(hostedHouseholdRows(own, households, "2027-08-01"), []); // host's access over
+    assert.deepEqual(hostedHouseholdRows({ students: [] }, households, "2027-04-01"), []); // host has no own access (closed, or only a household place)
+    assert.deepEqual(hostedHouseholdRows({ students: [{ email: "host@mail.net", offerings: ["other"] }] }, households, "2027-04-01"), []);
+    // Payment households are not hosted ones.
+    assert.deepEqual(hostedHouseholdRows(own, foldHousehold([ev({ kind: "approve", by: "o@x.com" })]), "2027-04-01"), []);
+  });
+
+  it("CSV: hosted members follow the payments, with the host as payer_email", () => {
+    const lines = paidRowsCsv([], [{ host: "host@mail.net", until: "2027-07-01", status: "active", members: [{ email: "pat@mail.net", relation: "spouse", approvedAt: "2027-03-02T10:00:00.000Z", approvedBy: "o@x.com" }] }]).trim().split("\n");
+    assert.equal(lines.length, 2);
+    assert.equal(lines[1], '"pat@mail.net","","household","spouse","host@mail.net","2027-03-02T10:00:00.000Z","","","","","","2027-07-01","active","",""');
+  });
+
   it("offering.yaml householdSeats: default 1, 0 off, validated", () => {
     const o = { title: "T", format: "course", modules: [{ slug: "m", title: "M", lessons: [{ slug: "l", title: "L" }] }] };
     assert.equal(householdSeats(validateOfferingContent(o)), 1);
@@ -185,6 +228,25 @@ describe("household events in a folder source: live state, serialized writes, ac
     assert.equal(emailHasOfferingAccess("kid@mail.net", "c"), false);
     await writeRefundRecord("acme", { stripeSession: S, offering: "c", refundedAt: "2027-03-05T00:00:00.000Z", source: "stripe" });
     assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), false);
+  });
+
+  it("a hand-added student hosts a household: members follow the host's access, and can't host one themselves", async () => {
+    const host = "helper@example.com"; // in students.yaml, no payment
+    const key = householdHostKey("c", host);
+    assert.equal(await writeHouseholdEvent("acme", { ...ev({ kind: "approve", by: "o@x.com" }), stripeSession: key, host }, 1), "created");
+    assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), true);
+    assert.deepEqual(hostedHouseholdsOf("acme", "c").map((h) => [h.host, h.active, h.members.map((m) => m.email)]), [[host, true, ["pat@mail.net"]]]);
+    assert.ok(!loadStudentsForCustomer("acme", { household: false }).students.some((x) => x.email === "pat@mail.net"));
+    // A member of that household hosting their own: grants nothing (no chains).
+    const chained = householdHostKey("c", "pat@mail.net");
+    await writeHouseholdEvent("acme", { ...ev({ kind: "approve", by: "o@x.com", email: "kid@mail.net", relation: "child" }), stripeSession: chained, host: "pat@mail.net" }, 1);
+    assert.equal(emailHasOfferingAccess("kid@mail.net", "c"), false);
+    // The owner closes the host's access: the member loses it too.
+    const at = new Date().toISOString();
+    await writeAccessChange("acme", { id: newAccessChangeId(), offering: "c", email: host, action: "end", at, by: "o@x.com", source: "platform", reason: "closed" });
+    assert.equal(emailHasOfferingAccess(host, "c"), false);
+    assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), false);
+    assert.equal(hostedHouseholdsOf("acme", "c")[0]!.active, false);
   });
 
   it("household members have access, but never go into the mailing-list import", async () => {

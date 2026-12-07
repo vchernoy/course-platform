@@ -23,6 +23,17 @@ householdSeats: 1   # people one payment may add (default 1); 0 turns this off
 
    A refund of the payment removes everyone in that household. Changes go live with the next deploy, about 15 minutes.
 
+## Students who didn't pay through the site
+
+You can add a household member to **any** student: someone given access by hand (Student access), with a credit, or in `students.yaml`. On the enrollments page, under **Household members**, use **Add a household member to any student**: the student's email, who the person is, and their email. If that student paid, the member goes to their payment instead.
+
+- The member gets the student's own access: same course, same last day, same recordings. It follows the student. Extend the student's access, and the member's is extended too. Close or end it, and the member loses access as well.
+- A household member can't host a household of their own (no chains): add people to the main student.
+- Up to `householdSeats` people per student. The same checks apply as for payers: no one who already has access, no own email, no sample addresses.
+- They get the welcome email (not Kit), and the list under the form shows each student's household with **Remove**.
+
+These households are stored like the others, in `config/household/h_<hash>/…`. The folder name is a hash of the course and the student's email, so the email isn't in the path. Each file also has `host:` (the student's email).
+
 ## Where it is stored
 
 Every step is one file in the customer's private users repository, next to the enrollments:
@@ -41,4 +52,4 @@ The enrollments page and its CSV show:
 - totals by discount or promo code;
 - household requests by relation: asked, approved, declined and pending.
 
-The CSV has one row per participant (`role` = `payer` or `household`, `relation`, `payer_email`).
+The CSV has one row per participant (`role` = `payer` or `household`, `relation`, `payer_email`). Members of a student who didn't pay come after the payments, with that student in `payer_email`.

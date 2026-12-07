@@ -74,3 +74,60 @@ export function AdminHousehold({ offering, row, seats }: { offering: string; row
     </div>
   );
 }
+
+export type HostedHouseholdView = { key: string; host: string; hostAccess: string; members: { email: string; relation: keyof typeof RELATION_LABEL; approvedAt: string }[] };
+
+/**
+ * Households of students who didn't pay through the site (hand-added, credit, students.yaml), and the
+ * form that adds a household member to any student by email (a payer's goes to their payment).
+ */
+export function AdminHostedHouseholds({ offering, households, seats }: { offering: string; households: readonly HostedHouseholdView[]; seats: number }) {
+  return (
+    <div className="mt-4 text-sm" data-hosted-households>
+      <h3 className="font-medium text-zinc-900">Add a household member to any student</h3>
+      <p className="mt-1 max-w-3xl text-xs text-zinc-600">
+        For a student added by hand, with a credit or in students.yaml (for a payer it goes to their payment above). The member gets the
+        student&apos;s access, with the same last day, and loses it when the student&apos;s access ends or is closed. Up to {seats} per student. They
+        get the welcome email.
+      </p>
+      {seats > 0 ? (
+        <form action={decideHouseholdAction} className="mt-2 flex flex-wrap items-center gap-2 text-xs" data-add-host-form>
+          <input type="hidden" name="offering" value={offering} />
+          <input type="hidden" name="kind" value="add-host" />
+          <input type="email" name="host" required placeholder="student's email" className="rounded border border-zinc-300 px-1 py-0.5" />
+          <select name="relation" required defaultValue="" className="rounded border border-zinc-300 px-1 py-0.5">
+            <option value="" disabled>
+              Who…
+            </option>
+            {RELATIONS.map((r) => (
+              <option key={r} value={r}>
+                {RELATION_LABEL[r]}
+              </option>
+            ))}
+          </select>
+          <input type="email" name="email" required placeholder="member's email" className="rounded border border-zinc-300 px-1 py-0.5" />
+          <button type="submit" className="rounded border border-zinc-300 px-2 py-0.5">
+            Add
+          </button>
+        </form>
+      ) : null}
+      {households.length ? (
+        <ul className="mt-3 space-y-2">
+          {households.map((h) => (
+            <li key={h.key} className="text-xs">
+              <span className="text-zinc-900">{h.host}</span> · <span className="text-zinc-600">{h.hostAccess}</span>
+              <div className="mt-1 space-y-1 border-l-2 border-zinc-200 pl-3">
+                {h.members.map((m) => (
+                  <div key={m.email}>
+                    <span className="text-zinc-900">{m.email}</span> · {RELATION_LABEL[m.relation]} · <span className="text-emerald-700">member since {m.approvedAt.slice(0, 10)}</span>
+                    <Act offering={offering} session={h.key} email={m.email} kind="remove" label="Remove" tone="warn" />
+                  </div>
+                ))}
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}

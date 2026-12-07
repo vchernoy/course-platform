@@ -14,7 +14,8 @@ import { discountUses, loadDiscountsForCustomer } from "@/lib/discounts-load";
 import type { DiscountRule } from "@/lib/discounts";
 import { enrollmentReport, type EnrollmentStatus } from "@/lib/enrollments-report";
 import { formatMoney, loadOffering } from "@/lib/offerings";
-import { AdminHousehold } from "@/components/admin/AdminHousehold";
+import { AdminHostedHouseholds, AdminHousehold } from "@/components/admin/AdminHousehold";
+import { hostedHouseholdsOf } from "@/lib/household-hosted";
 import { householdSeats, RELATION_LABEL, RELATIONS } from "@/lib/household";
 import { isSafeSlug } from "@/lib/slug";
 import { codeLinkRows, readCodeStats, type CodeLinkRow } from "@/lib/code-link-stats";
@@ -177,6 +178,8 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
   const revenue = Object.entries(report.revenue).map(([c, m]) => money(m, c)).join(" + ") || "—";
   const sum = (by: Record<string, number>) => Object.entries(by).map(([c, m]) => money(m, c)).join(" + ") || "—";
   const seats = householdSeats(offering);
+  const hosted = hostedHouseholdsOf(customer, offeringSlug, today);
+  const hostedMembers = hosted.filter((h) => h.active).reduce((n, h) => n + h.members.length, 0);
   const result = typeof householdResult === "string" ? householdResult : undefined;
   const resultText =
     result === "approve" ? "Approved. They get access with the next deploy (about 15 minutes) and a welcome email."
@@ -206,7 +209,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
           ["Paid, expired", report.counts.expired],
           ["Refunded", report.counts.refunded],
           ["Added by hand", report.counts.manualActive],
-          ["Household members", report.counts.householdMembers],
+          ["Household members", report.counts.householdMembers + hostedMembers],
           ["Participants (paid + household)", report.counts.participants],
           ["Received (all payments)", sum(report.gross)],
           ["Refunded", sum(report.refunds)],
@@ -319,6 +322,16 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
             ))}
           </tbody>
         </table>
+        <AdminHostedHouseholds
+          offering={offeringSlug}
+          seats={seats}
+          households={hosted.map((h) => ({
+            key: h.key,
+            host: h.host,
+            hostAccess: h.active ? `has access${h.until ? ` until ${h.until}` : ""}` : "no access now (members have none either)",
+            members: h.members.map((m) => ({ email: m.email, relation: m.relation, approvedAt: m.approvedAt })),
+          }))}
+        />
       </section>
 
       {report.byDiscount.length ? (
