@@ -28,18 +28,13 @@ import { stripDuplicateTitleHeading } from "@/lib/mdx-lesson-title";
 import { isSafeSlug } from "@/lib/slug";
 import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
 import { hasRuNotes } from "@/lib/ru-notes";
-import { canEditOffering, getCurrentUserEmail, hasPaidAccessGrant, loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
-import { customerOfOffering } from "@/lib/content-roots";
-import { viewerRecordings } from "@/lib/recordings";
-import { loadStudentsForCustomer, todayUtc } from "@/lib/students";
-import type { ViewerLesson } from "@/lib/offering-release";
+import { canEditOffering, getCurrentUserEmail, loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
+import { lessonLiveNoteSource, lessonLiveSession, moduleRecordingAssetId, viewerLesson, viewerLessonRecordings } from "@/lib/lesson-access";
 import { releaseLabel } from "@/components/course/ReleaseBadge";
 import { LiveSessionCard } from "@/components/course/LiveSessionCard";
-import { currentLiveSession } from "@/lib/live-sessions-load";
 import { liveForViewer } from "@/lib/zoom-join";
 import { googleCalendarUrl } from "@/lib/live-sessions";
 import { requestOrigin } from "@/lib/request-origin";
-import { loadLessonSource as loadLiveNoteSource } from "@/lib/offerings";
 
 type Props = {
   params: Promise<{ offeringSlug: string; lessonSlug: string }>;
@@ -75,21 +70,11 @@ export default async function LessonPage({ params }: Props) {
   }
   await requireOfferingAccess(offeringSlug);
 
-  let offering;
-  let canEdit: boolean;
-  try {
-    // Students get only released pages, so a draft or scheduled page is "not found" for them (#48).
-    ({ offering, canEdit } = await loadOfferingForViewer(offeringSlug));
-  } catch {
-    notFound();
-  }
-
-  const hit = findLessonMeta(offering, lessonSlug) as (ViewerLesson & { moduleSlug: string }) | null;
-  if (!hit) notFound();
-
-  if (!isSafeSlug(hit.moduleSlug)) {
-    notFound();
-  }
+  // Students get only released pages, so a draft or scheduled page is "not found" for them (#48).
+  // The same check guards renewing a video link (lib/video-link-renew.ts).
+  const viewer = await viewerLesson(offeringSlug, lessonSlug);
+  if (!viewer) notFound();
+  const { offering, canEdit, lesson: hit } = viewer;
 
   let source: string;
   try {
@@ -123,13 +108,11 @@ export default async function LessonPage({ params }: Props) {
   }
 
   // Limited recordings (#37): checked here, where Bunny links are signed, not only in the UI.
-  const customer = customerOfOffering(offeringSlug);
-  const recordings = customer
-    ? viewerRecordings(await getCurrentUserEmail(), offering, loadStudentsForCustomer(customer), offeringSlug, { canEdit, today: todayUtc(), justPaid: await hasPaidAccessGrant(offeringSlug) })
-    : undefined;
+  const recordings = await viewerLessonRecordings(offeringSlug, offering, canEdit);
 
   const content = await compileLessonMdxContent({
     offeringSlug,
+    lessonSlug,
     source,
     videos,
     resources,
@@ -142,13 +125,14 @@ export default async function LessonPage({ params }: Props) {
   // customer-scoped player as <VideoPlayer> in MDX; this route already checked enrollment.
   const where = findLessonModule(offering, lessonSlug);
   // Nothing is shown until videos.yaml has the entry (e.g. before the session is recorded).
-  const recordingId = where?.isFirstPage && where.module.video && videos[where.module.video] ? where.module.video : undefined;
+  // The video-link renewal (lib/lesson-videos.ts) allows exactly what these helpers render.
+  const recordingId = moduleRecordingAssetId(offering, lessonSlug, videos);
   // createLessonVideoPlayer returns a hook-free render function; call it for an element.
-  const recording = recordingId ? createLessonVideoPlayer(videos, offeringSlug, recordings)({ assetId: recordingId }) : null;
+  const recording = recordingId ? createLessonVideoPlayer(videos, offeringSlug, recordings, lessonSlug)({ assetId: recordingId }) : null;
 
   // The live session leads the lesson's first page until it ends (#60). Zoom details come from the
   // raw offering.yaml, on the server, after requireOfferingAccess above; the viewer offering has none.
-  const rawSession = where?.isFirstPage ? currentLiveSession(offeringSlug, where.module.slug) : null;
+  const rawSession = lessonLiveSession(offeringSlug, offering, lessonSlug);
   // With Zoom registration (#68), each student's own link; the team gets a note instead.
   const viewerLive = rawSession ? await liveForViewer(offeringSlug, rawSession.live, await viewerForZoom(offeringSlug)) : null;
   const session = rawSession && viewerLive ? { ...rawSession, live: viewerLive.live } : null;
@@ -156,12 +140,8 @@ export default async function LessonPage({ params }: Props) {
   let noteSource: string | null = null;
   if (session && where) {
     // Optional <lesson folder>/live.mdx: explanations for the session (what to read first, homework).
-    try {
-      noteSource = loadLiveNoteSource(offeringSlug, where.module.slug, "live");
-    } catch {
-      noteSource = null;
-    }
-    if (noteSource) liveNote = await compileLessonMdxContent({ offeringSlug, source: noteSource, videos, resources, recordings });
+    noteSource = lessonLiveNoteSource(offeringSlug, where.module.slug);
+    if (noteSource) liveNote = await compileLessonMdxContent({ offeringSlug, lessonSlug, source: noteSource, videos, resources, recordings });
   }
 
   return (

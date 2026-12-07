@@ -1,10 +1,11 @@
 import type { CourseVideoMap } from "@/lib/offering-videos";
-import { bunnyEmbedUrl, isValidBunnyLibraryId, isValidBunnyVideoId } from "@/lib/bunny-stream";
+import { bunnyTokenTtlSeconds, isValidBunnyLibraryId, isValidBunnyVideoId } from "@/lib/bunny-stream";
+import { customerBunnyEmbed } from "@/lib/bunny-scope";
 import { logDevWarning, logProdDiagnostic } from "@/lib/logger";
 import { customerOfOffering } from "@/lib/content-roots";
-import { bunnyLibraryOwner } from "@/lib/sources";
 import { YOUTUBE_ID_RE } from "@/lib/offering-videos";
-import { formatRecordingsDate, isLimitedVideo } from "@/lib/recordings";
+import { isLimitedVideo, recordingClosedMessage } from "@/lib/recordings";
+import { RenewingBunnyPlayer } from "@/components/mdx/RenewingBunnyPlayer";
 
 /**
  * Who a video is being rendered for. Set only by server code from the lesson's offering, never from
@@ -17,6 +18,11 @@ type SigningScope = {
    * instead of a player, and no Bunny link is signed.
    */
   recordings?: { until: string | null; open: boolean };
+  /**
+   * The lesson page being rendered (set by the lesson route only). With it, a signed Bunny video
+   * from videos.yaml renews its link before expiry; the renewal re-checks access on the server.
+   */
+  renew?: { offering: string; lesson: string };
 };
 
 /**
@@ -78,7 +84,7 @@ export function VideoPlayer(props: VideoPlayerProps) {
   return renderVideo(props, { customer: null });
 }
 
-function renderVideo(props: VideoPlayerProps, scope: SigningScope) {
+function renderVideo(props: VideoPlayerProps, scope: SigningScope, assetId?: string) {
   let iframeSrc: string | null = null;
 
   if (scope.recordings && !scope.recordings.open && isLimitedVideo(props)) {
@@ -86,9 +92,7 @@ function renderVideo(props: VideoPlayerProps, scope: SigningScope) {
       <figure className="my-8" data-recording-expired>
         {props.title ? <figcaption className="mb-2 text-sm font-medium text-zinc-800">{props.title}</figcaption> : null}
         <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-6 text-center text-sm text-zinc-600">
-          {scope.recordings.until
-            ? `This recording was available until ${formatRecordingsDate(scope.recordings.until)}.`
-            : "This recording is no longer available."}
+          {recordingClosedMessage(scope.recordings.until)}
         </div>
       </figure>
     );
@@ -136,10 +140,8 @@ function renderVideo(props: VideoPlayerProps, scope: SigningScope) {
         </div>
       );
     }
-    const owner = bunnyLibraryOwner(libraryId);
-    const maySign = scope.customer !== null && owner === scope.customer;
-    const embed = bunnyEmbedUrl(libraryId, videoId, { sign: maySign });
-    if (!maySign) {
+    const embed = customerBunnyEmbed(libraryId, videoId, scope.customer);
+    if (!embed.inScope) {
       // Another customer's (or an unregistered) library: never mint a token for it.
       logDevWarning(
         "VideoPlayer",
@@ -150,6 +152,22 @@ function renderVideo(props: VideoPlayerProps, scope: SigningScope) {
       // Plays only while the library has token auth off, i.e. the video is effectively public.
       logDevWarning("VideoPlayer", "BUNNY_STREAM_TOKEN_KEY not set; Bunny embed is unsigned");
       logProdDiagnostic("VideoPlayer", "bunny_unsigned_embed");
+    }
+    if (embed.signed && embed.expires !== undefined && scope.renew && assetId) {
+      // Renews the link in the page before it expires (lib/video-link-renew.ts re-checks access).
+      return (
+        <figure className="my-8">
+          {props.title ? <figcaption className="mb-2 text-sm font-medium text-zinc-800">{props.title}</figcaption> : null}
+          <RenewingBunnyPlayer
+            src={embed.src}
+            expires={embed.expires}
+            serverNowMs={Date.now()}
+            ttlSeconds={bunnyTokenTtlSeconds()}
+            title={props.title ?? "Video"}
+            renew={{ ...scope.renew, assetId }}
+          />
+        </figure>
+      );
     }
     iframeSrc = embed.src;
   } else {
@@ -187,8 +205,12 @@ function renderVideo(props: VideoPlayerProps, scope: SigningScope) {
  * `offeringSlug` sets the signing scope: Bunny videos are signed only for libraries that the
  * offering's customer lists under `bunnyLibraries` in config/sources.yaml.
  */
-export function createLessonVideoPlayer(videos: CourseVideoMap, offeringSlug?: string, recordings?: SigningScope["recordings"]) {
-  const scope: SigningScope = { customer: offeringSlug ? customerOfOffering(offeringSlug) : null, ...(recordings ? { recordings } : {}) };
+export function createLessonVideoPlayer(videos: CourseVideoMap, offeringSlug?: string, recordings?: SigningScope["recordings"], lessonSlug?: string) {
+  const scope: SigningScope = {
+    customer: offeringSlug ? customerOfOffering(offeringSlug) : null,
+    ...(recordings ? { recordings } : {}),
+    ...(offeringSlug && lessonSlug ? { renew: { offering: offeringSlug, lesson: lessonSlug } } : {}),
+  };
   return function VideoPlayerMdx(props: VideoPlayerMdxProps) {
     const maybeAssetId = (props as { assetId?: unknown }).assetId;
     const assetId = typeof maybeAssetId === "string" ? maybeAssetId.trim() : "";
@@ -204,7 +226,7 @@ export function createLessonVideoPlayer(videos: CourseVideoMap, offeringSlug?: s
           </div>
         );
       }
-      return renderVideo(row, scope);
+      return renderVideo(row, scope, assetId);
     }
 
     return renderVideo(props as VideoPlayerProps, scope);

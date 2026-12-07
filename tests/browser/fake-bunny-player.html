@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Fake player</title>
+<!--
+  A stand-in for Bunny's embed player in the browser harness: the player.js postMessage protocol
+  (ready; addEventListener; play, pause, setCurrentTime, getCurrentTime; play, pause, timeupdate and
+  error events). Playback time moves only when a test calls fake.advance(seconds). Pressing play on
+  an expired link emits play and then error, as a player whose stream files are refused would.
+-->
+<body style="margin:0;background:#000;color:#fff;font:14px sans-serif">
+<button id="play" type="button">Play</button>
+<button id="pause" type="button">Pause</button>
+<output id="state"></output>
+<script>
+  const q = new URLSearchParams(location.search);
+  // ?noready=1: an expired link, where Bunny shows an error page that never talks player.js.
+  const dead = Boolean(q.get("noready"));
+  const fake = (window.fake = { token: q.get("token"), t: q.get("t"), time: 0, paused: true, calls: [], listeners: {} });
+  const send = (msg) => dead || parent.postMessage(JSON.stringify({ context: "player.js", version: "0.0.11", ...msg }), "*");
+  const emit = (event, value) => {
+    if (fake.listeners[event] !== undefined) send({ event, value, listener: fake.listeners[event] });
+  };
+  const render = () => {
+    document.getElementById("state").textContent = (fake.paused ? "paused" : "playing") + " at " + fake.time;
+  };
+  const tick = () => emit("timeupdate", { seconds: fake.time, duration: 7200 });
+  fake.play = () => {
+    fake.paused = false;
+    emit("play");
+    if (Date.now() / 1000 > Number(q.get("expires"))) emit("error", { message: "expired" });
+    render();
+  };
+  fake.pause = () => {
+    fake.paused = true;
+    emit("pause");
+    render();
+  };
+  fake.advance = (seconds) => {
+    fake.time += seconds;
+    tick();
+    render();
+  };
+  window.addEventListener("message", (e) => {
+    if (e.source !== parent) return;
+    let d;
+    try {
+      d = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
+    } catch {
+      return;
+    }
+    if (!d || d.context !== "player.js") return;
+    fake.calls.push(d.value === undefined ? d.method : d.method + " " + JSON.stringify(d.value));
+    if (d.method === "addEventListener") fake.listeners[d.value] = d.listener;
+    else if (d.method === "play") fake.play();
+    else if (d.method === "pause") fake.pause();
+    else if (d.method === "setCurrentTime") {
+      fake.time = Number(d.value);
+      tick();
+      render();
+    } else if (d.method === "getCurrentTime") send({ event: "getCurrentTime", value: fake.time, listener: d.listener });
+    else if (d.method === "getPaused") send({ event: "getPaused", value: fake.paused, listener: d.listener });
+  });
+  document.getElementById("play").onclick = () => fake.play();
+  document.getElementById("pause").onclick = () => fake.pause();
+  render();
+  send({ event: "ready", value: { src: location.href, events: ["ready", "play", "pause", "ended", "timeupdate", "error"], methods: ["play", "pause", "setCurrentTime", "getCurrentTime", "addEventListener", "removeEventListener"] } });
+</script>
+</body>
