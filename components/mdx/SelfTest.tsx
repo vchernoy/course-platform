@@ -34,7 +34,7 @@ function parse(data: string | undefined): SelfTestData | null {
 
 function Problem({ message }: { message: string }) {
   return (
-    <div className="my-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950" role="note">
+    <div className="my-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950" role="note" data-content-error="SelfTest">
       <strong className="font-semibold">Self-test could not load:</strong> {message}
     </div>
   );

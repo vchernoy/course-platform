@@ -47,7 +47,18 @@ async function main(): Promise<number> {
     if (total) log(`${total} problem(s); the build continues. Only people who open those pages see them; fix them in the content repository.`);
     return 0;
   }
-  return report.counts.errors ? 1 : 0;
+  // A green check that checked nothing would be a false green: a folder source that isn't there
+  // (wrong `path`), or no offering or site at all.
+  let failed = report.counts.errors > 0;
+  if (report.missingDirSources.length) {
+    console.error(`[content-check] ERROR folder source(s) not found: ${report.missingDirSources.join(", ")}. Check dir:/path: in config/sources.yaml (or the workflow's path input).`);
+    failed = true;
+  }
+  if (report.counts.offerings + report.counts.sites === 0) {
+    console.error("[content-check] ERROR no offerings or sites found: expected content/offerings/<slug>/offering.yaml or content/sites/<slug>/site.yaml in the sources.");
+    failed = true;
+  }
+  return failed ? 1 : 0;
 }
 
 if (reportOnly) {

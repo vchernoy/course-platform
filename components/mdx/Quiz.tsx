@@ -79,6 +79,7 @@ export function Quiz({ question, choices, answer, explanation }: Props) {
       <div
         className="my-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950"
         role="note"
+        data-content-error="Quiz"
       >
         Quiz could not load: use a JSON array string for{" "}
         <code className="font-mono text-xs">choices</code> (MDX cannot pass{" "}

@@ -84,6 +84,11 @@ export type ContentCheckReport = {
   counts: ContentCheckCounts;
   /** `<customer>/<source>` of configured sources that are not on disk (skipped). */
   missingSources: string[];
+  /**
+   * The `dir:` sources among them. A GitHub source is missing locally without its token, but a folder
+   * that isn't there is a wrong path (e.g. the `path` input of the pull request check).
+   */
+  missingDirSources: string[];
 };
 
 /** `<customer>/<offering-or-site>/<file> [draft]: <message>` */
@@ -201,7 +206,27 @@ export function needsRequest(e: unknown): boolean {
   return /outside a request scope|request scope|clerkMiddleware|auth\(\) was called|headers\(\) was called|cookies\(\) was called|was called outside|dynamic server usage|useRouter|app router to be mounted|should only be used from a Server Component|server-only/i.test(msg);
 }
 
-const ALERT_RE = /<aside role="alert">([\s\S]*?)<\/aside>/g;
+/**
+ * MDX components mark the box they show instead of themselves on an authoring mistake (unknown video
+ * or resource, bad quiz, unloadable calculator...) with `data-content-error="<Component>"`; students
+ * see the same box. The content is plain text and inline markup, so the first closing tag of the
+ * same name ends it.
+ */
+const CONTENT_ERROR_RE = /<(\w+)\b[^>]*\bdata-content-error="([^"]*)"[^>]*>([\s\S]*?)<\/\1>/g;
+/** <Term> for a term glossary.yaml doesn't have: shown as plain text. */
+const TERM_MISSING_RE = /<span data-term-missing="">([\s\S]*?)<\/span>/g;
+/** Boxes the page inspection already reports with line numbers (see inspectPage). */
+const INSPECTED = new Set(["ActiveDocument", "SelfTest"]);
+
+function htmlText(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&amp;/g, "&");
+}
 
 /** Compile and render one page with the pipeline its route uses, then inspect it. */
 async function checkPage(
@@ -236,11 +261,16 @@ async function checkPage(
     }
     return findings;
   }
-  // Any other message box the page would show instead of a component (none found above).
-  if (!findings.some((f) => f.level === "error")) {
-    for (const m of html.matchAll(ALERT_RE)) {
-      findings.push({ level: "error", message: `page shows an error: ${cleanMessage(m[1]!.replace(/<[^>]+>/g, ""))}` });
-    }
+  // Every error box a component shows instead of itself. Calculator and self-test boxes are already
+  // reported above with their lines, unless the inspection found none (e.g. <SelfTest> written by hand).
+  const inspectedErrors = findings.some((f) => f.level === "error");
+  for (const m of html.matchAll(CONTENT_ERROR_RE)) {
+    const component = m[2]!;
+    if (INSPECTED.has(component) && inspectedErrors) continue;
+    findings.push({ level: "error", message: `${component || "component"} shows an error box: ${cleanMessage(htmlText(m[3]!))}` });
+  }
+  for (const m of html.matchAll(TERM_MISSING_RE)) {
+    findings.push({ level: "warning", message: `<Term>${cleanMessage(htmlText(m[1]!))}</Term> is not in glossary.yaml (shown as plain text)` });
   }
   return findings;
 }
@@ -481,6 +511,7 @@ export async function checkContent(opts: { customers?: string[]; nowMs?: number 
   const out = new Collector();
   const config = loadSourcesConfig(process.cwd());
   const missingSources: string[] = [];
+  const missingDirSources: string[] = [];
   for (const customer of config.customers) {
     if (opts.customers && !opts.customers.includes(customer.id)) continue;
     out.counts.customers++;
@@ -488,6 +519,7 @@ export async function checkContent(opts: { customers?: string[]; nowMs?: number 
       const root = sourceRootDir(process.cwd(), customer.id, source);
       if (!fs.existsSync(root)) {
         missingSources.push(`${customer.id}/${source.id}`);
+        if (source.type === "dir") missingDirSources.push(`${customer.id}/${source.id}`);
         continue;
       }
       // scripts/sync-sources.ts refuses a repository with symlinks; a folder source would deploy them.
@@ -513,7 +545,7 @@ export async function checkContent(opts: { customers?: string[]; nowMs?: number 
   }
   out.counts.errors = out.problems.filter((p) => p.level === "error").length;
   out.counts.warnings = out.problems.length - out.counts.errors;
-  return { problems: out.problems, counts: out.counts, missingSources };
+  return { problems: out.problems, counts: out.counts, missingSources, missingDirSources };
 }
 
 /** The summary line: what was checked and what was found. */

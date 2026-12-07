@@ -104,6 +104,34 @@ describe("content check (lib/content-check.ts)", () => {
     expect(found).toEqual(['error acme/course/module-1/calc.mdx: <ActiveDocument source="../assets/savings.md"> at line 1: unknown name "nothing" (file line 2)']);
   });
 
+  it("components' own error boxes: unknown video, unknown resource, missing glossary term", async () => {
+    course("videos.yaml", "videos:\n  intro:\n    provider: youtube\n    videoId: dQw4w9WgXcQ\n");
+    course("module-1/intro.mdx", '<VideoPlayer assetId="intro" />\n\n<VideoPlayer assetId="nope" />\n\n<ResourceLink assetId="missing-sheet" />\n');
+    course("module-1/calc.mdx", "We cover <Term>ETF</Term> later.\n");
+    const { report, lines: found } = await lines();
+    expect(found).toEqual([
+      "error acme/course/module-1/intro.mdx: VideoPlayer shows an error box: Unknown video nope. Add videos.nope in content/offerings/<slug>/videos.yaml.",
+      "error acme/course/module-1/intro.mdx: ResourceLink shows an error box: Unknown resource missing-sheet. Add resources.missing-sheet in content/offerings/<slug>/resources.yaml.",
+      "warning acme/course/module-1/calc.mdx: <Term>ETF</Term> is not in glossary.yaml (shown as plain text)",
+    ]);
+    expect(report.counts.errors).toBe(2);
+  });
+
+  it("an invalid <Quiz> (its role=note fallback box)", async () => {
+    course("module-1/intro.mdx", '<Quiz question="Two plus two?" choices="not json" answer="0" />\n');
+    const { lines: found } = await lines();
+    expect(found).toEqual([expect.stringMatching(/^error acme\/course\/module-1\/intro\.mdx: Quiz shows an error box: Quiz could not load: use a JSON array string for choices/)]);
+    // A valid quiz passes.
+    course("module-1/intro.mdx", '<Quiz question="Two plus two?" choices=\'["Three","Four"]\' answer="1" />\n');
+    expect((await lines()).lines).toEqual([]);
+  });
+
+  it("a video player with a bad YouTube id (MDX props)", async () => {
+    course("module-1/intro.mdx", '<VideoPlayer provider="youtube" videoId="short" />\n');
+    const { lines: found } = await lines();
+    expect(found).toEqual(["error acme/course/module-1/intro.mdx: VideoPlayer shows an error box: YouTube video needs the 11-character videoId."]);
+  });
+
   it("drafts are checked and labelled; their mistakes are warnings (work in progress)", async () => {
     course("offering.yaml", OFFERING.replace("      - slug: calc\n", "      - slug: calc\n        draft: true\n"));
     course("module-1/calc.mdx", "<Callout>\n");
@@ -190,7 +218,15 @@ describe("content check (lib/content-check.ts)", () => {
     const { report, lines: found } = await lines();
     expect(found).toEqual([]);
     expect(report.missingSources).toEqual(["acme/users"]);
+    expect(report.missingDirSources).toEqual([]);
     expect(report.counts.lessons).toBe(2);
+  });
+
+  it("names folder sources that are not on disk (a wrong path)", async () => {
+    put("config/sources.yaml", "customers:\n  - id: acme\n    sources:\n      - dir: repo\n        path: wrong\n");
+    const { report } = await lines();
+    expect(report.missingDirSources).toEqual(["acme/repo"]);
+    expect(report.counts.offerings + report.counts.sites).toBe(0);
   });
 
   it("no email addresses in messages", async () => {

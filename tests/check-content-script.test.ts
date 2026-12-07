@@ -52,6 +52,24 @@ describe("scripts/check-content.ts", () => {
     assert.match(r.stdout, /\[content-check\] 1 problem\(s\); the build continues/);
   });
 
+  it("a folder source that isn't there, or no content at all, fails instead of a false green", () => {
+    put("config/sources.yaml", "customers:\n  - id: acme\n    sources:\n      - dir: repo\n        path: wrong\n");
+    let r = run();
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /ERROR folder source\(s\) not found: acme\/repo/);
+    assert.match(r.stderr, /ERROR no offerings or sites found/);
+    // The build's report-only run still never fails.
+    assert.equal(run("--report-only").status, 0);
+
+    fs.mkdirSync(path.join(project, "empty"), { recursive: true });
+    put("config/sources.yaml", "customers:\n  - id: acme\n    sources:\n      - dir: empty\n");
+    r = run();
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.doesNotMatch(r.stderr, /folder source/);
+    assert.match(r.stderr, /ERROR no offerings or sites found/);
+    put("config/sources.yaml", "customers:\n  - id: acme\n    sources:\n      - dir: repo\n");
+  });
+
   it("--report-only exits 0 even when the check cannot run", () => {
     put("config/sources.yaml", "customers: [oops\n");
     const r = run("--report-only");
