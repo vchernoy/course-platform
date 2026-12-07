@@ -7,13 +7,17 @@
  * does), and each way content can load or link to an asset is resolved to the URL the browser
  * requests, exactly as the page's components build it:
  *
- * - Markdown images and links, also by reference (`![x][id]` with `[id]: ../assets/x.png`); after
- *   the `](../assets/` rewrite (prepareLessonMdxSource / prepareSiteMdxSource). Images go through
- *   the `img` mapper (CourseImage / SiteImage: a bare `chart.png` is a file under `assets/`);
+ * - Markdown images and links, also by reference (`![x][id]` with `[id]: chart.png`); after the
+ *   `](../assets/` rewrite (prepareLessonMdxSource / prepareSiteMdxSource). Images go through the
+ *   `img` mapper (CourseImage / SiteImage: a bare `chart.png` is a file under `assets/`);
  * - HTML typed into MDX: `<img src>` and `<a href>`, resolved against the page's own URL;
  * - `<CourseImage src>` (lessons) and `<ResourceLink assetId>` (a `local` row of resources.yaml);
  * - `<ActiveDocument source="../assets/x.md">`: the calculator file itself, and the images and
  *   links inside it; ```active-md blocks: the images and links inside them;
+ * - MDX expressions and ESM (`src={"x.png"}`, `{cond && <CourseImage src="x.png" />}`,
+ *   `export const K = () => …`): they can't be followed statically, so every string literal and
+ *   template text in them is tried in each of the ways above, and whatever names an existing file
+ *   counts as used by the page (fail closed);
  * - any `/api/offering-assets/<slug>/…` or `/api/site-assets/<slug>/…` URL written anywhere in the
  *   source (an absolute URL, a self-test's text, a calculator), as a catch-all.
  *
@@ -21,11 +25,15 @@
  * offering.yaml, glossary.yaml, videos.yaml or site.yaml) are marked `shared`: they show outside any
  * single page, so they keep the offering's or site's own rule.
  *
- * Files are keyed by their identity on disk (device and inode), so a symlink, a hard link or a
- * different letter case on a case-insensitive disk can't reach a file under another name.
+ * Files are keyed by their real path (symlinks resolved, the disk's own letter case) relative to the
+ * real `assets/` folder, so a symlink can't reach a file under another name.
  *
- * The index is cached per offering or site and rebuilt when any file in its folder changes: pages
- * read their content from disk on every request, so a changed lesson must change the index at once.
+ * **Where the index comes from.** Content from GitHub sources and this repository is fixed for a
+ * deployment (cloned and bundled before `next build`), so the build writes every index once
+ * (scripts/build-asset-index.ts → {@link ASSET_INDEX_FILE}) and production loads that file. Folder
+ * (`dir:`) sources and development build the index on request, cached and rebuilt when a file of the
+ * offering or site changes (checked at most every {@link RUNTIME_RECHECK_MS}). Whenever an index
+ * can't be had, the lookups throw and the routes fail closed (team only).
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -35,17 +43,17 @@ import type { Root } from "mdast";
 import type { PluggableList } from "unified";
 import { visit } from "unist-util-visit";
 import { readActiveDocument, readSiteActiveDocument } from "@/lib/active-document";
-import { loadOfferingAnnouncements, type Announcement } from "@/lib/announcements";
-import { offeringDir, readContentFile, siteDir } from "@/lib/content-roots";
+import { loadOfferingAnnouncements } from "@/lib/announcements";
+import { findCollectionItem, isPathInside, readContentFile, type ContentCollection } from "@/lib/content-roots";
 import { announcementRemarkPlugins, lessonRemarkPlugins, prepareLessonMdxSource } from "@/lib/mdx-lesson-compile";
 import { resolveLessonMdxHref } from "@/lib/mdx-internal-links";
 import { prepareSiteMdxSource, siteRemarkPlugins } from "@/lib/mdx-site-compile";
-import { buildOfferingAssetHref, safeAssetFilePath } from "@/lib/offering-assets";
+import { buildOfferingAssetHref } from "@/lib/offering-assets";
 import { loadOfferingResources, type OfferingResourceMap } from "@/lib/offering-resources";
-import { getLessonFilePath, loadLessonSource, loadOffering } from "@/lib/offerings";
-import { buildSiteAssetHref, safeSiteAssetFilePath } from "@/lib/site-assets";
-import { listSitePageSlugs, loadSite, loadSitePageSource } from "@/lib/sites";
-import { isSafeAssetSegment } from "@/lib/slug";
+import { loadOffering } from "@/lib/offerings";
+import { buildSiteAssetHref } from "@/lib/site-assets";
+import { listSitePageSlugs, loadSite } from "@/lib/sites";
+import { isSafeAssetSegment, isSafeSlug } from "@/lib/slug";
 
 /** One place a file is shown: a lesson page, a module's live-session note, an announcement, a site page. */
 export type AssetUse =
@@ -55,16 +63,35 @@ export type AssetUse =
   | { kind: "page"; page: string };
 
 export type AssetIndex = {
-  /** File identity ({@link assetFileKey}) → where it is shown. */
+  /** File ({@link assetKey}: path under `assets/`) → where it is shown. */
   uses: Map<string, AssetUse[]>;
   /** Files also named in offering-wide or site-wide settings (shown outside any one page). */
   shared: Set<string>;
 };
 
-/** Identity of an existing file: device and inode, after symlinks. Throws when it can't be read. */
-export function assetFileKey(file: string): string {
-  const st = fs.statSync(/*turbopackIgnore: true*/ file, { bigint: true });
-  return `${st.dev}:${st.ino}`;
+/** The JSON form of one index, in {@link ASSET_INDEX_FILE}. */
+export type SerializedAssetIndex = { uses: Record<string, AssetUse[]>; shared: string[] };
+
+/** The build's indexes: `offering:<slug>` / `site:<slug>` → index; `failed` lists those it couldn't build. */
+export type AssetIndexFile = { version: 1; items: Record<string, SerializedAssetIndex>; failed: string[] };
+
+/** Written by scripts/build-asset-index.ts (npm prebuild), bundled with the server (next.config.ts). */
+export const ASSET_INDEX_FILE = path.join("generated", "asset-index.json");
+
+/** How often a runtime-built index (folder sources, development) checks its folder for changes. */
+export const RUNTIME_RECHECK_MS = 2000;
+
+/** Path of a file under the real `assets/` folder `realRoot`, with `/`; null outside it. */
+function relativeKey(realRoot: string, realFile: string): string | null {
+  if (!isPathInside(realFile, realRoot) || realFile === realRoot) return null;
+  return path.relative(/*turbopackIgnore: true*/ realRoot, realFile).split(path.sep).join("/");
+}
+
+/** Key of a file the route is about to serve, under the item's `assets/` folder. Throws when it can't be read. */
+export function assetKey(assetsDir: string, file: string): string {
+  const key = relativeKey(fs.realpathSync.native(/*turbopackIgnore: true*/ assetsDir), fs.realpathSync.native(/*turbopackIgnore: true*/ file));
+  if (!key) throw new Error("file outside its assets folder");
+  return key;
 }
 
 /** How one page builds its asset URLs (the page's route and component map decide this). */
@@ -73,9 +100,8 @@ export type AssetRefContext = {
   apiPrefix: string;
   /** The page's own path, for relative URLs (`/offerings/<slug>/<lesson>`, `/s/<site>/<page>`). */
   pagePath: string;
-  /** `.mdx` pages, or `.md` (announcements: no JSX, no raw HTML). */
-  format: "mdx" | "md";
-  remarkPlugins: PluggableList;
+  /** Parses the prepared source: the page's MDX (or, announcements, Markdown) parser and remark plugins. */
+  parse: (source: string) => Root;
   /** What the `img` mapper loads for a Markdown image (CourseImage / SiteImage). */
   imgHref: (src: string) => string;
   /** What the `a` mapper links to for a Markdown link (lessons: `lesson:` / `offering:` links). */
@@ -87,6 +113,12 @@ export type AssetRefContext = {
   /** Reads `<ActiveDocument source>`; absent where the component doesn't exist. */
   readActiveDocument?: (source: string) => string;
 };
+
+/** A parser for {@link AssetRefContext.parse}; create one per build and reuse it. */
+export function mdxParser(format: "mdx" | "md", remarkPlugins: PluggableList): (source: string) => Root {
+  const processor = createProcessor({ format, remarkPlugins });
+  return (source) => processor.parse(source) as Root;
+}
 
 const BASE = "https://asset-index.invalid";
 
@@ -138,12 +170,14 @@ function jsxStringAttribute(node: { attributes?: unknown[] }, name: string): str
   return undefined;
 }
 
+const plainMarkdown = mdxParser("md", []);
+
 /** Images and links of Markdown rendered as is (an ActiveMD calculator): resolved against the page. */
 function markdownRefs(text: string, ctx: AssetRefContext, out: string[][]): void {
   out.push(...apiUrlsInText(text, ctx.apiPrefix));
   let tree: Root;
   try {
-    tree = createProcessor({ format: "md" }).parse(text) as Root;
+    tree = plainMarkdown(text);
   } catch {
     return;
   }
@@ -161,19 +195,79 @@ function markdownRefs(text: string, ctx: AssetRefContext, out: string[][]): void
   });
 }
 
+/** String literals and template texts anywhere in an estree (MDX expressions and ESM). */
+function estreeStrings(tree: unknown): string[] {
+  const out: string[] = [];
+  const walk = (node: unknown) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const n of node) walk(n);
+      return;
+    }
+    const n = node as { type?: string; value?: unknown };
+    if (n.type === "Literal" && typeof n.value === "string") out.push(n.value);
+    else if (n.type === "TemplateElement") {
+      const v = n.value as { cooked?: string | null; raw?: string } | undefined;
+      out.push(v?.cooked ?? v?.raw ?? "");
+    } else if (n.type === "JSXText" && typeof n.value === "string") out.push(n.value.trim());
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "loc" || key === "range" || key === "position") continue;
+      if (value && typeof value === "object") walk(value);
+    }
+  };
+  walk(tree);
+  return out.filter(Boolean);
+}
+
+/** The estree MDX attaches to an expression, ESM block or expression attribute, if any. */
+function estreeOf(node: unknown): unknown {
+  return (node as { data?: { estree?: unknown } } | null)?.data?.estree;
+}
+
 /**
  * Asset paths (segments under `assets/`) that one page's prepared source shows or links to, as its
  * route renders it. Throws when the source does not parse (the page itself fails then too).
  */
 export function assetReferences(prepared: string, ctx: AssetRefContext): string[][] {
   const out: string[][] = apiUrlsInText(prepared, ctx.apiPrefix);
-  const tree = createProcessor({ format: ctx.format, remarkPlugins: ctx.remarkPlugins }).parse(prepared) as Root;
+  const tree = ctx.parse(prepared);
   const add = (href: string | undefined) => {
     const segments = assetSegments(href, ctx);
     if (segments) out.push(segments);
   };
   const image = (src: string | undefined) => add(typeof src === "string" ? ctx.imgHref(src) : undefined);
   const link = (href: string | undefined) => add(href !== undefined && ctx.linkHref ? ctx.linkHref(href) : href);
+  const resource = (id: string | undefined) => {
+    const key = id?.trim() ?? "";
+    const row = ctx.resources && Object.hasOwn(ctx.resources, key) ? ctx.resources[key] : undefined;
+    if (row?.type === "local") out.push(row.pathSegments);
+  };
+  const activeDocument = (source: string | undefined) => {
+    if (!ctx.readActiveDocument || typeof source !== "string") return;
+    if (source.startsWith("../assets/")) {
+      const segments = decodedSegments(source.slice("../assets/".length));
+      if (segments) out.push(segments);
+    }
+    let text: string | null = null;
+    try {
+      text = ctx.readActiveDocument(source);
+    } catch {
+      text = null; // no such file: the page shows an error box instead of the calculator
+    }
+    if (text !== null) markdownRefs(text, ctx, out);
+  };
+  /** A string from an expression or ESM: what it would name in any of the ways above. */
+  const anyWay = (s: string) => {
+    add(s);
+    image(s);
+    link(s);
+    resource(s);
+    if (s.startsWith("../assets/")) activeDocument(s);
+  };
+  const expression = (node: unknown) => {
+    const estree = estreeOf(node);
+    if (estree) for (const s of estreeStrings(estree)) anyWay(s);
+  };
 
   const defs = new Map<string, string>();
   visit(tree, "definition", (node) => {
@@ -200,32 +294,27 @@ export function assetReferences(prepared: string, ctx: AssetRefContext): string[
         if (code.lang === "active-md") markdownRefs(code.value, ctx, out);
         break;
       }
+      case "mdxjsEsm":
+      case "mdxFlowExpression":
+      case "mdxTextExpression":
+        expression(node);
+        break;
       case "mdxJsxFlowElement":
       case "mdxJsxTextElement": {
         const el = node as { name?: string | null; attributes?: unknown[] };
+        for (const a of el.attributes ?? []) {
+          const attr = a as { type?: string; value?: unknown };
+          // `{...spread}` and `name={…}`: not static, so every string in them counts.
+          if (attr.type === "mdxJsxExpressionAttribute") expression(attr);
+          else if (attr.value && typeof attr.value === "object") expression(attr.value);
+        }
         const name = el.name ?? "";
         // HTML typed into MDX is not mapped to components: the URL loads as written.
         if (name === "img") add(jsxStringAttribute(el, "src"));
         else if (name === "a") add(jsxStringAttribute(el, "href"));
         else if (ctx.imageComponents?.includes(name)) image(jsxStringAttribute(el, "src"));
-        else if (name === "ResourceLink" && ctx.resources) {
-          const id = jsxStringAttribute(el, "assetId")?.trim() ?? "";
-          const row = Object.hasOwn(ctx.resources, id) ? ctx.resources[id] : undefined;
-          if (row?.type === "local") out.push(row.pathSegments);
-        } else if (name === "ActiveDocument" && ctx.readActiveDocument) {
-          const source = jsxStringAttribute(el, "source") ?? "";
-          if (source.startsWith("../assets/")) {
-            const segments = decodedSegments(source.slice("../assets/".length));
-            if (segments) out.push(segments);
-          }
-          let text: string | null = null;
-          try {
-            text = ctx.readActiveDocument(source);
-          } catch {
-            text = null; // the page shows an error box instead of the calculator
-          }
-          if (text !== null) markdownRefs(text, ctx, out);
-        }
+        else if (name === "ResourceLink") resource(jsxStringAttribute(el, "assetId"));
+        else if (name === "ActiveDocument") activeDocument(jsxStringAttribute(el, "source") ?? "");
         break;
       }
     }
@@ -233,13 +322,79 @@ export function assetReferences(prepared: string, ctx: AssetRefContext): string[
   return out;
 }
 
+/** Over-inclusive text scan for sources the parser rejects. */
+export function scanText(prepared: string, ctx: AssetRefContext): string[][] {
+  const out = apiUrlsInText(prepared, ctx.apiPrefix);
+  const push = (href: string | undefined) => {
+    const segments = assetSegments(href, ctx);
+    if (segments) out.push(segments);
+  };
+  for (const m of prepared.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)/g)) push(ctx.imgHref(m[1]!));
+  for (const m of prepared.matchAll(/\]\(\s*<?([^)\s>]+)/g)) push(ctx.linkHref ? ctx.linkHref(m[1]!) : m[1]!);
+  for (const m of prepared.matchAll(/^\s*\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)/gm)) {
+    push(m[1]!);
+    push(ctx.imgHref(m[1]!));
+  }
+  // Any quoted string (attributes, expressions): tried as a path, an image and a resource id.
+  for (const m of prepared.matchAll(/["'`]([^"'`\n]+)["'`]/g)) {
+    push(m[1]!);
+    push(ctx.imgHref(m[1]!));
+    const id = m[1]!.trim();
+    const row = ctx.resources && Object.hasOwn(ctx.resources, id) ? ctx.resources[id] : undefined;
+    if (row?.type === "local") out.push(row.pathSegments);
+    if (ctx.readActiveDocument && id.startsWith("../assets/")) {
+      const segments = decodedSegments(id.slice("../assets/".length));
+      if (segments) out.push(segments);
+    }
+  }
+  return out;
+}
+
+/**
+ * {@link assetReferences}, or, for a source that doesn't parse (its page shows an error, but it may
+ * be fixed in the next deployment), a plain-text scan for the same forms.
+ */
+function referencesOrScan(prepared: string, ctx: AssetRefContext): string[][] {
+  try {
+    return assetReferences(prepared, ctx);
+  } catch {
+    return scanText(prepared, ctx);
+  }
+}
+
 class IndexBuilder {
   readonly index: AssetIndex = { uses: new Map(), shared: new Set() };
-  constructor(private readonly resolve: (segments: string[]) => string | null) {}
+  private readonly realRoot: string | null;
+  private readonly keys = new Map<string, string | null>();
+
+  /** `assetsDir`: the item's `assets/` folder, resolved once for the whole build. */
+  constructor(assetsDir: string) {
+    try {
+      this.realRoot = fs.realpathSync.native(/*turbopackIgnore: true*/ assetsDir);
+    } catch {
+      this.realRoot = null; // no assets/ folder: nothing can be served, nothing to index
+    }
+  }
+
+  /** Real path of an existing file under assets/ for these segments, or null. */
+  realFile(segments: string[]): string | null {
+    const key = this.key(segments);
+    return key && this.realRoot ? path.join(/*turbopackIgnore: true*/ this.realRoot, ...key.split("/")) : null;
+  }
 
   private key(segments: string[]): string | null {
-    const file = this.resolve(segments);
-    return file ? assetFileKey(file) : null; // a missing file can't be served anyway
+    if (!this.realRoot || !segments.length || !segments.every(isSafeAssetSegment)) return null;
+    const joined = segments.join("/");
+    if (this.keys.has(joined)) return this.keys.get(joined)!;
+    let key: string | null = null;
+    try {
+      const real = fs.realpathSync.native(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ this.realRoot, ...segments));
+      if (fs.statSync(/*turbopackIgnore: true*/ real).isFile()) key = relativeKey(this.realRoot, real);
+    } catch {
+      key = null; // a missing file can't be served anyway
+    }
+    this.keys.set(joined, key);
+    return key;
   }
 
   use(refs: string[][], use: AssetUse): void {
@@ -258,6 +413,29 @@ class IndexBuilder {
       if (key) this.index.shared.add(key);
     }
   }
+
+  /**
+   * A reader for `<ActiveDocument source>`: the page's own reader, or, for a file it refuses (too
+   * large, say: the page shows an error box), the raw file, so whatever it names still counts.
+   */
+  activeDocumentReader(read: (source: string) => string): (source: string) => string {
+    return (source) => {
+      try {
+        return read(source);
+      } catch (e) {
+        const segments = source.startsWith("../assets/") ? decodedSegments(source.slice("../assets/".length)) : null;
+        const file = segments ? this.realFile(segments) : null;
+        if (!file) throw e;
+        return fs.readFileSync(/*turbopackIgnore: true*/ file, "utf8");
+      }
+    };
+  }
+}
+
+function itemDir(collection: ContentCollection, slug: string): string {
+  const item = findCollectionItem(collection, slug);
+  if (!item) throw new Error(`${collection === "offerings" ? "offering" : "site"} not found`);
+  return item.dir;
 }
 
 function readIfExists(file: string): string | null {
@@ -266,52 +444,50 @@ function readIfExists(file: string): string | null {
 
 /** The index of one offering. Throws when it can't be built completely (the route then fails closed). */
 export function buildOfferingAssetIndex(offeringSlug: string): AssetIndex {
-  const dir = offeringDir(offeringSlug);
-  if (!dir) throw new Error("offering not found");
+  const dir = itemDir("offerings", offeringSlug);
   const offering = loadOffering(offeringSlug);
   const resources = loadOfferingResources(offeringSlug);
-  const builder = new IndexBuilder((segments) => safeAssetFilePath(offeringSlug, segments));
+  const builder = new IndexBuilder(path.join(/*turbopackIgnore: true*/ dir, "assets"));
   const apiPrefix = `/api/offering-assets/${offeringSlug}/`;
+  const parseLesson = mdxParser("mdx", [...lessonRemarkPlugins()] as PluggableList);
+  const readDocument = builder.activeDocumentReader((source) => readActiveDocument(offeringSlug, source));
   const lessonCtx = (pagePath: string): AssetRefContext => ({
     apiPrefix,
     pagePath,
-    format: "mdx",
-    remarkPlugins: [...lessonRemarkPlugins()] as PluggableList,
+    parse: parseLesson,
     imgHref: (src) => buildOfferingAssetHref(offeringSlug, src),
     linkHref: (href) => resolveLessonMdxHref(href, offeringSlug),
     imageComponents: ["CourseImage"],
     resources,
-    readActiveDocument: (source) => readActiveDocument(offeringSlug, source),
+    readActiveDocument: readDocument,
   });
+  // Lesson files, as loadLessonSource reads them (the folder is resolved once, above).
+  const lessonFile = (moduleSlug: string, page: string) =>
+    isSafeSlug(moduleSlug) && isSafeSlug(page) ? path.join(/*turbopackIgnore: true*/ dir, moduleSlug, `${page}.mdx`) : null;
 
   for (const mod of offering.modules) {
     for (const lesson of mod.lessons) {
       // A listed lesson without its file shows "not found" to everyone: nothing to index.
-      if (!fs.existsSync(/*turbopackIgnore: true*/ getLessonFilePath(offeringSlug, mod.slug, lesson.slug))) continue;
-      const source = loadLessonSource(offeringSlug, mod.slug, lesson.slug);
+      const file = lessonFile(mod.slug, lesson.slug);
+      if (!file || !fs.existsSync(/*turbopackIgnore: true*/ file)) continue;
+      const source = readContentFile(file);
       builder.use(referencesOrScan(prepareLessonMdxSource(source, offeringSlug), lessonCtx(`/offerings/${offeringSlug}/${lesson.slug}`)), { kind: "lesson", lesson: lesson.slug });
     }
     // The module's live-session note, shown on the module's first page while the session is on.
-    if (fs.existsSync(/*turbopackIgnore: true*/ getLessonFilePath(offeringSlug, mod.slug, "live"))) {
-      const source = loadLessonSource(offeringSlug, mod.slug, "live");
+    const live = lessonFile(mod.slug, "live");
+    if (live && fs.existsSync(/*turbopackIgnore: true*/ live)) {
       const first = mod.lessons[0]?.slug ?? "live";
-      builder.use(referencesOrScan(prepareLessonMdxSource(source, offeringSlug), lessonCtx(`/offerings/${offeringSlug}/${first}`)), { kind: "live-note", module: mod.slug });
+      builder.use(referencesOrScan(prepareLessonMdxSource(readContentFile(live), offeringSlug), lessonCtx(`/offerings/${offeringSlug}/${first}`)), { kind: "live-note", module: mod.slug });
     }
   }
 
-  // Announcements: the course page shows none when announcements.yaml is broken, so neither do we.
-  let announcements: Announcement[] = [];
-  try {
-    announcements = loadOfferingAnnouncements(offeringSlug);
-  } catch {
-    announcements = [];
-  }
-  for (const a of announcements) {
+  // Announcements. A broken announcements.yaml throws: its drafts' files must not count as unused.
+  const parseAnnouncement = mdxParser("md", [...announcementRemarkPlugins()] as PluggableList);
+  for (const a of loadOfferingAnnouncements(offeringSlug)) {
     if (!a.body) continue;
     const ctx: AssetRefContext = {
       ...lessonCtx(`/offerings/${offeringSlug}`),
-      format: "md",
-      remarkPlugins: [...announcementRemarkPlugins()] as PluggableList,
+      parse: parseAnnouncement,
       imageComponents: [],
       resources: undefined,
       readActiveDocument: undefined,
@@ -336,20 +512,21 @@ export function buildOfferingAssetIndex(offeringSlug: string): AssetIndex {
 
 /** The index of one site. Throws when it can't be built completely (the route then fails closed). */
 export function buildSiteAssetIndex(siteSlug: string): AssetIndex {
-  const dir = siteDir(siteSlug);
-  if (!dir) throw new Error("site not found");
+  const dir = itemDir("sites", siteSlug);
   loadSite(siteSlug);
-  const builder = new IndexBuilder((segments) => safeSiteAssetFilePath(siteSlug, segments));
+  const builder = new IndexBuilder(path.join(/*turbopackIgnore: true*/ dir, "assets"));
   const apiPrefix = `/api/site-assets/${siteSlug}/`;
+  const parse = mdxParser("mdx", [...siteRemarkPlugins()] as PluggableList);
+  const readDocument = builder.activeDocumentReader((src) => readSiteActiveDocument(siteSlug, src));
   for (const page of listSitePageSlugs(siteSlug)) {
-    const source = loadSitePageSource(siteSlug, page);
+    // listSitePageSlugs gives `index` or safe slugs: the file is pages/<page>.mdx (sitePageFilePath).
+    const source = readContentFile(path.join(/*turbopackIgnore: true*/ dir, "pages", `${page}.mdx`));
     const ctx: AssetRefContext = {
       apiPrefix,
       pagePath: page === "index" ? `/s/${siteSlug}` : `/s/${siteSlug}/${page}`,
-      format: "mdx",
-      remarkPlugins: [...siteRemarkPlugins()] as PluggableList,
+      parse,
       imgHref: (src) => buildSiteAssetHref(siteSlug, src),
-      readActiveDocument: (src) => readSiteActiveDocument(siteSlug, src),
+      readActiveDocument: readDocument,
     };
     builder.use(referencesOrScan(prepareSiteMdxSource(source, siteSlug), ctx), { kind: "page", page });
   }
@@ -358,49 +535,15 @@ export function buildSiteAssetIndex(siteSlug: string): AssetIndex {
   return builder.index;
 }
 
-/**
- * {@link assetReferences}, or, for a source that doesn't parse (its page shows an error, but an
- * editor may fix it at any time), a plain-text scan for the same forms, so its files still count
- * as used by it.
- */
-function referencesOrScan(prepared: string, ctx: AssetRefContext): string[][] {
-  try {
-    return assetReferences(prepared, ctx);
-  } catch {
-    return scanText(prepared, ctx);
-  }
+export function serializeAssetIndex(index: AssetIndex): SerializedAssetIndex {
+  return { uses: Object.fromEntries([...index.uses].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))), shared: [...index.shared].sort() };
 }
 
-/** Over-inclusive text scan for sources the parser rejects. */
-export function scanText(prepared: string, ctx: AssetRefContext): string[][] {
-  const out = apiUrlsInText(prepared, ctx.apiPrefix);
-  const push = (href: string | undefined) => {
-    const segments = assetSegments(href, ctx);
-    if (segments) out.push(segments);
-  };
-  for (const m of prepared.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)/g)) push(ctx.imgHref(m[1]!));
-  for (const m of prepared.matchAll(/\]\(\s*<?([^)\s>]+)/g)) push(ctx.linkHref ? ctx.linkHref(m[1]!) : m[1]!);
-  for (const m of prepared.matchAll(/^\s*\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)/gm)) {
-    push(m[1]!);
-    push(ctx.imgHref(m[1]!));
+function deserializeAssetIndex(raw: SerializedAssetIndex): AssetIndex {
+  if (!raw || typeof raw !== "object" || !raw.uses || typeof raw.uses !== "object" || !Array.isArray(raw.shared)) {
+    throw new Error("malformed asset index entry");
   }
-  for (const m of prepared.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/g)) {
-    push(m[1]!);
-    push(ctx.imgHref(m[1]!));
-  }
-  if (ctx.resources) {
-    for (const m of prepared.matchAll(/\bassetId\s*=\s*["']([^"']+)["']/g)) {
-      const row = Object.hasOwn(ctx.resources, m[1]!.trim()) ? ctx.resources[m[1]!.trim()] : undefined;
-      if (row?.type === "local") out.push(row.pathSegments);
-    }
-  }
-  if (ctx.readActiveDocument) {
-    for (const m of prepared.matchAll(/\bsource\s*=\s*["'](\.\.\/assets\/[^"']+)["']/g)) {
-      const segments = decodedSegments(m[1]!.slice("../assets/".length));
-      if (segments) out.push(segments);
-    }
-  }
-  return out;
+  return { uses: new Map(Object.entries(raw.uses)), shared: new Set(raw.shared) };
 }
 
 /** Path, size, modification time and inode of every entry under `dir`: changes when any file does. */
@@ -431,42 +574,97 @@ function folderSignature(dir: string): string {
   return hash.digest("hex");
 }
 
-const cache = new Map<string, { signature: string; index: AssetIndex }>();
+const runtimeCache = new Map<string, { dir: string; signature: string; checkedAt: number; index: AssetIndex }>();
+let prebuilt: { file: string; data: AssetIndexFile } | null = null;
 
-function cached(key: string, dir: string, build: () => AssetIndex): AssetIndex {
+/** The build's index file, read once per process. Throws when it is missing or unreadable. */
+function prebuiltIndexes(): AssetIndexFile {
+  const file = path.join(/*turbopackIgnore: true*/ process.cwd(), ASSET_INDEX_FILE);
+  if (prebuilt?.file === file) return prebuilt.data;
+  const data = JSON.parse(fs.readFileSync(/*turbopackIgnore: true*/ file, "utf8")) as AssetIndexFile;
+  if (data?.version !== 1 || !data.items || typeof data.items !== "object") throw new Error("asset index file has an unknown format");
+  prebuilt = { file, data };
+  return data;
+}
+
+/**
+ * Whether this item's index comes from the build: in production, for content that is fixed for the
+ * deployment (this repository and GitHub sources). Folder sources and development build it here.
+ */
+function usesPrebuiltIndex(collection: ContentCollection, slug: string): boolean {
+  if (process.env.NODE_ENV !== "production") return false;
+  return findCollectionItem(collection, slug)?.root.sourceType !== "dir";
+}
+
+function indexFor(collection: ContentCollection, slug: string, build: (slug: string) => AssetIndex): AssetIndex {
+  const key = `${collection === "offerings" ? "offering" : "site"}:${slug}`;
+  if (usesPrebuiltIndex(collection, slug)) {
+    const entry = prebuiltIndexes().items[key];
+    if (!entry) throw new Error("no prebuilt asset index for this item");
+    return deserializeAssetIndex(entry);
+  }
+  const dir = itemDir(collection, slug);
+  const now = Date.now();
+  const hit = runtimeCache.get(key);
+  if (hit && hit.dir === dir && now - hit.checkedAt < RUNTIME_RECHECK_MS) return hit.index;
   const signature = folderSignature(dir);
-  const hit = cache.get(key);
-  if (hit && hit.signature === signature) return hit.index;
-  const index = build();
-  cache.set(key, { signature, index });
+  if (hit && hit.dir === dir && hit.signature === signature) {
+    hit.checkedAt = now;
+    return hit.index;
+  }
+  const index = build(slug);
+  runtimeCache.set(key, { dir, signature, checkedAt: now, index });
   return index;
 }
 
-/** The offering's index, rebuilt when a file of the offering changes. Throws like {@link buildOfferingAssetIndex}. */
+/** The offering's index (see the top of this file). Throws when there is none: fail closed. */
 export function offeringAssetIndex(offeringSlug: string): AssetIndex {
-  const dir = offeringDir(offeringSlug);
-  if (!dir) throw new Error("offering not found");
-  return cached(`offering:${offeringSlug}`, dir, () => buildOfferingAssetIndex(offeringSlug));
+  return indexFor("offerings", offeringSlug, buildOfferingAssetIndex);
 }
 
-/** The site's index, rebuilt when a file of the site changes. Throws like {@link buildSiteAssetIndex}. */
+/** The site's index (see the top of this file). Throws when there is none: fail closed. */
 export function siteAssetIndex(siteSlug: string): AssetIndex {
-  const dir = siteDir(siteSlug);
-  if (!dir) throw new Error("site not found");
-  return cached(`site:${siteSlug}`, dir, () => buildSiteAssetIndex(siteSlug));
+  return indexFor("sites", siteSlug, buildSiteAssetIndex);
 }
 
-/** Forget every cached index (tests). */
+/** Forget every cached index, runtime-built or loaded from the build (tests). */
 export function clearAssetIndexCache(): void {
-  cache.clear();
+  runtimeCache.clear();
+  prebuilt = null;
+}
+
+/**
+ * Every offering's and site's index, for the build (scripts/build-asset-index.ts). An item whose
+ * index can't be built is left out and listed in `failed` (with why, in `errors`): at runtime its
+ * assets go to the team only.
+ */
+export function buildAllAssetIndexes(listSlugs: (collection: ContentCollection) => string[]): { file: AssetIndexFile; errors: string[] } {
+  const file: AssetIndexFile = { version: 1, items: {}, failed: [] };
+  const errors: string[] = [];
+  for (const [collection, kind, build] of [
+    ["offerings", "offering", buildOfferingAssetIndex],
+    ["sites", "site", buildSiteAssetIndex],
+  ] as const) {
+    for (const slug of listSlugs(collection)) {
+      const key = `${kind}:${slug}`;
+      try {
+        file.items[key] = serializeAssetIndex(build(slug));
+      } catch (e) {
+        file.failed.push(key);
+        errors.push(`${key}: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`);
+      }
+    }
+  }
+  return { file, errors };
 }
 
 /**
  * Where a served file is shown. `restricted`: used by at least one lesson or page and not by
  * offering-wide or site-wide settings, so only people who can see one of `uses` may fetch it.
+ * `assetsDir` is the item's `assets/` folder; `file` the real path the route resolved.
  */
-export function assetUsesOf(index: AssetIndex, file: string): { restricted: boolean; uses: AssetUse[] } {
-  const key = assetFileKey(file);
+export function assetUsesOf(index: AssetIndex, assetsDir: string, file: string): { restricted: boolean; uses: AssetUse[] } {
+  const key = assetKey(assetsDir, file);
   const uses = index.uses.get(key) ?? [];
   return { restricted: uses.length > 0 && !index.shared.has(key), uses };
 }

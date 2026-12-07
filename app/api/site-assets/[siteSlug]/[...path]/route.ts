@@ -7,7 +7,7 @@ import { logDevWarning, logProdDiagnostic } from "@/lib/logger";
 import { assetNotFound, assetSecurityHeaders, mimeForFile } from "@/lib/offering-assets";
 import { safeSiteAssetFilePath } from "@/lib/site-assets";
 import { loadSite } from "@/lib/sites";
-import { siteAssetAccess } from "@/lib/site-access";
+import { siteAssetAccess, type SiteViewer } from "@/lib/site-access";
 import { currentSiteViewer } from "@/lib/site-viewer";
 import { isSafeSlug } from "@/lib/slug";
 
@@ -41,13 +41,16 @@ export async function GET(_req: Request, ctx: RouteCtx) {
 
   const now = Date.now();
   const isPublic = siteAssetAccess(site, null, now) === "public";
+  // One Clerk lookup per request, and none for an anonymous file anyone may fetch.
+  let viewerLookup: Promise<SiteViewer> | null = null;
+  const viewer = () => (viewerLookup ??= currentSiteViewer(siteSlug));
 
   if (!isPublic) {
     const { userId } = await auth();
     if (!userId) {
       return new Response("Unauthorized", { status: 401 });
     }
-    if (siteAssetAccess(site, await currentSiteViewer(siteSlug), now) !== "allowed") {
+    if (siteAssetAccess(site, await viewer(), now) !== "allowed") {
       return new Response("Forbidden", { status: 403 });
     }
   }
@@ -57,7 +60,7 @@ export async function GET(_req: Request, ctx: RouteCtx) {
     return assetNotFound();
   }
 
-  const serving = await siteAssetServing(siteSlug, site, filePath, isPublic, now);
+  const serving = await siteAssetServing(siteSlug, site, filePath, isPublic, now, viewer);
   if (!serving) {
     return assetNotFound();
   }

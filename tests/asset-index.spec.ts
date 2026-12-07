@@ -3,12 +3,15 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  assetFileKey,
+  ASSET_INDEX_FILE,
+  assetKey,
   assetUsesOf,
+  buildAllAssetIndexes,
   buildOfferingAssetIndex,
   buildSiteAssetIndex,
   clearAssetIndexCache,
   offeringAssetIndex,
+  RUNTIME_RECHECK_MS,
   siteAssetIndex,
   type AssetIndex,
 } from "../lib/asset-index";
@@ -43,9 +46,13 @@ modules:
         title: More
 `;
 
+/** The `assets/` folder a test file is in. */
+const assetsDirOf = (file: string) => file.slice(0, file.lastIndexOf(`${path.sep}assets${path.sep}`) + `${path.sep}assets`.length);
+const lookup = (index: AssetIndex, file: string) => assetUsesOf(index, assetsDirOf(file), file);
+
 /** The lessons and pages using a file, as "kind:name" strings; [] for an unused file. */
 function usesOf(index: AssetIndex, file: string): string[] {
-  return assetUsesOf(index, file).uses.map((u) => `${u.kind}:${"lesson" in u ? u.lesson : "module" in u ? u.module : "id" in u ? u.id : u.page}`);
+  return lookup(index, file).uses.map((u) => `${u.kind}:${"lesson" in u ? u.lesson : "module" in u ? u.module : "id" in u ? u.id : u.page}`);
 }
 
 const ASSETS = [
@@ -167,20 +174,20 @@ describe("offering asset index: each way a lesson uses a file", () => {
 
   it("leaves unused files and offering-wide files unrestricted", () => {
     const index = buildOfferingAssetIndex("course");
-    expect(assetUsesOf(index, courseAsset("unused.png")).restricted).toBe(false);
-    expect(assetUsesOf(index, courseAsset("md-image.png")).restricted).toBe(true);
+    expect(lookup(index, courseAsset("unused.png")).restricted).toBe(false);
+    expect(lookup(index, courseAsset("md-image.png")).restricted).toBe(true);
     // The cover (offering.yaml) and a file named in glossary.yaml show outside any lesson.
     course("module-1/more.mdx", "![cover](../assets/cover.png) ![g](../assets/glossary.png)\n");
     const again = buildOfferingAssetIndex("course");
     expect(usesOf(again, courseAsset("cover.png"))).toEqual(["lesson:more"]);
-    expect(assetUsesOf(again, courseAsset("cover.png")).restricted).toBe(false);
-    expect(assetUsesOf(again, courseAsset("glossary.png")).restricted).toBe(false);
+    expect(lookup(again, courseAsset("cover.png")).restricted).toBe(false);
+    expect(lookup(again, courseAsset("glossary.png")).restricted).toBe(false);
   });
 
-  it("keys files by identity: a symlink inside assets/ is the same file", () => {
+  it("keys files by real path: a symlink inside assets/ is the same file", () => {
     fs.symlinkSync(courseAsset("md-link.pdf"), courseAsset("alias.pdf"));
     const index = buildOfferingAssetIndex("course");
-    expect(assetFileKey(courseAsset("alias.pdf"))).toBe(assetFileKey(courseAsset("md-link.pdf")));
+    expect(assetKey(assetsDirOf(courseAsset("x")), courseAsset("alias.pdf"))).toBe("md-link.pdf");
     expect(usesOf(index, courseAsset("alias.pdf"))).toEqual(["lesson:intro"]);
   });
 
@@ -196,12 +203,18 @@ describe("offering asset index: each way a lesson uses a file", () => {
     expect(() => buildOfferingAssetIndex("course")).toThrow();
   });
 
-  it("caches the index and rebuilds it when a lesson changes", () => {
+  it("caches the index and rebuilds it when a lesson changes (checked every couple of seconds)", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-01T00:00:00Z"));
     const first = offeringAssetIndex("course");
     expect(offeringAssetIndex("course")).toBe(first);
     expect(usesOf(first, courseAsset("unused.png"))).toEqual([]);
     course("module-1/more.mdx", "Now with ![u](../assets/unused.png), a longer file.\n");
+    // Within the recheck interval the folder isn't walked again.
+    expect(offeringAssetIndex("course")).toBe(first);
+    vi.setSystemTime(new Date(Date.now() + RUNTIME_RECHECK_MS + 1));
     const second = offeringAssetIndex("course");
+    vi.useRealTimers();
     expect(second).not.toBe(first);
     expect(usesOf(second, courseAsset("unused.png"))).toEqual(["lesson:more"]);
   });
@@ -227,16 +240,127 @@ describe("site asset index", () => {
     for (const f of ["page.png", "page-link.pdf", "bare.png", "html.png", "calc.md"]) {
       expect(usesOf(index, siteAsset(f))).toEqual(["page:post"]);
     }
-    expect(assetUsesOf(index, siteAsset("unused.png")).restricted).toBe(false);
+    expect(lookup(index, siteAsset("unused.png")).restricted).toBe(false);
   });
 
   it("treats files named in site.yaml as site-wide", () => {
     site("site.yaml", "title: Blog\nvisibility: public\n# logo: /api/site-assets/blog/page.png\nnavigation:\n  - title: Home\n    page: index\n");
-    expect(assetUsesOf(siteAssetIndex("blog"), siteAsset("page.png")).restricted).toBe(false);
+    expect(lookup(siteAssetIndex("blog"), siteAsset("page.png")).restricted).toBe(false);
   });
 
   it("throws for a broken site.yaml", () => {
     site("site.yaml", "title: [\n");
     expect(() => buildSiteAssetIndex("blog")).toThrow();
+  });
+});
+
+describe("MDX expressions and ESM: every string in them that names a file counts (fail closed)", () => {
+  beforeEach(() => {
+    for (const f of ["expr.png", "cond.png", "esm.png", "tpl-image.png", "not-used.png"]) put(`repo/content/offerings/course/assets/${f}`, f);
+    course("assets/tpl.md", "![in the calculator](/api/offering-assets/course/tpl-image.png)\n");
+    course("module-1/more.mdx", "Hi\n");
+  });
+
+  it("finds src={…}, {cond && <CourseImage …/>} and components defined in ESM", () => {
+    course(
+      "module-1/intro.mdx",
+      [
+        'export const Chart = () => <CourseImage src="esm.png" alt="" />',
+        "",
+        '<CourseImage src={"expr.png"} alt="" />',
+        "",
+        '{true && <CourseImage src="cond.png" alt="" />}',
+        "",
+        "<Chart />",
+        "",
+      ].join("\n")
+    );
+    const index = buildOfferingAssetIndex("course");
+    for (const f of ["expr.png", "cond.png", "esm.png"]) expect(usesOf(index, courseAsset(f)), f).toEqual(["lesson:intro"]);
+    expect(usesOf(index, courseAsset("not-used.png"))).toEqual([]);
+  });
+
+  it("finds ResourceLink assetId={…} and ActiveDocument source={`…`} with the calculator's own images", () => {
+    course("module-1/intro.mdx", '<ResourceLink assetId={"worksheet-1"} />\n\n<ActiveDocument source={`../assets/tpl.md`} />\n');
+    const index = buildOfferingAssetIndex("course");
+    expect(usesOf(index, courseAsset("worksheet.pdf"))).toEqual(["lesson:intro"]);
+    expect(usesOf(index, courseAsset("tpl.md"))).toEqual(["lesson:intro"]);
+    expect(usesOf(index, courseAsset("tpl-image.png"))).toEqual(["lesson:intro"]);
+  });
+
+  it("does the same on site pages", () => {
+    site("pages/index.mdx", "Hi\n");
+    site("pages/post.mdx", '{true && <img src="page.png" alt="" />}\n\nexport const B = () => <img src={`html.png`} />\n');
+    const index = buildSiteAssetIndex("blog");
+    expect(usesOf(index, siteAsset("page.png"))).toEqual(["page:post"]);
+    expect(usesOf(index, siteAsset("html.png"))).toEqual(["page:post"]);
+  });
+});
+
+describe("no silent drops", () => {
+  beforeEach(() => {
+    course("module-1/intro.mdx", "Hi\n");
+    course("module-1/more.mdx", "Hi\n");
+  });
+
+  it("throws for a broken announcements.yaml, so a draft announcement's files can't count as unused", () => {
+    course("announcements.yaml", "announcements:\n  - id: Not A Valid Id\n    title: x\n");
+    expect(() => buildOfferingAssetIndex("course")).toThrow();
+  });
+
+  it("indexes what a calculator file names even when the page refuses the file (too large)", () => {
+    course("module-1/intro.mdx", '<ActiveDocument source="../assets/calc.md" />\n');
+    course("assets/calc.md", `![x](/api/offering-assets/course/calc-image.png)\n\n${"x".repeat(200 * 1024)}\n`);
+    expect(usesOf(buildOfferingAssetIndex("course"), courseAsset("calc-image.png"))).toEqual(["lesson:intro"]);
+  });
+});
+
+describe("the build's index (production, content fixed for the deployment)", () => {
+  beforeEach(() => {
+    course("module-1/intro.mdx", "![d](../assets/md-image.png)\n");
+    course("module-1/more.mdx", "Hi\n");
+    site("pages/index.mdx", "Hi\n");
+    // This repository as the source (self), as on a deployment; folder sources build at runtime.
+    fs.cpSync(path.join(project, "repo/content"), path.join(project, "content"), { recursive: true });
+    put("config/sources.yaml", "customers:\n  - id: acme\n    sources:\n      - self: true\n");
+    vi.stubEnv("NODE_ENV", "production");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+  const selfAsset = (rel: string) => path.join(project, "content/offerings/course/assets", rel);
+  const writeIndexFile = () => {
+    const { file } = buildAllAssetIndexes((collection) => (collection === "offerings" ? ["course"] : ["blog"]));
+    put(ASSET_INDEX_FILE, JSON.stringify(file));
+    return file;
+  };
+
+  it("loads generated/asset-index.json and never rebuilds from the content", () => {
+    const file = writeIndexFile();
+    expect(file.failed).toEqual([]);
+    expect(Object.keys(file.items).sort()).toEqual(["offering:course", "site:blog"]);
+    expect(file.items["offering:course"]!.uses["md-image.png"]).toEqual([{ kind: "lesson", lesson: "intro" }]);
+    const index = offeringAssetIndex("course");
+    expect(usesOf(index, selfAsset("md-image.png"))).toEqual(["lesson:intro"]);
+    // Content changes after the build don't reach a deployment; nothing is parsed per request.
+    put("content/offerings/course/module-1/more.mdx", "![u](../assets/unused.png)\n");
+    expect(usesOf(offeringAssetIndex("course"), selfAsset("unused.png"))).toEqual([]);
+  });
+
+  it("throws (fail closed) when the file is missing, unreadable, or lacks the item", () => {
+    expect(() => offeringAssetIndex("course")).toThrow();
+    put(ASSET_INDEX_FILE, "{not json");
+    clearAssetIndexCache();
+    expect(() => offeringAssetIndex("course")).toThrow();
+    put(ASSET_INDEX_FILE, JSON.stringify({ version: 1, items: {}, failed: ["offering:course"] }));
+    clearAssetIndexCache();
+    expect(() => offeringAssetIndex("course")).toThrow();
+  });
+
+  it("lists items whose index can't be built as failed, leaving them out", () => {
+    put("content/offerings/course/resources.yaml", "resources: [broken]\n");
+    const file = writeIndexFile();
+    expect(file.failed).toEqual(["offering:course"]);
+    expect(file.items["offering:course"]).toBeUndefined();
   });
 });

@@ -14,11 +14,12 @@ const state = vi.hoisted(() => ({
   siteTeam: new Set<string>(),
   groupMembers: new Set<string>(),
   indexFails: false,
+  clerkLookups: 0,
 }));
 
 vi.mock("@clerk/nextjs/server", () => ({
   auth: async () => ({ userId: state.email ? "user_1" : null }),
-  currentUser: async () => (state.email ? { primaryEmailAddress: { emailAddress: state.email, verification: { status: "verified" } }, emailAddresses: [] } : null),
+  currentUser: async () => (state.clerkLookups++, state.email ? { primaryEmailAddress: { emailAddress: state.email, verification: { status: "verified" } }, emailAddresses: [] } : null),
 }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 vi.mock("@/lib/admin-auth", async (orig) => ({
@@ -113,6 +114,7 @@ beforeEach(() => {
   clearAssetIndexCache();
   state.email = "";
   state.indexFails = false;
+  state.clerkLookups = 0;
   state.students = new Set([STUDENT]);
   state.editors = new Set([EDITOR]);
   state.siteTeam = new Set([EDITOR]);
@@ -202,6 +204,30 @@ describe("offering assets", () => {
     expect((await getOffering("unused.png")).status).toBe(404);
     as(EDITOR);
     expect((await getOffering("unused.png")).status).toBe(200);
+  });
+});
+
+describe("one Clerk lookup per request", () => {
+  it("offering assets: the route's own lookup is reused for a restricted file", async () => {
+    as(STUDENT);
+    expect((await getOffering("shared.png")).status).toBe(200);
+    expect(state.clerkLookups).toBe(1);
+    state.clerkLookups = 0;
+    expect((await getOffering("draft.png")).status).toBe(404);
+    expect(state.clerkLookups).toBe(1);
+  });
+
+  it("site assets: at most one, and none for a file anyone may fetch", async () => {
+    as(MEMBER);
+    expect((await getSite("home.png")).status).toBe(200);
+    expect(state.clerkLookups).toBe(0);
+    expect((await getSite("group.png")).status).toBe(200);
+    expect(state.clerkLookups).toBe(1);
+    state.clerkLookups = 0;
+    put("repo/content/sites/blog/site.yaml", SITE.replace("visibility: public", "visibility: private").replace("  group-post:\n    access: group:members\n", ""));
+    as(SHARED);
+    expect((await getSite("shared.png")).status).toBe(200);
+    expect(state.clerkLookups).toBe(1);
   });
 });
 

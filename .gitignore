@@ -47,3 +47,6 @@ yarn-error.log*
 
 # written by scripts/sync-sources.ts at build time
 /public/build-info.json
+
+# written by scripts/build-asset-index.ts at build time
+/generated/

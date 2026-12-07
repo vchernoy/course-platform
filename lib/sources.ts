@@ -277,9 +277,25 @@ export const DEFAULT_SOURCES: SourcesConfig = {
 
 export function loadSourcesConfig(projectRoot: string = process.cwd()): SourcesConfig {
   const file = path.join(/*turbopackIgnore: true*/ projectRoot, SOURCES_FILE);
-  if (!fs.existsSync(file)) return DEFAULT_SOURCES;
-  return validateSourcesContent(yaml.parse(fs.readFileSync(file, "utf8")));
+  // Every content lookup starts here, so the parsed file is kept: for the process lifetime in
+  // production (the file is part of the deployment), and until it changes elsewhere.
+  const production = process.env.NODE_ENV === "production";
+  const hit = sourcesCache.get(file);
+  if (hit && production) return hit.config;
+  let stamp = "missing";
+  try {
+    const st = fs.statSync(/*turbopackIgnore: true*/ file);
+    stamp = `${st.mtimeMs}:${st.size}:${st.ino}`;
+  } catch {
+    stamp = "missing";
+  }
+  if (hit && hit.stamp === stamp) return hit.config;
+  const config = stamp === "missing" ? DEFAULT_SOURCES : validateSourcesContent(yaml.parse(fs.readFileSync(file, "utf8")));
+  sourcesCache.set(file, { stamp, config });
+  return config;
 }
+
+const sourcesCache = new Map<string, { stamp: string; config: SourcesConfig }>();
 
 /** Folder a GitHub source is cloned into. */
 export function githubCloneDir(projectRoot: string, customerId: string, sourceId: string): string {

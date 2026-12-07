@@ -24,9 +24,10 @@ const nextConfig: NextConfig = {
   // Route and action authorization uses forbidden() and app/forbidden.tsx.
   experimental: { authInterrupts: true },
   // Content and config are read with fs at request time; make sure server bundles include them,
-  // including GitHub sources cloned into external-content/ before the build (docs/content-sources.md).
+  // including GitHub sources cloned into external-content/ before the build (docs/content-sources.md)
+  // and the asset index the prebuild step writes (scripts/build-asset-index.ts).
   outputFileTracingIncludes: {
-    "/**": ["./content/**/*", "./config/**/*", "./external-content/**/*", "./brand/fonts/*"],
+    "/**": ["./content/**/*", "./config/**/*", "./external-content/**/*", "./generated/asset-index.json", "./brand/fonts/*"],
   },
   async redirects() {
     return [
