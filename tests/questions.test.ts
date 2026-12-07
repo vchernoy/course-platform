@@ -186,6 +186,23 @@ describe("help questions in a GitHub source spare the enrollments token (#103)",
     assert.deepEqual(r.calls.map((c) => c.method), ["GET", "PUT"]);
   });
 
+  it("a month folder of 1,000+ questions (cut off by the contents API) is read through its git tree", async () => {
+    const SHA = "a".repeat(40);
+    const older = Array.from({ length: 1000 }, (_, i) => questionId(`p${i}@example.com`, "2027-03-01T10:00:00.000Z", 1));
+    const all = [...older, ...Array.from({ length: DAILY_LIMIT }, (_, i) => today(i + 1))];
+    const calls: string[] = [];
+    const fake = (async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url}`);
+      if (url === dirUrl) return Response.json(older.map((id) => ({ name: `${id}.yaml`, type: "file" }))); // sorted by name: today's are cut off
+      if (url === "https://api.github.com/repos/acme/users/contents/data/config/questions/spring-2027?ref=main") return Response.json([{ name: "2027-03", type: "dir", sha: SHA }]);
+      if (url === `https://api.github.com/repos/acme/users/git/trees/${SHA}`) return Response.json({ truncated: false, tree: all.map((id) => ({ path: `${id}.yaml`, type: "blob" })) });
+      return new Response("", { status: 422 });
+    }) as unknown as typeof fetch;
+    assert.deepEqual(await writeQuestion("acme", q, { fetch: fake, env }), { result: "limit" });
+    assert.equal(calls.length, 3);
+    assert.ok(calls.every((c) => c.startsWith("GET ")));
+  });
+
   it("a failed listing only costs the old way: ids are still tried one by one", async () => {
     const r = repo([today(1)]);
     const failing = (async (url: string, init?: RequestInit) => (url === dirUrl ? new Response("", { status: 500 }) : r.fake(url, init))) as unknown as typeof fetch;
