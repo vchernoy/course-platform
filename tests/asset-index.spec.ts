@@ -347,13 +347,22 @@ describe("the build's index (production, content fixed for the deployment)", () 
     expect(usesOf(offeringAssetIndex("course"), selfAsset("unused.png"))).toEqual([]);
   });
 
-  it("throws (fail closed) when the file is missing, unreadable, or lacks the item", () => {
+  it("builds an item on first use when the file is missing, unreadable, or lacks it, and keeps it", () => {
+    for (const content of [null, "{not json", JSON.stringify({ version: 1, items: {}, failed: ["offering:course"] })]) {
+      clearAssetIndexCache();
+      if (content === null) fs.rmSync(path.join(project, ASSET_INDEX_FILE), { force: true });
+      else put(ASSET_INDEX_FILE, content);
+      const index = offeringAssetIndex("course");
+      expect(usesOf(index, selfAsset("md-image.png"))).toEqual(["lesson:intro"]);
+      // Kept for the instance: content is fixed for a deployment.
+      expect(offeringAssetIndex("course")).toBe(index);
+    }
+  });
+
+  it("throws (fail closed) only when that build fails too, and doesn't retry it per request", () => {
+    put("content/offerings/course/resources.yaml", "resources: [broken]\n");
     expect(() => offeringAssetIndex("course")).toThrow();
-    put(ASSET_INDEX_FILE, "{not json");
-    clearAssetIndexCache();
-    expect(() => offeringAssetIndex("course")).toThrow();
-    put(ASSET_INDEX_FILE, JSON.stringify({ version: 1, items: {}, failed: ["offering:course"] }));
-    clearAssetIndexCache();
+    put("content/offerings/course/resources.yaml", "resources: {}\n");
     expect(() => offeringAssetIndex("course")).toThrow();
   });
 
@@ -362,5 +371,33 @@ describe("the build's index (production, content fixed for the deployment)", () 
     const file = writeIndexFile();
     expect(file.failed).toEqual(["offering:course"]);
     expect(file.items["offering:course"]).toBeUndefined();
+  });
+});
+
+describe("strings built at run time in expressions: every file counts as used by the page", () => {
+  beforeEach(() => {
+    course("module-1/more.mdx", "Hi\n");
+  });
+
+  for (const [name, source] of [
+    ["a + of strings", '<CourseImage src={"q3-" + "answers.png"} alt="" />'],
+    ["a template with ${}", "export const n = 3\n\n<CourseImage src={`q${n}-answers.png`} alt=\"\" />"],
+    [".concat / .join", '<CourseImage src={["q3", "answers.png"].join("-")} alt="" />'],
+  ] as const) {
+    it(name, () => {
+      course("module-1/intro.mdx", `${source}\n`);
+      const index = buildOfferingAssetIndex("course");
+      for (const f of ["unused.png", "nested/deep.png", "md-image.png"]) expect(usesOf(index, courseAsset(f)), f).toEqual(["lesson:intro"]);
+      // Offering-wide files keep their exemption.
+      expect(lookup(index, courseAsset("cover.png")).restricted).toBe(false);
+      expect(lookup(index, courseAsset("glossary.png")).restricted).toBe(false);
+    });
+  }
+
+  it("not for static expressions", () => {
+    course("module-1/intro.mdx", '{1 + 2}\n\n<CourseImage src={"bare.png"} alt="" />\n');
+    const index = buildOfferingAssetIndex("course");
+    expect(usesOf(index, courseAsset("bare.png"))).toEqual(["lesson:intro"]);
+    expect(usesOf(index, courseAsset("unused.png"))).toEqual([]);
   });
 });

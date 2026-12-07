@@ -30,10 +30,12 @@
  *
  * **Where the index comes from.** Content from GitHub sources and this repository is fixed for a
  * deployment (cloned and bundled before `next build`), so the build writes every index once
- * (scripts/build-asset-index.ts → {@link ASSET_INDEX_FILE}) and production loads that file. Folder
- * (`dir:`) sources and development build the index on request, cached and rebuilt when a file of the
- * offering or site changes (checked at most every {@link RUNTIME_RECHECK_MS}). Whenever an index
- * can't be had, the lookups throw and the routes fail closed (team only).
+ * (scripts/build-asset-index.ts → {@link ASSET_INDEX_FILE}) and production loads that file. If the
+ * file is missing or broken, or lacks an item, production builds that item's index on first use and
+ * keeps it for the instance's lifetime. Folder (`dir:`) sources and development build the index on
+ * request, cached and rebuilt when a file of the offering or site changes (checked at most every
+ * {@link RUNTIME_RECHECK_MS}). Only when building fails too do the lookups throw, and the routes
+ * fail closed (team only).
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -53,6 +55,7 @@ import { loadOfferingResources, type OfferingResourceMap } from "@/lib/offering-
 import { loadOffering } from "@/lib/offerings";
 import { buildSiteAssetHref } from "@/lib/site-assets";
 import { listSitePageSlugs, loadSite } from "@/lib/sites";
+import { logProdDiagnostic } from "@/lib/logger";
 import { isSafeAssetSegment, isSafeSlug } from "@/lib/slug";
 
 /** One place a file is shown: a lesson page, a module's live-session note, an announcement, a site page. */
@@ -195,16 +198,43 @@ function markdownRefs(text: string, ctx: AssetRefContext, out: string[][]): void
   });
 }
 
-/** String literals and template texts anywhere in an estree (MDX expressions and ESM). */
-function estreeStrings(tree: unknown): string[] {
+/**
+ * Marker in a list of references: the page builds strings at run time (see {@link estreeStrings}),
+ * so it may name any file, and every file under `assets/` counts as used by it.
+ */
+export const ALL_ASSETS: string[] = [];
+
+/** String methods that build a new string from pieces. */
+const STRING_BUILDERS = new Set(["concat", "join", "replace", "replaceAll", "padStart", "padEnd", "repeat", "slice", "substring", "toString"]);
+
+function isStringish(node: unknown): boolean {
+  const n = node as { type?: string; value?: unknown } | null;
+  return Boolean(n && ((n.type === "Literal" && typeof n.value === "string") || n.type === "TemplateLiteral"));
+}
+
+/**
+ * String literals and template texts anywhere in an estree (MDX expressions and ESM), and whether
+ * it builds strings at run time: `"a" + x`, a template with `${…}`, or `.concat()` / `.join()` and
+ * the like. Such a string can't be followed statically.
+ */
+function estreeStrings(tree: unknown): { strings: string[]; dynamic: boolean } {
   const out: string[] = [];
+  let dynamic = false;
   const walk = (node: unknown) => {
     if (!node || typeof node !== "object") return;
     if (Array.isArray(node)) {
       for (const n of node) walk(n);
       return;
     }
-    const n = node as { type?: string; value?: unknown };
+    const n = node as { type?: string; value?: unknown; operator?: string; left?: unknown; right?: unknown; expressions?: unknown[]; callee?: unknown };
+    if (n.type === "BinaryExpression" && n.operator === "+" && (isStringish(n.left) || isStringish(n.right))) dynamic = true;
+    else if (n.type === "AssignmentExpression" && n.operator === "+=" && isStringish(n.right)) dynamic = true;
+    else if (n.type === "TemplateLiteral" && (n.expressions?.length ?? 0) > 0) dynamic = true;
+    else if (n.type === "CallExpression") {
+      const callee = n.callee as { type?: string; property?: { type?: string; name?: string; value?: unknown } } | undefined;
+      const name = callee?.type === "MemberExpression" ? (callee.property?.name ?? (typeof callee.property?.value === "string" ? callee.property.value : undefined)) : undefined;
+      if (name && STRING_BUILDERS.has(name)) dynamic = true;
+    }
     if (n.type === "Literal" && typeof n.value === "string") out.push(n.value);
     else if (n.type === "TemplateElement") {
       const v = n.value as { cooked?: string | null; raw?: string } | undefined;
@@ -216,7 +246,7 @@ function estreeStrings(tree: unknown): string[] {
     }
   };
   walk(tree);
-  return out.filter(Boolean);
+  return { strings: out.filter(Boolean), dynamic };
 }
 
 /** The estree MDX attaches to an expression, ESM block or expression attribute, if any. */
@@ -266,7 +296,10 @@ export function assetReferences(prepared: string, ctx: AssetRefContext): string[
   };
   const expression = (node: unknown) => {
     const estree = estreeOf(node);
-    if (estree) for (const s of estreeStrings(estree)) anyWay(s);
+    if (!estree) return;
+    const { strings, dynamic } = estreeStrings(estree);
+    for (const s of strings) anyWay(s);
+    if (dynamic && !out.includes(ALL_ASSETS)) out.push(ALL_ASSETS);
   };
 
   const defs = new Map<string, string>();
@@ -347,6 +380,8 @@ export function scanText(prepared: string, ctx: AssetRefContext): string[][] {
       if (segments) out.push(segments);
     }
   }
+  // Strings built at run time, as in an expression (see estreeStrings): any file may be meant.
+  if (/\$\{|["'`]\s*\+|\+\s*["'`]|\.(?:concat|join|replace|replaceAll)\s*\(/.test(prepared)) out.push(ALL_ASSETS);
   return out;
 }
 
@@ -397,9 +432,29 @@ class IndexBuilder {
     return key;
   }
 
+  /** Every file under assets/, as keys (for a page that builds names at run time). */
+  private allKeys(): string[] {
+    if (this.everyKey) return this.everyKey;
+    const out: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of fs.readdirSync(/*turbopackIgnore: true*/ dir, { withFileTypes: true })) {
+        const p = path.join(/*turbopackIgnore: true*/ dir, e.name);
+        if (e.isDirectory()) walk(p);
+        else {
+          const key = this.key(path.relative(/*turbopackIgnore: true*/ this.realRoot!, p).split(path.sep));
+          if (key) out.push(key);
+        }
+      }
+    };
+    if (this.realRoot) walk(this.realRoot);
+    this.everyKey = out;
+    return out;
+  }
+  private everyKey: string[] | null = null;
+
   use(refs: string[][], use: AssetUse): void {
-    for (const segments of refs) {
-      const key = this.key(segments);
+    const keys = refs.includes(ALL_ASSETS) ? this.allKeys() : refs.map((segments) => this.key(segments));
+    for (const key of keys) {
       if (!key) continue;
       const list = this.index.uses.get(key) ?? [];
       if (!list.some((u) => JSON.stringify(u) === JSON.stringify(use))) list.push(use);
@@ -575,14 +630,32 @@ function folderSignature(dir: string): string {
 }
 
 const runtimeCache = new Map<string, { dir: string; signature: string; checkedAt: number; index: AssetIndex }>();
-let prebuilt: { file: string; data: AssetIndexFile } | null = null;
+let prebuilt: { file: string; data: AssetIndexFile | null } | null = null;
+const deploymentCache = new Map<string, { index: AssetIndex } | { error: unknown }>();
+let warnedPrebuiltMissing = false;
 
-/** The build's index file, read once per process. Throws when it is missing or unreadable. */
-function prebuiltIndexes(): AssetIndexFile {
+/** This item's index from the build's file, or null when the file is missing or broken or lacks it. */
+function prebuiltEntry(key: string): AssetIndex | null {
+  const data = prebuiltIndexes();
+  if (!data || data.failed?.includes(key) || !Object.hasOwn(data.items, key)) return null;
+  try {
+    return deserializeAssetIndex(data.items[key]!);
+  } catch {
+    return null;
+  }
+}
+
+/** The build's index file, read once per process; null when it is missing or unreadable. */
+function prebuiltIndexes(): AssetIndexFile | null {
   const file = path.join(/*turbopackIgnore: true*/ process.cwd(), ASSET_INDEX_FILE);
   if (prebuilt?.file === file) return prebuilt.data;
-  const data = JSON.parse(fs.readFileSync(/*turbopackIgnore: true*/ file, "utf8")) as AssetIndexFile;
-  if (data?.version !== 1 || !data.items || typeof data.items !== "object") throw new Error("asset index file has an unknown format");
+  let data: AssetIndexFile | null = null;
+  try {
+    const raw = JSON.parse(fs.readFileSync(/*turbopackIgnore: true*/ file, "utf8")) as AssetIndexFile;
+    data = raw?.version === 1 && raw.items && typeof raw.items === "object" && !Array.isArray(raw.items) ? raw : null;
+  } catch {
+    data = null;
+  }
   prebuilt = { file, data };
   return data;
 }
@@ -599,9 +672,29 @@ function usesPrebuiltIndex(collection: ContentCollection, slug: string): boolean
 function indexFor(collection: ContentCollection, slug: string, build: (slug: string) => AssetIndex): AssetIndex {
   const key = `${collection === "offerings" ? "offering" : "site"}:${slug}`;
   if (usesPrebuiltIndex(collection, slug)) {
-    const entry = prebuiltIndexes().items[key];
-    if (!entry) throw new Error("no prebuilt asset index for this item");
-    return deserializeAssetIndex(entry);
+    // Content is fixed for the deployment: whatever this instance gets (or fails to get) stays.
+    const done = deploymentCache.get(key);
+    if (done) {
+      if ("index" in done) return done.index;
+      throw done.error;
+    }
+    let index = prebuiltEntry(key);
+    if (!index) {
+      // The build didn't index it (no file, a broken file, or this item failed there): build it
+      // here, once per instance, rather than serve every file of the item to the team only.
+      if (!warnedPrebuiltMissing) {
+        warnedPrebuiltMissing = true;
+        logProdDiagnostic("asset-index", "prebuilt_missing_building_on_demand");
+      }
+      try {
+        index = build(slug);
+      } catch (error) {
+        deploymentCache.set(key, { error });
+        throw error;
+      }
+    }
+    deploymentCache.set(key, { index });
+    return index;
   }
   const dir = itemDir(collection, slug);
   const now = Date.now();
@@ -630,7 +723,9 @@ export function siteAssetIndex(siteSlug: string): AssetIndex {
 /** Forget every cached index, runtime-built or loaded from the build (tests). */
 export function clearAssetIndexCache(): void {
   runtimeCache.clear();
+  deploymentCache.clear();
   prebuilt = null;
+  warnedPrebuiltMissing = false;
 }
 
 /**

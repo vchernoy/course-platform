@@ -301,3 +301,37 @@ describe("site assets", () => {
     expect((await getSite("draft.png")).status).toBe(200);
   });
 });
+
+describe("production without the build's index file (prebuild lost it)", () => {
+  beforeEach(() => {
+    // This repository as the source (self), as on a deployment, and no generated/asset-index.json.
+    fs.cpSync(path.join(project, "repo/content"), path.join(project, "content"), { recursive: true });
+    put("config/sources.yaml", "customers:\n  - id: acme\n    sources:\n      - self: true\n");
+    vi.stubEnv("NODE_ENV", "production");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("still serves a public site's files and keeps a draft lesson's file closed", async () => {
+    expect(fs.existsSync(path.join(project, "generated/asset-index.json"))).toBe(false);
+    const logo = await getSite("logo.png");
+    expect(logo.status).toBe(200);
+    expect(logo.headers.get("cache-control")).toBe("public, max-age=3600");
+    expect((await getSite("home.png")).status).toBe(200);
+    expect((await getSite("draft.png")).status).toBe(404);
+    as(STUDENT);
+    expect((await getOffering("draft.png")).status).toBe(404);
+    expect((await getOffering("shared.png")).status).toBe(200);
+    expect((await getOffering("unused.png")).status).toBe(200);
+  });
+
+  it("fails closed only when building the index on demand fails too", async () => {
+    put("content/offerings/course/resources.yaml", "resources: [broken]\n");
+    as(STUDENT);
+    expect((await getOffering("unused.png")).status).toBe(404);
+    as(EDITOR);
+    expect((await getOffering("unused.png")).status).toBe(200);
+  });
+});
