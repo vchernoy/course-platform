@@ -154,7 +154,7 @@ function renderVideo(props: VideoPlayerProps, scope: SigningScope, assetId?: str
       logProdDiagnostic("VideoPlayer", "bunny_unsigned_embed");
     }
     if (embed.signed && embed.expires !== undefined && scope.renew && assetId) {
-      // Renews the link in the page before it expires (lib/video-link-actions.ts re-checks access).
+      // Renews the link in the page before it expires (lib/video-link-renew.ts re-checks access).
       return (
         <figure className="my-8">
           {props.title ? <figcaption className="mb-2 text-sm font-medium text-zinc-800">{props.title}</figcaption> : null}

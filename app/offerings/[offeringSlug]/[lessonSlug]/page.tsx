@@ -29,14 +29,12 @@ import { isSafeSlug } from "@/lib/slug";
 import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
 import { hasRuNotes } from "@/lib/ru-notes";
 import { canEditOffering, getCurrentUserEmail, loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
-import { viewerLesson, viewerLessonRecordings } from "@/lib/lesson-access";
+import { lessonLiveNoteSource, lessonLiveSession, moduleRecordingAssetId, viewerLesson, viewerLessonRecordings } from "@/lib/lesson-access";
 import { releaseLabel } from "@/components/course/ReleaseBadge";
 import { LiveSessionCard } from "@/components/course/LiveSessionCard";
-import { currentLiveSession } from "@/lib/live-sessions-load";
 import { liveForViewer } from "@/lib/zoom-join";
 import { googleCalendarUrl } from "@/lib/live-sessions";
 import { requestOrigin } from "@/lib/request-origin";
-import { loadLessonSource as loadLiveNoteSource } from "@/lib/offerings";
 
 type Props = {
   params: Promise<{ offeringSlug: string; lessonSlug: string }>;
@@ -73,7 +71,7 @@ export default async function LessonPage({ params }: Props) {
   await requireOfferingAccess(offeringSlug);
 
   // Students get only released pages, so a draft or scheduled page is "not found" for them (#48).
-  // The same check guards renewing a video link (lib/video-link-actions.ts).
+  // The same check guards renewing a video link (lib/video-link-renew.ts).
   const viewer = await viewerLesson(offeringSlug, lessonSlug);
   if (!viewer) notFound();
   const { offering, canEdit, lesson: hit } = viewer;
@@ -127,13 +125,14 @@ export default async function LessonPage({ params }: Props) {
   // customer-scoped player as <VideoPlayer> in MDX; this route already checked enrollment.
   const where = findLessonModule(offering, lessonSlug);
   // Nothing is shown until videos.yaml has the entry (e.g. before the session is recorded).
-  const recordingId = where?.isFirstPage && where.module.video && videos[where.module.video] ? where.module.video : undefined;
+  // The video-link renewal (lib/lesson-videos.ts) allows exactly what these helpers render.
+  const recordingId = moduleRecordingAssetId(offering, lessonSlug, videos);
   // createLessonVideoPlayer returns a hook-free render function; call it for an element.
   const recording = recordingId ? createLessonVideoPlayer(videos, offeringSlug, recordings, lessonSlug)({ assetId: recordingId }) : null;
 
   // The live session leads the lesson's first page until it ends (#60). Zoom details come from the
   // raw offering.yaml, on the server, after requireOfferingAccess above; the viewer offering has none.
-  const rawSession = where?.isFirstPage ? currentLiveSession(offeringSlug, where.module.slug) : null;
+  const rawSession = lessonLiveSession(offeringSlug, offering, lessonSlug);
   // With Zoom registration (#68), each student's own link; the team gets a note instead.
   const viewerLive = rawSession ? await liveForViewer(offeringSlug, rawSession.live, await viewerForZoom(offeringSlug)) : null;
   const session = rawSession && viewerLive ? { ...rawSession, live: viewerLive.live } : null;
@@ -141,11 +140,7 @@ export default async function LessonPage({ params }: Props) {
   let noteSource: string | null = null;
   if (session && where) {
     // Optional <lesson folder>/live.mdx: explanations for the session (what to read first, homework).
-    try {
-      noteSource = loadLiveNoteSource(offeringSlug, where.module.slug, "live");
-    } catch {
-      noteSource = null;
-    }
+    noteSource = lessonLiveNoteSource(offeringSlug, where.module.slug);
     if (noteSource) liveNote = await compileLessonMdxContent({ offeringSlug, lessonSlug, source: noteSource, videos, resources, recordings });
   }
 

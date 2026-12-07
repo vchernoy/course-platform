@@ -45,9 +45,9 @@ const actionStubs = { name: "students-action-stubs", setup(b: import("esbuild").
 } };
 const studentsBundle = await build({ entryPoints: ["tests/browser/students-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", plugins: [actionStubs], define: { "process.env.NODE_ENV": '"development"' } });
 // A lesson's renewing Bunny player against a fake player.js iframe (fake-bunny-player.html); the
-// renewal server action is a stub that records requests and hands out new links to the fake player.
+// renewal request (POST /api/video-link) is a stub that records requests and hands out new links.
 const videoLinkStubs = { name: "video-link-stubs", setup(b: import("esbuild").PluginBuild) {
-  b.onResolve({ filter: /^@\/lib\/video-link-actions$/ }, () => ({ path: new URL("./video-link-stubs.ts", import.meta.url).pathname }));
+  b.onResolve({ filter: /^@\/lib\/video-link-client$/ }, () => ({ path: new URL("./video-link-client-stub.ts", import.meta.url).pathname }));
 } };
 const videoBundle = await build({ entryPoints: ["tests/browser/video-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", plugins: [videoLinkStubs], define: { "process.env.NODE_ENV": '"development"' } });
 const fakePlayer = readFileSync(new URL("./fake-bunny-player.html", import.meta.url), "utf8");

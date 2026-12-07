@@ -13,7 +13,7 @@ import { createHash } from "crypto";
  *   BUNNY_STREAM_TOKEN_KEY               fallback for every library
  *   BUNNY_STREAM_TOKEN_TTL_SECONDS       link lifetime, default 21600 (6 h; recordings run up to 4 h)
  *
- * An open lesson page renews its link before it expires (lib/video-link-actions.ts), so a shorter
+ * An open lesson page renews its link before it expires (lib/video-link-renew.ts), so a shorter
  * TTL only shortens how long a copied link works.
  */
 

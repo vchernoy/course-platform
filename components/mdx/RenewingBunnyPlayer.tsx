@@ -1,18 +1,21 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { renewVideoLinkAction } from "@/lib/video-link-actions";
-import { localExpiryMs, renewalPlan, withStartTime, type RenewVideoLinkInput } from "@/lib/video-link";
+import { requestVideoLink } from "@/lib/video-link-client";
+import { localExpiryMs, renewalPlan, VIDEO_LINK_MESSAGES, withStartTime, type RenewVideoLinkInput } from "@/lib/video-link";
 
 /**
  * A signed Bunny Stream embed that gets a new signed link from the server before its link expires,
  * and continues from the same position, paused or playing as before (rendered by VideoPlayer for
- * lesson videos from videos.yaml; the server re-checks access in lib/video-link-actions.ts).
+ * lesson videos from videos.yaml; the server re-checks access in lib/video-link-renew.ts).
  *
  * - Paused: the link is swapped once less than `lead` is left (lib/video-link.ts renewalPlan).
  * - Playing: swapped only `margin` before expiry (a brief reload), or as soon as it is paused.
  * - Already expired (the tab slept): renewed on visibilitychange, focus or play, from the last
  *   position seen in timeupdate events. After a sleep it resumes paused, unless play was pressed.
+ * - No answer (offline, server errors): retried after 30 s, then 60 s, by every trigger alike; after
+ *   three failures in a row it stops and asks the student to reload. Two successful renewals are
+ *   always at least `minGap` apart.
  *
  * Talks to the player with the player.js postMessage protocol that Bunny's embed implements
  * (JSON messages with context "player.js": methods play, pause, setCurrentTime, addEventListener;
@@ -23,8 +26,10 @@ const PLAYERJS = { context: "player.js", version: "0.0.11" } as const;
 const EVENTS = ["timeupdate", "play", "pause", "ended", "error"] as const;
 /** Re-check at least this often, since timers in a sleeping tab fire late or not at all. */
 const MAX_WAIT_MS = 60_000;
-/** After a failed request (offline, server error), wait this long before the timer tries again. */
+/** After a failed request (offline, server error), wait this long times the failures so far. */
 const RETRY_MS = 30_000;
+/** Give up after this many failed requests in a row. */
+const MAX_FAILURES = 3;
 
 type Props = {
   src: string;
@@ -43,6 +48,7 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [link, setLink] = useState({ src: firstSrc, n: 0 });
   const [denied, setDenied] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   // Player state lives in a ref: it changes on every timeupdate and must not re-render the iframe.
   // Set once from the first link; later props (a server refresh of the page) don't describe the
   // link that is actually loaded, so they are ignored.
@@ -55,6 +61,9 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
     busy: false,
     denied: false,
     retryAt: 0,
+    failures: 0,
+    /** When the last renewal succeeded (this browser's clock), for `minGap`. */
+    renewedAt: 0,
     resume: null as { time: number; play: boolean } | null,
     seekTarget: null as { time: number; untilMs: number } | null,
   });
@@ -63,7 +72,7 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
   useEffect(() => {
     const st = live.current;
     if (st.expiresAtMs === 0) st.expiresAtMs = localExpiryMs(st.first.expires, st.first.serverNowMs, Date.now());
-    const { lead, margin } = renewalPlan(ttlSeconds);
+    const { lead, margin, minGap } = renewalPlan(ttlSeconds);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
 
@@ -82,26 +91,30 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
       clearTimeout(timer);
       if (stopped || st.denied) return;
       const now = Date.now();
-      let at = st.expiresAtMs - (st.paused ? lead : margin) * 1000;
-      if (st.retryAt > now) at = Math.max(at, st.retryAt);
+      const at = Math.max(st.expiresAtMs - (st.paused ? lead : margin) * 1000, notBefore());
       timer = setTimeout(() => evaluate("timer"), Math.min(MAX_WAIT_MS, Math.max(0, at - now)));
     };
+
+    /** No request before this: the retry backoff after a failure, and `minGap` after a success. */
+    const notBefore = () => Math.max(st.retryAt, st.renewedAt + minGap * 1000);
 
     /** `play`: resume playing (true), paused (false), or as the player is when the new link arrives. */
     const renewNow = async (play?: boolean) => {
       if (st.busy || stopped || st.denied) return;
       st.busy = true;
       clearTimeout(timer);
-      let result: Awaited<ReturnType<typeof renewVideoLinkAction>> | null = null;
-      try {
-        result = await renewVideoLinkAction({ offering, lesson, assetId });
-      } catch {
-        result = null;
-      }
+      const result = await requestVideoLink({ offering, lesson, assetId });
       st.busy = false;
       if (stopped) return;
       if (!result) {
-        st.retryAt = Date.now() + RETRY_MS;
+        st.failures += 1;
+        if (st.failures >= MAX_FAILURES) {
+          // Stop asking; the current link keeps working until it expires.
+          st.denied = true;
+          setFailed(true);
+          return;
+        }
+        st.retryAt = Date.now() + RETRY_MS * st.failures;
         schedule();
         return;
       }
@@ -111,6 +124,8 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
         return;
       }
       st.retryAt = 0;
+      st.failures = 0;
+      st.renewedAt = Date.now();
       st.expiresAtMs = localExpiryMs(result.expires, result.serverNowMs, Date.now());
       const resume = { time: st.time, play: play ?? !st.paused };
       st.resume = resume;
@@ -126,11 +141,12 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
       if (stopped || st.busy || st.denied) return;
       const now = Date.now();
       const left = st.expiresAtMs - now;
-      const timerBlocked = trigger === "timer" && st.retryAt > now;
-      if (left <= margin * 1000 && !timerBlocked) {
+      if (now < notBefore()) {
+        schedule();
+      } else if (left <= margin * 1000) {
         // Expired or about to: swap now. After a sleep, don't start playing on its own.
         void renewNow(trigger === "play" ? true : trigger === "wake" && left <= 0 ? false : undefined);
-      } else if (left <= lead * 1000 && !timerBlocked && (st.paused || trigger === "error")) {
+      } else if (left <= lead * 1000 && (st.paused || trigger === "error")) {
         void renewNow();
       } else {
         schedule();
@@ -208,7 +224,7 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
       </div>
     );
   }
-  return (
+  const player = (
     <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black shadow-sm">
       <iframe
         key={link.n}
@@ -224,5 +240,15 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
         data-bunny-renewing
       />
     </div>
+  );
+  if (!failed) return player;
+  // The player stays: its current link works until it expires.
+  return (
+    <>
+      {player}
+      <p data-video-link-failed role="status" className="mt-2 text-sm text-zinc-600">
+        {VIDEO_LINK_MESSAGES.failed}
+      </p>
+    </>
   );
 }

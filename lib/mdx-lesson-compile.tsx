@@ -49,7 +49,7 @@ export type CompileLessonMdxParams = {
   recordings?: { until: string | null; open: boolean };
   /**
    * The lesson page being rendered, set only by the lesson route after its access check. With it,
-   * signed Bunny players renew their link before it expires (lib/video-link-actions.ts).
+   * signed Bunny players renew their link before it expires (lib/video-link-renew.ts).
    */
   lessonSlug?: string;
 };

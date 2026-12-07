@@ -35,11 +35,11 @@ const state = (frame: Frame) => frame.evaluate(() => {
 });
 const renewCalls = (page: Page) => page.evaluate(() => (window as unknown as { __renewCalls?: unknown[] }).__renewCalls ?? []);
 
-async function open(page: Page) {
+async function open(page: Page, query = "") {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.clock.install({ time: START });
-  await page.goto("/video?ttl=3600");
+  await page.goto(`/video?ttl=3600${query}`);
   const first = await playerWith(page, "t1");
   return { errors, first };
 }
@@ -126,5 +126,47 @@ test("renewal denied: shows the message instead of the player", async ({ page })
   // Nothing more is asked once refused.
   await page.clock.runFor(60 * 60_000);
   expect(await renewCalls(page)).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+test("client clock 1 h fast, TTL 1 h: renews once, 10 min before expiry, and doesn't loop", async ({ page }) => {
+  const { errors } = await open(page, "&skew=3600");
+  await page.clock.runFor(49 * 60_000);
+  expect(await renewCalls(page)).toEqual([]);
+  await page.clock.runFor(2 * 60_000);
+  await playerWith(page, "t2");
+  await page.clock.runFor(5 * 60_000);
+  expect(await renewCalls(page)).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+test("no answer: retries after 30 s and 60 s whatever the trigger, then asks to reload", async ({ page }) => {
+  const { errors, first } = await open(page);
+  await page.evaluate(() => {
+    (window as unknown as { __renewFail?: boolean }).__renewFail = true;
+  });
+  await page.clock.runFor(49 * 60_000);
+  await page.clock.runFor(61_000);
+  expect(await renewCalls(page)).toHaveLength(1);
+  // Waking up, focus, play and pause during the backoff don't ask again.
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+  });
+  await first.evaluate(() => {
+    const f = (window as unknown as { fake: Fake }).fake;
+    f.play();
+    f.pause();
+  });
+  expect(await renewCalls(page)).toHaveLength(1);
+  await page.clock.runFor(30_000);
+  expect(await renewCalls(page)).toHaveLength(2);
+  await page.clock.runFor(60_000);
+  expect(await renewCalls(page)).toHaveLength(3);
+  await expect(page.getByTestId("player").getByRole("status")).toHaveText("The video link could not be renewed. Reload the page to keep watching.");
+  // The player stays (its link still works for a few minutes), and nothing more is asked.
+  await expect(page.locator("[data-testid=player] iframe")).toHaveCount(1);
+  await page.clock.runFor(30 * 60_000);
+  expect(await renewCalls(page)).toHaveLength(3);
   expect(errors).toEqual([]);
 });
