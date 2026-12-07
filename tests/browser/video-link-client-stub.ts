@@ -16,5 +16,7 @@ export async function requestVideoLink(input: RenewVideoLinkInput): Promise<Rene
   const ttl = Number(q.get("ttl") ?? 3600);
   const serverNow = Date.now() - Number(q.get("skew") ?? 0) * 1000;
   const expires = Math.floor(serverNow / 1000) + ttl;
-  return { ok: true, src: `${location.origin}/fake-bunny/embed/111/0f1e2d3c-4b5a-6978-8a9b-acbdcedf0123?token=t${issued}&expires=${expires}`, expires, serverNowMs: serverNow };
+  // window.__renewDead: the new link is dead too (its player never talks player.js).
+  const dead = (w as { __renewDead?: boolean }).__renewDead ? "&noready=1" : "";
+  return { ok: true, src: `${location.origin}/fake-bunny/embed/111/0f1e2d3c-4b5a-6978-8a9b-acbdcedf0123?token=t${issued}&expires=${expires}${dead}`, expires, serverNowMs: serverNow };
 }

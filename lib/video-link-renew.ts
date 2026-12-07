@@ -54,7 +54,7 @@ export async function renewVideoLink(input: unknown): Promise<RenewVideoLinkResp
   }
   const row = Object.hasOwn(videos, assetId) ? videos[assetId] : undefined;
   if (!row || row.provider !== "bunny") return deny(404, VIDEO_LINK_MESSAGES.notFound, "video_not_found");
-  if (!lessonVideoAssetIds(offering, viewer, videos).has(assetId)) return deny(404, VIDEO_LINK_MESSAGES.notFound, "asset_not_in_lesson");
+  if (!(await lessonVideoAssetIds(offering, viewer, videos)).has(assetId)) return deny(404, VIDEO_LINK_MESSAGES.notFound, "asset_not_in_lesson");
   const libraryId = String(row.libraryId ?? "").trim();
   const videoId = String(row.videoId ?? "").trim().toLowerCase();
   if (!isValidBunnyLibraryId(libraryId) || !isValidBunnyVideoId(videoId)) return deny(404, VIDEO_LINK_MESSAGES.notFound, "video_invalid");

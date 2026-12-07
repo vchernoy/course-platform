@@ -98,25 +98,33 @@ function lessonMdxOptions(glossary: Glossary = EMPTY_GLOSSARY): NonNullable<MDXR
     mdxOptions: {
       // Last: glossary terms are found in the text once callouts, notes and math are in place.
       remarkPlugins: [...lessonRemarkPlugins(), remarkGlossaryTerms(glossary)] as NonNullable<NonNullable<MDXRemoteProps["options"]>["mdxOptions"]>["remarkPlugins"],
-      rehypePlugins: [
-        // First: HTML typed into MDX is limited before other plugins add their own markup (#88).
-        rehypeMdxHtmlAllowlist,
-        rehypeScrollableTables,
-        rehypeKatex,
-        rehypeSlug,
-        [
-          rehypeAutolinkHeadings,
-          {
-            behavior: "prepend",
-            test: ["h2", "h3"],
-            properties: {
-              className: ["heading-permalink"],
-            },
-          },
-        ],
-      ],
+      rehypePlugins: [...lessonRehypePlugins()] as NonNullable<NonNullable<MDXRemoteProps["options"]>["mdxOptions"]>["rehypePlugins"],
     },
   };
+}
+
+/**
+ * The lesson's rehype plugins: also used to find the videos a lesson renders (lib/mdx-video-assets.ts),
+ * so a player that the HTML allowlist strips (e.g. inside `<template>`) doesn't count.
+ */
+export function lessonRehypePlugins() {
+  return [
+    // First: HTML typed into MDX is limited before other plugins add their own markup (#88).
+    rehypeMdxHtmlAllowlist,
+    rehypeScrollableTables,
+    rehypeKatex,
+    rehypeSlug,
+    [
+      rehypeAutolinkHeadings,
+      {
+        behavior: "prepend",
+        test: ["h2", "h3"],
+        properties: {
+          className: ["heading-permalink"],
+        },
+      },
+    ],
+  ] as const;
 }
 
 function HtmlPreviewQuizPlaceholder() {

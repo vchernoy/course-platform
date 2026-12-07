@@ -40,8 +40,14 @@ async function open(page: Page, query = "") {
   page.on("pageerror", (error) => errors.push(error.message));
   await page.clock.install({ time: START });
   await page.goto(`/video?ttl=3600${query}`);
-  const first = await playerWith(page, "t1");
+  // A dead first player never gets subscribed; wait for its frame to load instead.
+  const first = query.includes("noready") ? await loadedPlayer(page) : await playerWith(page, "t1");
   return { errors, first };
+}
+
+async function loadedPlayer(page: Page): Promise<Frame> {
+  await expect.poll(() => player(page).then((f) => f.evaluate(() => Boolean((window as unknown as { fake?: unknown }).fake))).catch(() => false)).toBe(true);
+  return player(page);
 }
 
 test("renewal while paused keeps the position and stays paused", async ({ page }) => {
@@ -138,6 +144,59 @@ test("client clock 1 h fast, TTL 1 h: renews once, 10 min before expiry, and doe
   await page.clock.runFor(5 * 60_000);
   expect(await renewCalls(page)).toHaveLength(1);
   expect(errors).toEqual([]);
+});
+
+/** The current iframe's token, read from its URL (works for a dead player too). */
+const tokenNow = (page: Page) =>
+  page.locator("[data-testid=player] iframe").getAttribute("src").then((src) => (src ? new URL(src).searchParams.get("token") : null)).catch(() => null);
+
+test("router cache: an old, expired link whose player never answers is renewed after 10 s", async ({ page }) => {
+  // Signed 7 h ago, restored on Back: the props look fresh, but Bunny never sends ready or error.
+  const { errors } = await open(page, "&age=25200&noready");
+  await page.clock.runFor(5_000);
+  expect(await renewCalls(page)).toEqual([]);
+  await page.clock.runFor(6_000);
+  const next = await playerWith(page, "t2");
+  expect(await state(next)).toMatchObject({ paused: true, calls: [] });
+  // The new player answers: nothing more is asked.
+  await page.clock.runFor(5 * 60_000);
+  expect(await renewCalls(page)).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+test("router cache: a silent player is renewed once, not again while the new one is silent too", async ({ page }) => {
+  const { errors } = await open(page, "&age=25200&noready");
+  await page.evaluate(() => {
+    (window as unknown as { __renewDead?: boolean }).__renewDead = true;
+  });
+  await page.clock.runFor(11_000);
+  await expect.poll(() => tokenNow(page)).toBe("t2");
+  await page.clock.runFor(5 * 60_000);
+  expect(await renewCalls(page)).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+test("client navigation to a page from the router cache: renews at once when the link may be old", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.clock.install({ time: START });
+  await page.goto("/video?ttl=3600&age=25200&noready&defer");
+  // Browsing elsewhere in the app for a while, then Back to the lesson.
+  await page.clock.runFor(2 * 60_000);
+  await page.getByRole("button", { name: "Open lesson" }).click();
+  await expect.poll(() => renewCalls(page)).toHaveLength(1);
+  await playerWith(page, "t2");
+  expect(errors).toEqual([]);
+});
+
+test("client navigation with a fresh link: no renewal", async ({ page }) => {
+  await page.clock.install({ time: START });
+  await page.goto("/video?ttl=3600&defer");
+  await page.clock.runFor(2 * 60_000);
+  await page.getByRole("button", { name: "Open lesson" }).click();
+  await playerWith(page, "t1");
+  await page.clock.runFor(20_000);
+  expect(await renewCalls(page)).toEqual([]);
 });
 
 test("no answer: retries after 30 s and 60 s whatever the trigger, then asks to reload", async ({ page }) => {

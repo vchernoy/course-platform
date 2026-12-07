@@ -16,6 +16,10 @@ import { localExpiryMs, renewalPlan, VIDEO_LINK_MESSAGES, withStartTime, type Re
  * - No answer (offline, server errors): retried after 30 s, then 60 s, by every trigger alike; after
  *   three failures in a row it stops and asks the student to reload. Two successful renewals are
  *   always at least `minGap` apart.
+ * - A player that never answers (an expired link shows Bunny's error page, which sends no player.js
+ *   messages): renewed once if it is silent for 10 s after loading, e.g. a page restored from the
+ *   router cache long after its link was signed. Mounted by a client navigation (not the first
+ *   page load), it also renews at once when a conservative estimate leaves less than `lead`.
  *
  * Talks to the player with the player.js postMessage protocol that Bunny's embed implements
  * (JSON messages with context "player.js": methods play, pause, setCurrentTime, addEventListener;
@@ -30,6 +34,10 @@ const MAX_WAIT_MS = 60_000;
 const RETRY_MS = 30_000;
 /** Give up after this many failed requests in a row. */
 const MAX_FAILURES = 3;
+/** A loaded player that sends no player.js message for this long is taken to be a dead link. */
+const READY_TIMEOUT_MS = 10_000;
+/** Mounted this long after the document loaded: a client navigation, maybe from the router cache. */
+const CLIENT_NAV_AFTER_MS = 60_000;
 
 type Props = {
   src: string;
@@ -42,10 +50,12 @@ type Props = {
   renew: RenewVideoLinkInput;
 };
 
-type Trigger = "timer" | "wake" | "play" | "pause" | "error";
+type Trigger = "timer" | "wake" | "play" | "pause" | "error" | "silent";
 
 export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSeconds, title, renew }: Props) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  /** Set by the effect: the swapped-in iframe's load event (client-rendered, so onLoad fires). */
+  const onFrameLoad = useRef<(() => void) | null>(null);
   const [link, setLink] = useState({ src: firstSrc, n: 0 });
   const [denied, setDenied] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -66,6 +76,12 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
     renewedAt: 0,
     resume: null as { time: number; play: boolean } | null,
     seekTarget: null as { time: number; untilMs: number } | null,
+    /** The current iframe has sent a player.js message. */
+    alive: false,
+    /** The current iframe stayed silent after loading: renew (once, see silentUsed). */
+    silent: false,
+    /** A renewal for a silent player was made; reset once a player answers, so it can't loop. */
+    silentUsed: false,
   });
   const { offering, lesson, assetId } = renew;
 
@@ -74,6 +90,7 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
     if (st.expiresAtMs === 0) st.expiresAtMs = localExpiryMs(st.first.expires, st.first.serverNowMs, Date.now());
     const { lead, margin, minGap } = renewalPlan(ttlSeconds);
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let readyTimer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
 
     const playerOrigin = () => new URL(st.src).origin;
@@ -85,6 +102,17 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
     };
     const subscribe = () => {
       for (const e of EVENTS) send("addEventListener", e, e);
+    };
+    /** After the iframe loaded: a live player answers this probe (or has sent "ready"). */
+    const watchReady = () => {
+      clearTimeout(readyTimer);
+      if (st.alive) return;
+      send("getPaused", undefined, "probe");
+      readyTimer = setTimeout(() => {
+        if (st.alive || st.silentUsed) return;
+        st.silent = true;
+        evaluate("silent");
+      }, READY_TIMEOUT_MS);
     };
 
     const schedule = () => {
@@ -103,10 +131,14 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
       if (st.busy || stopped || st.denied) return;
       st.busy = true;
       clearTimeout(timer);
+      const silent = st.silent;
+      if (silent) st.silentUsed = true;
       const result = await requestVideoLink({ offering, lesson, assetId });
       st.busy = false;
       if (stopped) return;
       if (!result) {
+        // A failed request doesn't use up the one renewal for a silent player.
+        if (silent) st.silentUsed = false;
         st.failures += 1;
         if (st.failures >= MAX_FAILURES) {
           // Stop asking; the current link keeps working until it expires.
@@ -131,6 +163,8 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
       st.resume = resume;
       // The new player starts paused; its play event (after the resume below) says when it runs.
       st.paused = true;
+      st.alive = false;
+      st.silent = false;
       st.src = withStartTime(result.src, resume.time);
       // A new iframe element (key), not a new src on the old one, so no history entry is added.
       setLink((l) => ({ src: st.src, n: l.n + 1 }));
@@ -143,6 +177,8 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
       const left = st.expiresAtMs - now;
       if (now < notBefore()) {
         schedule();
+      } else if (st.silent && !st.silentUsed) {
+        void renewNow(false);
       } else if (left <= margin * 1000) {
         // Expired or about to: swap now. After a sleep, don't start playing on its own.
         void renewNow(trigger === "play" ? true : trigger === "wake" && left <= 0 ? false : undefined);
@@ -166,6 +202,10 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
       }
       if (!d || typeof d !== "object" || (d as { context?: unknown }).context !== "player.js") return;
       const { event, value } = d as { event?: unknown; value?: unknown };
+      st.alive = true;
+      st.silent = false;
+      st.silentUsed = false;
+      clearTimeout(readyTimer);
       if (event === "ready") {
         subscribe();
         const r = st.resume;
@@ -206,10 +246,25 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
     window.addEventListener("pageshow", onWake);
     // The player may have loaded (and sent "ready") before this ran; subscribing again is harmless.
     subscribe();
-    evaluate("timer");
+    onFrameLoad.current = watchReady;
+    // The first iframe may have loaded before this ran (no load event then). A lazy one that is out
+    // of view hasn't loaded yet: its load event starts the watch.
+    const first = iframeRef.current;
+    first?.addEventListener("load", watchReady);
+    const rect = first?.getBoundingClientRect();
+    if (rect && rect.bottom > 0 && rect.top < window.innerHeight) watchReady();
+
+    // Mounted by a client navigation: the props may come from the router cache, signed long ago.
+    // Count from the server's expiry on this browser's clock too, and take the earlier.
+    const conservativeLeft = Math.min(st.first.expires * 1000, st.expiresAtMs) - Date.now();
+    if (st.renewedAt === 0 && performance.now() > CLIENT_NAV_AFTER_MS && conservativeLeft <= lead * 1000) void renewNow(false);
+    else evaluate("timer");
     return () => {
       stopped = true;
       clearTimeout(timer);
+      clearTimeout(readyTimer);
+      first?.removeEventListener("load", watchReady);
+      onFrameLoad.current = null;
       window.removeEventListener("message", onMessage);
       document.removeEventListener("visibilitychange", onWake);
       window.removeEventListener("focus", onWake);
@@ -230,6 +285,7 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
         key={link.n}
         ref={iframeRef}
         src={link.src}
+        onLoad={link.n > 0 ? () => onFrameLoad.current?.() : undefined}
         title={title}
         className="absolute inset-0 h-full w-full border-0"
         allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture"

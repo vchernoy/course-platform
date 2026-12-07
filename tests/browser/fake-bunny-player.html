@@ -13,8 +13,10 @@
 <output id="state"></output>
 <script>
   const q = new URLSearchParams(location.search);
+  // ?noready=1: an expired link, where Bunny shows an error page that never talks player.js.
+  const dead = Boolean(q.get("noready"));
   const fake = (window.fake = { token: q.get("token"), t: q.get("t"), time: 0, paused: true, calls: [], listeners: {} });
-  const send = (msg) => parent.postMessage(JSON.stringify({ context: "player.js", version: "0.0.11", ...msg }), "*");
+  const send = (msg) => dead || parent.postMessage(JSON.stringify({ context: "player.js", version: "0.0.11", ...msg }), "*");
   const emit = (event, value) => {
     if (fake.listeners[event] !== undefined) send({ event, value, listener: fake.listeners[event] });
   };
@@ -56,6 +58,7 @@
       tick();
       render();
     } else if (d.method === "getCurrentTime") send({ event: "getCurrentTime", value: fake.time, listener: d.listener });
+    else if (d.method === "getPaused") send({ event: "getPaused", value: fake.paused, listener: d.listener });
   });
   document.getElementById("play").onclick = () => fake.play();
   document.getElementById("pause").onclick = () => fake.pause();

@@ -28,6 +28,8 @@ const SOURCES: Record<string, string> = {
     '<VideoPlayer assetId="rec-other-library" />',
     '<VideoPlayer assetId="intro" />',
     "Not a player: assetId=\"rec-draft\"",
+    // Stripped by the page's HTML allowlist, so not rendered.
+    '<template><VideoPlayer assetId="rec-hidden" /></template>',
   ].join("\n\n"),
   "m1/lesson-3": '<VideoPlayer assetId="rec-draft" />\n',
   "m1/live": 'Watch this first:\n\n<VideoPlayer assetId="rec-live" />\n',
@@ -94,6 +96,7 @@ vi.mock("@/lib/offering-videos", async (orig) => ({
       "rec-draft": bunny(OTHER_VIDEO),
       "rec-scheduled": bunny(OTHER_VIDEO),
       "rec-unused": bunny(OTHER_VIDEO),
+      "rec-hidden": bunny(OTHER_VIDEO),
       "rec-other-library": { provider: "bunny", libraryId: "222", videoId: OTHER_VIDEO },
       "rec-open": { ...bunny(OTHER_VIDEO), limited: false },
       intro: { provider: "youtube", videoId: "dQw4w9WgXcQ" },
@@ -118,6 +121,9 @@ import { NextRequest } from "next/server";
 import { POST } from "@/app/api/video-link/route";
 import { renewVideoLink } from "@/lib/video-link-renew";
 import { localExpiryMs, renewalPlan, VIDEO_LINK_MESSAGES, withStartTime } from "@/lib/video-link";
+import { videoAssetIdsInSource } from "@/lib/mdx-video-assets";
+import { lessonRehypePlugins, lessonRemarkPlugins } from "@/lib/mdx-lesson-compile";
+import type { PluggableList } from "unified";
 
 const KEY = "test-key-not-a-secret";
 const ask = async (over: Partial<{ offering: string; lesson: string; assetId: string }> = {}) =>
@@ -174,7 +180,7 @@ describe("renewVideoLink", () => {
   });
 
   it("a released lesson can't sign a video that only a draft or scheduled lesson shows", async () => {
-    for (const assetId of ["rec-draft", "rec-scheduled", "rec-unused", "rec-module", "rec-live"]) {
+    for (const assetId of ["rec-draft", "rec-scheduled", "rec-unused", "rec-module", "rec-live", "rec-hidden"]) {
       expect(await ask({ assetId })).toEqual(refused(VIDEO_LINK_MESSAGES.notFound));
     }
     // Not for an editor either: the video isn't on this page.
@@ -219,6 +225,40 @@ describe("renewVideoLink", () => {
     // Owners and editors are never limited.
     state.canEdit = true;
     expect((await ask()).ok).toBe(true);
+  });
+});
+
+describe("videoAssetIdsInSource: the players the page renders, after its own plugins", () => {
+  const ids = async (source: string) =>
+    [...(await videoAssetIdsInSource(source, { remark: [...lessonRemarkPlugins()] as PluggableList, rehype: [...lessonRehypePlugins()] as PluggableList }))].sort();
+
+  it("counts players anywhere the page keeps them", async () => {
+    const source = [
+      '<VideoPlayer assetId="a" />',
+      'Inline <VideoPlayer assetId=" b " /> too.',
+      '<div><details><summary>More</summary><VideoPlayer assetId="c" /></details></div>',
+      ":::tip\n<VideoPlayer assetId=\"d\" />\n:::",
+      "> <VideoPlayer assetId=\"e\" />",
+    ].join("\n\n");
+    expect(await ids(source)).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
+  it("skips players inside HTML the allowlist removes, expressions, code and other components' props", async () => {
+    const source = [
+      '<template><VideoPlayer assetId="t" /></template>',
+      '<form><VideoPlayer assetId="f" /></form>',
+      '<iframe><VideoPlayer assetId="i" /></iframe>',
+      '<motion.div><VideoPlayer assetId="m" /></motion.div>',
+      "<VideoPlayer assetId={\"x\"} />",
+      '```mdx\n<VideoPlayer assetId="code" />\n```',
+      '`<VideoPlayer assetId="inline-code" />`',
+      '<Quiz assetId="q" />',
+    ].join("\n\n");
+    expect(await ids(source)).toEqual([]);
+  });
+
+  it("a page that doesn't compile renders no player", async () => {
+    expect(await ids('<VideoPlayer assetId="a" />\n\n<div>')).toEqual([]);
   });
 });
 
