@@ -4,9 +4,12 @@
  * posting the form must not be able to spend that token's hourly quota.
  *
  * - With Upstash Redis (same env as lib/referral-stats.ts): an atomic counter per offering, person
- *   and UTC day (INCR + EXPIRE). Past DAILY_LIMIT tries that day: refused, on every server.
- * - Always: an in-process note of "limit reached" per offering, person and day (from Redis or from
- *   the writer), so repeats on the same server cost nothing, also without Redis.
+ *   and UTC day (INCR + EXPIRE), kept equal to questions recorded + in flight: a refused try is
+ *   taken back at once, a failed one by releaseQuestionThrottle. Past DAILY_LIMIT: refused, on
+ *   every server, without GitHub.
+ * - Always: an in-process note of "limit reached" per offering, person and day, set only when the
+ *   writer found all of today's ids taken (the files), so repeats on the same server cost nothing,
+ *   also without Redis.
  *
  * The real limit stays the write-once question files (lib/enrollment-writer.ts writeQuestion); this
  * only stops early. A Redis error lets the question through, as without Redis. No email in any key:
@@ -67,7 +70,10 @@ export async function questionThrottle(offering: string, email: string, atIso: s
     return "ok";
   }
   if (count > DAILY_LIMIT) {
-    noteQuestionLimit(offering, email, atIso);
+    // A refused try holds no slot: the counter stays recorded + in flight, so if an in-flight
+    // question fails and is released, the person can still ask it. No in-process note either: only
+    // the writer's "limit" (the files) sets that.
+    await store.decr(`ap:q:${key}`).catch(() => undefined);
     return "limit";
   }
   return "ok";
@@ -76,7 +82,7 @@ export async function questionThrottle(offering: string, email: string, atIso: s
 /**
  * Gives back the try counted by questionThrottle when the question could not be recorded (GitHub
  * error, timeout), so an outage doesn't use up the person's day. Best effort: never below 0, errors
- * ignored. Leaves the in-process note alone (it is only set when the limit is really reached).
+ * ignored. Leaves the in-process note alone (only the writer's "limit" sets it).
  */
 export async function releaseQuestionThrottle(offering: string, email: string, atIso: string, store: ThrottleStore | null = throttleStore()): Promise<void> {
   if (!store) return;

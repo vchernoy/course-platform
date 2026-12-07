@@ -36,9 +36,14 @@ describe("help question throttle, before any GitHub call (#103)", () => {
     const r = fakeRedis();
     for (let i = 0; i < DAILY_LIMIT; i++) assert.equal(await questionThrottle("spring-2027", "pat@example.com", AT, r.store), "ok");
     assert.equal(await questionThrottle("spring-2027", "Pat@Example.com", AT, r.store), "limit");
-    // Repeats on this server don't even reach Redis.
-    const before = r.calls.length;
+    // A refused try holds no slot, and Redis alone doesn't set the in-process note.
+    assert.equal([...r.counts.values()][0], DAILY_LIMIT);
     assert.equal(await questionThrottle("spring-2027", "pat@example.com", "2027-03-02T23:59:00.000Z", r.store), "limit");
+    assert.equal([...r.counts.values()][0], DAILY_LIMIT);
+    // Once the writer found the day full, repeats on this server don't even reach Redis.
+    noteQuestionLimit("spring-2027", "pat@example.com", AT);
+    const before = r.calls.length;
+    assert.equal(await questionThrottle("spring-2027", "pat@example.com", AT, r.store), "limit");
     assert.equal(r.calls.length, before);
     // Another day, offering or person is counted apart.
     assert.equal(await questionThrottle("spring-2027", "pat@example.com", "2027-03-03T00:00:00.000Z", r.store), "ok");
@@ -72,6 +77,17 @@ describe("help question throttle, before any GitHub call (#103)", () => {
     }
     for (let i = 0; i < DAILY_LIMIT; i++) assert.equal(await questionThrottle("spring-2027", "pat@example.com", AT, r.store), "ok");
     assert.equal(await questionThrottle("spring-2027", "pat@example.com", AT, r.store), "limit");
+  });
+
+  it("9 recorded, the 10th and an overlapping retry: the retry is refused, the 10th fails, a new try still goes through", async () => {
+    const r = fakeRedis();
+    const ask = () => questionThrottle("spring-2027", "pat@example.com", AT, r.store);
+    for (let i = 0; i < DAILY_LIMIT - 1; i++) assert.equal(await ask(), "ok"); // 9 recorded
+    assert.equal(await ask(), "ok"); // the 10th, in flight
+    assert.equal(await ask(), "limit"); // an overlapping retry
+    await releaseQuestionThrottle("spring-2027", "pat@example.com", AT, r.store); // the 10th failed on GitHub
+    assert.equal(await ask(), "ok"); // the student can still ask their 10th
+    assert.equal(await ask(), "limit");
   });
 
   it("a release never takes the counter below 0 (e.g. the key expired meanwhile)", async () => {
