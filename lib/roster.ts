@@ -157,10 +157,10 @@ export function buildRoster(input: RosterInput): RosterRow[] {
   }
   // One row per past student: reference only, never access.
   for (const p of input.past ?? []) {
-    // A total only when every purchase is in one currency (no currency means USD, as shown).
+    // A total only when every purchase has an amount, all in one currency (no currency means USD, as shown).
     const currencies = new Set(p.purchases.map((x) => x.currency ?? "usd"));
     const currency = [...currencies][0] ?? "usd";
-    const total = currencies.size === 1 ? p.purchases.reduce((n, x) => n + (x.amount ?? 0), 0) : undefined;
+    const total = currencies.size === 1 && p.purchases.every((x) => x.amount !== undefined) ? p.purchases.reduce((n, x) => n + x.amount!, 0) : undefined;
     out.push({
       email: normalizeEmail(p.email),
       ...(p.name ? { name: p.name } : {}),

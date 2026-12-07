@@ -206,5 +206,7 @@ describe("Past students from the previous platform (lib/past-students.ts)", () =
     const rows = buildRoster(input({ past: mixed }));
     assert.deepEqual(rows.map((r) => r.paid), [{ times: 2 }, { amount: 15000, currency: "usd", times: 2 }]);
     assert.match(rosterCsv(rows), /"2024-01-01 A 100 usd; 2024-02-01 B 100 eur"/);
+    const unpriced = validatePastStudents([{ email: "u@mail.net", purchases: [{ product: "A", date: "2024-01-01", amount: 100 }, { product: "Gift", date: "2024-02-01" }] }]).students;
+    assert.deepEqual(buildRoster(input({ past: unpriced }))[0]!.paid, { times: 2 });
   });
 });
