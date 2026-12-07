@@ -20,7 +20,7 @@ import { normalizeEmail } from "@/lib/students";
 type Env = Record<string, string | undefined>;
 
 /** The minimum of the Redis API used here (a fake in tests). */
-export type ThrottleStore = Pick<Redis, "incr" | "expire">;
+export type ThrottleStore = Pick<Redis, "incr" | "decr" | "expire">;
 
 let cached: { key: string; store: ThrottleStore } | null = null;
 
@@ -71,4 +71,20 @@ export async function questionThrottle(offering: string, email: string, atIso: s
     return "limit";
   }
   return "ok";
+}
+
+/**
+ * Gives back the try counted by questionThrottle when the question could not be recorded (GitHub
+ * error, timeout), so an outage doesn't use up the person's day. Best effort: never below 0, errors
+ * ignored. Leaves the in-process note alone (it is only set when the limit is really reached).
+ */
+export async function releaseQuestionThrottle(offering: string, email: string, atIso: string, store: ThrottleStore | null = throttleStore()): Promise<void> {
+  if (!store) return;
+  const k = `ap:q:${throttleKey(offering, email, atIso)}`;
+  try {
+    // A DECR on a key that expired meanwhile would go negative: undo it.
+    if ((await store.decr(k)) < 0) await store.incr(k);
+  } catch (e) {
+    console.error(`[help] question throttle not released: ${e instanceof Error ? e.message : "error"}`);
+  }
 }

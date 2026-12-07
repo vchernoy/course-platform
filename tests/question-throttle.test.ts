@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
-import { clearQuestionLimitNotes, noteQuestionLimit, questionThrottle, throttleStore, type ThrottleStore } from "../lib/question-throttle";
+import { clearQuestionLimitNotes, noteQuestionLimit, questionThrottle, releaseQuestionThrottle, throttleStore, type ThrottleStore } from "../lib/question-throttle";
 import { DAILY_LIMIT } from "../lib/questions";
 
 function fakeRedis() {
@@ -10,6 +10,12 @@ function fakeRedis() {
     incr: (async (k: string) => {
       calls.push(`incr ${k}`);
       const n = (counts.get(k) ?? 0) + 1;
+      counts.set(k, n);
+      return n;
+    }) as never,
+    decr: (async (k: string) => {
+      calls.push(`decr ${k}`);
+      const n = (counts.get(k) ?? 0) - 1;
       counts.set(k, n);
       return n;
     }) as never,
@@ -52,7 +58,26 @@ describe("help question throttle, before any GitHub call (#103)", () => {
   });
 
   it("a Redis error lets the question through (the files still hold the limit)", async () => {
-    const broken: ThrottleStore = { incr: (async () => Promise.reject(new Error("down"))) as never, expire: (async () => 1) as never };
+    const broken: ThrottleStore = { incr: (async () => Promise.reject(new Error("down"))) as never, decr: (async () => Promise.reject(new Error("down"))) as never, expire: (async () => 1) as never };
     assert.equal(await questionThrottle("spring-2027", "pat@example.com", AT, broken), "ok");
+    await releaseQuestionThrottle("spring-2027", "pat@example.com", AT, broken); // errors ignored
+  });
+
+  it("a try that could not be recorded is given back: after an outage the person still has the full day", async () => {
+    const r = fakeRedis();
+    // Five tries fail (GitHub down) and are released; then the full daily limit still goes through.
+    for (let i = 0; i < 5; i++) {
+      assert.equal(await questionThrottle("spring-2027", "pat@example.com", AT, r.store), "ok");
+      await releaseQuestionThrottle("spring-2027", "pat@example.com", AT, r.store);
+    }
+    for (let i = 0; i < DAILY_LIMIT; i++) assert.equal(await questionThrottle("spring-2027", "pat@example.com", AT, r.store), "ok");
+    assert.equal(await questionThrottle("spring-2027", "pat@example.com", AT, r.store), "limit");
+  });
+
+  it("a release never takes the counter below 0 (e.g. the key expired meanwhile)", async () => {
+    const r = fakeRedis();
+    await releaseQuestionThrottle("spring-2027", "pat@example.com", AT, r.store);
+    assert.deepEqual([...r.counts.values()], [0]);
+    await releaseQuestionThrottle("spring-2027", "pat@example.com", AT, null); // no Redis: nothing to do
   });
 });
