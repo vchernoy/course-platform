@@ -47,6 +47,11 @@ export type CompileLessonMdxParams = {
   resources: OfferingResourceMap;
   /** The viewer's recordings window (#37, lib/recordings.ts); undefined: not limited. */
   recordings?: { until: string | null; open: boolean };
+  /**
+   * The lesson page being rendered, set only by the lesson route after its access check. With it,
+   * signed Bunny players renew their link before it expires (lib/video-link-actions.ts).
+   */
+  lessonSlug?: string;
 };
 
 /**
@@ -160,9 +165,10 @@ function lessonMdxComponents(
   offeringSlug: string,
   videos: OfferingVideoMap,
   resources: OfferingResourceMap,
-  recordings?: CompileLessonMdxParams["recordings"]
+  recordings?: CompileLessonMdxParams["recordings"],
+  lessonSlug?: string
 ) {
-  const VideoPlayerMdx = createLessonVideoPlayer(videos, offeringSlug, recordings);
+  const VideoPlayerMdx = createLessonVideoPlayer(videos, offeringSlug, recordings, lessonSlug);
   const ResourceLinkMdx = createOfferingResourceLink(resources, offeringSlug);
   const LessonMdxAnchor = createMdxAnchor(offeringSlug);
   const glossary = glossaryFor(offeringSlug);
@@ -225,13 +231,13 @@ function lessonMdxComponentsForHtmlPreview(
  * Compile lesson MDX with the same pipeline as learner lesson pages (remark/rehype + component map).
  */
 export async function compileLessonMdxContent(params: CompileLessonMdxParams): Promise<ReactElement> {
-  const { offeringSlug, videos, resources, recordings } = params;
+  const { offeringSlug, videos, resources, recordings, lessonSlug } = params;
   const mdxSource = prepareLessonMdxSource(params.source, offeringSlug);
 
   const { content } = await compileMDX({
     source: mdxSource,
     options: lessonMdxOptions(glossaryFor(offeringSlug)),
-    components: lessonMdxComponents(offeringSlug, videos, resources, recordings) as ComponentProps<
+    components: lessonMdxComponents(offeringSlug, videos, resources, recordings, lessonSlug) as ComponentProps<
       typeof MDXProvider
     >["components"],
   });

@@ -15,7 +15,7 @@ Lesson recordings (Zoom, 200–400 MB, 2–4 h) are hosted on [Bunny Stream](htt
 4. **Copy the token key.** In the same Security page, "Token authentication key": add it in Vercel (Project → Settings → Environment Variables, Production + Preview, *Sensitive*) as:
    - `BUNNY_STREAM_TOKEN_KEY`: used for every library, **or**
    - `BUNNY_STREAM_TOKEN_KEY_<libraryId>`: a key for one library. This variant wins, so each customer can have their own library and key.
-   - Optional `BUNNY_STREAM_TOKEN_TTL_SECONDS` (default `21600` = 6 h, allowed 60 s to 24 h). This is how long a page's player link keeps working; it needs to cover a full viewing.
+   - Optional `BUNNY_STREAM_TOKEN_TTL_SECONDS` (default `21600` = 6 h, allowed 60 s to 24 h). This is how long one signed player link works. An open lesson page renews its link before it expires (see [Link renewal](#link-renewal-on-an-open-page)), so the TTL no longer has to cover a full viewing: it now only limits how long a link copied out of the page keeps working, and it can safely be shorter, e.g. `3600`–`7200` (1–2 h). The default stays 6 h.
 
    The key must never go in `videos.yaml`, MDX or any repository.
 5. **Register the library with its customer** in `config/sources.yaml` of the platform repo:
@@ -58,11 +58,23 @@ Lesson recordings (Zoom, 200–400 MB, 2–4 h) are hosted on [Bunny Stream](htt
 - **Lesson access:** the lesson route renders only for an enrolled student (Clerk sign-in + `students.yaml`). `VideoPlayer` is a server component, so the signing happens on the server after that check, and the key never reaches the browser.
 - **Customer scope:** the player is told which customer the lesson's offering belongs to, by server code (MDX props can't set it). It signs only for libraries in that customer's `bunnyLibraries`. This also covers admin preview, which renders submitted MDX.
 - **Embed link:** `https://player.mediadelivery.net/embed/{libraryId}/{videoId}?token=…&expires=…`, where `token = SHA256_HEX(key + videoId + expires)` ([Bunny docs](https://docs.bunny.net/stream/token-authentication)). After `expires`, the link stops working, so a link copied out of the page is only useful for a few hours.
+- **Link renewal:** an open page asks the server for a new link before the old one expires, and the server repeats every check above. See below.
 - **Stream files:** CDN token authentication covers the HLS files the player loads ([Bunny docs](https://docs.bunny.net/cdn/security/token-authentication/advanced)).
 - **Validation:** library and video ids are validated (numeric library id, GUID video id), so content can't point the player anywhere else.
 - **Not signed:** a library outside the lesson's customer logs `bunny_library_not_in_scope`. With a missing key, the player still renders an unsigned link and logs `bunny_unsigned_embed`. That only plays while the library has token authentication **off**, which means the video is effectively public. Keep token auth on for paid courses.
 
-This is not DRM: an enrolled student can still screen-record. Bunny offers DRM (MediaCage) as a paid add-on if that ever matters.
+This is not DRM: an enrolled student can still screen-record.
+
+## Link renewal on an open page
+
+A student may keep a lesson open longer than the link's TTL, pausing and rewinding. So that they don't hit an error on a seek or after a long pause, the page renews the signed link in place (`components/mdx/RenewingBunnyPlayer.tsx`, server side `lib/video-link-actions.ts`):
+
+- **When:** once less than 10 minutes or 10% of the TTL is left, whichever is larger (at most half the TTL). A paused video is swapped to the new link at once. A playing video keeps the old link until 5% of the TTL (5–60 s) before expiry, then reloads briefly and continues; pausing in the meantime swaps at once.
+- **How:** the player iframe is replaced with the new link, then sent to the same position, and played again if it was playing, through Bunny's player.js postMessage API (`ready`, `timeupdate`, `play`, `pause`, `error` events; `setCurrentTime`, `play`). The new link also carries `t=<seconds>`, Bunny's start-time parameter.
+- **After a sleep** (a laptop closed overnight, a background tab whose timers were paused): when the tab is shown or focused again, or the student presses play, an expired link is renewed and the video resumes at the last position the page saw. After a sleep it stays paused unless play was pressed.
+- **What the server checks:** the page sends only the offering, the lesson and the video's asset id from `videos.yaml`. The server checks sign-in (Clerk) and access to the offering, that the lesson is one this viewer can open now (the same code as the lesson route, `lib/lesson-access.ts`), that the asset is a Bunny row of that offering's `videos.yaml`, that the library is in the customer's `bunnyLibraries`, and the student's `recordingsUntil` date. It never signs a library or video id sent by the browser. It is a Next.js server action, so only same-origin POSTs are accepted, like the other actions on lesson pages.
+- **Refused:** the player is replaced by the message the page would show ("You do not have access to this offering.", "This recording was available until …", and so on). Logs carry only a code, such as `[video-link] recording_closed`, never who asked.
+- **Not renewed:** Bunny videos written inline in MDX (`provider="bunny"` props instead of an `assetId`), unsigned embeds (no key, or a library outside the customer), the admin preview, and other providers. These render exactly as before. Bunny offers DRM (MediaCage) as a paid add-on if that ever matters.
 
 ## Checks to run on a real library
 
@@ -71,8 +83,9 @@ Do these once per library after setup, and again if security settings change:
 1. Signed in as an enrolled student, the lesson video plays.
 2. Opening the embed URL **without** `token`/`expires` returns 403.
 3. A copied embed URL stops working after `expires`. To test quickly, set `BUNNY_STREAM_TOKEN_TTL_SECONDS=60`, then restore it.
-4. The `.m3u8` playlist URL seen in the browser's network tab fails when opened without a CDN token or from another site.
-5. Signed out, or as a non-enrolled user, the lesson page itself is refused, so no signed link is ever produced.
+4. Renewal on an open page: set `BUNNY_STREAM_TOKEN_TTL_SECONDS=120` (renewal starts 60 s after the page opens), open a lesson, play a minute and pause. Wait 3 minutes, then seek and play: the video continues from where it was paused, with no error. In the network tab, a POST to the lesson URL (the server action) appears about a minute after opening, and the iframe's `token`/`expires` change. Also leave it playing past 2 minutes: it reloads once, shortly before expiry, and keeps playing from the same place. Restore the TTL afterwards.
+5. The `.m3u8` playlist URL seen in the browser's network tab fails when opened without a CDN token or from another site.
+6. Signed out, or as a non-enrolled user, the lesson page itself is refused, so no signed link is ever produced.
 
 ## Cost
 

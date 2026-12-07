@@ -1,0 +1,130 @@
+import { expect, test, type Frame, type Page } from "@playwright/test";
+
+// The renewing Bunny player (components/mdx/RenewingBunnyPlayer.tsx) with a fake player.js iframe
+// and a stubbed renewal action (tests/browser/video-link-stubs.ts). Link lifetime: 1 h, so the
+// player renews 10 min before expiry when paused and swaps 60 s before expiry while playing.
+
+type Fake = { token: string; t: string | null; time: number; paused: boolean; calls: string[]; play(): void; pause(): void; advance(s: number): void };
+const START = new Date("2027-05-01T10:00:00Z");
+
+async function player(page: Page): Promise<Frame> {
+  const frame = await (await page.locator("[data-testid=player] iframe").elementHandle())?.contentFrame();
+  if (!frame) throw new Error("no player iframe");
+  return frame;
+}
+
+/** The current player once it has `token` and the page has subscribed to its events. */
+async function playerWith(page: Page, token: string): Promise<Frame> {
+  await expect
+    .poll(() =>
+      // While the iframe is being replaced, there may be no frame for a moment.
+      player(page)
+        .then((frame) => frame.evaluate(() => {
+          const f = (window as unknown as { fake?: Fake }).fake;
+          return f && f.calls.includes('addEventListener "timeupdate"') ? f.token : null;
+        }))
+        .catch(() => null)
+    )
+    .toBe(token);
+  return player(page);
+}
+
+const state = (frame: Frame) => frame.evaluate(() => {
+  const f = (window as unknown as { fake: Fake }).fake;
+  return { token: f.token, t: f.t, time: f.time, paused: f.paused, calls: f.calls.filter((c) => !c.startsWith("addEventListener")) };
+});
+const renewCalls = (page: Page) => page.evaluate(() => (window as unknown as { __renewCalls?: unknown[] }).__renewCalls ?? []);
+
+async function open(page: Page) {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.clock.install({ time: START });
+  await page.goto("/video?ttl=3600");
+  const first = await playerWith(page, "t1");
+  return { errors, first };
+}
+
+test("renewal while paused keeps the position and stays paused", async ({ page }) => {
+  const { errors, first } = await open(page);
+  await first.evaluate(() => {
+    const f = (window as unknown as { fake: Fake }).fake;
+    f.play();
+    f.advance(95.5);
+    f.pause();
+  });
+  // 49 min in: more than 10 min left, nothing happens yet.
+  await page.clock.runFor(49 * 60_000);
+  expect(await renewCalls(page)).toEqual([]);
+  await page.clock.runFor(2 * 60_000);
+  const next = await playerWith(page, "t2");
+  expect(await renewCalls(page)).toEqual([{ offering: "course-a", lesson: "lesson-1", assetId: "rec-1" }]);
+  expect(await state(next)).toEqual({ token: "t2", t: "95", time: 95.5, paused: true, calls: ["setCurrentTime 95.5"] });
+  expect(errors).toEqual([]);
+});
+
+test("playing: swapped only just before expiry, and keeps playing from the same place", async ({ page }) => {
+  const { errors, first } = await open(page);
+  await first.evaluate(() => {
+    const f = (window as unknown as { fake: Fake }).fake;
+    f.play();
+    f.advance(120);
+  });
+  // Past the paused-renewal point (50 min), still playing: no reload yet.
+  await page.clock.runFor(55 * 60_000);
+  expect(await renewCalls(page)).toEqual([]);
+  await page.clock.runFor(5 * 60_000);
+  const next = await playerWith(page, "t2");
+  await expect.poll(async () => (await state(next)).calls).toEqual(["setCurrentTime 120", "play"]);
+  expect(await state(next)).toMatchObject({ time: 120, paused: false });
+  expect(await renewCalls(page)).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+test("expired while the laptop slept, then play: renews, seeks and plays", async ({ page }) => {
+  const { errors, first } = await open(page);
+  await first.evaluate(() => {
+    const f = (window as unknown as { fake: Fake }).fake;
+    f.play();
+    f.advance(42);
+    f.pause();
+  });
+  // The lid was closed overnight: the clock jumps without the page's timers running.
+  await page.clock.setSystemTime(new Date(START.getTime() + 10 * 3600_000));
+  expect(await renewCalls(page)).toEqual([]);
+  await first.locator("#play").click();
+  const next = await playerWith(page, "t2");
+  await expect.poll(async () => (await state(next)).calls).toEqual(["setCurrentTime 42", "play"]);
+  expect(await state(next)).toMatchObject({ t: "42", time: 42, paused: false });
+  // play and the expired player's error both asked; one renewal.
+  expect(await renewCalls(page)).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+test("expired while the tab slept, tab shown again: renews and stays paused where it was", async ({ page }) => {
+  const { errors, first } = await open(page);
+  await first.evaluate(() => {
+    const f = (window as unknown as { fake: Fake }).fake;
+    f.play();
+    f.advance(42);
+  });
+  await page.clock.setSystemTime(new Date(START.getTime() + 10 * 3600_000));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const next = await playerWith(page, "t2");
+  expect(await state(next)).toEqual({ token: "t2", t: "42", time: 42, paused: true, calls: ["setCurrentTime 42"] });
+  expect(errors).toEqual([]);
+});
+
+test("renewal denied: shows the message instead of the player", async ({ page }) => {
+  const { errors } = await open(page);
+  await page.evaluate(() => {
+    (window as unknown as { __renewDeny?: string }).__renewDeny = "This recording was available until May 26, 2027.";
+  });
+  await page.clock.runFor(51 * 60_000);
+  await expect(page.getByTestId("player").getByRole("status")).toHaveText("This recording was available until May 26, 2027.");
+  await expect(page.locator("[data-testid=player] iframe")).toHaveCount(0);
+  expect(await renewCalls(page)).toHaveLength(1);
+  // Nothing more is asked once refused.
+  await page.clock.runFor(60 * 60_000);
+  expect(await renewCalls(page)).toHaveLength(1);
+  expect(errors).toEqual([]);
+});

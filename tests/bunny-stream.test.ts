@@ -185,6 +185,30 @@ describe("Bunny signing is scoped to the offering's customer", () => {
     );
   });
 
+  it("on a lesson page, only signed Bunny videos from videos.yaml get the renewing player", () => {
+    const videos = validateVideosContent({
+      videos: {
+        rec: { provider: "bunny", libraryId: MINE, videoId: VID },
+        theirs: { provider: "bunny", libraryId: THEIRS, videoId: VID },
+        yt: { provider: "youtube", videoId: "dQw4w9WgXcQ" },
+      },
+    });
+    const lesson = (props: Record<string, unknown>) =>
+      renderToStaticMarkup(createElement(createLessonVideoPlayer(videos, "my-course", undefined, "l"), props as never));
+    const renewing = lesson({ assetId: "rec" });
+    assert.match(renewing, /data-bunny-renewing/);
+    assert.match(tokenOf(renewing) ?? "", /^[0-9a-f]{64}$/);
+    // Unsigned, inline props (no asset id for the server to resolve), other providers: plain iframes.
+    assert.doesNotMatch(lesson({ assetId: "theirs" }), /data-bunny-renewing/);
+    assert.doesNotMatch(lesson({ provider: "bunny", libraryId: MINE, videoId: VID }), /data-bunny-renewing/);
+    assert.doesNotMatch(lesson({ assetId: "yt" }), /data-bunny-renewing/);
+    // Without the lesson (admin preview, announcements): unchanged.
+    assert.doesNotMatch(render("my-course", { assetId: "rec" }, { rec: { provider: "bunny", libraryId: MINE, videoId: VID } }), /data-bunny-renewing/);
+    // No key: unsigned, so nothing to renew.
+    delete process.env.BUNNY_STREAM_TOKEN_KEY;
+    assert.doesNotMatch(lesson({ assetId: "rec" }), /data-bunny-renewing/);
+  });
+
   it("ignores scope-like props passed from MDX", () => {
     const html = render("my-course", { provider: "bunny", libraryId: THEIRS, videoId: VID, scope: { customer: "them" }, customer: "them" });
     assert.equal(tokenOf(html), null);
