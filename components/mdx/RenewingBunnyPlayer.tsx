@@ -103,11 +103,16 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
     const subscribe = () => {
       for (const e of EVENTS) send("addEventListener", e, e);
     };
-    /** After the iframe loaded: a live player answers this probe (or has sent "ready"). */
-    const watchReady = () => {
+    /**
+     * After the iframe loaded: a live player sends "ready" (or answers the probe) within the timeout.
+     * Only the first iframe is probed: it may have sent "ready" before this page listened. A
+     * swapped-in one is always heard from the start, and its load event may come before its
+     * "ready" message (WebKit), so probing it would only add a stray call.
+     */
+    const watchReady = (probe: boolean) => {
       clearTimeout(readyTimer);
       if (st.alive) return;
-      send("getPaused", undefined, "probe");
+      if (probe) send("getPaused", undefined, "probe");
       readyTimer = setTimeout(() => {
         if (st.alive || st.silentUsed) return;
         st.silent = true;
@@ -246,13 +251,14 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
     window.addEventListener("pageshow", onWake);
     // The player may have loaded (and sent "ready") before this ran; subscribing again is harmless.
     subscribe();
-    onFrameLoad.current = watchReady;
+    onFrameLoad.current = () => watchReady(false);
     // The first iframe may have loaded before this ran (no load event then). A lazy one that is out
     // of view hasn't loaded yet: its load event starts the watch.
     const first = iframeRef.current;
-    first?.addEventListener("load", watchReady);
+    const onFirstLoad = () => watchReady(true);
+    first?.addEventListener("load", onFirstLoad);
     const rect = first?.getBoundingClientRect();
-    if (rect && rect.bottom > 0 && rect.top < window.innerHeight) watchReady();
+    if (rect && rect.bottom > 0 && rect.top < window.innerHeight) watchReady(true);
 
     // Mounted by a client navigation: the props may come from the router cache, signed long ago.
     // Count from the server's expiry on this browser's clock too, and take the earlier.
@@ -263,7 +269,7 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
       stopped = true;
       clearTimeout(timer);
       clearTimeout(readyTimer);
-      first?.removeEventListener("load", watchReady);
+      first?.removeEventListener("load", onFirstLoad);
       onFrameLoad.current = null;
       window.removeEventListener("message", onMessage);
       document.removeEventListener("visibilitychange", onWake);
