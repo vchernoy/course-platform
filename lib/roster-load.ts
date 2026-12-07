@@ -2,7 +2,8 @@ import { customerOfOffering } from "@/lib/content-roots";
 import { loadAccessChanges, loadAllEnrollmentRecords, loadCreditEnrollments, loadHouseholds } from "@/lib/enrollment-records";
 import { listOfferingSlugs, loadOffering } from "@/lib/offerings";
 import { loadAdminsForCustomer } from "@/lib/admins";
-import { buildRoster, rosterVisibleTo, type RosterRow } from "@/lib/roster";
+import { loadPastStudents } from "@/lib/past-students";
+import { buildRoster, PAST_COURSE, PAST_COURSE_TITLE, rosterVisibleTo, type RosterRow } from "@/lib/roster";
 import { loadStudentFileRows, loadStudentsForCustomer, todayUtc } from "@/lib/students";
 
 /**
@@ -19,6 +20,7 @@ export function loadRoster(customer: string, viewer: string | undefined): { rows
     households: loadHouseholds(customer),
     effective: loadStudentsForCustomer(customer),
     today: todayUtc(),
+    past: loadPastStudents(customer),
   });
   const rows = rosterVisibleTo(all, admins, viewer);
   const visible = new Set(rows.map((r) => r.offering));
@@ -31,5 +33,6 @@ export function loadRoster(customer: string, viewer: string | undefined): { rows
       // A broken offering keeps its slug as the label.
     }
   }
+  if (visible.has(PAST_COURSE)) titles[PAST_COURSE] = PAST_COURSE_TITLE;
   return { rows, titles };
 }
