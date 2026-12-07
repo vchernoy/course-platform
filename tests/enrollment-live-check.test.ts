@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { checkEnrollmentsLive, liveCheckAlert, recentMonths } from "../lib/enrollment-live-check";
+import { checkEnrollmentsLive, liveCheckAlert, liveCheckMode, recentMonths, type CustomerLiveCheck } from "../lib/enrollment-live-check";
 
 const NOW = Date.parse("2027-03-01T12:00:00.000Z");
 const OLD = "cs_live_a1111111111111111111"; // paid 50 min ago
@@ -58,25 +58,47 @@ describe("enrollment live check", () => {
     assert.equal(gh.calls.length, 4);
     assert.ok(gh.calls.includes(`${BASE}/2027-03?ref=main`) && gh.calls.includes(`${BASE}/2027-02?ref=main`));
     assert.ok(!gh.calls.some((u) => u.includes(STALE)));
-    const alert = liveCheckAlert(results);
-    assert.ok(alert);
-    assert.match(alert.details!.Checkouts!, new RegExp(`acme/${OLD} \\(paid 50 min ago\\)`));
-    assert.ok(!JSON.stringify(alert).includes("@"), "no email in the alert");
+    for (const mode of ["frequent", "daily"] as const) {
+      const alert = liveCheckAlert(results, mode);
+      assert.ok(alert, mode);
+      assert.match(alert.details!.Checkouts!, new RegExp(`acme/${OLD} \\(paid 50 min ago\\)`));
+      assert.ok(!JSON.stringify(alert).includes("@"), "no email in the alert");
+    }
   });
 
   it("no alert when the newer record is the only one missing, or everything is live", async () => {
     let results = await checkEnrollmentsLive({ projectRoot: tmp, env, fetch: github({ "2027-03": [OLD, NEW] }).f, now: NOW, localSessions: () => [OLD] });
     assert.deepEqual(results, [{ customer: "acme", listed: 2, pending: 1, overdue: [] }]);
-    assert.equal(liveCheckAlert(results), null);
+    assert.equal(liveCheckAlert(results, "frequent"), null);
+    assert.equal(liveCheckAlert(results, "daily"), null);
     results = await checkEnrollmentsLive({ projectRoot: tmp, env, fetch: github({ "2027-03": [OLD, NEW] }).f, now: NOW, localSessions: () => [OLD, NEW] });
     assert.deepEqual(results, [{ customer: "acme", listed: 2, pending: 0, overdue: [] }]);
-    assert.equal(liveCheckAlert(results), null);
+    assert.equal(liveCheckAlert(results, "frequent"), null);
+    assert.equal(liveCheckAlert(results, "daily"), null);
   });
 
-  it("alerts once per stuck payment: not again for records overdue for long (already alerted)", async () => {
+  it("frequent mode alerts while a payment is 45–75 minutes old; daily mode for any overdue in the last 48 h", () => {
+    const at = (minutes: number): CustomerLiveCheck[] => [{ customer: "acme", listed: 1, pending: 0, overdue: [{ session: OLD, paidAt: "x", minutes }] }];
+    assert.ok(liveCheckAlert(at(45), "frequent"));
+    assert.ok(liveCheckAlert(at(74), "frequent"));
+    assert.equal(liveCheckAlert(at(75), "frequent"), null);
+    assert.equal(liveCheckAlert(at(600), "frequent"), null);
+    assert.ok(liveCheckAlert(at(45), "daily"));
+    assert.ok(liveCheckAlert(at(48 * 60 - 1), "daily"));
+    assert.equal(liveCheckAlert(at(48 * 60), "daily"), null);
+    // A fresh one alerts in frequent mode and lists the older stuck ones too (within 48 h).
+    const both: CustomerLiveCheck[] = [{ customer: "acme", listed: 2, pending: 0, overdue: [{ session: OLD, paidAt: "x", minutes: 50 }, { session: STALE, paidAt: "x", minutes: 600 }] }];
+    assert.equal(liveCheckAlert(both, "frequent")!.details!["Missing on the site"], "2");
+    assert.equal(liveCheckMode("frequent"), "frequent");
+    assert.equal(liveCheckMode(null), "daily");
+    assert.equal(liveCheckMode("other"), "daily");
+  });
+
+  it("a payment stuck for days is listed by GitHub but no longer alerted", async () => {
     const results = await checkEnrollmentsLive({ projectRoot: tmp, env, fetch: github({ "2027-02": [STALE] }).f, now: NOW, localSessions: () => [] });
     assert.equal("overdue" in results[0]! && results[0].overdue.length, 1);
-    assert.equal(liveCheckAlert(results), null);
+    assert.equal(liveCheckAlert(results, "frequent"), null);
+    assert.equal(liveCheckAlert(results, "daily"), null);
   });
 
   it("is a no-op without the token or for a folder-backed source", async () => {
@@ -88,13 +110,13 @@ describe("enrollment live check", () => {
       { customer: "acme", skipped: "enrollments are not written to GitHub" },
     ]);
     assert.equal(gh.calls.length, 0);
-    assert.equal(liveCheckAlert(results), null);
+    assert.equal(liveCheckAlert(results, "daily"), null);
   });
 
   it("a failed listing is reported, not alerted", async () => {
     const f = (async () => new Response("", { status: 401 })) as unknown as typeof fetch;
     const results = await checkEnrollmentsLive({ projectRoot: tmp, env, fetch: f, now: NOW, localSessions: () => [] });
     assert.deepEqual(results, [{ customer: "acme", listed: 0, pending: 0, overdue: [], error: "GitHub listing of 2027-03 failed (HTTP 401)" }]);
-    assert.equal(liveCheckAlert(results), null);
+    assert.equal(liveCheckAlert(results, "daily"), null);
   });
 });

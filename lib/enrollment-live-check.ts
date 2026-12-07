@@ -3,8 +3,8 @@
  * `config/enrollments/<yyyy-mm>/<checkout>.yaml` to the customer's users repository on GitHub; the
  * site only sees it after the next deploy (the scheduled redeploy, docs/content-sources.md). Until
  * then the buyer has a 6-hour, one-browser pass (lib/paid-access-grant.ts). If the redeploy workflow
- * or the deploy fails, nobody would notice until a buyer is locked out, so a schedule
- * (app/api/cron/enrollments-live) compares the records on GitHub with the ones in this deployment
+ * or the deploy fails, nobody would notice until a buyer is locked out, so
+ * app/api/cron/enrollments-live (see LiveCheckMode for who calls it) compares the records on GitHub with the ones in this deployment
  * and alerts the owner when one is older than LIVE_AFTER_MS and still missing here.
  *
  * Small on GitHub: one listing per month folder (this month and the previous one), and a read only
@@ -22,11 +22,22 @@ type Env = Record<string, string | undefined>;
 /** A recorded payment should be live by then (redeploy every 15 min + a build). */
 export const LIVE_AFTER_MS = 45 * 60_000;
 /**
- * Stateless dedupe: a run alerts only when some missing record became overdue less than this long
- * ago, i.e. about two runs of a 30-minute schedule per stuck payment (one missed run still alerts).
- * Records missing for longer are still counted in every run's result and log.
+ * Two callers, stateless dedupe by payment age (there is no store to remember sent alerts):
+ * - "frequent": the redeploy workflow (every 15 min) calls the route with ?mode=frequent. It alerts
+ *   only while some overdue payment is 45–75 minutes old, so about twice per stuck payment.
+ * - "daily": the Vercel schedule (once a day; Hobby allows no more). The backstop when GitHub has
+ *   disabled the workflow: it alerts for every payment overdue and paid within the last 48 hours,
+ *   so about once a day for up to 2 days per stuck payment.
+ * The alert lists every payment overdue and paid within the last 48 hours.
  */
-export const ALERT_WINDOW_MS = 60 * 60_000;
+export type LiveCheckMode = "frequent" | "daily";
+export const FREQUENT_WINDOW_END_MS = 75 * 60_000;
+export const DAILY_WINDOW_END_MS = 48 * 3_600_000;
+
+/** The mode from the request's ?mode= (anything but "frequent" is daily). */
+export function liveCheckMode(value: string | null | undefined): LiveCheckMode {
+  return value === "frequent" ? "frequent" : "daily";
+}
 const MAX_READS = 20;
 const FILE_RE = /^(cs_(?:test|live)_[A-Za-z0-9]{10,200})\.yaml$/;
 
@@ -128,14 +139,13 @@ export async function checkEnrollmentsLive(deps: LiveCheckDeps): Promise<Custome
   return out;
 }
 
-/**
- * One alert for the run, or null: only when some record is newly overdue (see ALERT_WINDOW_MS); it
- * then lists every overdue record (session ids only).
- */
-export function liveCheckAlert(results: readonly CustomerLiveCheck[]): Alert | null {
-  const overdue = results.flatMap((r) => ("overdue" in r ? r.overdue.map((o) => ({ ...o, customer: r.customer })) : []));
-  const fresh = overdue.some((o) => o.minutes * 60_000 < LIVE_AFTER_MS + ALERT_WINDOW_MS);
-  if (!fresh) return null;
+/** One alert for the run, or null (see LiveCheckMode). Session ids only. */
+export function liveCheckAlert(results: readonly CustomerLiveCheck[], mode: LiveCheckMode): Alert | null {
+  const overdue = results
+    .flatMap((r) => ("overdue" in r ? r.overdue.map((o) => ({ ...o, customer: r.customer })) : []))
+    .filter((o) => o.minutes * 60_000 < DAILY_WINDOW_END_MS);
+  const due = mode === "daily" ? overdue.length > 0 : overdue.some((o) => o.minutes * 60_000 < FREQUENT_WINDOW_END_MS);
+  if (!due) return null;
   overdue.sort((a, b) => b.minutes - a.minutes);
   const shown = overdue.slice(0, 10).map((o) => `${o.customer}/${o.session} (paid ${o.minutes} min ago)`);
   if (overdue.length > shown.length) shown.push(`+${overdue.length - shown.length} more`);

@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "crypto";
 import { sendAlert } from "@/lib/alerts";
-import { checkEnrollmentsLive, liveCheckAlert } from "@/lib/enrollment-live-check";
+import { checkEnrollmentsLive, liveCheckAlert, liveCheckMode } from "@/lib/enrollment-live-check";
 import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
 
 export const runtime = "nodejs";
@@ -13,10 +13,11 @@ function authorized(request: Request, secret: string): boolean {
 }
 
 /**
- * Every 30 minutes (vercel.json schedules): alerts the owner when a paid enrollment recorded in a
- * users repository on GitHub has not reached this deployment within 45 minutes
- * (lib/enrollment-live-check.ts). Bearer CRON_SECRET, like the other cron jobs. Counts and checkout
- * ids only.
+ * Alerts the owner when a paid enrollment recorded in a users repository on GitHub has not reached
+ * this deployment within 45 minutes (lib/enrollment-live-check.ts). Called daily by the Vercel
+ * schedule (vercel.json) and, with ?mode=frequent, every 15 minutes by the redeploy workflow when it
+ * has the CRON_SECRET secret. Bearer CRON_SECRET, like the other cron jobs. Counts and checkout ids
+ * only; non-200 only for auth or configuration errors.
  */
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET?.trim();
@@ -29,8 +30,9 @@ export async function GET(request: Request) {
       : { customer: r.customer, listed: r.listed, pending: r.pending, overdue: r.overdue.length, ...(r.error ? { error: r.error } : {}) }
   );
   for (const c of customers) console.info(`[enrollments-live] ${JSON.stringify(c)}`);
-  const alert = liveCheckAlert(results);
+  const mode = liveCheckMode(new URL(request.url).searchParams.get("mode"));
+  const alert = liveCheckAlert(results, mode);
   if (alert) await sendAlert(alert);
-  const ok = results.every((r) => "skipped" in r || (!r.error && r.overdue.length === 0));
-  return Response.json({ ok, alerted: Boolean(alert), customers });
+  // The check ran: 200 even with overdue payments (they are alerted and reported in the body).
+  return Response.json({ ok: true, mode, alerted: Boolean(alert), customers });
 }
