@@ -3,7 +3,8 @@ import { describe, it } from "node:test";
 import type { AccessChange } from "../lib/access-changes";
 import type { EnrollmentRecord, RefundRecord } from "../lib/enrollment-records";
 import { foldHousehold, householdHostKey, type HouseholdEvent } from "../lib/household";
-import { buildRoster, type RosterInput } from "../lib/roster";
+import { buildRoster, rosterVisibleTo, type RosterInput } from "../lib/roster";
+import { validateAdminsContent } from "../lib/admins";
 import { filterRoster, parseRosterFilters, rosterCsv, rosterFiltersQuery } from "../lib/roster-filter";
 import { mergeStudentsConfigs } from "../lib/students";
 
@@ -128,5 +129,24 @@ describe("Students filters (lib/roster-filter.ts)", () => {
     assert.match(lines[1]!, /^"ann@mail.net","Ann Lee","c","paid","active","","480.00","usd","1","0","","FRIENDS","","","bob@mail.net","2027-03-01",""$/);
     const evil = rosterCsv([{ ...rows[0]!, name: "=HYPERLINK(1)" }]);
     assert.match(evil, /"'=HYPERLINK\(1\)"/);
+  });
+});
+
+describe("Students roster: who sees which rows", () => {
+  const rows = buildRoster(input({ files: [{ email: "a@mail.net", offerings: ["c", "d", "old"] }] }));
+  const config = validateAdminsContent({
+    admins: [
+      { email: "all@x.com", assignments: [{ role: "owner", scope: { type: "platform" } }] },
+      { email: "c-owner@x.com", assignments: [{ role: "owner", scope: { type: "offering", slug: "c" } }, { role: "editor", scope: { type: "offering", slug: "d" } }] },
+      { email: "editor@x.com", assignments: [{ role: "editor", scope: { type: "platform" } }] },
+    ],
+  });
+  const seen = (email?: string) => rosterVisibleTo(rows, config, email).map((r) => r.offering);
+
+  it("an owner of the whole customer sees every course, past ones too; an owner of one course only theirs", () => {
+    assert.deepEqual(seen("ALL@x.com"), ["c", "d", "old"]);
+    assert.deepEqual(seen("c-owner@x.com"), ["c"]); // editor of d: no student data
+    assert.deepEqual(seen("editor@x.com"), []);
+    assert.deepEqual(seen(undefined), []);
   });
 });

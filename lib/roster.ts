@@ -1,4 +1,5 @@
 import type { AccessChange } from "@/lib/access-changes";
+import { canAdminSeeEnrollmentsFromConfig, isCustomerOwnerFromConfig, type AdminsConfig } from "@/lib/admins";
 import { latestAccessChanges, accessChangeFor } from "@/lib/access-changes";
 import type { CreditEnrollment } from "@/lib/credits";
 import type { EnrollmentRecord, RefundRecord } from "@/lib/enrollment-records";
@@ -145,4 +146,17 @@ export function buildRoster(input: RosterInput): RosterRow[] {
     out.push({ ...row, status, ...(until ? { until } : {}) });
   }
   return out.sort((a, b) => a.offering.localeCompare(b.offering) || a.email.localeCompare(b.email));
+}
+
+/**
+ * The rows one admin may see: everything for an owner of the whole customer (platform scope),
+ * otherwise only offerings they own. Student data of other courses never reaches the browser.
+ */
+export function rosterVisibleTo(rows: readonly RosterRow[], config: AdminsConfig, email: string | undefined): RosterRow[] {
+  if (isCustomerOwnerFromConfig(config, email)) return [...rows];
+  const allowed = new Map<string, boolean>();
+  return rows.filter((r) => {
+    if (!allowed.has(r.offering)) allowed.set(r.offering, canAdminSeeEnrollmentsFromConfig(config, email, r.offering));
+    return allowed.get(r.offering)!;
+  });
 }

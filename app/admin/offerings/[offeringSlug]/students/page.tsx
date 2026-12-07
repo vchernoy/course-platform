@@ -20,7 +20,8 @@ export default async function AdminStudentsPage({ params, searchParams }: Props)
   const query = new URLSearchParams();
   for (const [k, v] of Object.entries((await searchParams) ?? {})) if (typeof v === "string") query.set(k, v);
   if (!isSafeSlug(offeringSlug)) notFound();
-  if (!canAdminSeeEnrollments(await getCurrentUserEmail(), offeringSlug)) forbidden();
+  const viewer = await getCurrentUserEmail();
+  if (!canAdminSeeEnrollments(viewer, offeringSlug)) forbidden();
   let offering;
   try {
     offering = loadOffering(offeringSlug);
@@ -29,7 +30,7 @@ export default async function AdminStudentsPage({ params, searchParams }: Props)
   }
   const customer = customerOfOffering(offeringSlug);
   if (!customer) notFound();
-  const { rows, titles } = loadRoster(customer);
+  const { rows, titles } = loadRoster(customer, viewer);
 
   return (
     <main>
