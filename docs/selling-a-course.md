@@ -26,6 +26,13 @@ Related: [Content layout](./content-layout.md), [Auth and visibility](./auth-and
    
    A retried event finds the file already there and changes nothing.
 5. **The next deploy makes it permanent.** See [Batched deploys](./content-sources.md#batched-deploys-for-enrollments). After that, the record grants access like a `students.yaml` row.
+6. **A watchdog checks that it went live.** The route `/api/cron/enrollments-live` ([`lib/enrollment-live-check.ts`](../lib/enrollment-live-check.ts)) lists this month's and last month's folder of `config/enrollments/` in the users repository on GitHub (one read-only call per folder, with the enrollments token) and compares the checkout ids with the records in the live deployment. A record that reached GitHub more than 45 minutes ago (its commit time, looked up only for records missing on the site, so a late webhook retry doesn't count from the payment) that the site still doesn't have means the redeploy workflow or the deploy is failing (or GitHub disabled the scheduled workflow after 60 days without activity). You then get one alert per run ([alerts.md](alerts.md)) with the checkout ids, never emails. Two callers:
+   - **Every 15 minutes**, the redeploy workflow calls it as its last step, if this repository has a `CRON_SECRET` Actions secret (Settings → Secrets and variables → Actions) with **the same value as `CRON_SECRET` in Vercel**. It alerts while a stuck payment is 45–75 minutes old, so about twice.
+   - **Once a day** (07:15 UTC), the `enrollments-live` Vercel schedule (`vercel.json`): the backstop that still runs when GitHub has disabled the workflow, or without the GitHub secret. It alerts for every payment overdue and paid in the last 48 hours, so about once a day for up to 2 days.
+
+   A run reads at most 20 missing records (this month's first). If more are missing, every run alerts with that count: the deploy pipeline is clearly broken.
+
+   It needs `CRON_SECRET` in Vercel (as the other schedules) and does nothing for folder-backed sources or when the enrollments token isn't set. Each run logs counts as `[enrollments-live]`.
 
 If the webhook can't write the record (for example, a missing or expired token), it answers 500. Stripe then retries for up to 3 days and shows the failures under the endpoint in the Stripe dashboard.
 

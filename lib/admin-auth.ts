@@ -110,13 +110,13 @@ export function canAdminAccessSite(email: string | undefined, siteSlug: string):
   return config ? canAdminAccessSiteFromConfig(config, email, siteSlug) : false;
 }
 
-/** Create/delete published site pages (Phase 4A) and site page drafts: owner/editor on a site-granting assignment only. */
+/** Save/discard site page drafts: owner/editor on a site-granting assignment only. */
 export function canAdminMutateSite(email: string | undefined, siteSlug: string): boolean {
   const config = adminsForSite(siteSlug);
   return config ? canAdminMutateSiteFromConfig(config, email, siteSlug) : false;
 }
 
-/** Publish a site page draft: owners of the site only (#7). */
+/** Publish a site page draft, or create/delete a published page: owners of the site only (#7, #118). */
 export function canAdminPublishSite(email: string | undefined, siteSlug: string): boolean {
   const config = adminsForSite(siteSlug);
   return config ? canAdminPublishSiteFromConfig(config, email, siteSlug) : false;
@@ -135,6 +135,16 @@ export function listAdminAllowedSiteSlugs(
     }
   }
   return allSiteSlugs.filter((s) => allowed.has(s));
+}
+
+/**
+ * "Connect the bot" on an offering's Telegram page re-points the one platform-wide bot's webhook
+ * (#118), so it takes an owner of every offering of the offering's customer (`platform` scope, or
+ * legacy `offerings: ["*"]`), not just an owner of this offering.
+ */
+export function canAdminConnectTelegramBot(email: string | undefined, offeringSlug: string): boolean {
+  const config = adminsForOffering(offeringSlug);
+  return config ? canAdminOwnAllOfferingsFromConfig(config, email) : false;
 }
 
 /** Owns at least one offering (platform alerts are about payments, so they're for owners). */

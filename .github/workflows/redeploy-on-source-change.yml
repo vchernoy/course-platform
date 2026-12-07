@@ -9,6 +9,8 @@ name: Redeploy when content sources change
 #   VERCEL_DEPLOY_HOOK  secret: a Vercel deploy hook for branch main (it can only start a build)
 #   SOURCES_READ_TOKEN  secret: a read-only fine-grained token for the private source repositories
 #   SITE_URL            variable (optional): defaults to https://activepress.app
+#   CRON_SECRET         secret (optional): the same value as in Vercel; enables the 15-minute check
+#                       that paid enrollments went live (docs/selling-a-course.md)
 
 on:
   schedule:
@@ -41,6 +43,7 @@ jobs:
       HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
       DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
       FORCE: ${{ inputs.force && 'true' || 'false' }}
+      HAS_CRON_SECRET: ${{ secrets.CRON_SECRET != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -99,3 +102,13 @@ jobs:
         with:
           path: .last-trigger
           key: deploy-trigger-${{ steps.compare.outputs.current }}-${{ github.run_id }}
+
+      # Paid enrollments recorded but not live 45+ minutes later alert the owner (lib/enrollment-live-check.ts).
+      # Only with the CRON_SECRET secret (the same value as in Vercel); never fails this workflow.
+      - name: Check that paid enrollments are live
+        if: ${{ !cancelled() && env.HAS_CRON_SECRET == 'true' }}
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          code=$(printf 'Authorization: Bearer %s\n' "$CRON_SECRET" | curl -sS --max-time 55 -o /dev/null -w '%{http_code}' -H @- "$SITE_URL/api/cron/enrollments-live?mode=frequent" || true)
+          echo "Enrollment live check: HTTP ${code:-none}"

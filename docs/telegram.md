@@ -22,14 +22,14 @@ The admin page `/admin/offerings/<slug>/telegram` shows the setup status, who is
    - `CRON_SECRET`, if it isn't set yet (the daily job uses it).
 
    Then redeploy.
-3. On `/admin/offerings/<slug>/telegram`, press **Connect the bot**.
+3. On `/admin/offerings/<slug>/telegram`, press **Connect the bot**. The bot is shared by the whole platform, so the button is only for owners of all offerings in `admins.yaml` (`platform` scope, or `offerings: ["*"]`).
 4. Optional: to get notes in Telegram, send any message to your bot, find your chat id (for example with @userinfobot), and set `TELEGRAM_OWNER_CHAT_ID`.
 
 ## Setup, per stream
 
 1. Create a **private group** for the stream.
 2. Add the bot as an **admin** with "Invite users via link" and "Ban users".
-3. In the group settings, turn on **Approve new members** (join requests), so every join goes through the bot.
+3. Don't share the group's own invite link: in the group's **Invite Links**, revoke the primary link (Telegram makes a new one; keep it to yourself). The bot's personal links already ask for approval, so it approves only the student each link was made for. Telegram shows **Approve new members** only for public groups, so a private group doesn't need it.
 4. The bot posts the group's id in the group. Put it in the course's `offering.yaml`:
 
    ```yaml

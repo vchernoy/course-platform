@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { verifiedAccountEmail } from "../lib/verified-email";
+import { accountEmails, verifiedAccountEmail } from "../lib/verified-email";
 
 const addr = (emailAddress: string, status: string | null) => ({ emailAddress, verification: status ? { status } : null });
 
@@ -20,5 +20,15 @@ describe("verifiedAccountEmail (#91)", () => {
     const primary = addr("admin@example.com", "unverified");
     assert.equal(verifiedAccountEmail({ primaryEmailAddress: primary, emailAddresses: [primary, addr("x@example.com", null)] }), undefined);
     assert.equal(verifiedAccountEmail({ primaryEmailAddress: null, emailAddresses: [] }), undefined);
+  });
+});
+
+describe("accountEmails (self-referral check)", () => {
+  it("lists every verified address, and the primary one too when asked", () => {
+    const primary = addr("Main@example.com", "unverified");
+    const user = { primaryEmailAddress: primary, emailAddresses: [primary, addr("second@example.com", "verified"), addr("x@example.com", null)] };
+    assert.deepEqual(accountEmails(user), ["second@example.com"]);
+    assert.deepEqual(accountEmails(user, { withPrimary: true }), ["main@example.com", "second@example.com"]);
+    assert.deepEqual(accountEmails({ primaryEmailAddress: null }), []);
   });
 });

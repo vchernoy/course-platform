@@ -121,7 +121,9 @@
 /* ActiveMD stays within its lesson island; existing MDX styles remain separate. */
 .active-document { max-width: 100%; overflow-wrap: anywhere; }
 .active-document .active-input-label { margin-inline-end: .5rem; }
-.active-document input[type="number"] { width: 8rem; max-width: 100%; border: 1px solid #a1a1aa; border-radius: .25rem; padding: .2rem .4rem; }
+/* Number boxes, including formatted ones (format=int etc.), which ActiveMD renders as a text
+   input with role="spinbutton" so it can show "10,000". */
+.active-document input[type="number"], .active-document input[data-active-format] { width: 8rem; max-width: 100%; border: 1px solid #a1a1aa; border-radius: .25rem; padding: .2rem .4rem; }
 .active-document input[type="range"] { max-width: 100%; vertical-align: middle; }
 .active-document .active-math-scroll { max-width: 100%; overflow-x: auto; }
 .active-document .active-inputs-reset { margin-top: .5rem; font-size: .8125rem; color: inherit; opacity: .75; border: 1px solid currentColor; border-radius: .375rem; padding: .15rem .6rem; background: transparent; cursor: pointer; }
@@ -134,7 +136,11 @@
 .active-document math[display="block"] { display: block math; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
 .active-document math { font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", math, serif; }
 .active-document output { font-variant-numeric: tabular-nums; }
-.active-document table { margin-block: 0 1rem; }
+/* A wide ActiveMD table (a year-by-year schedule) scrolls sideways inside the column. Cells break
+   only at spaces: the inherited `anywhere` would let a column shrink to one character and split
+   numbers like "$10,000" in the middle. */
+.active-document table { display: block; max-width: 100%; overflow-x: auto; margin-block: 0 1rem; }
+.active-document th, .active-document td { overflow-wrap: normal; }
 
 /* Optional Russian explanations (lib/ru-notes.ts): hidden unless the reader switched them on.
    Colors derive from the surrounding text (currentColor), so every style (Chalkboard, Notebook, …)

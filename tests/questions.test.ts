@@ -131,3 +131,82 @@ describe("help questions are stored in the private users source", () => {
     assert.deepEqual(loadQuestions("acme", "other-course"), []);
   });
 });
+
+describe("help questions in a GitHub source spare the enrollments token (#103)", () => {
+  let tmp: string;
+  const origCwd = process.cwd();
+  beforeEach(() => {
+    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "help-gh-")));
+    process.chdir(tmp);
+    fs.mkdirSync(path.join(tmp, "config"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, "config/sources.yaml"),
+      "customers:\n  - id: acme\n    sources:\n      - repo: acme/users\n        ref: main\n        path: data\n        tokenEnv: GITHUB_TOKEN_ACME\n        enrollments:\n          tokenEnv: GITHUB_TOKEN_ENROLLMENTS_ACME\n"
+    );
+  });
+  afterEach(() => {
+    process.chdir(origCwd);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+  const env = { GITHUB_TOKEN_ENROLLMENTS_ACME: "ghp_writer" };
+  const q = { offering: "spring-2027", topic: "technical" as const, email: "pat@example.com", message: "Can't sign in", at: "2027-03-02T10:00:00.000Z" };
+  const dirUrl = "https://api.github.com/repos/acme/users/contents/data/config/questions/spring-2027/2027-03?ref=main";
+
+  /** A repo where `existing` question files are already in the month's folder. */
+  function repo(existing: string[]) {
+    const calls: { url: string; method: string }[] = [];
+    const files = new Set(existing.map((id) => `${id}.yaml`));
+    const fake = (async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push({ url, method });
+      if (method === "GET" && url === dirUrl) return Response.json([...files].map((name) => ({ name, type: "file" })));
+      const name = decodeURIComponent(url.split("?")[0]!.split("/").at(-1)!);
+      if (method === "PUT") {
+        if (files.has(name)) return new Response("", { status: 422 });
+        files.add(name);
+        return new Response("", { status: 201 });
+      }
+      return new Response("", { status: files.has(name) ? 200 : 404 });
+    }) as unknown as typeof fetch;
+    return { fake, calls };
+  }
+  const today = (n: number) => questionId(q.email, q.at, n);
+
+  it("over the daily limit: one listing, no writes", async () => {
+    const r = repo([...Array.from({ length: DAILY_LIMIT }, (_, i) => today(i + 1)), questionId("sam@example.com", q.at, 1)]);
+    assert.deepEqual(await writeQuestion("acme", q, { fetch: r.fake, env }), { result: "limit" });
+    assert.deepEqual(r.calls, [{ url: dirUrl, method: "GET" }]);
+  });
+
+  it("under the limit: writes the first free id straight away", async () => {
+    const r = repo([today(1), today(2), today(3)]);
+    const w = await writeQuestion("acme", q, { fetch: r.fake, env });
+    assert.equal(w.result, "created");
+    if (w.result === "created") assert.equal(w.question.id, today(4));
+    assert.deepEqual(r.calls.map((c) => c.method), ["GET", "PUT"]);
+  });
+
+  it("a month folder of 1,000+ questions (cut off by the contents API) is read through its git tree", async () => {
+    const SHA = "a".repeat(40);
+    const older = Array.from({ length: 1000 }, (_, i) => questionId(`p${i}@example.com`, "2027-03-01T10:00:00.000Z", 1));
+    const all = [...older, ...Array.from({ length: DAILY_LIMIT }, (_, i) => today(i + 1))];
+    const calls: string[] = [];
+    const fake = (async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url}`);
+      if (url === dirUrl) return Response.json(older.map((id) => ({ name: `${id}.yaml`, type: "file" }))); // sorted by name: today's are cut off
+      if (url === "https://api.github.com/repos/acme/users/contents/data/config/questions/spring-2027?ref=main") return Response.json([{ name: "2027-03", type: "dir", sha: SHA }]);
+      if (url === `https://api.github.com/repos/acme/users/git/trees/${SHA}`) return Response.json({ truncated: false, tree: all.map((id) => ({ path: `${id}.yaml`, type: "blob" })) });
+      return new Response("", { status: 422 });
+    }) as unknown as typeof fetch;
+    assert.deepEqual(await writeQuestion("acme", q, { fetch: fake, env }), { result: "limit" });
+    assert.equal(calls.length, 3);
+    assert.ok(calls.every((c) => c.startsWith("GET ")));
+  });
+
+  it("a failed listing only costs the old way: ids are still tried one by one", async () => {
+    const r = repo([today(1)]);
+    const failing = (async (url: string, init?: RequestInit) => (url === dirUrl ? new Response("", { status: 500 }) : r.fake(url, init))) as unknown as typeof fetch;
+    const w = await writeQuestion("acme", q, { fetch: failing, env });
+    assert.equal(w.result === "created" && w.question.id, today(2));
+  });
+});

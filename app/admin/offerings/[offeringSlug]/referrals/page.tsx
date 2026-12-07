@@ -20,7 +20,7 @@ import { isSafeSlug } from "@/lib/slug";
 
 type Props = {
   params: Promise<{ offeringSlug: string }>;
-  searchParams: Promise<{ paid?: string; why?: string; n?: string; left?: string; failed?: string }>;
+  searchParams: Promise<{ paid?: string; why?: string; n?: string; left?: string; failed?: string; nolock?: string }>;
 };
 
 const PAID_MESSAGES: Record<string, string> = {
@@ -31,6 +31,8 @@ const PAID_MESSAGES: Record<string, string> = {
   pending: "Stripe is still processing that cashback; it is recorded once it succeeds. Try again in a few minutes.",
   "not-due": "That reward isn't due (still in the hold, refunded, or not found).",
   "no-cashback": "Couldn't pay it as cashback",
+  "no-lock":
+    "Cashback payouts need Upstash Redis (KV_REST_API_URL / KV_REST_API_TOKEN), so two payouts can't run at once and pay twice. Nothing was paid. Connect Redis, or pay by hand and mark it paid.",
   unavailable: "Paying rewards isn't available right now",
   error: "Something went wrong; nothing was recorded. Check the logs before trying again.",
 };
@@ -193,12 +195,13 @@ export default async function AdminReferralsPage({ params, searchParams }: Props
   );
 }
 
-function noticeText(sp: { paid?: string; why?: string; n?: string; left?: string; failed?: string }): string {
+function noticeText(sp: { paid?: string; why?: string; n?: string; left?: string; failed?: string; nolock?: string }): string {
   if (sp.paid === "batch") {
     const n = Number(sp.n) || 0;
     const left = Number(sp.left) || 0;
     const failed = Number(sp.failed) || 0;
-    return `Paid ${n} as cashback.${left ? ` ${left} couldn't be paid that way: pay them by hand.` : ""}${failed ? ` ${failed} failed: check the logs.` : ""}`;
+    const noLock = Number(sp.nolock) || 0;
+    return `Paid ${n} as cashback.${left ? ` ${left} couldn't be paid that way: pay them by hand.` : ""}${noLock ? ` ${noLock} weren't sent: cashback needs Upstash Redis (connect it, or pay by hand).` : ""}${failed ? ` ${failed} failed: check the logs.` : ""}`;
   }
   const base = PAID_MESSAGES[sp.paid ?? ""] ?? "";
   const why = typeof sp.why === "string" && /^[a-zA-Z' ]{1,80}$/.test(sp.why) ? `: ${sp.why}.` : base.endsWith(".") ? "" : ".";

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { checkCustomerConfig, maskEmails } from "../lib/config-check";
+import { inAnyDiscountGroup, mayShare } from "../lib/referral-profile";
 
 describe("build-time config check (lib/config-check.ts)", () => {
   let tmp: string;
@@ -48,6 +49,28 @@ describe("build-time config check (lib/config-check.ts)", () => {
   it("broken YAML fails too", () => {
     put("acme-users/config/admins.yaml", "admins:\n  - email: [unclosed\n");
     assert.equal(checkCustomerConfig("acme").length, 1);
+  });
+
+  it("referrals.yaml groups must exist in discounts.yaml", () => {
+    put("acme-users/config/referrals.yaml", "shareGroups: [alumni]\nnotNewGroups: [alumni, typo]\n");
+    put("acme-users/config/discounts.yaml", "groups:\n  alumni:\n    file: groups/alumni.yaml\ndiscounts: []\n");
+    put("acme-users/config/groups/alumni.yaml", "- alum@example.com\n");
+    assert.deepEqual(checkCustomerConfig("acme"), ["acme referrals.yaml: notNewGroups: group typo is not in discounts.yaml groups"]);
+    put("acme-users/config/referrals.yaml", "shareGroups: [alumni]\nnotNewGroups: [alumni]\n");
+    assert.deepEqual(checkCustomerConfig("acme"), []);
+  });
+
+  it("a group member may share a course they never bought here", () => {
+    put("acme-users/config/discounts.yaml", "groups:\n  alumni:\n    file: groups/alumni.yaml\ndiscounts: []\n");
+    put("acme-users/config/groups/alumni.yaml", "- Alum@Example.com\n");
+    assert.equal(mayShare("acme", "c", { email: "alum@example.com", userId: "u1" }), false, "no shareGroups: only the enrolled");
+    assert.equal(mayShare("acme", "c", { email: "student@example.com", userId: "u2" }), true);
+    put("acme-users/config/referrals.yaml", "shareGroups: [alumni]\n");
+    assert.equal(mayShare("acme", "c", { email: "alum@example.com", userId: "u1" }), true);
+    assert.equal(mayShare("acme", "c", { email: "stranger@example.com", userId: "u3" }), false);
+    assert.equal(inAnyDiscountGroup("acme", "ALUM@example.com", ["alumni"]), true);
+    assert.equal(inAnyDiscountGroup("acme", "alum@example.com", []), false);
+    assert.equal(inAnyDiscountGroup("acme", null, ["alumni"]), false);
   });
 
   it("masks email addresses in messages", () => {

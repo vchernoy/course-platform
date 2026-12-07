@@ -9,6 +9,7 @@ import { customerOfOffering } from "@/lib/content-roots";
 import { enrollmentsWritable, writeQuestion, writeQuestionStatus } from "@/lib/enrollment-writer";
 import { findLessonMeta, loadOffering } from "@/lib/offerings";
 import { fallbackRecipient, sendQuestionEmail } from "@/lib/question-email";
+import { noteQuestionLimit, questionThrottle, releaseQuestionThrottle } from "@/lib/question-throttle";
 import { cleanMessage, composeQuestionEmail, helpRecipients, isQuestionId, isQuestionStatus, isQuestionTopic } from "@/lib/questions";
 import { requestOrigin } from "@/lib/request-origin";
 import { isSafeSlug } from "@/lib/slug";
@@ -46,14 +47,23 @@ export async function askQuestionAction(formData: FormData): Promise<void> {
   const customer = customerOfOffering(slug);
   if (!customer || !enrollmentsWritable(customer)) back(slug, "unavailable", page);
 
+  // Before any GitHub call: past today's limit, a script posting the form costs the token nothing (#103).
+  const at = new Date().toISOString();
+  if ((await questionThrottle(slug, email, at)) === "limit") back(slug, "limit", page);
+
   let written;
   try {
-    written = await writeQuestion(customer, { offering: slug, topic, ...(page ? { page } : {}), email, message: cleaned.message, at: new Date().toISOString() });
+    written = await writeQuestion(customer, { offering: slug, topic, ...(page ? { page } : {}), email, message: cleaned.message, at });
   } catch (e) {
     console.error(`[help] ${slug}: could not record a question: ${e instanceof Error ? e.message : "error"}`);
+    // Not recorded: the try doesn't count against today's limit.
+    await releaseQuestionThrottle(slug, email, at);
     back(slug, "error", page);
   }
-  if (written.result === "limit") back(slug, "limit", page);
+  if (written.result === "limit") {
+    noteQuestionLimit(slug, email, at);
+    back(slug, "limit", page);
+  }
 
   const q = written.question;
   const to = helpRecipients(offering.help, loadAdminsForCustomer(customer), slug, topic);

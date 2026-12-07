@@ -8,6 +8,7 @@ import { customerConfigFiles, readContentFile } from "@/lib/content-roots";
 import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
 import { loadManualStudentsForCustomer, normalizeEmail } from "@/lib/students";
 import { referralCredit, verifyReferralCode } from "@/lib/referrals";
+import { accountEmails } from "@/lib/verified-email";
 import {
   countingTouch,
   mergeProfileEntry,
@@ -31,6 +32,7 @@ import {
 import { recordSignup, statsStore } from "@/lib/referral-stats";
 import { rateAt, REFERRAL_DISCOUNT_ID } from "@/lib/referral-rewards";
 import type { DiscountRule } from "@/lib/discounts";
+import { groupsForEmail, loadDiscountsForCustomer } from "@/lib/discounts-load";
 
 export function loadReferralSettings(customer: string): ReferralSettings {
   return mergeReferralSettings(customerConfigFiles(customer, "referrals.yaml").map((f) => parseReferralSettingsFile(yaml.parse(readContentFile(f)))));
@@ -57,9 +59,20 @@ export function personCourses(customer: string, offering: string, person: { emai
   };
 }
 
+/** Whether this email is in any of these groups of config/discounts.yaml (loaded only when needed). */
+export function inAnyDiscountGroup(customer: string, email: string | null, groups: readonly string[]): boolean {
+  if (!email || groups.length === 0) return false;
+  const mine = groupsForEmail(customer, email, loadDiscountsForCustomer(customer));
+  return groups.some((g) => mine.has(g));
+}
+
 /** Whether this user's link counts for this course now. */
 export function mayShare(customer: string, offering: string, person: { email: string | null; userId: string }, settings = loadReferralSettings(customer)): boolean {
-  return maySharePolicy(settings, rulesFor(settings, offering), { email: person.email, ...personCourses(customer, offering, person) });
+  return maySharePolicy(settings, rulesFor(settings, offering), {
+    email: person.email,
+    ...personCourses(customer, offering, person),
+    inShareGroup: inAnyDiscountGroup(customer, person.email, settings.shareGroups),
+  });
 }
 
 type ClerkUserLike = { id: string; createdAt: number; privateMetadata: unknown };
@@ -165,7 +178,8 @@ export function referralDiscountRule(settings: ReferralSettings, offering: strin
 export async function referrerForPurchase(
   customer: string,
   offering: string,
-  buyer: { userId: string; email: string; createdAtMs: number | null; referrals: Record<string, ProfileEntry> },
+  /** `otherEmails`: the buyer account's verified addresses (accountEmails), for the self-referral check. */
+  buyer: { userId: string; email: string; otherEmails?: readonly string[]; createdAtMs: number | null; referrals: Record<string, ProfileEntry> },
   nowMs: number = Date.now()
 ): Promise<string | null> {
   try {
@@ -180,9 +194,17 @@ export async function referrerForPurchase(
     return referralCredit({
       referrerUserId: touch.referrer,
       referrerEmail,
+      // Every address of the referrer's, not only the primary: a second address (or a primary
+      // switched before the purchase) is still theirs.
+      referrerEmails: accountEmails(referrer, { withPrimary: true }),
       buyerUserId: buyer.userId,
       buyerEmail: buyer.email,
-      buyerWasStudent: !buyerEligible(rules, { hadThisCourse, createdAtMs: buyer.createdAtMs }, touch.at),
+      buyerEmails: buyer.otherEmails,
+      buyerWasStudent: !buyerEligible(
+        rules,
+        { hadThisCourse, createdAtMs: buyer.createdAtMs, inNotNewGroup: inAnyDiscountGroup(customer, buyer.email, settings.notNewGroups) },
+        touch.at
+      ),
     });
   } catch {
     return null; // deleted referrer, bad settings file, Clerk unreachable: no credit

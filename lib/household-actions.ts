@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { adminBack } from "@/lib/admin-return";
 import { canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { sendAlert } from "@/lib/alerts";
 import { canViewOffering, getCurrentUserEmail } from "@/lib/authz";
@@ -8,18 +9,20 @@ import { PLATFORM_URL } from "@/lib/brand";
 import { customerOfOffering } from "@/lib/content-roots";
 import { loadEnrollmentRecords } from "@/lib/enrollment-records";
 import { readHouseholdEvents, writeHouseholdEvent } from "@/lib/enrollment-writer";
-import { foldHousehold, householdProblem, householdSeats, normalize, type HouseholdEvent, type Relation } from "@/lib/household";
+import { foldHousehold, householdHostKey, householdProblem, householdSeats, isEmail, isHostKey, normalize, type HouseholdEvent, type Relation } from "@/lib/household";
 import { payerRecord } from "@/lib/household-payer";
 import { loadOffering } from "@/lib/offerings";
 import { requestOrigin } from "@/lib/request-origin";
 import { isSafeSlug } from "@/lib/slug";
-import { emailHasOfferingAccess } from "@/lib/students";
+import { emailHasOfferingAccess, loadStudentsForCustomer, studentAccessUntil, studentAllowsOffering } from "@/lib/students";
 import { loadWelcomeIntro, sendWelcomeEmail } from "@/lib/welcome-email";
 import { recordZoomClosure } from "@/lib/zoom-join";
 
-function done(offering: string, result: string): never {
-  redirect(`/admin/offerings/${offering}/enrollments?household=${encodeURIComponent(result)}#household`);
-}
+type Back = (offering: string, result: string) => never;
+const doneFor =
+  (formData: FormData) =>
+  (offering: string, result: string): never =>
+    adminBack(formData, offering, { household: result }, "household");
 
 const BUSY = "problem:This household changed just now. Please reload the page and try again.";
 
@@ -93,8 +96,12 @@ export async function requestHouseholdMemberAction(formData: FormData): Promise<
 /**
  * Owners, on the enrollments page: approve or decline a request, remove a member, or add one directly
  * (no request). Approving writes the event, then sends the member a welcome email (not added to Kit: no consent).
+ * `kind=add-host` adds a member to any student by the host's email: to their payment's household if
+ * they paid, otherwise to a household of their own (lib/household.ts `host`), which needs the host
+ * to have access themselves (not as someone's household member).
  */
 export async function decideHouseholdAction(formData: FormData): Promise<void> {
+  const done: Back = doneFor(formData);
   const offering = String(formData.get("offering") ?? "");
   if (!isSafeSlug(offering)) return;
   const page = `/admin/offerings/${offering}/enrollments`;
@@ -102,17 +109,52 @@ export async function decideHouseholdAction(formData: FormData): Promise<void> {
   if (!admin || !canAdminSeeEnrollments(admin, offering)) redirect(page);
   const customer = customerOfOffering(offering);
   if (!customer) done(offering, "error");
-  const kind = String(formData.get("kind") ?? "");
-  const session = String(formData.get("session") ?? "");
+  let kind = String(formData.get("kind") ?? "");
+  let session = String(formData.get("session") ?? "");
   const email = normalize(String(formData.get("email") ?? ""));
-  const record = loadEnrollmentRecords(customer).find((r) => r.stripeSession === session && r.offering === offering);
-  if (!record) done(offering, "problem:That payment isn't active (refunded or not found).");
+  const records = loadEnrollmentRecords(customer);
+
+  // Who the household belongs to: a payment, or a host who didn't pay through the site.
+  let hostEmail: string;
+  let hostUntil: string | undefined;
+  let hostName: string | undefined;
+  let hostKey = false;
+  if (kind === "add-host") {
+    const host = normalize(String(formData.get("host") ?? ""));
+    if (!isEmail(host)) done(offering, "problem:Enter the student's email.");
+    const paid = payerRecord(records, offering, host);
+    if (paid) {
+      session = paid.stripeSession;
+    } else {
+      const own = loadStudentsForCustomer(customer, { household: false });
+      if (!studentAllowsOffering(own, host, offering)) {
+        done(offering, `problem:${emailHasOfferingAccess(host, offering) ? "That student is someone's household member; add people to the main student instead." : "That student has no access to this course (changes from the last 15 minutes may not show yet)."}`);
+      }
+      session = householdHostKey(offering, host);
+    }
+    kind = "add";
+  }
   let live: Awaited<ReturnType<typeof liveHousehold>>;
   try {
     live = await liveHousehold(customer, session);
   } catch (e) {
     console.error(`[household] ${offering}: could not read the household: ${e instanceof Error ? e.message : "error"}`);
     done(offering, "error");
+  }
+  if (isHostKey(session)) {
+    hostKey = true;
+    // The host's email: from the stored household, or from the form for its first member.
+    hostEmail = live.household?.host ?? normalize(String(formData.get("host") ?? ""));
+    if (!isEmail(hostEmail) || householdHostKey(offering, hostEmail) !== session) done(offering, "problem:That household wasn't found.");
+    const own = loadStudentsForCustomer(customer, { household: false });
+    if (kind === "add" && !studentAllowsOffering(own, hostEmail, offering)) done(offering, "problem:That student has no access to this course now.");
+    hostUntil = studentAccessUntil(own, hostEmail, offering) ?? undefined;
+  } else {
+    const record = records.find((r) => r.stripeSession === session && r.offering === offering);
+    if (!record) done(offering, "problem:That payment isn't active (refunded or not found).");
+    hostEmail = record.email;
+    hostUntil = record.until;
+    hostName = record.name ?? "";
   }
   const household = live.household;
   const pending = household?.pending.find((p) => p.email === email);
@@ -129,7 +171,7 @@ export async function decideHouseholdAction(formData: FormData): Promise<void> {
     } catch {
       done(offering, "error");
     }
-    const problem = householdProblem({ payerEmail: record.email, email, relation, household, seats, hasAccess: emailHasOfferingAccess(email, offering), countPending: false });
+    const problem = householdProblem({ payerEmail: hostEmail, email, relation, household, seats, hasAccess: emailHasOfferingAccess(email, offering), countPending: false });
     if (problem) done(offering, `problem:${problem}`);
     eventKind = "approve";
   } else if (kind === "decline") {
@@ -145,7 +187,11 @@ export async function decideHouseholdAction(formData: FormData): Promise<void> {
   }
   let written: "created" | "exists";
   try {
-    written = await writeHouseholdEvent(customer, { stripeSession: session, offering, kind: eventKind, email, relation, at: new Date().toISOString(), by: normalize(admin) }, live.nextSeq);
+    written = await writeHouseholdEvent(
+      customer,
+      { stripeSession: session, offering, kind: eventKind, email, relation, at: new Date().toISOString(), by: normalize(admin), ...(hostKey ? { host: hostEmail } : {}) },
+      live.nextSeq
+    );
   } catch (e) {
     console.error(`[household] ${offering}: ${eventKind} not recorded: ${e instanceof Error ? e.message : "error"}`);
     done(offering, "error");
@@ -163,12 +209,13 @@ export async function decideHouseholdAction(formData: FormData): Promise<void> {
     try {
       const o = loadOffering(offering);
       await sendWelcomeEmail(customer, {
-        record: { email, offering, ...(record.until ? { until: record.until } : {}) },
+        record: { email, offering, ...(hostUntil ? { until: hostUntil } : {}) },
         offeringTitle: o.title,
         siteOrigin,
         modules: o.modules.filter((m) => !m.draft),
         intro: loadWelcomeIntro(offering),
-        householdOf: record.name ?? "",
+        householdOf: hostName ?? "",
+        ...(hostKey ? { opensSoon: true } : {}),
       });
     } catch (e) {
       console.error(`[household] ${offering}: welcome email not sent: ${e instanceof Error ? e.message : "error"}`);

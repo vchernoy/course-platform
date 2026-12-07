@@ -3,7 +3,7 @@
 | Email | Sent by | When |
 |---|---|---|
 | Payment receipt | **Stripe** | Right after paying. Turn it on in Stripe → **Settings → Customer emails → Successful payments** (separately in Sandbox and in live mode). |
-| **You're enrolled** (welcome) | The platform, through [Resend](https://resend.com) | Once, right after the payment is recorded |
+| **You're enrolled** (welcome) | The platform, through [Resend](https://resend.com) | Once, right after the payment is recorded; also after a free enrollment with a credit, an approved household member, and access an owner gives by hand (Admin → Enrollments → Student access, "Send the welcome email", ticked by default) |
 | **Live session reminder** ("Tomorrow: …", or "Today: …" for an evening session) | The platform, through Resend, if the offering opts in | The day before each live session |
 | Class news, anything else | You, in **Kit** (tag `student: <offering>`) | When you send them ([email-list.md](email-list.md)) |
 
@@ -17,6 +17,10 @@ It has:
   Zoom link and **Add to calendar** (no Zoom link in the email itself: emails get forwarded);
 - when access ends, if it does;
 - "Questions? Just reply to this email."
+
+When an owner gives access by hand, the email also says access opens within about 15 minutes (the
+next deploy). After a move to another email it goes to the new email. Untick the box when you only
+extend someone's access. People added by hand are not added to Kit: they never agreed to the list.
 
 Setup: the same Resend account and verified `activepress.app` domain as for alerts
 ([alerts.md](alerts.md#email-resend)), `RESEND_API_KEY` in Vercel. Optional, per customer (`VCHERNOY`
@@ -50,8 +54,8 @@ an alert with the count. That's far above the class sizes here; bigger classes w
 
 Setup, once, in Vercel (Production):
 - `RESEND_API_KEY`, as for the welcome email;
-- `CRON_SECRET`: any long random string (e.g. from a password manager). Vercel Cron sends it with each
-  run; without it the job does nothing. The schedule is in `vercel.json`.
+- `CRON_SECRET`: any long random string (e.g. from a password manager). Vercel Schedules send it with each
+  run; without it the job does nothing. The schedule is in `vercel.json` (`schedules`, 16:00 UTC).
 
-If sending fails, you get an alert ([alerts.md](alerts.md)). Vercel → project → **Cron Jobs** shows
-the runs and lets you run it by hand.
+If sending fails, you get an alert ([alerts.md](alerts.md)). Vercel → project → **Schedules** →
+`session-reminders` shows the runs, and **Run Schedule** runs it by hand.
