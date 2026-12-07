@@ -308,6 +308,7 @@ describe("production without the build's index file (prebuild lost it)", () => {
     fs.cpSync(path.join(project, "repo/content"), path.join(project, "content"), { recursive: true });
     put("config/sources.yaml", "customers:\n  - id: acme\n    sources:\n      - self: true\n");
     vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("VERCEL", "1");
     vi.spyOn(console, "warn").mockImplementation(() => {});
   });
   afterEach(() => {
@@ -351,5 +352,62 @@ describe("symlinked pages: the index covers exactly what the routes render", () 
     fs.symlinkSync(path.join(project, "repo/content/offerings/course/shared-src/open.mdx"), path.join(project, "repo/content/offerings/course/module-1/open.mdx"));
     as(STUDENT);
     expect((await getOffering("draft.png")).status).toBe(200);
+  });
+});
+
+describe("pages that build file names at run time (dynamic strings)", () => {
+  const DYNAMIC = '<CourseImage src={"a" + "b"} alt="" />\n';
+  const lesson = (name: string, body: string) => put(`repo/content/offerings/course/module-1/${name}.mdx`, body);
+  const page = (name: string, body: string) => put(`repo/content/sites/blog/pages/${name}.mdx`, body);
+
+  it("an open lesson's dynamic string doesn't expose a draft lesson's file", async () => {
+    lesson("open", `![shared](../assets/shared.png)\n\n${DYNAMIC}`);
+    as(STUDENT);
+    expect((await getOffering("draft.png")).status).toBe(404);
+    expect((await getOffering("later.pdf")).status).toBe(404);
+    expect((await getOffering("shared.png")).status).toBe(200);
+  });
+
+  it("a draft lesson's dynamic string restricts unreferenced files to its viewers", async () => {
+    lesson("draft", `![d](../assets/draft.png)\n\n${DYNAMIC}`);
+    as(STUDENT);
+    expect((await getOffering("unused.png")).status).toBe(404);
+    expect((await getOffering("shared.png")).status).toBe(200);
+    as(EDITOR);
+    expect((await getOffering("unused.png")).status).toBe(200);
+  });
+
+  it("an open lesson's dynamic string alone leaves unreferenced files as before", async () => {
+    lesson("open", `![shared](../assets/shared.png)\n\n${DYNAMIC}`);
+    as(STUDENT);
+    expect((await getOffering("unused.png")).status).toBe(200);
+    as(VISITOR);
+    expect((await getOffering("unused.png")).status).toBe(403);
+    as("");
+    expect((await getOffering("unused.png")).status).toBe(401);
+  });
+
+  it("open and draft lessons both building names: the open one wins for unreferenced files", async () => {
+    lesson("open", DYNAMIC);
+    lesson("draft", DYNAMIC);
+    as(STUDENT);
+    expect((await getOffering("unused.png")).status).toBe(200);
+  });
+
+  it("site: a draft page's dynamic string restricts unreferenced files; an open page's keeps them public", async () => {
+    page("draft-post", `![d](../assets/draft.png)\n\n${DYNAMIC}`);
+    expect((await getSite("logo.png")).status).toBe(404);
+    expect((await getSite("home.png")).status).toBe(200);
+    as(EDITOR);
+    const team = await getSite("logo.png");
+    expect(team.status).toBe(200);
+    expect(team.headers.get("cache-control")).toBe("private, max-age=3600");
+    as("");
+    page("index", `![home](../assets/home.png)\n\n${DYNAMIC}`);
+    clearAssetIndexCache();
+    const open = await getSite("logo.png");
+    expect(open.status).toBe(200);
+    expect(open.headers.get("cache-control")).toBe("public, max-age=3600");
+    expect((await getSite("draft.png")).status).toBe(404);
   });
 });

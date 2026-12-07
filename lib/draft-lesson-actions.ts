@@ -8,6 +8,7 @@ import {
   isVercelDeployment,
   vercelFilesystemDraftMutationBlockedReason,
 } from "@/lib/drafts/deployment-policy";
+import { invalidateAssetIndex } from "@/lib/asset-index";
 import { createDraftRepository, hashPublishedMdxSource, tryPublishLocalDraft } from "@/lib/drafts";
 import { usableGitPublishTarget } from "@/lib/drafts/git-publish";
 import type { DraftMutationResult } from "@/lib/draft-action-result";
@@ -158,7 +159,7 @@ export async function publishLessonDraftLocally(
     return { ok: false, error: git.reason ?? LOCAL_PUBLISH_BLOCKED_ON_VERCEL_MESSAGE };
   }
 
-  return tryPublishLocalDraft({
+  const result = await tryPublishLocalDraft({
     draft,
     publishedSource,
     publishedFilePath,
@@ -166,6 +167,9 @@ export async function publishLessonDraftLocally(
     // No email in the commit message: repositories (and their history) may be shared.
     ...(git.target ? { git: { target: git.target, message: `Publish lesson ${offeringSlug}/${lessonSlug} from the admin` } } : {}),
   });
+  // A direct write changes what the page shows now: re-index its files on the next request.
+  if (result.ok) invalidateAssetIndex("offerings", offeringSlug);
+  return result;
 }
 
 export async function discardLessonDraftAction(

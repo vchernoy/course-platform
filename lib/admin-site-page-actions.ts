@@ -1,5 +1,6 @@
 "use server";
 
+import { invalidateAssetIndex } from "@/lib/asset-index";
 import { findCollectionItem } from "@/lib/content-roots";
 import { forbidden } from "next/navigation";
 import { canAdminPublishSite } from "@/lib/admin-auth";
@@ -42,11 +43,13 @@ export async function createSitePageAction(
     return { ok: false, error: "Site not found." };
   }
 
-  return createSitePageOnDisk(findCollectionItem("sites", siteSlug)?.root.dir ?? process.cwd(), siteSlug, {
+  const result = createSitePageOnDisk(findCollectionItem("sites", siteSlug)?.root.dir ?? process.cwd(), siteSlug, {
     title: input.title,
     slug: input.slug,
     addToNavigation: Boolean(input.addToNavigation),
   });
+  invalidateAssetIndex("sites", siteSlug);
+  return result;
 }
 
 export async function deleteSitePageAction(
@@ -73,5 +76,7 @@ export async function deleteSitePageAction(
     return { ok: false, error: "Site not found." };
   }
 
-  return deleteSitePageOnDisk(findCollectionItem("sites", siteSlug)?.root.dir ?? process.cwd(), siteSlug, pageSlug);
+  const result = deleteSitePageOnDisk(findCollectionItem("sites", siteSlug)?.root.dir ?? process.cwd(), siteSlug, pageSlug);
+  invalidateAssetIndex("sites", siteSlug);
+  return result;
 }

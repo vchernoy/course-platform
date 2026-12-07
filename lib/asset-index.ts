@@ -29,12 +29,14 @@
  * real `assets/` folder, so a symlink can't reach a file under another name.
  *
  * **Where the index comes from.** Content from GitHub sources and this repository is fixed for a
- * deployment (cloned and bundled before `next build`), so the build writes every index once
- * (scripts/build-asset-index.ts → {@link ASSET_INDEX_FILE}) and production loads that file. If the
- * file is missing or broken, or lacks an item, production builds that item's index on first use and
- * keeps it for the instance's lifetime. Folder (`dir:`) sources and development build the index on
+ * deployment (cloned and bundled before `next build`) where the admin can't publish to disk (Vercel),
+ * so the build writes every index once (scripts/build-asset-index.ts → {@link ASSET_INDEX_FILE}) and
+ * production there loads that file. If the file is missing or broken, or lacks an item, it builds
+ * that item's index on first use and keeps it for the instance's lifetime. Folder (`dir:`) sources,
+ * development and self-hosted servers (whose admin writes pages in place) build the index on
  * request, cached and rebuilt when a file of the offering or site changes (checked at most every
- * {@link RUNTIME_RECHECK_MS}). Only when building fails too do the lookups throw, and the routes
+ * {@link RUNTIME_RECHECK_MS}, symlink targets included) or when the admin's writes call
+ * {@link invalidateAssetIndex}. Only when building fails too do the lookups throw, and the routes
  * fail closed (team only).
  */
 import fs from "node:fs";
@@ -55,6 +57,7 @@ import { loadOfferingResources, type OfferingResourceMap } from "@/lib/offering-
 import { loadOffering } from "@/lib/offerings";
 import { buildSiteAssetHref } from "@/lib/site-assets";
 import { loadSite, sitePageSlugsOnDisk } from "@/lib/sites";
+import { localPublishDisabledReason } from "@/lib/drafts/deployment-policy";
 import { logProdDiagnostic } from "@/lib/logger";
 import { isSafeAssetSegment, isSafeSlug } from "@/lib/slug";
 
@@ -70,10 +73,15 @@ export type AssetIndex = {
   uses: Map<string, AssetUse[]>;
   /** Files also named in offering-wide or site-wide settings (shown outside any one page). */
   shared: Set<string>;
+  /**
+   * Pages that build file names at run time ({@link ALL_ASSETS}), so may show any file. They count
+   * as the uses of a file only when nothing names it explicitly (see {@link assetUsesOf}).
+   */
+  wildcard: AssetUse[];
 };
 
 /** The JSON form of one index, in {@link ASSET_INDEX_FILE}. */
-export type SerializedAssetIndex = { uses: Record<string, AssetUse[]>; shared: string[] };
+export type SerializedAssetIndex = { uses: Record<string, AssetUse[]>; shared: string[]; wildcard: AssetUse[] };
 
 /** The build's indexes: `offering:<slug>` / `site:<slug>` → index; `failed` lists those it couldn't build. */
 export type AssetIndexFile = { version: 1; items: Record<string, SerializedAssetIndex>; failed: string[] };
@@ -200,7 +208,8 @@ function markdownRefs(text: string, ctx: AssetRefContext, out: string[][]): void
 
 /**
  * Marker in a list of references: the page builds strings at run time (see {@link estreeStrings}),
- * so it may name any file, and every file under `assets/` counts as used by it.
+ * so it may name any file. The page goes in the index's `wildcard` list: it counts as a use of every
+ * file that no page names explicitly, and of no other file.
  */
 export const ALL_ASSETS: string[] = [];
 
@@ -398,7 +407,7 @@ function referencesOrScan(prepared: string, ctx: AssetRefContext): string[][] {
 }
 
 class IndexBuilder {
-  readonly index: AssetIndex = { uses: new Map(), shared: new Set() };
+  readonly index: AssetIndex = { uses: new Map(), shared: new Set(), wildcard: [] };
   private readonly realRoot: string | null;
   private readonly keys = new Map<string, string | null>();
 
@@ -432,32 +441,20 @@ class IndexBuilder {
     return key;
   }
 
-  /** Every file under assets/, as keys (for a page that builds names at run time). */
-  private allKeys(): string[] {
-    if (this.everyKey) return this.everyKey;
-    const out: string[] = [];
-    const walk = (dir: string) => {
-      for (const e of fs.readdirSync(/*turbopackIgnore: true*/ dir, { withFileTypes: true })) {
-        const p = path.join(/*turbopackIgnore: true*/ dir, e.name);
-        if (e.isDirectory()) walk(p);
-        else {
-          const key = this.key(path.relative(/*turbopackIgnore: true*/ this.realRoot!, p).split(path.sep));
-          if (key) out.push(key);
-        }
-      }
-    };
-    if (this.realRoot) walk(this.realRoot);
-    this.everyKey = out;
-    return out;
-  }
-  private everyKey: string[] | null = null;
 
   use(refs: string[][], use: AssetUse): void {
-    const keys = refs.includes(ALL_ASSETS) ? this.allKeys() : refs.map((segments) => this.key(segments));
-    for (const key of keys) {
+    const add = (list: AssetUse[]) => {
+      if (!list.some((u) => JSON.stringify(u) === JSON.stringify(use))) list.push(use);
+    };
+    for (const segments of refs) {
+      if (segments === ALL_ASSETS) {
+        add(this.index.wildcard);
+        continue;
+      }
+      const key = this.key(segments);
       if (!key) continue;
       const list = this.index.uses.get(key) ?? [];
-      if (!list.some((u) => JSON.stringify(u) === JSON.stringify(use))) list.push(use);
+      add(list);
       this.index.uses.set(key, list);
     }
   }
@@ -607,20 +604,36 @@ export function buildSiteAssetIndex(siteSlug: string): AssetIndex {
 }
 
 export function serializeAssetIndex(index: AssetIndex): SerializedAssetIndex {
-  return { uses: Object.fromEntries([...index.uses].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))), shared: [...index.shared].sort() };
+  return {
+    uses: Object.fromEntries([...index.uses].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
+    shared: [...index.shared].sort(),
+    wildcard: index.wildcard,
+  };
 }
 
 function deserializeAssetIndex(raw: SerializedAssetIndex): AssetIndex {
-  if (!raw || typeof raw !== "object" || !raw.uses || typeof raw.uses !== "object" || !Array.isArray(raw.shared)) {
+  if (!raw || typeof raw !== "object" || !raw.uses || typeof raw.uses !== "object" || !Array.isArray(raw.shared) || !Array.isArray(raw.wildcard)) {
     throw new Error("malformed asset index entry");
   }
-  return { uses: new Map(Object.entries(raw.uses)), shared: new Set(raw.shared) };
+  return { uses: new Map(Object.entries(raw.uses)), shared: new Set(raw.shared), wildcard: raw.wildcard };
 }
 
-/** Path, size, modification time and inode of every entry under `dir`: changes when any file does. */
+/**
+ * Path, size, modification time and inode of every entry under `dir`: changes when any file does.
+ * A symlink counts with its target (real path, size, time), and a symlinked folder is walked too,
+ * since the routes follow links: editing a linked page's real file changes the signature. Each real
+ * folder is walked once, so a link to a parent can't loop.
+ */
 function folderSignature(dir: string): string {
   const hash = createHash("sha256");
-  const walk = (d: string) => {
+  const walked = new Set<string>();
+  const stamp = (label: string, st: fs.BigIntStats) => hash.update(`${label}\0${st.size}\0${st.mtimeNs}\0${st.ino}\n`);
+  const walk = (d: string, real: string) => {
+    if (walked.has(real)) {
+      hash.update(`@${d}\0${real}\n`);
+      return;
+    }
+    walked.add(real);
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(/*turbopackIgnore: true*/ d, { withFileTypes: true });
@@ -632,16 +645,34 @@ function folderSignature(dir: string): string {
     for (const e of entries) {
       const p = path.join(/*turbopackIgnore: true*/ d, e.name);
       try {
-        const st = fs.lstatSync(/*turbopackIgnore: true*/ p, { bigint: true });
-        hash.update(`${p}\0${st.size}\0${st.mtimeNs}\0${st.ino}\n`);
+        stamp(p, fs.lstatSync(/*turbopackIgnore: true*/ p, { bigint: true }));
       } catch {
         hash.update(`?${p}\n`);
       }
-      if (e.isDirectory()) walk(p);
+      if (e.isDirectory()) walk(p, path.join(/*turbopackIgnore: true*/ real, e.name));
+      else if (e.isSymbolicLink()) {
+        let target: string;
+        let st: fs.BigIntStats;
+        try {
+          target = fs.realpathSync.native(/*turbopackIgnore: true*/ p);
+          st = fs.statSync(/*turbopackIgnore: true*/ target, { bigint: true });
+        } catch {
+          hash.update(`->?${p}\n`); // dangling or unreadable: nothing to render through it
+          continue;
+        }
+        stamp(`->${target}`, st);
+        if (st.isDirectory()) walk(p, target);
+      }
     }
   };
   hash.update(`${dir}\n`);
-  walk(dir);
+  let root = dir;
+  try {
+    root = fs.realpathSync.native(/*turbopackIgnore: true*/ dir);
+  } catch {
+    // walk() records that the folder can't be read
+  }
+  walk(dir, root);
   return hash.digest("hex");
 }
 
@@ -678,10 +709,12 @@ function prebuiltIndexes(): AssetIndexFile | null {
 
 /**
  * Whether this item's index comes from the build: in production, for content that is fixed for the
- * deployment (this repository and GitHub sources). Folder sources and development build it here.
+ * deployment (this repository and GitHub sources) and only where the admin can't publish to disk
+ * (Vercel: {@link localPublishDisabledReason}). Folder sources, development and self-hosted servers,
+ * whose admin writes pages in place, build it here and rebuild it when the files change.
  */
 function usesPrebuiltIndex(collection: ContentCollection, slug: string): boolean {
-  if (process.env.NODE_ENV !== "production") return false;
+  if (process.env.NODE_ENV !== "production" || localPublishDisabledReason() === null) return false;
   return findCollectionItem(collection, slug)?.root.sourceType !== "dir";
 }
 
@@ -736,6 +769,16 @@ export function siteAssetIndex(siteSlug: string): AssetIndex {
   return indexFor("sites", siteSlug, buildSiteAssetIndex);
 }
 
+/**
+ * Forget the cached index of one offering or site, after the admin wrote its files (a published
+ * draft, a new or deleted page): the next request rebuilds it instead of waiting for the recheck.
+ */
+export function invalidateAssetIndex(collection: ContentCollection, slug: string): void {
+  const key = `${collection === "offerings" ? "offering" : "site"}:${slug}`;
+  runtimeCache.delete(key);
+  deploymentCache.delete(key);
+}
+
 /** Forget every cached index, runtime-built or loaded from the build (tests). */
 export function clearAssetIndexCache(): void {
   runtimeCache.clear();
@@ -770,12 +813,16 @@ export function buildAllAssetIndexes(listSlugs: (collection: ContentCollection) 
 }
 
 /**
- * Where a served file is shown. `restricted`: used by at least one lesson or page and not by
- * offering-wide or site-wide settings, so only people who can see one of `uses` may fetch it.
+ * Where a served file is shown. `uses`: the lessons and pages that name it, or, when none does, the
+ * pages that build names at run time (`wildcard`): those never widen access to a file some page
+ * names, they only narrow an otherwise unreferenced one to their viewers. `restricted`: there are
+ * such uses and offering-wide or site-wide settings don't name the file, so only people who can see
+ * one of `uses` may fetch it (an open page among them lets everyone the old rule lets in).
  * `assetsDir` is the item's `assets/` folder; `file` the real path the route resolved.
  */
 export function assetUsesOf(index: AssetIndex, assetsDir: string, file: string): { restricted: boolean; uses: AssetUse[] } {
   const key = assetKey(assetsDir, file);
-  const uses = index.uses.get(key) ?? [];
+  const explicit = index.uses.get(key) ?? [];
+  const uses = explicit.length ? explicit : index.wildcard;
   return { restricted: uses.length > 0 && !index.shared.has(key), uses };
 }

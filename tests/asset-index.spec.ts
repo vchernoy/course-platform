@@ -10,8 +10,10 @@ import {
   buildOfferingAssetIndex,
   buildSiteAssetIndex,
   clearAssetIndexCache,
+  invalidateAssetIndex,
   offeringAssetIndex,
   RUNTIME_RECHECK_MS,
+  serializeAssetIndex,
   siteAssetIndex,
   type AssetIndex,
 } from "../lib/asset-index";
@@ -315,20 +317,59 @@ describe("no silent drops", () => {
   });
 });
 
-describe("the build's index (production, content fixed for the deployment)", () => {
+/** This repository as the source (self), as on a deployment; folder sources build at runtime. */
+function selfSourceProduction() {
+  course("module-1/intro.mdx", "![d](../assets/md-image.png)\n");
+  course("module-1/more.mdx", "Hi\n");
+  site("pages/index.mdx", "Hi\n");
+  fs.cpSync(path.join(project, "repo/content"), path.join(project, "content"), { recursive: true });
+  put("config/sources.yaml", "customers:\n  - id: acme\n    sources:\n      - self: true\n");
+  vi.stubEnv("NODE_ENV", "production");
+}
+const selfAsset = (rel: string) => path.join(project, "content/offerings/course/assets", rel);
+
+describe("self-hosted production: the admin publishes to disk, so the index follows the files", () => {
   beforeEach(() => {
-    course("module-1/intro.mdx", "![d](../assets/md-image.png)\n");
-    course("module-1/more.mdx", "Hi\n");
-    site("pages/index.mdx", "Hi\n");
-    // This repository as the source (self), as on a deployment; folder sources build at runtime.
-    fs.cpSync(path.join(project, "repo/content"), path.join(project, "content"), { recursive: true });
-    put("config/sources.yaml", "customers:\n  - id: acme\n    sources:\n      - self: true\n");
-    vi.stubEnv("NODE_ENV", "production");
+    selfSourceProduction();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-01T00:00:00Z"));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  it("ignores a build's index file and rebuilds when a lesson changes", () => {
+    put(ASSET_INDEX_FILE, JSON.stringify(buildAllAssetIndexes((c) => (c === "offerings" ? ["course"] : ["blog"])).file));
+    const first = offeringAssetIndex("course");
+    expect(usesOf(first, selfAsset("unused.png"))).toEqual([]);
+    put("content/offerings/course/module-1/more.mdx", "Published ![u](../assets/unused.png) from the admin.\n");
+    vi.setSystemTime(new Date(Date.now() + RUNTIME_RECHECK_MS + 1));
+    expect(usesOf(offeringAssetIndex("course"), selfAsset("unused.png"))).toEqual(["lesson:more"]);
+  });
+
+  it("rebuilds right away after a publish invalidates it", () => {
+    const first = offeringAssetIndex("course");
+    put("content/offerings/course/module-1/more.mdx", "Published ![u](../assets/unused.png) from the admin.\n");
+    expect(offeringAssetIndex("course")).toBe(first); // within the recheck interval
+    invalidateAssetIndex("offerings", "course");
+    expect(usesOf(offeringAssetIndex("course"), selfAsset("unused.png"))).toEqual(["lesson:more"]);
+    const page = siteAssetIndex("blog");
+    put("content/sites/blog/pages/new.mdx", "![b](../assets/bare.png)\n");
+    invalidateAssetIndex("sites", "blog");
+    expect(siteAssetIndex("blog")).not.toBe(page);
+    expect(usesOf(siteAssetIndex("blog"), path.join(project, "content/sites/blog/assets/bare.png"))).toEqual(["page:new"]);
+  });
+});
+
+describe("the build's index (production on Vercel, content fixed for the deployment)", () => {
+  beforeEach(() => {
+    selfSourceProduction();
+    vi.stubEnv("VERCEL", "1");
   });
   afterEach(() => {
     vi.unstubAllEnvs();
   });
-  const selfAsset = (rel: string) => path.join(project, "content/offerings/course/assets", rel);
   const writeIndexFile = () => {
     const { file } = buildAllAssetIndexes((collection) => (collection === "offerings" ? ["course"] : ["blog"]));
     put(ASSET_INDEX_FILE, JSON.stringify(file));
@@ -374,9 +415,9 @@ describe("the build's index (production, content fixed for the deployment)", () 
   });
 });
 
-describe("strings built at run time in expressions: every file counts as used by the page", () => {
+describe("strings built at run time in expressions: the page uses every file no page names", () => {
   beforeEach(() => {
-    course("module-1/more.mdx", "Hi\n");
+    course("module-1/more.mdx", "![m](../assets/md-image.png)\n");
   });
 
   for (const [name, source] of [
@@ -387,7 +428,11 @@ describe("strings built at run time in expressions: every file counts as used by
     it(name, () => {
       course("module-1/intro.mdx", `${source}\n`);
       const index = buildOfferingAssetIndex("course");
-      for (const f of ["unused.png", "nested/deep.png", "md-image.png"]) expect(usesOf(index, courseAsset(f)), f).toEqual(["lesson:intro"]);
+      expect(index.wildcard).toEqual([{ kind: "lesson", lesson: "intro" }]);
+      for (const f of ["unused.png", "nested/deep.png"]) expect(usesOf(index, courseAsset(f)), f).toEqual(["lesson:intro"]);
+      // A file a page names keeps exactly those uses: the wildcard never widens them.
+      expect(usesOf(index, courseAsset("md-image.png"))).toEqual(["lesson:more"]);
+      expect(serializeAssetIndex(index).wildcard).toEqual([{ kind: "lesson", lesson: "intro" }]);
       // Offering-wide files keep their exemption.
       expect(lookup(index, courseAsset("cover.png")).restricted).toBe(false);
       expect(lookup(index, courseAsset("glossary.png")).restricted).toBe(false);
@@ -399,6 +444,41 @@ describe("strings built at run time in expressions: every file counts as used by
     const index = buildOfferingAssetIndex("course");
     expect(usesOf(index, courseAsset("bare.png"))).toEqual(["lesson:intro"]);
     expect(usesOf(index, courseAsset("unused.png"))).toEqual([]);
+    expect(index.wildcard).toEqual([]);
+  });
+});
+
+describe("the runtime recheck follows symlinks", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-01T00:00:00Z"));
+    course("module-1/intro.mdx", "Hi\n");
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const later = () => vi.setSystemTime(new Date(Date.now() + RUNTIME_RECHECK_MS + 1));
+
+  it("rebuilds when the real file behind a symlinked lesson changes", () => {
+    put("repo/shared/more.mdx", "Hi\n");
+    fs.symlinkSync(path.join(project, "repo/shared/more.mdx"), path.join(project, "repo/content/offerings/course/module-1/more.mdx"));
+    expect(usesOf(offeringAssetIndex("course"), courseAsset("unused.png"))).toEqual([]);
+    put("repo/shared/more.mdx", "Now ![u](../assets/unused.png), edited in place.\n");
+    later();
+    expect(usesOf(offeringAssetIndex("course"), courseAsset("unused.png"))).toEqual(["lesson:more"]);
+  });
+
+  it("rebuilds when a file inside a symlinked folder changes, and survives a link loop", () => {
+    const real = path.join(project, "repo/content/offerings/course/module-1");
+    fs.renameSync(real, path.join(project, "repo/module-src"));
+    fs.symlinkSync(path.join(project, "repo/module-src"), real);
+    fs.symlinkSync(path.join(project, "repo/module-src"), path.join(project, "repo/module-src/loop"));
+    fs.symlinkSync(path.join(project, "repo/content/offerings/course"), path.join(project, "repo/content/offerings/course/assets/up"));
+    put("repo/module-src/more.mdx", "Hi\n");
+    expect(usesOf(offeringAssetIndex("course"), courseAsset("unused.png"))).toEqual([]);
+    put("repo/module-src/more.mdx", "Now ![u](../assets/unused.png), edited in place.\n");
+    later();
+    expect(usesOf(offeringAssetIndex("course"), courseAsset("unused.png"))).toEqual(["lesson:more"]);
   });
 });
 
