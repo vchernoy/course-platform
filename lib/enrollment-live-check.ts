@@ -1,0 +1,151 @@
+/**
+ * Watchdog for paid enrollments that were recorded but never went live. The Stripe webhook commits
+ * `config/enrollments/<yyyy-mm>/<checkout>.yaml` to the customer's users repository on GitHub; the
+ * site only sees it after the next deploy (the scheduled redeploy, docs/content-sources.md). Until
+ * then the buyer has a 6-hour, one-browser pass (lib/paid-access-grant.ts). If the redeploy workflow
+ * or the deploy fails, nobody would notice until a buyer is locked out, so a schedule
+ * (app/api/cron/enrollments-live) compares the records on GitHub with the ones in this deployment
+ * and alerts the owner when one is older than LIVE_AFTER_MS and still missing here.
+ *
+ * Small on GitHub: one listing per month folder (this month and the previous one), and a read only
+ * of the files missing here (to learn their payment time; at most MAX_READS per run). Read-only.
+ * A no-op for customers whose enrollments go to a folder, or whose token is not set.
+ * Alerts carry checkout session ids and counts, never an email.
+ */
+import yaml from "yaml";
+import type { Alert } from "@/lib/alerts";
+import { enrollmentsSource, loadSourcesConfig } from "@/lib/sources";
+
+type Fetch = typeof fetch;
+type Env = Record<string, string | undefined>;
+
+/** A recorded payment should be live by then (redeploy every 15 min + a build). */
+export const LIVE_AFTER_MS = 45 * 60_000;
+/**
+ * Stateless dedupe: a run alerts only when some missing record became overdue less than this long
+ * ago, i.e. about two runs of a 30-minute schedule per stuck payment (one missed run still alerts).
+ * Records missing for longer are still counted in every run's result and log.
+ */
+export const ALERT_WINDOW_MS = 60 * 60_000;
+const MAX_READS = 20;
+const FILE_RE = /^(cs_(?:test|live)_[A-Za-z0-9]{10,200})\.yaml$/;
+
+export type LiveCheckDeps = {
+  /** Checkout session ids of the enrollment records in this deployment (refunded ones included). */
+  localSessions: (customer: string) => Iterable<string>;
+  fetch?: Fetch;
+  env?: Env;
+  projectRoot?: string;
+  now?: number;
+};
+
+export type Overdue = { session: string; paidAt: string; minutes: number };
+
+export type CustomerLiveCheck =
+  | { customer: string; skipped: string }
+  | { customer: string; listed: number; pending: number; overdue: Overdue[]; error?: string };
+
+/** The current UTC month and the one before, as yyyy-mm. */
+export function recentMonths(now: number): string[] {
+  const d = new Date(now);
+  const y = d.getUTCFullYear();
+  const m = d.getUTCMonth();
+  const prev = new Date(Date.UTC(y, m - 1, 1));
+  return [d.toISOString().slice(0, 7), prev.toISOString().slice(0, 7)];
+}
+
+export async function checkCustomerEnrollmentsLive(customer: string, deps: LiveCheckDeps): Promise<CustomerLiveCheck> {
+  const projectRoot = deps.projectRoot ?? process.cwd();
+  const env = deps.env ?? process.env;
+  const fetchImpl = deps.fetch ?? fetch;
+  const now = deps.now ?? Date.now();
+  const source = enrollmentsSource(customer, projectRoot);
+  if (!source || source.type !== "github") return { customer, skipped: "enrollments are not written to GitHub" };
+  const tokenEnv = source.enrollments?.tokenEnv;
+  const token = tokenEnv ? env[tokenEnv]?.trim() : undefined;
+  if (!token) return { customer, skipped: `enrollments token ${tokenEnv ?? "(none)"} is not set` };
+
+  const headers = { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "course-platform" };
+  const ref = source.ref ? `?ref=${encodeURIComponent(source.ref)}` : "";
+  const url = (relative: string) => {
+    const repoPath = source.path ? `${source.path}/${relative}` : relative;
+    return `https://api.github.com/repos/${source.repo}/contents/${repoPath.split("/").map(encodeURIComponent).join("/")}${ref}`;
+  };
+
+  const local = new Set(deps.localSessions(customer));
+  const missing: { session: string; file: string }[] = [];
+  let listed = 0;
+  try {
+    for (const month of recentMonths(now)) {
+      const dir = `config/enrollments/${month}`;
+      const res = await fetchImpl(url(dir), { headers, cache: "no-store" });
+      if (res.status === 404) continue;
+      if (!res.ok) throw new Error(`GitHub listing of ${month} failed (HTTP ${res.status})`);
+      const entries = (await res.json()) as { name?: string; type?: string }[];
+      for (const e of Array.isArray(entries) ? entries : []) {
+        const m = e.type === "file" && e.name ? FILE_RE.exec(e.name) : null;
+        if (!m) continue;
+        listed++;
+        if (!local.has(m[1]!)) missing.push({ session: m[1]!, file: `${dir}/${e.name}` });
+      }
+    }
+  } catch (e) {
+    return { customer, listed, pending: 0, overdue: [], error: e instanceof Error ? e.message : String(e) };
+  }
+
+  const overdue: Overdue[] = [];
+  let pending = 0;
+  let error: string | undefined;
+  for (const { session, file } of missing.slice(0, MAX_READS)) {
+    try {
+      const res = await fetchImpl(url(file), { headers: { ...headers, accept: "application/vnd.github.raw" }, cache: "no-store" });
+      if (res.status === 404) continue; // removed since the listing
+      if (!res.ok) throw new Error(`GitHub read of ${session} failed (HTTP ${res.status})`);
+      let paidAt: unknown;
+      try {
+        paidAt = (yaml.parse(await res.text()) as { paidAt?: unknown } | null)?.paidAt;
+      } catch {
+        // Not the parser's message: it may quote the file (an email).
+        throw new Error(`${session} is not valid YAML`);
+      }
+      const paidMs = typeof paidAt === "string" ? Date.parse(paidAt) : NaN;
+      if (!Number.isFinite(paidMs)) throw new Error(`${session} has no valid paidAt`);
+      const age = now - paidMs;
+      if (age >= LIVE_AFTER_MS) overdue.push({ session, paidAt: paidAt as string, minutes: Math.floor(age / 60_000) });
+      else pending++;
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    }
+  }
+  if (missing.length > MAX_READS) error = `${missing.length - MAX_READS} more missing record(s) not checked this run`;
+  return { customer, listed, pending, overdue, ...(error ? { error } : {}) };
+}
+
+/** Checks every customer in sources.yaml (sequentially; usually one). */
+export async function checkEnrollmentsLive(deps: LiveCheckDeps): Promise<CustomerLiveCheck[]> {
+  const out: CustomerLiveCheck[] = [];
+  for (const c of loadSourcesConfig(deps.projectRoot ?? process.cwd()).customers) out.push(await checkCustomerEnrollmentsLive(c.id, deps));
+  return out;
+}
+
+/**
+ * One alert for the run, or null: only when some record is newly overdue (see ALERT_WINDOW_MS); it
+ * then lists every overdue record (session ids only).
+ */
+export function liveCheckAlert(results: readonly CustomerLiveCheck[]): Alert | null {
+  const overdue = results.flatMap((r) => ("overdue" in r ? r.overdue.map((o) => ({ ...o, customer: r.customer })) : []));
+  const fresh = overdue.some((o) => o.minutes * 60_000 < LIVE_AFTER_MS + ALERT_WINDOW_MS);
+  if (!fresh) return null;
+  overdue.sort((a, b) => b.minutes - a.minutes);
+  const shown = overdue.slice(0, 10).map((o) => `${o.customer}/${o.session} (paid ${o.minutes} min ago)`);
+  if (overdue.length > shown.length) shown.push(`+${overdue.length - shown.length} more`);
+  return {
+    title: "Paid enrollment not live yet",
+    details: {
+      "Missing on the site": String(overdue.length),
+      Checkouts: shown.join(", "),
+      "What happens":
+        "The record is in the users repository but not in the live deployment. The buyer's 6-hour pass works only in the browser they paid in. Check Vercel → Deployments and GitHub → Actions → \"Redeploy when content sources change\" (re-enable it if GitHub disabled it); run it with force to deploy now.",
+    },
+  };
+}

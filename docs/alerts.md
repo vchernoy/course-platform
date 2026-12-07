@@ -3,6 +3,7 @@
 | What breaks | Who tells you | Setup |
 |---|---|---|
 | A payment went through but the enrollment wasn't recorded (or a refund wasn't) | The platform (`lib/alerts.ts`), on every failed attempt of Stripe's webhook | Slack and/or email, below |
+| A paid enrollment was recorded but isn't live 45 minutes later (redeploy workflow or deploy broken) | The platform, from the `enrollments-live` schedule every 30 minutes ([selling-a-course.md](selling-a-course.md)) | Slack and/or email, below, plus `CRON_SECRET` |
 | A deploy failed (a content change or code didn't go live) | Vercel | Vercel → **Account Settings → Notifications** → turn on **Deployment Failed** (email and/or the Vercel mobile app). For Slack: install the **Vercel** app in Slack and subscribe the channel to the project's production deployments |
 | A GitHub Actions run failed (content sync, Kit import) | GitHub | On by default: GitHub emails whoever started or last changed the workflow. Check github.com → **Settings → Notifications → Actions** |
 
