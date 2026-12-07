@@ -34,7 +34,7 @@ export default async function AdminTelegramPage({ params, searchParams }: Props)
   if (!isSafeSlug(offeringSlug)) notFound();
   const email = await getCurrentUserEmail();
   if (!canAdminSeeEnrollments(email, offeringSlug)) forbidden();
-  // The bot is platform-wide: only customer-wide owners may re-point its webhook (#118).
+  // The bot is platform-wide: only owners of all offerings may re-point its webhook (#118).
   const canConnectBot = canAdminConnectTelegramBot(email, offeringSlug);
   let offering;
   try {
@@ -117,7 +117,7 @@ export default async function AdminTelegramPage({ params, searchParams }: Props)
                 </button>
               </form>
             ) : config && !webhookOk ? (
-              <span className="ml-2 text-zinc-500">— a platform-scope owner can connect it.</span>
+              <span className="ml-2 text-zinc-500">— an owner of all offerings can connect it.</span>
             ) : null}
             {webhookResult === "ok" ? <span className="ml-2 text-emerald-700">Connected.</span> : webhookResult ? <span className="ml-2 text-amber-700">Didn&apos;t work; check the token.</span> : null}
           </Check>

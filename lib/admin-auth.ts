@@ -11,7 +11,6 @@ import {
   canAdminPublishSiteFromConfig,
   canAdminSeeEnrollmentsFromConfig,
   canAdminOwnAllOfferingsFromConfig,
-  isCustomerOwnerFromConfig,
   listAdminAllowedOfferingSlugsFromConfig,
   listAdminAllowedSiteSlugsFromConfig,
   type AdminAccess,
@@ -140,12 +139,12 @@ export function listAdminAllowedSiteSlugs(
 
 /**
  * "Connect the bot" on an offering's Telegram page re-points the one platform-wide bot's webhook
- * (#118), so it takes a customer-wide owner (`owner` with `platform` scope) of the offering's
- * customer, not just an owner of this offering.
+ * (#118), so it takes an owner of every offering of the offering's customer (`platform` scope, or
+ * legacy `offerings: ["*"]`), not just an owner of this offering.
  */
 export function canAdminConnectTelegramBot(email: string | undefined, offeringSlug: string): boolean {
   const config = adminsForOffering(offeringSlug);
-  return config ? isCustomerOwnerFromConfig(config, email) : false;
+  return config ? canAdminOwnAllOfferingsFromConfig(config, email) : false;
 }
 
 /** Owns at least one offering (platform alerts are about payments, so they're for owners). */

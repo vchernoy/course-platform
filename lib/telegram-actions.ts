@@ -10,7 +10,7 @@ import { TelegramApi, telegramConfig } from "@/lib/telegram";
 /**
  * "Connect the bot" on the admin Telegram page (#97): points the bot's webhook at this platform, with
  * the secret Telegram sends back, and only the update types the bot handles. The bot is
- * platform-wide, so customer-wide owners only, not every offering owner (#118).
+ * platform-wide, so owners of all the customer's offerings only, not every offering owner (#118).
  */
 export async function connectTelegramWebhookAction(formData: FormData): Promise<void> {
   const offering = String(formData.get("offering") ?? "");

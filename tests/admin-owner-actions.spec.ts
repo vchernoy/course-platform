@@ -1,7 +1,7 @@
 /**
  * Server actions that change something beyond a draft need owner rights (#118): creating/deleting a
  * published site page (owners of the site, not editors) and re-pointing the platform-wide Telegram
- * bot (customer-wide owners, not every offering owner). Runs the real admin-auth policy on a test
+ * bot (owners of all offerings, not every offering owner). Runs the real admin-auth policy on a test
  * admins.yaml.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -35,6 +35,8 @@ vi.mock("@/lib/admins", async (orig) => {
       { email: "site-editor@example.com", assignments: [{ role: "editor", scope: { type: "site", slug: "site-s" } }] },
       { email: "course-owner@example.com", assignments: [{ role: "owner", scope: { type: "offering", slug: "course-a" } }] },
       { email: "platform-owner@example.com", assignments: [{ role: "owner", scope: { type: "platform" } }] },
+      // Legacy row: owner of every offering (normalizes to wildcard_offerings, not platform).
+      { email: "legacy-owner@example.com", role: "owner", offerings: ["*"] },
     ],
   });
   return { ...real, loadAdminsForCustomer: () => config };
@@ -95,7 +97,7 @@ describe("create/delete published site pages: site owners only", () => {
   });
 });
 
-describe("Connect the Telegram bot: customer-wide owners only", () => {
+describe("Connect the Telegram bot: owners of all offerings only", () => {
   const form = () => {
     const f = new FormData();
     f.set("offering", "course-a");
@@ -108,9 +110,11 @@ describe("Connect the Telegram bot: customer-wide owners only", () => {
     expect(state.calls).toEqual([]);
   });
 
-  it("a platform-scope owner can", async () => {
-    state.email = "platform-owner@example.com";
-    await expect(connectTelegramWebhookAction(form())).rejects.toThrow("REDIRECT /admin/offerings/course-a/telegram?webhook=ok");
-    expect(state.calls).toEqual(["setWebhook"]);
+  it("an owner of all offerings can: platform scope or legacy offerings [\"*\"]", async () => {
+    for (const email of ["platform-owner@example.com", "legacy-owner@example.com"]) {
+      state.email = email;
+      await expect(connectTelegramWebhookAction(form())).rejects.toThrow("REDIRECT /admin/offerings/course-a/telegram?webhook=ok");
+    }
+    expect(state.calls).toEqual(["setWebhook", "setWebhook"]);
   });
 });
