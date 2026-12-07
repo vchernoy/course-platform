@@ -44,6 +44,13 @@ const actionStubs = { name: "students-action-stubs", setup(b: import("esbuild").
   b.onResolve({ filter: /^@\/lib\/(access|credit|discount-code|household)-actions$/ }, () => ({ path: new URL("./students-action-stubs.ts", import.meta.url).pathname }));
 } };
 const studentsBundle = await build({ entryPoints: ["tests/browser/students-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", plugins: [actionStubs], define: { "process.env.NODE_ENV": '"development"' } });
+// A lesson's renewing Bunny player against a fake player.js iframe (fake-bunny-player.html); the
+// renewal request (POST /api/video-link) is a stub that records requests and hands out new links.
+const videoLinkStubs = { name: "video-link-stubs", setup(b: import("esbuild").PluginBuild) {
+  b.onResolve({ filter: /^@\/lib\/video-link-client$/ }, () => ({ path: new URL("./video-link-client-stub.ts", import.meta.url).pathname }));
+} };
+const videoBundle = await build({ entryPoints: ["tests/browser/video-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", plugins: [videoLinkStubs], define: { "process.env.NODE_ENV": '"development"' } });
+const fakePlayer = readFileSync(new URL("./fake-bunny-player.html", import.meta.url), "utf8");
 createServer((req, res) => {
   // Some browser builds ask for a favicon; answer it so their console stays free of 404s.
   if (req.url === "/favicon.ico") { res.writeHead(204); res.end(); return; }
@@ -65,6 +72,13 @@ createServer((req, res) => {
     res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><div id="root"></div><script type="module" src="/students.js"></script>');
     return;
   }
+  if (req.url === "/video.js") { res.setHeader("Content-Type", "text/javascript"); res.end(videoBundle.outputFiles[0].text); return; }
+  if (req.url === "/video" || req.url?.startsWith("/video?")) {
+    res.setHeader("Content-Type", "text/html");
+    res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><div id="root"></div><script type="module" src="/video.js"></script>');
+    return;
+  }
+  if (req.url?.startsWith("/fake-bunny/embed/")) { res.setHeader("Content-Type", "text/html"); res.end(fakePlayer); return; }
   if (req.url === "/editor.js") { res.setHeader("Content-Type", "text/javascript"); res.end(editorBundle.outputFiles[0].text); return; }
   if (req.url === "/editor") {
     res.setHeader("Content-Type", "text/html");

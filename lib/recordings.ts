@@ -60,6 +60,11 @@ export function formatRecordingsDate(isoDay: string): string {
   return Number.isNaN(ms) ? isoDay : new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" }).format(ms);
 }
 
+/** What a limited video shows instead of a player once the viewer's recordings date has passed. */
+export function recordingClosedMessage(untilDate: string | null): string {
+  return untilDate ? `This recording was available until ${formatRecordingsDate(untilDate)}.` : "This recording is no longer available.";
+}
+
 /**
  * The viewer's recordings window for an offering, for the video player; undefined when recordings
  * aren't limited for them (no `access.recordings`, or an owner/editor viewing as themselves).
