@@ -33,6 +33,13 @@ describe("welcome email", () => {
     assert.doesNotMatch(m.text, /Next live session|access lasts/);
   });
 
+  it("says access opens within about 15 minutes only for access given by hand", () => {
+    assert.doesNotMatch(composeWelcomeEmail(base).text, /15 minutes/);
+    const m = composeWelcomeEmail({ ...base, opensSoon: true });
+    assert.match(m.text, /Sign in with this email[^\n]*\n\nYour access opens within about 15 minutes\./);
+    assert.match(m.html, /Your access opens within about 15 minutes\./);
+  });
+
   it("sender per customer, with defaults", () => {
     assert.deepEqual(welcomeSender("vchernoy", {}), { from: "ActivePress <hello@activepress.app>", replyTo: "support@activepress.app" });
     assert.deepEqual(welcomeSender("vchernoy", { EMAIL_FROM_VCHERNOY: "invest4every1 <hi@activepress.app>", EMAIL_REPLY_TO_VCHERNOY: "me@example.com" }), {

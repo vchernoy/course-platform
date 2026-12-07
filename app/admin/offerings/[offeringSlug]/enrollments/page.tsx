@@ -21,7 +21,7 @@ import { codeLinkRows, readCodeStats, type CodeLinkRow } from "@/lib/code-link-s
 import { statsStore, topSources } from "@/lib/referral-stats";
 import { loadManualStudentsForCustomer, loadStudentsForCustomer, studentAccessUntil, studentAllowsOffering, todayUtc } from "@/lib/students";
 
-type Props = { params: Promise<{ offeringSlug: string }>; searchParams?: Promise<{ household?: string | string[]; credit?: string; access?: string; discount?: string }> };
+type Props = { params: Promise<{ offeringSlug: string }>; searchParams?: Promise<{ household?: string | string[]; credit?: string; access?: string; welcome?: string; discount?: string }> };
 
 export const metadata: Metadata = { title: "Enrollments · Admin", robots: { index: false, follow: false } };
 
@@ -47,6 +47,12 @@ const CREDIT_MESSAGES: Record<string, string> = {
   "scope-all": "Only owners of every course can give a credit for any course; list the courses instead.",
   unavailable: "Credits can't be recorded right now (no writable enrollments source).",
   error: "Something went wrong; nothing was recorded.",
+};
+
+const WELCOME_MESSAGES: Record<string, string> = {
+  sent: "Welcome email sent.",
+  failed: "The welcome email could not be sent (the access change is saved). Write to them yourself.",
+  disabled: "No welcome email: sending isn't set up (RESEND_API_KEY).",
 };
 
 const DISCOUNT_MESSAGES: Record<string, string> = {
@@ -127,6 +133,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
   const householdResult = query.household;
   const creditState = query.credit;
   const accessState = query.access;
+  const welcomeState = query.welcome;
   const discountState = query.discount;
   if (!isSafeSlug(offeringSlug)) notFound();
   if (!canAdminSeeEnrollments(await getCurrentUserEmail(), offeringSlug)) forbidden();
@@ -533,7 +540,10 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
           row; if they pay again later, that payment counts as usual. Closing access doesn&apos;t refund anything: refund in Stripe if needed.
         </p>
         {accessState && ACCESS_MESSAGES[accessState] ? (
-          <p className="mt-2 rounded bg-zinc-100 px-3 py-2 text-sm text-zinc-800">{ACCESS_MESSAGES[accessState]}</p>
+          <p className="mt-2 rounded bg-zinc-100 px-3 py-2 text-sm text-zinc-800">
+            {ACCESS_MESSAGES[accessState]}
+            {welcomeState && WELCOME_MESSAGES[welcomeState] ? ` ${WELCOME_MESSAGES[welcomeState]}` : ""}
+          </p>
         ) : null}
         {writable ? (
           <form action={changeAccessAction} className="mt-3 grid max-w-xl gap-2 rounded-xl border border-zinc-200 bg-white p-4 text-sm" data-access-form>
@@ -557,6 +567,14 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
                 <input name="to" type="email" className="w-64 rounded border border-zinc-300 px-2 py-1" />
               </label>
             </fieldset>
+            <label className="flex items-start gap-2">
+              <input type="checkbox" name="welcome" defaultChecked className="mt-1" />
+              <span>
+                Send the welcome email (the same one a buyer gets: link to the course, how to sign in, next live session). For
+                &ldquo;Give access&rdquo; it goes to the email above, for &ldquo;Move&rdquo; to the new email. Untick it when you only extend
+                access.
+              </span>
+            </label>
             <button type="submit" className="mt-1 justify-self-start rounded bg-zinc-900 px-3 py-1.5 font-medium text-white hover:bg-zinc-700">
               Save change
             </button>

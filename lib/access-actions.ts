@@ -1,6 +1,9 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { welcomeAccessGrant } from "@/lib/access-welcome";
+import { PLATFORM_URL } from "@/lib/brand";
+import { requestOrigin } from "@/lib/request-origin";
 import { canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
@@ -14,8 +17,8 @@ import { loadStudentsForCustomer, normalizeEmail, studentAccessUntil, studentAll
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function back(slug: string, state: string): never {
-  redirect(`/admin/offerings/${slug}/enrollments?access=${state}#access`);
+function back(slug: string, state: string, welcome?: string): never {
+  redirect(`/admin/offerings/${slug}/enrollments?access=${state}${welcome ? `&welcome=${welcome}` : ""}#access`);
 }
 
 /**
@@ -82,5 +85,12 @@ export async function changeAccessAction(formData: FormData): Promise<void> {
       console.error(`[access] ${slug}: zoom: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
-  back(slug, `done-${kind}`);
+  // "Send the welcome email" (ticked by default): to whoever now has access, after a grant or a move.
+  let welcome: string | undefined;
+  const to = changes.find((c) => c.action === "grant");
+  if (formData.get("welcome") === "on" && to) {
+    const siteOrigin = process.env.VERCEL_ENV === "production" ? PLATFORM_URL : await requestOrigin();
+    welcome = await welcomeAccessGrant({ customer, email: to.email, offering: slug, ...(to.until ? { until: to.until } : {}), siteOrigin });
+  }
+  back(slug, `done-${kind}`, welcome);
 }
