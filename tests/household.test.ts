@@ -233,7 +233,12 @@ describe("household events in a folder source: live state, serialized writes, ac
   it("a hand-added student hosts a household: members follow the host's access, and can't host one themselves", async () => {
     const host = "helper@example.com"; // in students.yaml, no payment
     const key = householdHostKey("c", host);
+    assert.deepEqual(await readHouseholdEvents("acme", key), { events: [], nextSeq: 1 });
     assert.equal(await writeHouseholdEvent("acme", { ...ev({ kind: "approve", by: "o@x.com" }), stripeSession: key, host }, 1), "created");
+    const live = await readHouseholdEvents("acme", key);
+    assert.equal(live.nextSeq, 2);
+    assert.equal(foldHousehold(live.events).get(key)!.host, host);
+    await assert.rejects(readHouseholdEvents("acme", "../x"), /not a checkout session id/);
     assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), true);
     assert.deepEqual(hostedHouseholdsOf("acme", "c").map((h) => [h.host, h.active, h.members.map((m) => m.email)]), [[host, true, ["pat@mail.net"]]]);
     assert.ok(!loadStudentsForCustomer("acme", { household: false }).students.some((x) => x.email === "pat@mail.net"));

@@ -12,7 +12,7 @@ import {
   type EnrollmentRecord,
   type RefundRecord,
 } from "@/lib/enrollment-records";
-import { HOUSEHOLD_DIR, householdEventPath, householdEventSeq, serializeHouseholdEvent, validateHouseholdEvent, type HouseholdEvent } from "@/lib/household";
+import { HOUSEHOLD_DIR, isHostKey, householdEventPath, householdEventSeq, serializeHouseholdEvent, validateHouseholdEvent, type HouseholdEvent } from "@/lib/household";
 import {
   DAILY_LIMIT,
   questionId,
@@ -73,7 +73,7 @@ export async function writeRefundRecord(customer: string, refund: RefundRecord, 
 }
 
 /**
- * The household events of one payment as they are stored now (not as of the last deploy), and the
+ * The household events of one payment (or of a host's household, lib/household.ts) as they are stored now (not as of the last deploy), and the
  * number the next event takes. Read from the same source writes go to: the folder, or GitHub.
  */
 export async function readHouseholdEvents(
@@ -81,7 +81,7 @@ export async function readHouseholdEvents(
   stripeSession: string,
   deps: WriteDeps = {}
 ): Promise<{ events: HouseholdEvent[]; nextSeq: number }> {
-  if (!/^cs_(test|live)_[A-Za-z0-9]{10,200}$/.test(stripeSession)) throw new Error("not a checkout session id");
+  if (!/^cs_(test|live)_[A-Za-z0-9]{10,200}$/.test(stripeSession) && !isHostKey(stripeSession)) throw new Error("not a checkout session id or household host key");
   const projectRoot = deps.projectRoot ?? process.cwd();
   const source = enrollmentsSource(customer, projectRoot);
   if (!source) throw new Error(`customer ${customer} has no source with "enrollments:" in sources.yaml`);
