@@ -41,20 +41,25 @@ flowchart TB
   subgraph offeringDir ["content/offerings/slug/"]
     yamlFile["offering.yaml"]
     videosFile["videos.yaml"]
+    resourcesFile["resources.yaml"]
     assetsDir["assets/"]
-    moduleDirs["module-*/"]
+    moduleDirs["moduleSlug/"]
   end
-  moduleDirs --> lessonMdx["lesson.mdx"]
+  moduleDirs --> lessonMdx["lessonSlug.mdx"]
 ```
 
 ## Offerings
 
-An **offering** is a directory under `content/offerings/<offeringSlug>/` containing:
+An **offering** is a directory under `content/offerings/<offeringSlug>/` in one of the customer's content sources ([content sources](./content-sources.md); [`lib/content-roots.ts`](../lib/content-roots.ts) finds it), containing:
 
 - `offering.yaml` — metadata, module tree, lesson slugs/titles ([content layout](./content-layout.md))
-- Optional `videos.yaml` — hosted video registry
+- `<moduleSlug>/<lessonSlug>.mdx` — lesson sources; any module folder name listed in `offering.yaml` ([`getLessonFilePath`](../lib/offerings.ts))
+- Optional `videos.yaml` — hosted video registry ([`lib/offering-videos.ts`](../lib/offering-videos.ts))
+- Optional `resources.yaml` — downloadable files and links for `<ResourceLink>` ([`lib/offering-resources.ts`](../lib/offering-resources.ts); [content layout](./content-layout.md#resourcesyaml))
+- Optional `glossary.yaml` — course glossary ([`lib/glossary.ts`](../lib/glossary.ts); [MDX authoring](./mdx-authoring.md))
+- Optional `announcements.yaml` — course announcements ([`lib/announcements.ts`](../lib/announcements.ts))
+- Optional `welcome.txt` — the owner's words at the top of the welcome email ([student emails](./student-emails.md))
 - Optional `assets/` — filesystem binaries served via authenticated API
-- `module-*/*.mdx` — lesson sources
 
 The **`format`** field (`course`, `webinar`, `workshop`, `mini-course`) is metadata for dashboards and grouping; runtime behavior is the same across formats.
 
@@ -64,7 +69,8 @@ The **`format`** field (`course`, `webinar`, `workshop`, `mini-course`) is metad
 |--------|------|---------|
 | `/p/[offeringSlug]` | None | YAML-derived landing only (syllabus titles); no lesson MDX |
 | `/s/[siteSlug]`, `/s/[siteSlug]/[pageSlug]` | None | Simple site pages from `content/sites/` when `site.yaml` `visibility` is `public` or `unlisted`; **`private`** → **404** |
-| `/dashboard`, `/offerings/*` | Clerk + [`students.yaml`](../config/students.yaml) | Portal UI, lesson MDX, sidebar |
+| `/dashboard` | Clerk (signed in) | Portal UI; lists the offerings the user may open |
+| `/offerings/*` | Clerk + access ([`students.yaml`](../config/students.yaml), a paid enrollment record or a household place; owners and editors always) | Lesson MDX, sidebar |
 
 See [Auth and visibility](./auth-and-visibility.md) for middleware, `visibility`, and failure modes (404/403).
 
@@ -83,23 +89,23 @@ A **site** is a directory under **`content/sites/<siteSlug>/`** with **`site.yam
 
 The reserved URL segment **`search`** is documented with slug rules in [Content layout — Slug rules](./content-layout.md#slug-rules).
 
-## Admin authoring (scaffolding + local drafts + Phase 3B publish)
+## Admin authoring (drafts and publish)
 
 - **Routes:** **`/admin`**, **`/admin/offerings`**, **`/admin/offerings/[offeringSlug]`**, **`/admin/offerings/[offeringSlug]/lessons/[lessonSlug]/preview`**, **`/admin/offerings/[offeringSlug]/lessons/[lessonSlug]/edit`**, **`/admin/sites`**, **`/admin/sites/[siteSlug]`**, **`/admin/sites/[siteSlug]/pages/[pageSlug]/edit`** ([`app/admin/`](../app/admin/)).
-- **Auth:** Clerk (middleware) plus **[`config/admins.yaml`](../config/admins.yaml)** — preferred **`assignments`** with **`scope.type`** **`platform`** \| **`offering`** \| **`site`**, plus legacy **`role`** / **`offerings`** / optional **`sites`**. Route handlers use **`canAdminAccess*`** in [`lib/admin-auth.ts`](../lib/admin-auth.ts) for read-only pages; draft edit/save/discard/publish require **`canAdminMutateOffering`** / **`canAdminMutateSite`** (owner/editor only — **viewer** is read-only). **Phase 4A** create/delete of published site pages requires **`canAdminPublishSite`** (owner on a site-granting assignment only, #118 — see [Phase 4A](./admin-authoring.md#phase-4a-create--delete-published-site-pages)). **Page** / **lesson** scopes remain [future](./admin-authoring.md#future-planned-scoped-role-assignments).
+- **Auth:** Clerk (middleware) plus **[`config/admins.yaml`](../config/admins.yaml)** — preferred **`assignments`** with **`scope.type`** **`platform`** \| **`offering`** \| **`site`**, plus legacy **`role`** / **`offerings`** / optional **`sites`**. Route handlers use **`canAdminAccess*`** in [`lib/admin-auth.ts`](../lib/admin-auth.ts) for read-only pages; draft edit/save/discard require **`canAdminMutateOffering`** / **`canAdminMutateSite`** (owner/editor only — **viewer** is read-only); publish requires **`canAdminPublishOffering`** / **`canAdminPublishSite`** (owners only). **Phase 4A** create/delete of published site pages requires **`canAdminPublishSite`** (owner on a site-granting assignment only, #118 — see [Phase 4A](./admin-authoring.md#phase-4a-create--delete-published-site-pages)). **Page** / **lesson** scopes remain [future](./admin-authoring.md#future-planned-scoped-role-assignments).
 - **Content access:** [`ContentRepository`](../lib/content-repository/types.ts) + [`GitContentRepository`](../lib/content-repository/git-content-repository.ts) wrap [`lib/offerings.ts`](../lib/offerings.ts) for some admin reads; learner lesson routes still load sources via `offerings` directly.
 - **Lesson MDX compile:** shared helper [`lib/mdx-lesson-compile.tsx`](../lib/mdx-lesson-compile.tsx) keeps learner and admin preview on the same remark/rehype + component map; admin-only HTML serialization lives in [`lib/mdx-lesson-preview-serialize.tsx`](../lib/mdx-lesson-preview-serialize.tsx) (temporary skeleton — [Admin authoring](./admin-authoring.md)).
 - **Site MDX preview (admin):** [`lib/mdx-site-preview-serialize.tsx`](../lib/mdx-site-preview-serialize.tsx) mirrors the lesson preview pattern for **`compileSitePageMdx`** output.
 - **Phase 4A:** Create/delete **published** site pages (filesystem **`content/sites/...`** + **`site.yaml`**) from **`/admin/sites/[siteSlug]`**, gated by **`canAdminPublishSite`** (owners) — same **Vercel filesystem block** as **Publish locally** ([`deployment-policy.ts`](../lib/drafts/deployment-policy.ts)). See [Phase 4A](./admin-authoring.md#phase-4a-create--delete-published-site-pages).
 
-### Draft persistence and local publish (Phase 3A–3B)
+### Draft persistence and publish
 
 - **Published** lessons and site pages live under **`content/`**. **Save draft** writes **only** the configured **`DraftRepository`** backend ([`createDraftRepository()`](../lib/drafts/index.ts)): either **`.data/drafts/`** on disk (**`DRAFT_BACKEND=local`**, default) or **[Vercel Blob](https://vercel.com/docs/storage/vercel-blob)** pathnames under **`drafts/…`** (**`DRAFT_BACKEND=blob`** + **`BLOB_READ_WRITE_TOKEN`** — suitable for production drafts on Vercel).
-- **Publish locally** (server actions) **always** writes **one** **`content/***.mdx`** via the runtime filesystem (`tryPublishLocalDraft`). That is **blocked on Vercel** (`VERCEL=1`): admins must use **local development / self-hosted** deploys or wait for **Git-backed publish**. Authorization + **`baseHash`** conflict checks still apply wherever publish runs ([`lib/drafts/publish-local.ts`](../lib/drafts/publish-local.ts), [`lib/draft-lesson-actions.ts`](../lib/draft-lesson-actions.ts), [`lib/draft-site-actions.ts`](../lib/draft-site-actions.ts)).
+- **Publish** (server actions) writes **one** lesson or page file. When the file's content source has **`publish.tokenEnv`** in [`config/sources.yaml`](../config/sources.yaml) and that token is set, it is a **commit to the source's GitHub repository** through the Contents API ([`lib/drafts/git-publish.ts`](../lib/drafts/git-publish.ts)); the change goes live with the next build (the scheduled redeploy starts one within about 15 minutes — [content sources](./content-sources.md)). Otherwise it writes the file under the runtime filesystem, which is **blocked on Vercel** (`VERCEL=1`) and works in **local development / self-hosted** deploys. Authorization + **`baseHash`** conflict checks apply either way ([`lib/drafts/publish-local.ts`](../lib/drafts/publish-local.ts), [`lib/draft-lesson-actions.ts`](../lib/draft-lesson-actions.ts), [`lib/draft-site-actions.ts`](../lib/draft-site-actions.ts)).
 - **Implementations:** [`LocalFileDraftRepository`](../lib/drafts/local-file-draft-repository.ts), [`BlobDraftRepository`](../lib/drafts/blob-draft-repository.ts) — both satisfy [`DraftRepository`](../lib/drafts/types.ts); same YAML frontmatter + MDX body ([`lib/drafts/draft-frontmatter.ts`](../lib/drafts/draft-frontmatter.ts)).
-- **Operational caveat:** filesystem draft storage on typical serverless disks remains unusable unless **`DRAFT_BACKEND=blob`**. **`DatabaseDraftRepository`** / **GitHub-backed publish** remain future options.
+- **Operational caveat:** filesystem draft storage on typical serverless disks remains unusable unless **`DRAFT_BACKEND=blob`**. **`DatabaseDraftRepository`** remains a future option.
 
-Full roadmap (preview pipeline, Git publishing, future DB/repo backends): [Admin authoring](./admin-authoring.md).
+Details (preview pipeline, publishing, future DB backend): [Admin authoring](./admin-authoring.md).
 
 ## MDX rendering
 
@@ -146,8 +152,8 @@ Full semantics: [Auth and visibility](./auth-and-visibility.md).
 
 ## Git-native architecture
 
-- **Source of truth:** repository files (`content/`, `config/students.yaml`), not a database.
-- **Deployment assumption:** content ships with the app build or deployment artifact; dynamic edits require redeploy or external sync (out of scope here).
+- **Source of truth:** repository files (`content/`, `config/students.yaml`, enrollment records), not a database. Each customer lists its sources (this repo, GitHub repos, local folders) in [`config/sources.yaml`](../config/sources.yaml); [`lib/sources.ts`](../lib/sources.ts) and [`scripts/sync-sources.ts`](../scripts/sync-sources.ts) fetch and combine them at build time ([content sources](./content-sources.md)).
+- **Deployment assumption:** content ships with the app build; changes in a source repository (a publish from the admin, a paid enrollment record, a commit by hand) go live with the next build, which the scheduled redeploy workflow starts when a source changed.
 - **Operational tradeoff:** simple auditing and review via Git; scaling authoring concurrency is manual.
 
 ## Tooling
