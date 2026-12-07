@@ -36,6 +36,8 @@ function money(minor: number | undefined, currency = "usd"): string {
   }
 }
 
+const keyOf = (r: RosterRow) => `${r.offering} ${r.email}`;
+
 function toggle<T>(list: readonly T[], v: T): T[] {
   return list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
 }
@@ -78,11 +80,18 @@ export function StudentsTable({
   titles: Record<string, string>;
   initialSearch?: string;
   /** Without it the table has no selection (e.g. read-only views). */
-  actions?: Omit<StudentActionsProps, "selected" | "current" | "view" | "onClear">;
+  actions?: Omit<StudentActionsProps, "selected" | "unsubscribed" | "current" | "view" | "onClear">;
 }) {
   const [f, setF] = useState<RosterFilters>(() => parseRosterFilters(initialSearch, current));
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
-  const keyOf = (r: RosterRow) => `${r.offering} ${r.email}`;
+  // A filter change unticks everyone it hides, so widening the filter again never brings them back ticked.
+  const setFilters = (n: RosterFilters) => {
+    setF(n);
+    const visible = new Set(filterRoster(rows, n).map(keyOf));
+    setPicked((p) => new Set([...p].filter((k) => visible.has(k))));
+  };
+  // Unsubscribed from the old list on any row (e.g. their past-XL row), for the mailing CSV.
+  const unsubscribed = useMemo(() => new Set(rows.filter((r) => r.unsubscribed).map((r) => r.email)), [rows]);
   // Keep the filters in the address (replace, so Back leaves the page).
   useEffect(() => {
     const q = rosterFiltersQuery(f, current);
@@ -97,7 +106,7 @@ export function StudentsTable({
   const shown = useMemo(() => filterRoster(rows, f), [rows, f]);
   const offerings = useMemo(() => [...new Set([current, ...rows.map((r) => r.offering)])], [rows, current]);
   const manyCourses = f.course === "all" || f.course.length > 1;
-  // Only rows still shown count as selected, so a filter change never acts on hidden people.
+  // Only rows still shown count as selected (also guards the moment between a filter change and the untick).
   const selected = useMemo(() => shown.filter((r) => picked.has(keyOf(r))), [shown, picked]);
   const allShownPicked = shown.length > 0 && selected.length === shown.length;
   const pick = (r: RosterRow) =>
@@ -122,7 +131,7 @@ export function StudentsTable({
     <div data-students-table>
       <div className="space-y-2 rounded-xl border border-zinc-200 bg-white p-3">
         <Group label="Course">
-          <Chip on={f.course === "all"} onClick={() => setF(withPast({ ...f, course: f.course === "all" ? [current] : "all" }))}>
+          <Chip on={f.course === "all"} onClick={() => setFilters(withPast({ ...f, course: f.course === "all" ? [current] : "all" }))}>
             All courses
           </Chip>
           {offerings.map((o) => (
@@ -131,7 +140,7 @@ export function StudentsTable({
               on={f.course !== "all" && f.course.includes(o)}
               onClick={() => {
                 const next = toggle(f.course === "all" ? [] : f.course, o);
-                setF(withPast({ ...f, course: next.length ? next : [current] }));
+                setFilters(withPast({ ...f, course: next.length ? next : [current] }));
               }}
             >
               {titles[o] ?? o}
@@ -141,21 +150,21 @@ export function StudentsTable({
         </Group>
         <Group label="How">
           {VIAS.map((v) => (
-            <Chip key={v} on={f.via.includes(v)} onClick={() => setF({ ...f, via: toggle(f.via, v) })}>
+            <Chip key={v} on={f.via.includes(v)} onClick={() => setFilters({ ...f, via: toggle(f.via, v) })}>
               {VIA_LABEL[v]}
             </Chip>
           ))}
         </Group>
         <Group label="Status">
           {STATUSES.map((s) => (
-            <Chip key={s} on={f.status.includes(s)} onClick={() => setF({ ...f, status: toggle(f.status, s) })}>
+            <Chip key={s} on={f.status.includes(s)} onClick={() => setFilters({ ...f, status: toggle(f.status, s) })}>
               {STATUS_LABEL[s]}
             </Chip>
           ))}
         </Group>
         <Group label="Only">
           {SPECIAL.map((s: Special) => (
-            <Chip key={s} on={f.has.includes(s)} onClick={() => setF({ ...f, has: toggle(f.has, s) })}>
+            <Chip key={s} on={f.has.includes(s)} onClick={() => setFilters({ ...f, has: toggle(f.has, s) })}>
               {SPECIAL_LABEL[s]}
             </Chip>
           ))}
@@ -165,12 +174,12 @@ export function StudentsTable({
           <input
             type="search"
             value={f.q}
-            onChange={(e) => setF({ ...f, q: e.target.value })}
+            onChange={(e) => setFilters({ ...f, q: e.target.value })}
             placeholder="email or name"
             aria-label="Search by email or name"
             className="w-64 rounded border border-zinc-300 px-2 py-1 text-sm"
           />
-          <button type="button" onClick={() => setF(parseRosterFilters("", current))} className="text-xs text-zinc-600 underline-offset-2 hover:underline">
+          <button type="button" onClick={() => setFilters(parseRosterFilters("", current))} className="text-xs text-zinc-600 underline-offset-2 hover:underline">
             Reset
           </button>
         </div>
@@ -185,7 +194,7 @@ export function StudentsTable({
         </button>
       </div>
       {actions && selected.length ? (
-        <StudentActions {...actions} selected={selected} current={current} view={rosterFiltersQuery(f, current)} onClear={() => setPicked(new Set())} />
+        <StudentActions {...actions} selected={selected} unsubscribed={unsubscribed} current={current} view={rosterFiltersQuery(f, current)} onClear={() => setPicked(new Set())} />
       ) : actions ? (
         <p className="mt-2 text-xs text-zinc-500">Tick people in the table to give access, a household member, a credit or a discount, or to find a payment to refund.</p>
       ) : null}

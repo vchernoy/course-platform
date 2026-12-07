@@ -254,5 +254,8 @@ describe("Students table actions: where forms go back to, results, mailing CSV",
     ]);
     assert.equal(csv, 'email,first_name\n"ann@mail.net","Ann"\n"\'=cmd@mail.net","Eve"\n');
     assert.deepEqual([count, skipped], [2, 1]);
+    // Unsubscribed on a row that isn't selected (their past-XL row): still left out.
+    const other = mailingCsv([{ ...base, email: "gus@mail.net", offering: "c" }], new Set(["gus@mail.net"]));
+    assert.deepEqual([other.count, other.skipped, other.csv], [0, 1, "email,first_name\n"]);
   });
 });

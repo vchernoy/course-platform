@@ -13,6 +13,9 @@ const rows: RosterRow[] = [
   row({ email: "old@example.com", offering: "fall", via: ["file"], status: "expired", until: "2026-12-31" }),
   row({ email: "ann@example.com", name: "Ann Lee", offering: "past-xl", via: ["xl"], status: "past", paid: { amount: 45000, currency: "usd", times: 2 }, addedAt: "2023-07-07", purchases: [{ product: "Webinar", date: "2023-07-07", amount: 30, currency: "usd" }, { product: "Course, Sep", date: "2024-09-20", amount: 420, currency: "usd" }] }),
   row({ email: "gus@example.com", name: "Gus Old", offering: "past-xl", via: ["xl"], status: "past", paid: { amount: 37000, currency: "usd", times: 1 }, addedAt: "2022-03-23", purchases: [{ product: "Course, Mar", date: "2022-03-23", amount: 370, currency: "usd" }], unsubscribed: true }),
+  // Unsubscribed from the old list on the past-XL row only; also had (closed) access to a new course.
+  row({ email: "hal@example.com", offering: "past-xl", via: ["xl"], status: "past", unsubscribed: true }),
+  row({ email: "hal@example.com", offering: "fall", via: ["manual"], status: "closed" }),
 ];
 // With #actions: rows can be selected and acted on (the actions are stubs, tests/browser/students-action-stubs.ts).
 const actions = window.location.hash === "#actions" ? { currentTitle: "Spring class", currency: "usd", writable: true, relations: [{ value: "spouse", label: "Spouse or partner" }] } : undefined;

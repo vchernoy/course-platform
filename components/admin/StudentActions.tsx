@@ -12,6 +12,8 @@ export const BULK_DISCOUNT_MAX = 50;
 
 export type StudentActionsProps = {
   selected: RosterRow[];
+  /** Emails unsubscribed from the old list on any of their rows, not only the selected ones. */
+  unsubscribed: ReadonlySet<string>;
   /** The course of this page: every action is for it (or, where offered, for all courses). */
   current: string;
   currentTitle: string;
@@ -99,7 +101,7 @@ function DiscountForm({ emails, current, currency, view }: { emails: string[]; c
  * welcome email, a household member, a credit, a personal discount, and their payments in Stripe for
  * a refund. Several: a personal discount for all of them, or their emails as a CSV for a mailing list.
  */
-export function StudentActions({ selected, current, currentTitle, currency, view, writable, relations, onClear }: StudentActionsProps) {
+export function StudentActions({ selected, unsubscribed, current, currentTitle, currency, view, writable, relations, onClear }: StudentActionsProps) {
   const emails = [...new Set(selected.map((r) => r.email))];
   const one = emails.length === 1 ? emails[0]! : null;
   const rowHere = one ? selected.find((r) => r.offering === current) : undefined;
@@ -107,7 +109,7 @@ export function StudentActions({ selected, current, currentTitle, currency, view
   const sessions = one ? selected.flatMap((r) => (r.offering === PAST_COURSE ? [] : r.sessions ?? []).map((s) => ({ s, offering: r.offering }))) : [];
 
   const downloadMailing = () => {
-    const { csv } = mailingCsv(selected);
+    const { csv } = mailingCsv(selected, unsubscribed);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -115,7 +117,7 @@ export function StudentActions({ selected, current, currentTitle, currency, view
     a.click();
     URL.revokeObjectURL(a.href);
   };
-  const mailing = mailingCsv(selected);
+  const mailing = mailingCsv(selected, unsubscribed);
 
   return (
     <section aria-label="Actions for the selected students" className="mt-3 rounded-xl border border-zinc-300 bg-zinc-50 p-3" data-student-actions>

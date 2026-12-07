@@ -6,7 +6,7 @@ const emails = (page: import("@playwright/test").Page) => page.locator("[data-st
 test("starts with this course's active students; chips combine, the URL keeps them", async ({ page }) => {
   await page.goto("/students");
   // Default: this course, active only (the refunded and the other course's students are hidden).
-  await expect(count(page)).toHaveText("5 of 9");
+  await expect(count(page)).toHaveText("5 of 11");
   expect(await emails(page)).toEqual(["ann@example.com", "bob@example.com", "cat@example.com", "dan@example.com", "fay@example.com"]);
 
   // Within a group: OR. Paid or Credit.
@@ -21,9 +21,9 @@ test("starts with this course's active students; chips combine, the URL keeps th
 
   // Reload keeps the view.
   await page.reload();
-  await expect(count(page)).toHaveText("2 of 9");
+  await expect(count(page)).toHaveText("2 of 11");
   await page.getByRole("button", { name: "Reset" }).click();
-  await expect(count(page)).toHaveText("5 of 9");
+  await expect(count(page)).toHaveText("5 of 11");
   await expect(page).toHaveURL(/\/students$/);
 });
 
@@ -63,7 +63,7 @@ test("past students: their course chip shows them with the Past status; who isn'
   await page.getByRole("group", { name: "Course" }).getByRole("button", { name: "Past (XL)" }).click();
   // Choosing their course turns on the Past status too.
   await expect(page).toHaveURL(/course=spring%2Cpast-xl&status=active%2Cpast/);
-  expect(await emails(page)).toEqual(["ann@example.com", "bob@example.com", "cat@example.com", "dan@example.com", "fay@example.com", "ann@example.com", "gus@example.com"]);
+  expect(await emails(page)).toEqual(["ann@example.com", "bob@example.com", "cat@example.com", "dan@example.com", "fay@example.com", "ann@example.com", "gus@example.com", "hal@example.com"]);
   await page.getByRole("button", { name: "Not in any new course" }).click();
   expect(await emails(page)).toEqual(["gus@example.com"]);
   await page.getByText("1 purchase").click();
@@ -124,8 +124,19 @@ test.describe("row actions", () => {
     await page.getByRole("group", { name: "How" }).getByRole("button", { name: "Household" }).click();
     await expect(panel).toContainText("bob@example.com · Spring class: active");
     await expect(panel.getByText("Add a household member")).toHaveCount(0);
+    // Widening the filter again doesn't bring back the people it hid.
+    await page.getByRole("group", { name: "How" }).getByRole("button", { name: "Household" }).click();
+    await expect(count(page)).toHaveText("5 of 11");
+    await expect(panel).toContainText("bob@example.com · Spring class: active");
     await panel.getByRole("button", { name: "Clear selection" }).click();
     await expect(panel).toHaveCount(0);
+  });
+
+  test("mailing-list CSV: unsubscribed on another row counts too", async ({ page }) => {
+    await page.goto("/students?course=fall&status=closed#actions");
+    await page.getByRole("checkbox", { name: "Select hal@example.com" }).check();
+    const panel = page.locator("[data-student-actions]");
+    await expect(panel.getByText("Emails for a mailing list (0)")).toBeVisible();
   });
 
   test("mailing-list CSV leaves out who unsubscribed", async ({ page }) => {
@@ -133,7 +144,7 @@ test.describe("row actions", () => {
     await page.getByRole("checkbox", { name: "Select all shown" }).check();
     const panel = page.locator("[data-student-actions]");
     await panel.getByText("Emails for a mailing list (1)").click();
-    await expect(panel).toContainText("1 who unsubscribed from the old list are left out");
+    await expect(panel).toContainText("2 who unsubscribed from the old list are left out");
     const [download] = await Promise.all([page.waitForEvent("download"), panel.locator("[data-action-mailing]").click()]);
     const text = await (await import("node:fs")).promises.readFile((await download.path())!, "utf8");
     expect(text).toBe('email,first_name\n"ann@example.com","Ann"\n');
