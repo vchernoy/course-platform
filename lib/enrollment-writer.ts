@@ -166,18 +166,52 @@ export async function writeSubscriberRecord(
 /**
  * Writes a Help-page question (#98) under the first free id of today (n = 1..DAILY_LIMIT), so the
  * daily limit holds without a read. "limit" when all of today's ids are taken.
+ *
+ * In a GitHub source each taken id costs a refused PUT plus a GET, ~20 calls with the token that
+ * records paid enrollments once the limit is reached (#103). So one listing of the month's folder
+ * comes first: ids it shows are skipped, and with all of today's taken it stops there. The listing
+ * only skips ids that exist, so the limit still rests on write-once files (a race or a listing that
+ * fails just means trying ids as before).
  */
 export async function writeQuestion(
   customer: string,
   q: Omit<Question, "id">,
   deps: WriteDeps = {}
 ): Promise<{ result: "created"; question: Question } | { result: "limit" }> {
+  const taken = await takenGitHubFiles(customer, path.posix.dirname(questionPath({ ...q, id: "x" })), deps);
   for (let n = 1; n <= DAILY_LIMIT; n++) {
     const question: Question = { ...q, id: questionId(q.email, q.at, n) };
+    if (taken.has(`${question.id}.yaml`)) continue;
     const body = serializeQuestion(question);
     if ((await writeNewFile(customer, questionPath(question), body, `Question about ${q.offering}`, deps)) === "created") return { result: "created", question };
   }
   return { result: "limit" };
+}
+
+/**
+ * File names in one folder of a GitHub enrollments source, read now (one call). Empty for a folder
+ * source (writes there cost no API calls), a missing folder, or a failed listing: callers use it only
+ * to skip files known to exist.
+ */
+async function takenGitHubFiles(customer: string, dir: string, deps: WriteDeps): Promise<Set<string>> {
+  const source = enrollmentsSource(customer, deps.projectRoot ?? process.cwd());
+  if (!source || source.type === "dir") return new Set();
+  const tokenEnv = source.enrollments?.tokenEnv;
+  const token = tokenEnv ? (deps.env ?? process.env)[tokenEnv]?.trim() : undefined;
+  if (!token) return new Set();
+  const repoPath = source.path ? `${source.path}/${dir}` : dir;
+  const url = `https://api.github.com/repos/${source.repo}/contents/${repoPath.split("/").map(encodeURIComponent).join("/")}${source.ref ? `?ref=${encodeURIComponent(source.ref)}` : ""}`;
+  try {
+    const res = await (deps.fetch ?? fetch)(url, {
+      headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "course-platform" },
+      cache: "no-store",
+    });
+    if (!res.ok) return new Set();
+    const entries = (await res.json()) as { name?: unknown; type?: unknown }[];
+    return new Set((Array.isArray(entries) ? entries : []).filter((e) => e?.type === "file" && typeof e.name === "string").map((e) => e.name as string));
+  } catch {
+    return new Set();
+  }
 }
 
 /** Records a status change of a question (new / answered / closed). */
