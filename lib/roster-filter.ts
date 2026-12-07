@@ -1,0 +1,101 @@
+import type { RosterRow, RosterStatus, RosterVia } from "@/lib/roster";
+
+/**
+ * Filters of the admin's Students table (#167), kept in the URL query so a view can be shared:
+ * `course` (offering slugs, or "all"), `via`, `status`, `has`, `q`. Within one group any chip
+ * matches (OR); groups combine with AND. Browser-safe: no server imports.
+ */
+export const SPECIAL = ["discount", "household", "member", "twice"] as const;
+export type Special = (typeof SPECIAL)[number];
+export const SPECIAL_LABEL: Record<Special, string> = {
+  discount: "With a discount or code",
+  household: "Has household members",
+  member: "Is a household member",
+  twice: "Paid twice",
+};
+export const VIA_LABEL: Record<RosterVia, string> = { paid: "Paid", credit: "Credit", manual: "Added by hand", household: "Household", file: "students.yaml" };
+export const STATUS_LABEL: Record<RosterStatus, string> = { active: "Active", expired: "Expired", closed: "Closed", refunded: "Refunded" };
+
+export type RosterFilters = { course: string[] | "all"; via: RosterVia[]; status: RosterStatus[]; has: Special[]; q: string };
+
+const VIAS: readonly string[] = ["paid", "credit", "manual", "household", "file"];
+const STATUSES: readonly string[] = ["active", "expired", "closed", "refunded"];
+
+/** Filters from a query string; the defaults are this offering and active students. */
+export function parseRosterFilters(search: string, current: string): RosterFilters {
+  const p = new URLSearchParams(search);
+  const list = (k: string) => (p.get(k) ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const course = p.get("course") === "all" ? "all" : list("course").length ? list("course") : [current];
+  return {
+    course,
+    via: list("via").filter((v): v is RosterVia => VIAS.includes(v)),
+    status: p.has("status") ? list("status").filter((s): s is RosterStatus => STATUSES.includes(s)) : ["active"],
+    has: list("has").filter((s): s is Special => (SPECIAL as readonly string[]).includes(s)),
+    q: (p.get("q") ?? "").slice(0, 100),
+  };
+}
+
+/** The query string for filters (defaults left out, so the plain page is the default view). */
+export function rosterFiltersQuery(f: RosterFilters, current: string): string {
+  const p = new URLSearchParams();
+  if (f.course === "all") p.set("course", "all");
+  else if (!(f.course.length === 1 && f.course[0] === current)) p.set("course", f.course.join(","));
+  if (f.via.length) p.set("via", f.via.join(","));
+  if (!(f.status.length === 1 && f.status[0] === "active")) p.set("status", f.status.join(","));
+  if (f.has.length) p.set("has", f.has.join(","));
+  if (f.q.trim()) p.set("q", f.q.trim());
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+
+function hasSpecial(r: RosterRow, s: Special): boolean {
+  if (s === "discount") return r.discounts.length > 0 || r.codes.length > 0;
+  if (s === "household") return r.members.length > 0;
+  if (s === "member") return !!r.householdOf;
+  return (r.paid?.times ?? 0) > 1;
+}
+
+export function filterRoster(rows: readonly RosterRow[], f: RosterFilters): RosterRow[] {
+  const q = f.q.trim().toLowerCase();
+  return rows.filter(
+    (r) =>
+      (f.course === "all" || f.course.includes(r.offering)) &&
+      (!f.via.length || r.via.some((v) => f.via.includes(v))) &&
+      (!f.status.length || f.status.includes(r.status)) &&
+      (!f.has.length || f.has.some((s) => hasSpecial(r, s))) &&
+      (!q || r.email.includes(q) || (r.name ?? "").toLowerCase().includes(q) || (r.householdOf ?? "").includes(q))
+  );
+}
+
+/** The filtered rows as CSV for a spreadsheet; every field quoted, formula-looking cells defused. */
+export function rosterCsv(rows: readonly RosterRow[]): string {
+  const head = ["email", "name", "course", "how", "status", "access_until", "paid", "currency", "times_paid", "refunds", "discounts", "codes", "household_of", "relation", "household_members", "added", "added_by"];
+  const q = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`;
+  const out = [head.join(",")];
+  for (const r of rows) {
+    out.push(
+      [
+        r.email,
+        r.name ?? "",
+        r.offering,
+        r.via.join(" "),
+        r.status,
+        r.until ?? "",
+        r.paid?.amount !== undefined ? (r.paid.amount / 100).toFixed(2) : "",
+        r.paid?.currency ?? "",
+        String(r.paid?.times ?? 0),
+        String(r.refunds),
+        r.discounts.join(" "),
+        r.codes.join(" "),
+        r.householdOf ?? "",
+        r.relation ?? "",
+        r.members.map((m) => m.email).join(" "),
+        r.addedAt ?? "",
+        r.addedBy ?? "",
+      ]
+        .map(q)
+        .join(",")
+    );
+  }
+  return out.join("\n") + "\n";
+}

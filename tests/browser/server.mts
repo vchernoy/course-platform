@@ -38,6 +38,8 @@ const stub = { name: "editor-failure-stubs", setup(b: import("esbuild").PluginBu
 } };
 const editorBundle = await build({ entryPoints: ["tests/browser/editor-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", plugins: [stub], define: { "process.env.NODE_ENV": '"development"' } });
 const selfTestBundle = await build({ entryPoints: ["tests/browser/self-test-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
+// The admin's Students table (#167) with sample rows.
+const studentsBundle = await build({ entryPoints: ["tests/browser/students-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
 createServer((req, res) => {
   // Some browser builds ask for a favicon; answer it so their console stays free of 404s.
   if (req.url === "/favicon.ico") { res.writeHead(204); res.end(); return; }
@@ -51,6 +53,12 @@ createServer((req, res) => {
   if (req.url?.startsWith("/persist")) {
     res.setHeader("Content-Type", "text/html");
     res.end('<!doctype html><meta name="viewport" content="width=device-width"><div id="root"></div><script type="application/json" id="payload">' + JSON.stringify(html).replace(/</g, "\\u003c") + '</script><script type="module" src="/persist.js"></script>');
+    return;
+  }
+  if (req.url === "/students.js") { res.setHeader("Content-Type", "text/javascript"); res.end(studentsBundle.outputFiles[0].text); return; }
+  if (req.url === "/students" || req.url?.startsWith("/students?")) {
+    res.setHeader("Content-Type", "text/html");
+    res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><div id="root"></div><script type="module" src="/students.js"></script>');
     return;
   }
   if (req.url === "/editor.js") { res.setHeader("Content-Type", "text/javascript"); res.end(editorBundle.outputFiles[0].text); return; }
