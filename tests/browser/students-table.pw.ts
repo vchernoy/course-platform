@@ -132,6 +132,16 @@ test.describe("row actions", () => {
     await expect(panel).toHaveCount(0);
   });
 
+  test("ticking someone's other row still knows their access to this course", async ({ page }) => {
+    await page.goto("/students?course=past-xl&status=past#actions");
+    await page.getByRole("checkbox", { name: "Select ann@example.com" }).check();
+    const panel = page.locator("[data-student-actions]");
+    await expect(panel).toContainText("ann@example.com · Spring class: active");
+    await expect(panel.getByText("Send the welcome email again")).toBeVisible();
+    await panel.getByText("Refund", { exact: true }).click();
+    await expect(panel.locator("[data-stripe-link]")).toHaveCount(1);
+  });
+
   test("mailing-list CSV: unsubscribed on another row counts too", async ({ page }) => {
     await page.goto("/students?course=fall&status=closed#actions");
     await page.getByRole("checkbox", { name: "Select hal@example.com" }).check();

@@ -14,6 +14,8 @@ export type StudentActionsProps = {
   selected: RosterRow[];
   /** Emails unsubscribed from the old list on any of their rows, not only the selected ones. */
   unsubscribed: ReadonlySet<string>;
+  /** Every row of the roster by email, so one person's access and payments don't depend on which of their rows is ticked. */
+  rowsByEmail: ReadonlyMap<string, readonly RosterRow[]>;
   /** The course of this page: every action is for it (or, where offered, for all courses). */
   current: string;
   currentTitle: string;
@@ -101,12 +103,13 @@ function DiscountForm({ emails, current, currency, view }: { emails: string[]; c
  * welcome email, a household member, a credit, a personal discount, and their payments in Stripe for
  * a refund. Several: a personal discount for all of them, or their emails as a CSV for a mailing list.
  */
-export function StudentActions({ selected, unsubscribed, current, currentTitle, currency, view, writable, relations, onClear }: StudentActionsProps) {
+export function StudentActions({ selected, unsubscribed, rowsByEmail, current, currentTitle, currency, view, writable, relations, onClear }: StudentActionsProps) {
   const emails = [...new Set(selected.map((r) => r.email))];
   const one = emails.length === 1 ? emails[0]! : null;
-  const rowHere = one ? selected.find((r) => r.offering === current) : undefined;
+  const theirs = one ? rowsByEmail.get(one) ?? selected : [];
+  const rowHere = theirs.find((r) => r.offering === current);
   const activeHere = rowHere?.status === "active";
-  const sessions = one ? selected.flatMap((r) => (r.offering === PAST_COURSE ? [] : r.sessions ?? []).map((s) => ({ s, offering: r.offering }))) : [];
+  const sessions = one ? theirs.flatMap((r) => (r.offering === PAST_COURSE ? [] : r.sessions ?? []).map((s) => ({ s, offering: r.offering }))) : [];
 
   const downloadMailing = () => {
     const { csv } = mailingCsv(selected, unsubscribed);

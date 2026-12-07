@@ -80,7 +80,7 @@ export function StudentsTable({
   titles: Record<string, string>;
   initialSearch?: string;
   /** Without it the table has no selection (e.g. read-only views). */
-  actions?: Omit<StudentActionsProps, "selected" | "unsubscribed" | "current" | "view" | "onClear">;
+  actions?: Omit<StudentActionsProps, "selected" | "unsubscribed" | "rowsByEmail" | "current" | "view" | "onClear">;
 }) {
   const [f, setF] = useState<RosterFilters>(() => parseRosterFilters(initialSearch, current));
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
@@ -92,6 +92,11 @@ export function StudentsTable({
   };
   // Unsubscribed from the old list on any row (e.g. their past-XL row), for the mailing CSV.
   const unsubscribed = useMemo(() => new Set(rows.filter((r) => r.unsubscribed).map((r) => r.email)), [rows]);
+  const rowsByEmail = useMemo(() => {
+    const m = new Map<string, RosterRow[]>();
+    for (const r of rows) m.set(r.email, [...(m.get(r.email) ?? []), r]);
+    return m;
+  }, [rows]);
   // Keep the filters in the address (replace, so Back leaves the page).
   useEffect(() => {
     const q = rosterFiltersQuery(f, current);
@@ -194,7 +199,7 @@ export function StudentsTable({
         </button>
       </div>
       {actions && selected.length ? (
-        <StudentActions {...actions} selected={selected} unsubscribed={unsubscribed} current={current} view={rosterFiltersQuery(f, current)} onClear={() => setPicked(new Set())} />
+        <StudentActions {...actions} selected={selected} unsubscribed={unsubscribed} rowsByEmail={rowsByEmail} current={current} view={rosterFiltersQuery(f, current)} onClear={() => setPicked(new Set())} />
       ) : actions ? (
         <p className="mt-2 text-xs text-zinc-500">Tick people in the table to give access, a household member, a credit or a discount, or to find a payment to refund.</p>
       ) : null}
