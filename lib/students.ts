@@ -244,6 +244,11 @@ export function mergeStudentsConfigs(configs: readonly StudentsConfig[]): Studen
   };
 }
 
+/** The students.yaml rows of one customer's sources, as written (no access changes applied). */
+export function loadStudentFileRows(customer: string): StudentEntry[] {
+  return customerConfigFiles(customer, "students.yaml").flatMap((f) => readStudentsFile(f).students);
+}
+
 function readStudentsFile(file: string): StudentsConfig {
   try {
     return validateStudentsContent(yaml.parse(readContentFile(file)));
