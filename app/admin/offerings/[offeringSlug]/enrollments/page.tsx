@@ -17,6 +17,7 @@ import { formatMoney, loadOffering } from "@/lib/offerings";
 import { AdminHostedHouseholds, AdminHousehold } from "@/components/admin/AdminHousehold";
 import { hostedHouseholdsOf } from "@/lib/household-hosted";
 import { householdSeats, RELATION_LABEL, RELATIONS } from "@/lib/household";
+import { ACCESS_MESSAGES, CREDIT_MESSAGES, DISCOUNT_MESSAGES, householdResultText, WELCOME_MESSAGES } from "@/lib/admin-messages";
 import { isSafeSlug } from "@/lib/slug";
 import { codeLinkRows, readCodeStats, type CodeLinkRow } from "@/lib/code-link-stats";
 import { statsStore, topSources } from "@/lib/referral-stats";
@@ -38,40 +39,6 @@ function Badge({ status }: { status: EnrollmentStatus }) {
 }
 
 /** Owners only: who bought this offering, for how much, with which discounts; refunds; manual students. */
-const CREDIT_MESSAGES: Record<string, string> = {
-  given: "Credit given. It shows here, and comes off the student's price, after the next deploy (about 15 minutes).",
-  email: "That isn't an email address.",
-  amount: "Enter an amount, e.g. 400 or 199.99.",
-  until: "The last day must be a date like 2027-12-31.",
-  courses: "List course slugs of this site, or choose any course.",
-  scope: "You can give credits only for courses you own.",
-  "scope-all": "Only owners of every course can give a credit for any course; list the courses instead.",
-  unavailable: "Credits can't be recorded right now (no writable enrollments source).",
-  error: "Something went wrong; nothing was recorded.",
-};
-
-const WELCOME_MESSAGES: Record<string, string> = {
-  sent: "Welcome email sent.",
-  failed: "The welcome email could not be sent (the access change is saved). Write to them yourself.",
-  disabled: "No welcome email: sending isn't set up (RESEND_API_KEY).",
-};
-
-const DISCOUNT_MESSAGES: Record<string, string> = {
-  created: "Saved. It works, and shows in this list, after the next deploy (about 15 minutes).",
-  stopped: "Discount stopped. It stops working with the next deploy (about 15 minutes); purchases already made keep it.",
-  code: "A code is 4 to 64 letters, digits, - or _ (e.g. WINTER10).",
-  taken: "That code is already used by another discount. Choose another one.",
-  percent: "Enter a percent between 0 and 100, e.g. 15.",
-  amount: "Enter an amount, e.g. 30 or 19.99.",
-  emails: "Enter one or more email addresses (at most 50), separated by commas.",
-  "needs-code": "A discount without a code applies by itself, so it needs a list of emails. For everyone, give it a code.",
-  "scope-all": "Only owners of every course can make a discount for all courses; make it for this course instead.",
-  dates: "Dates must look like 2027-12-31, and the last day can't be before the first one.",
-  uses: "Limits must be whole numbers, 1 or more (or empty for no limit).",
-  unavailable: "Discounts can't be recorded right now (no writable enrollments source).",
-  error: "Something went wrong; nothing was recorded.",
-};
-
 function discountValue(d: DiscountRule, money: (minor: number | undefined, currency?: string) => string, currency: string): string {
   return [d.percent !== undefined ? `${d.percent}%` : null, d.amountMinor !== undefined ? money(d.amountMinor, currency) : null].filter(Boolean).join(" + ");
 }
@@ -106,19 +73,6 @@ function discountRowsFor(customer: string, offeringSlug: string): { rows: Discou
     return { rows: [], error: true };
   }
 }
-
-const ACCESS_MESSAGES: Record<string, string> = {
-  "done-grant": "Access given. It takes effect with the next deploy (about 15 minutes).",
-  "done-end": "Access closed. It takes effect with the next deploy (about 15 minutes). Refund the payment in Stripe separately if needed.",
-  "done-move": "Access moved to the new email. It takes effect with the next deploy (about 15 minutes); they sign in with the new email.",
-  email: "That isn't an email address.",
-  to: "The new email isn't an email address.",
-  same: "The new email is the same as the old one.",
-  until: "The last day must be a date like 2027-12-31.",
-  "no-access": "This email has no access to this course (yet), so there is nothing to close or move. Changes from the last 15 minutes may not show yet.",
-  unavailable: "Access changes can't be recorded right now (no writable enrollments source).",
-  error: "Something went wrong; nothing was recorded.",
-};
 
 const REASON: Record<NonNullable<AccessChange["reason"]>, string> = {
   added: "added",
@@ -181,12 +135,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
   const hosted = hostedHouseholdsOf(customer, offeringSlug, today);
   const hostedMembers = hosted.filter((h) => h.active).reduce((n, h) => n + h.members.length, 0);
   const result = typeof householdResult === "string" ? householdResult : undefined;
-  const resultText =
-    result === "approve" ? "Approved. They get access with the next deploy (about 15 minutes) and a welcome email."
-    : result === "decline" ? "Declined."
-    : result === "remove" ? "Removed. Their access ends with the next deploy."
-    : result?.startsWith("problem:") ? result.slice(8).slice(0, 200)
-    : result ? "Something went wrong; nothing was changed." : null;
+  const resultText = householdResultText(result);
 
   return (
     <main>

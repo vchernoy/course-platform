@@ -30,6 +30,8 @@ export type RosterRow = {
   until?: string;
   /** Non-refunded payments: the latest amount, and how many (more than 1: paid twice). */
   paid?: { amount?: number; currency?: string; listAmount?: number; times: number };
+  /** Stripe Checkout sessions of their payments that aren't refunded, latest first (for a refund in Stripe). */
+  sessions?: string[];
   /** Refunded payments of this person for this offering. */
   refunds: number;
   discounts: string[];
@@ -99,6 +101,7 @@ export function buildRoster(input: RosterInput): RosterRow[] {
       r.refunds++;
     } else {
       r.paidLive++;
+      r.sessions = [p.stripeSession, ...(r.sessions ?? [])];
       r.paid = { ...(p.amount !== undefined ? { amount: p.amount } : {}), ...(p.currency ? { currency: p.currency } : {}), ...(p.listAmount !== undefined ? { listAmount: p.listAmount } : {}), times: r.paidLive };
       union(r.discounts, p.discounts);
       union(r.codes, p.codes);

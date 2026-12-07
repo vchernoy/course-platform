@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { adminBack } from "@/lib/admin-return";
 import { canAdminGiveCredit, canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
@@ -13,15 +14,18 @@ import { normalizeEmail } from "@/lib/students";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function back(slug: string, state: string): never {
-  redirect(`/admin/offerings/${slug}/enrollments?credit=${state}#credits`);
-}
+type Back = (slug: string, state: string) => never;
+const backFor =
+  (formData: FormData) =>
+  (slug: string, state: string): never =>
+    adminBack(formData, slug, { credit: state }, "credits");
 
 /**
  * Owners: give a student a credit towards a later class instead of a refund (lib/credits.ts). It
  * belongs to that email and comes off their price once, automatically.
  */
 export async function giveCreditAction(formData: FormData): Promise<void> {
+  const back: Back = backFor(formData);
   const slug = String(formData.get("offering") ?? "");
   if (!isSafeSlug(slug) || !canAdminSeeEnrollments(await getCurrentUserEmail(), slug)) redirect("/admin");
   const customer = customerOfOffering(slug);

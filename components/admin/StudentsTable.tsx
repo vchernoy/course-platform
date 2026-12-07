@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { RosterRow, RosterStatus, RosterVia } from "@/lib/roster";
+import { StudentActions, type StudentActionsProps } from "@/components/admin/StudentActions";
 import {
   filterRoster,
   parseRosterFilters,
@@ -35,6 +36,8 @@ function money(minor: number | undefined, currency = "usd"): string {
   }
 }
 
+const keyOf = (r: RosterRow) => `${r.offering} ${r.email}`;
+
 function toggle<T>(list: readonly T[], v: T): T[] {
   return list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
 }
@@ -65,8 +68,35 @@ function Group({ label, children }: { label: string; children: React.ReactNode }
  * The admin's Students table (#167): every person with a way into the customer's offerings, one row
  * each, filtered in the browser. Filters live in the URL query (lib/roster-filter.ts).
  */
-export function StudentsTable({ rows, current, titles, initialSearch = "" }: { rows: RosterRow[]; current: string; titles: Record<string, string>; initialSearch?: string }) {
+export function StudentsTable({
+  rows,
+  current,
+  titles,
+  initialSearch = "",
+  actions,
+}: {
+  rows: RosterRow[];
+  current: string;
+  titles: Record<string, string>;
+  initialSearch?: string;
+  /** Without it the table has no selection (e.g. read-only views). */
+  actions?: Omit<StudentActionsProps, "selected" | "unsubscribed" | "rowsByEmail" | "current" | "view" | "onClear">;
+}) {
   const [f, setF] = useState<RosterFilters>(() => parseRosterFilters(initialSearch, current));
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  // A filter change unticks everyone it hides, so widening the filter again never brings them back ticked.
+  const setFilters = (n: RosterFilters) => {
+    setF(n);
+    const visible = new Set(filterRoster(rows, n).map(keyOf));
+    setPicked((p) => new Set([...p].filter((k) => visible.has(k))));
+  };
+  // Unsubscribed from the old list on any row (e.g. their past-XL row), for the mailing CSV.
+  const unsubscribed = useMemo(() => new Set(rows.filter((r) => r.unsubscribed).map((r) => r.email)), [rows]);
+  const rowsByEmail = useMemo(() => {
+    const m = new Map<string, RosterRow[]>();
+    for (const r of rows) m.set(r.email, [...(m.get(r.email) ?? []), r]);
+    return m;
+  }, [rows]);
   // Keep the filters in the address (replace, so Back leaves the page).
   useEffect(() => {
     const q = rosterFiltersQuery(f, current);
@@ -81,6 +111,17 @@ export function StudentsTable({ rows, current, titles, initialSearch = "" }: { r
   const shown = useMemo(() => filterRoster(rows, f), [rows, f]);
   const offerings = useMemo(() => [...new Set([current, ...rows.map((r) => r.offering)])], [rows, current]);
   const manyCourses = f.course === "all" || f.course.length > 1;
+  // Only rows still shown count as selected (also guards the moment between a filter change and the untick).
+  const selected = useMemo(() => shown.filter((r) => picked.has(keyOf(r))), [shown, picked]);
+  const allShownPicked = shown.length > 0 && selected.length === shown.length;
+  const pick = (r: RosterRow) =>
+    setPicked((p) => {
+      const n = new Set(p);
+      if (n.has(keyOf(r))) n.delete(keyOf(r));
+      else n.add(keyOf(r));
+      return n;
+    });
+  const cols = (manyCourses ? 9 : 8) + (actions ? 1 : 0);
 
   const download = () => {
     const blob = new Blob([rosterCsv(shown)], { type: "text/csv;charset=utf-8" });
@@ -95,7 +136,7 @@ export function StudentsTable({ rows, current, titles, initialSearch = "" }: { r
     <div data-students-table>
       <div className="space-y-2 rounded-xl border border-zinc-200 bg-white p-3">
         <Group label="Course">
-          <Chip on={f.course === "all"} onClick={() => setF(withPast({ ...f, course: f.course === "all" ? [current] : "all" }))}>
+          <Chip on={f.course === "all"} onClick={() => setFilters(withPast({ ...f, course: f.course === "all" ? [current] : "all" }))}>
             All courses
           </Chip>
           {offerings.map((o) => (
@@ -104,7 +145,7 @@ export function StudentsTable({ rows, current, titles, initialSearch = "" }: { r
               on={f.course !== "all" && f.course.includes(o)}
               onClick={() => {
                 const next = toggle(f.course === "all" ? [] : f.course, o);
-                setF(withPast({ ...f, course: next.length ? next : [current] }));
+                setFilters(withPast({ ...f, course: next.length ? next : [current] }));
               }}
             >
               {titles[o] ?? o}
@@ -114,21 +155,21 @@ export function StudentsTable({ rows, current, titles, initialSearch = "" }: { r
         </Group>
         <Group label="How">
           {VIAS.map((v) => (
-            <Chip key={v} on={f.via.includes(v)} onClick={() => setF({ ...f, via: toggle(f.via, v) })}>
+            <Chip key={v} on={f.via.includes(v)} onClick={() => setFilters({ ...f, via: toggle(f.via, v) })}>
               {VIA_LABEL[v]}
             </Chip>
           ))}
         </Group>
         <Group label="Status">
           {STATUSES.map((s) => (
-            <Chip key={s} on={f.status.includes(s)} onClick={() => setF({ ...f, status: toggle(f.status, s) })}>
+            <Chip key={s} on={f.status.includes(s)} onClick={() => setFilters({ ...f, status: toggle(f.status, s) })}>
               {STATUS_LABEL[s]}
             </Chip>
           ))}
         </Group>
         <Group label="Only">
           {SPECIAL.map((s: Special) => (
-            <Chip key={s} on={f.has.includes(s)} onClick={() => setF({ ...f, has: toggle(f.has, s) })}>
+            <Chip key={s} on={f.has.includes(s)} onClick={() => setFilters({ ...f, has: toggle(f.has, s) })}>
               {SPECIAL_LABEL[s]}
             </Chip>
           ))}
@@ -138,12 +179,12 @@ export function StudentsTable({ rows, current, titles, initialSearch = "" }: { r
           <input
             type="search"
             value={f.q}
-            onChange={(e) => setF({ ...f, q: e.target.value })}
+            onChange={(e) => setFilters({ ...f, q: e.target.value })}
             placeholder="email or name"
             aria-label="Search by email or name"
             className="w-64 rounded border border-zinc-300 px-2 py-1 text-sm"
           />
-          <button type="button" onClick={() => setF(parseRosterFilters("", current))} className="text-xs text-zinc-600 underline-offset-2 hover:underline">
+          <button type="button" onClick={() => setFilters(parseRosterFilters("", current))} className="text-xs text-zinc-600 underline-offset-2 hover:underline">
             Reset
           </button>
         </div>
@@ -157,11 +198,26 @@ export function StudentsTable({ rows, current, titles, initialSearch = "" }: { r
           Download CSV ({shown.length})
         </button>
       </div>
+      {actions && selected.length ? (
+        <StudentActions {...actions} selected={selected} unsubscribed={unsubscribed} rowsByEmail={rowsByEmail} current={current} view={rosterFiltersQuery(f, current)} onClear={() => setPicked(new Set())} />
+      ) : actions ? (
+        <p className="mt-2 text-xs text-zinc-500">Tick people in the table to give access, a household member, a credit or a discount, or to find a payment to refund.</p>
+      ) : null}
 
       <div className="mt-2 overflow-x-auto rounded-xl border border-zinc-200 bg-white">
         <table className="min-w-full text-sm">
           <thead className="border-b border-zinc-200 bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500">
             <tr>
+              {actions ? (
+                <th className="w-8 px-3 py-2">
+                  <input
+                    type="checkbox"
+                    aria-label={allShownPicked ? "Unselect all shown" : "Select all shown"}
+                    checked={allShownPicked}
+                    onChange={() => setPicked(allShownPicked ? new Set() : new Set(shown.map(keyOf)))}
+                  />
+                </th>
+              ) : null}
               <th className="px-3 py-2 font-medium">Student</th>
               {manyCourses ? <th className="px-3 py-2 font-medium">Course</th> : null}
               <th className="px-3 py-2 font-medium">How</th>
@@ -175,7 +231,12 @@ export function StudentsTable({ rows, current, titles, initialSearch = "" }: { r
           </thead>
           <tbody className="divide-y divide-zinc-100">
             {shown.map((r) => (
-              <tr key={`${r.offering} ${r.email}`} className="align-top" data-student-row>
+              <tr key={keyOf(r)} className={`align-top ${picked.has(keyOf(r)) ? "bg-sky-50" : ""}`} data-student-row>
+                {actions ? (
+                  <td className="px-3 py-2">
+                    <input type="checkbox" aria-label={`Select ${r.email}`} checked={picked.has(keyOf(r))} onChange={() => pick(r)} />
+                  </td>
+                ) : null}
                 <td className="px-3 py-2">
                   <div className="text-zinc-900">{r.email}</div>
                   {r.name ? <div className="text-xs text-zinc-500">{r.name}</div> : null}
@@ -233,7 +294,7 @@ export function StudentsTable({ rows, current, titles, initialSearch = "" }: { r
             ))}
             {!shown.length ? (
               <tr>
-                <td colSpan={manyCourses ? 9 : 8} className="px-3 py-6 text-center text-sm text-zinc-500">
+                <td colSpan={cols} className="px-3 py-6 text-center text-sm text-zinc-500">
                   No one matches these filters.
                 </td>
               </tr>

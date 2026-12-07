@@ -9,6 +9,8 @@ export type AccessWelcomeInput = {
   /** Last day with access, if the change sets one. */
   until?: string;
   siteOrigin: string;
+  /** Say access opens within about 15 minutes (a change waiting for the deploy). Default true. */
+  opensSoon?: boolean;
 };
 
 type Deps = {
@@ -26,7 +28,7 @@ const DEFAULT_DEPS: Deps = { sendWelcomeEmail, loadOffering, loadWelcomeIntro };
  * saved, so a failure only comes back as "failed" for the admin to see.
  */
 export async function welcomeAccessGrant(input: AccessWelcomeInput, deps: Deps = DEFAULT_DEPS): Promise<"sent" | "disabled" | "failed"> {
-  const { customer, email, offering, until, siteOrigin } = input;
+  const { customer, email, offering, until, siteOrigin, opensSoon = true } = input;
   try {
     const o = deps.loadOffering(offering);
     return await deps.sendWelcomeEmail(customer, {
@@ -35,7 +37,7 @@ export async function welcomeAccessGrant(input: AccessWelcomeInput, deps: Deps =
       siteOrigin,
       modules: o.modules.filter((m) => !m.draft),
       intro: deps.loadWelcomeIntro(offering),
-      opensSoon: true,
+      ...(opensSoon ? { opensSoon: true } : {}),
     });
   } catch (e) {
     console.error(`[access] ${offering}: welcome email not sent: ${e instanceof Error ? e.message : "error"}`);

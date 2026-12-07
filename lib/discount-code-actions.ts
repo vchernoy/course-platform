@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { adminBack } from "@/lib/admin-return";
 import { canAdminGiveCredit, canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
@@ -15,9 +16,11 @@ import { normalizeEmail } from "@/lib/students";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CODE_RE = /^[A-Z0-9][A-Z0-9_-]{3,63}$/;
 
-function back(slug: string, state: string, extra = ""): never {
-  redirect(`/admin/offerings/${slug}/enrollments?discount=${state}${extra}#discounts`);
-}
+type Back = (slug: string, state: string) => never;
+const backFor =
+  (formData: FormData) =>
+  (slug: string, state: string): never =>
+    adminBack(formData, slug, { discount: state }, "discounts");
 
 function wholeNumber(raw: FormDataEntryValue | null): number | undefined | null {
   const s = String(raw ?? "").trim();
@@ -31,6 +34,7 @@ function wholeNumber(raw: FormDataEntryValue | null): number | undefined | null 
  * discounts.yaml and takes effect with the next deploy, like credits.
  */
 export async function createDiscountCodeAction(formData: FormData): Promise<void> {
+  const back: Back = backFor(formData);
   const slug = String(formData.get("offering") ?? "");
   const by = await getCurrentUserEmail();
   if (!isSafeSlug(slug) || !by || !canAdminSeeEnrollments(by, slug)) redirect("/admin");
@@ -114,6 +118,7 @@ export async function createDiscountCodeAction(formData: FormData): Promise<void
 
 /** Owners: stop a discount made in the admin, from now on. Purchases already made keep it. */
 export async function stopDiscountCodeAction(formData: FormData): Promise<void> {
+  const back: Back = backFor(formData);
   const slug = String(formData.get("offering") ?? "");
   const by = await getCurrentUserEmail();
   if (!isSafeSlug(slug) || !by || !canAdminSeeEnrollments(by, slug)) redirect("/admin");
