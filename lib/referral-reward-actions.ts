@@ -61,25 +61,23 @@ export async function payDueCashbacksAction(formData: FormData): Promise<void> {
   if (!canAdminSeeEnrollments(admin, slug)) redirect("/admin");
   const customer = await ownerCustomer(slug);
   const due = loadReferralRewards(customer).filter((r) => r.offering === slug && r.status === "due");
-  let noLock = false;
+  let noLock = 0;
   let paid = 0;
   let left = 0;
   let failed = 0;
   for (const r of due) {
     try {
       const res = await payRewardAsCashback(customer, r.referredSession, admin);
-      // No shared lock (Upstash Redis): none can be paid this way; say so instead of counting them.
-      if (res.result === "no-lock") {
-        noLock = true;
-        break;
-      }
-      if (res.result === "paid") paid++;
+      // No shared lock (Upstash Redis): no new money went out for it. The others (offsets, cashbacks
+      // already made) are still recorded, so keep going.
+      if (res.result === "no-lock") noLock++;
+      else if (res.result === "paid") paid++;
       else if (res.result !== "already-paid") left++;
     } catch (e) {
       failed++;
       console.error(`[referral-rewards] ${slug}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
-  if (noLock) back(slug, "no-lock");
-  back(slug, "batch", { n: String(paid), left: String(left), failed: String(failed) });
+  if (noLock && !paid && !left && !failed) back(slug, "no-lock");
+  back(slug, "batch", { n: String(paid), left: String(left), failed: String(failed), ...(noLock ? { nolock: String(noLock) } : {}) });
 }

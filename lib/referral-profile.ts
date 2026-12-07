@@ -8,6 +8,7 @@ import { customerConfigFiles, readContentFile } from "@/lib/content-roots";
 import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
 import { loadManualStudentsForCustomer, normalizeEmail } from "@/lib/students";
 import { referralCredit, verifyReferralCode } from "@/lib/referrals";
+import { accountEmails } from "@/lib/verified-email";
 import {
   countingTouch,
   mergeProfileEntry,
@@ -177,7 +178,8 @@ export function referralDiscountRule(settings: ReferralSettings, offering: strin
 export async function referrerForPurchase(
   customer: string,
   offering: string,
-  buyer: { userId: string; email: string; createdAtMs: number | null; referrals: Record<string, ProfileEntry> },
+  /** `otherEmails`: the buyer account's verified addresses (accountEmails), for the self-referral check. */
+  buyer: { userId: string; email: string; otherEmails?: readonly string[]; createdAtMs: number | null; referrals: Record<string, ProfileEntry> },
   nowMs: number = Date.now()
 ): Promise<string | null> {
   try {
@@ -192,8 +194,12 @@ export async function referrerForPurchase(
     return referralCredit({
       referrerUserId: touch.referrer,
       referrerEmail,
+      // Every address of the referrer's, not only the primary: a second address (or a primary
+      // switched before the purchase) is still theirs.
+      referrerEmails: accountEmails(referrer, { withPrimary: true }),
       buyerUserId: buyer.userId,
       buyerEmail: buyer.email,
+      buyerEmails: buyer.otherEmails,
       buyerWasStudent: !buyerEligible(
         rules,
         { hadThisCourse, createdAtMs: buyer.createdAtMs, inNotNewGroup: inAnyDiscountGroup(customer, buyer.email, settings.notNewGroups) },

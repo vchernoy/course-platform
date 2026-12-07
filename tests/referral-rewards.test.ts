@@ -354,12 +354,29 @@ describe("cashback", () => {
     assert.deepEqual(await markRewardPaidManually("c", referred.stripeSession, deps), { result: "paid", method: "manual" });
     assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, deps), { result: "already-paid" });
   });
-  it("without a shared lock (no Redis) a cashback is refused; marking paid by hand still works", async () => {
+  it("without a shared lock (no Redis) no new cashback is sent; marking paid by hand still works", async () => {
     const { referred, fake, written, deps } = setup();
     assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, { ...deps, lock: null }), { result: "no-lock" });
     assert.equal(fake.calls.refunds, 0);
     assert.equal(written.length, 0);
     assert.deepEqual(await markRewardPaidManually("c", referred.stripeSession, { ...deps, lock: null }), { result: "paid", method: "manual" });
+  });
+  it("without a shared lock, a cashback Stripe already made is still recorded", async () => {
+    const { referred, fake, written, deps } = setup();
+    await assert.rejects(payRewardAsCashback("c", referred.stripeSession, ADMIN, { ...deps, write: async () => Promise.reject(new Error("down")) }));
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, { ...deps, lock: null }), { result: "already-paid" });
+    assert.equal(fake.calls.refunds, 1);
+    assert.equal(written[0]!.method, "cashback");
+  });
+  it("without a shared lock, an offset (nothing sent) is still recorded", async () => {
+    const { referred, fake, written, deps } = setup();
+    const refundedPaid = rec({ referredBy: REF, paidAt: new Date(T0 - 60 * DAY).toISOString(), refund: { stripeSession: "y", offering: "course-a", refundedAt: new Date(T0).toISOString(), source: "stripe" } });
+    const earlier: ReferralPayout = { referredSession: refundedPaid.stripeSession, offering: "course-a", referrer: REF, amount: 2000, currency: "usd", method: "manual", paidAt: new Date(T0 - 40 * DAY).toISOString(), source: "platform" };
+    const records = [...deps.records, refundedPaid];
+    const rewards = referralRewards(records, new Map([[earlier.referredSession, earlier]]), (o) => rewardsFor(settings, o), T0);
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, { ...deps, records, rewards, lock: null }), { result: "paid", method: "offset" });
+    assert.equal(fake.calls.refunds, 0);
+    assert.equal(written[0]!.method, "offset");
   });
   it("puts a cashback only onto a payment of a course the admin may see, but still finds an earlier one anywhere", async () => {
     const { mine, referred, fake, written, deps } = setup();

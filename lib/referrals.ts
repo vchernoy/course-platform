@@ -52,18 +52,25 @@ export function canonicalEmailForReferral(email: string): string {
 
 /**
  * Who gets the credit for this purchase: the referrer, unless it's the buyer themselves (same account
- * or same mailbox: canonicalEmailForReferral) or the buyer has been a student of this customer before (referrals bring new people).
+ * or a shared mailbox: any of the referrer's addresses is, by canonicalEmailForReferral, any of the
+ * buyer's) or the buyer has been a student of this customer before (referrals bring new people).
  */
 export function referralCredit(input: {
   referrerUserId: string | null;
   referrerEmail?: string | null;
+  /** All of the referrer's addresses (primary and every verified one), not only the primary. */
+  referrerEmails?: readonly string[];
   buyerUserId: string;
   buyerEmail: string;
+  /** The buyer's other verified addresses, besides the checkout email. */
+  buyerEmails?: readonly string[];
   buyerWasStudent: boolean;
 }): string | null {
   const { referrerUserId: ref } = input;
   if (!ref || ref === input.buyerUserId || input.buyerWasStudent) return null;
-  if (input.referrerEmail && canonicalEmailForReferral(input.referrerEmail) === canonicalEmailForReferral(input.buyerEmail)) return null;
+  const canon = (list: readonly (string | null | undefined)[]) => new Set(list.filter((e): e is string => Boolean(e?.trim())).map(canonicalEmailForReferral));
+  const referrer = canon([input.referrerEmail, ...(input.referrerEmails ?? [])]);
+  for (const e of canon([input.buyerEmail, ...(input.buyerEmails ?? [])])) if (referrer.has(e)) return null;
   return ref;
 }
 

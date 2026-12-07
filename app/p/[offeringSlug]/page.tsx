@@ -29,6 +29,7 @@ import { creditPeek, quoteWithFreeCredit } from "@/lib/credit-reserve";
 import { isCreditId } from "@/lib/credits";
 import { formatMoney, type OfferingMeta } from "@/lib/offerings";
 import { trackReferralVisit } from "@/lib/referral-visit";
+import { accountEmails } from "@/lib/verified-email";
 import { trackCodeLinkVisit } from "@/lib/code-link-visit";
 
 /**
@@ -44,7 +45,7 @@ async function referralDiscountFor(customer: string, offeringSlug: string, email
     const settings = loadReferralSettings(customer);
     const rule = referralDiscountRule(settings, offeringSlug);
     if (!rule) return null;
-    const referrer = await referrerForPurchase(customer, offeringSlug, { userId: user.id, email, createdAtMs: user.createdAt, referrals });
+    const referrer = await referrerForPurchase(customer, offeringSlug, { userId: user.id, email, otherEmails: accountEmails(user), createdAtMs: user.createdAt, referrals });
     return referrer ? rule : null;
   } catch {
     return null;

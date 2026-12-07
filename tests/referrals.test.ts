@@ -44,6 +44,16 @@ describe("referral links (#24)", () => {
     assert.equal(referralCredit({ ...gmail, buyerEmail: "test.referrer.1@gmail.com" }), ANNA);
   });
 
+  it("checks every address of the referrer's and the buyer's, not only the primary ones", () => {
+    const base = { referrerUserId: ANNA, referrerEmail: "anna@example.com", referrerEmails: ["anna@example.com", "test.referrer.0@gmail.com"], buyerUserId: BOB, buyerWasStudent: false };
+    // A second address of the referrer's (or a primary switched away) buys from another account.
+    assert.equal(referralCredit({ ...base, buyerEmail: "test.referrer.0+buy@gmail.com" }), null);
+    assert.equal(referralCredit({ ...base, referrerEmail: null, buyerEmail: "testreferrer0@gmail.com" }), null);
+    // The buyer checks out with one address, but has the referrer's on the account too.
+    assert.equal(referralCredit({ ...base, buyerEmail: "bob@example.com", buyerEmails: ["bob@example.com", "anna+b@example.com"] }), null);
+    assert.equal(referralCredit({ ...base, buyerEmail: "bob@example.com", buyerEmails: ["bob@example.com", "bob2@example.com"] }), ANNA);
+  });
+
   it("the referrer goes through Stripe metadata into the record", () => {
     const offering = validateOfferingContent({
       title: "Spring",

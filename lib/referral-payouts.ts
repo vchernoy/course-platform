@@ -189,11 +189,12 @@ async function context(customer: string, referredSession: string, deps: Deps) {
 /**
  * Pays one due reward as cashback, onto the newest of the referrer's payments with room for all of it,
  * among the courses whose payments `adminEmail` may see (an owner of one course can't refund a payment
- * of another). Refused without a shared lock (Upstash Redis): two payouts at once could both pay.
+ * of another). Sending new money needs a shared lock (Upstash Redis), or two payouts at once could
+ * both pay: without one that step returns "no-lock". Recording a cashback Stripe already made, a
+ * pending one, or an offset (nothing sent) work without it.
  */
 export function payRewardAsCashback(customer: string, referredSession: string, adminEmail: string | undefined, deps: Deps = {}): Promise<PayResult> {
   const lock = deps.lock === undefined ? paymentLock() : deps.lock;
-  if (!lock) return Promise.resolve({ result: "no-lock" });
   const d: Deps = { ...deps, lock, canSee: deps.canSee ?? ((offering) => canAdminSeeEnrollments(adminEmail, offering)) };
   return oneAtATime(referredSession, d, () => cashbackInner(customer, referredSession, d));
 }
@@ -211,8 +212,8 @@ async function oneAtATime(referredSession: string, deps: Deps, fn: () => Promise
       throw e;
     });
   const lock = deps.lock === undefined ? paymentLock() : deps.lock;
-  // Without Redis only marking by hand gets here (cashback is refused before): it sends no money, and
-  // its record is write-once.
+  // Without Redis this runs unlocked: marking by hand and recording what Stripe already did send no
+  // money, and records are write-once; a new cashback refuses to send without the lock (cashbackInner).
   const got = lock ? await lock(`reward:${referredSession}`, run) : await run();
   return got === "busy" ? { result: "unavailable", reason: "another payout of this reward is running; try again in a minute" } : got;
 }
@@ -242,6 +243,7 @@ async function cashbackInner(customer: string, referredSession: string, deps: De
   const visible = cands.filter((c) => c.recent && canSee(c.offering));
   const recent = visible.filter((c) => c.room >= row.amountMinor);
   if (!recent.length) return { result: "no-cashback", reason: visible.length ? "no recent payment has room for it" : "no recent platform payment of the referrer's you can see" };
+  // New money goes out only under a lock shared by all server instances.
   const lock = deps.lock;
   if (!lock) return { result: "no-lock" };
   // One payout at a time per payment, across server instances: two rewards paid at once could

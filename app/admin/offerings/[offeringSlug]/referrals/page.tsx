@@ -20,7 +20,7 @@ import { isSafeSlug } from "@/lib/slug";
 
 type Props = {
   params: Promise<{ offeringSlug: string }>;
-  searchParams: Promise<{ paid?: string; why?: string; n?: string; left?: string; failed?: string }>;
+  searchParams: Promise<{ paid?: string; why?: string; n?: string; left?: string; failed?: string; nolock?: string }>;
 };
 
 const PAID_MESSAGES: Record<string, string> = {
@@ -195,12 +195,13 @@ export default async function AdminReferralsPage({ params, searchParams }: Props
   );
 }
 
-function noticeText(sp: { paid?: string; why?: string; n?: string; left?: string; failed?: string }): string {
+function noticeText(sp: { paid?: string; why?: string; n?: string; left?: string; failed?: string; nolock?: string }): string {
   if (sp.paid === "batch") {
     const n = Number(sp.n) || 0;
     const left = Number(sp.left) || 0;
     const failed = Number(sp.failed) || 0;
-    return `Paid ${n} as cashback.${left ? ` ${left} couldn't be paid that way: pay them by hand.` : ""}${failed ? ` ${failed} failed: check the logs.` : ""}`;
+    const noLock = Number(sp.nolock) || 0;
+    return `Paid ${n} as cashback.${left ? ` ${left} couldn't be paid that way: pay them by hand.` : ""}${noLock ? ` ${noLock} weren't sent: cashback needs Upstash Redis (connect it, or pay by hand).` : ""}${failed ? ` ${failed} failed: check the logs.` : ""}`;
   }
   const base = PAID_MESSAGES[sp.paid ?? ""] ?? "";
   const why = typeof sp.why === "string" && /^[a-zA-Z' ]{1,80}$/.test(sp.why) ? `: ${sp.why}.` : base.endsWith(".") ? "" : ".";
