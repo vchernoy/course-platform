@@ -69,10 +69,12 @@ describe("assetSecurityHeaders", () => {
     const csp = assetSecurityHeaders("/x/assets/chart.SVG")["Content-Security-Policy"];
     assert.ok(csp?.includes("sandbox"));
     assert.ok(csp?.includes("default-src 'none'"));
+    assert.ok(csp?.includes("frame-ancestors 'self'"));
   });
 
-  it("adds nothing for images and PDFs", () => {
-    assert.deepEqual(assetSecurityHeaders("/x/assets/a.png"), {});
-    assert.deepEqual(assetSecurityHeaders("/x/assets/a.pdf"), {});
+  it("only forbids framing by other sites for images and PDFs (#91)", () => {
+    const only = { "Content-Security-Policy": "frame-ancestors 'self'" };
+    assert.deepEqual(assetSecurityHeaders("/x/assets/a.png"), only);
+    assert.deepEqual(assetSecurityHeaders("/x/assets/a.pdf"), only);
   });
 });

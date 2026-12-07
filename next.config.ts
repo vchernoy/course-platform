@@ -11,9 +11,14 @@ const securityHeaders = [
   // No framing by other sites (clickjacking on admin pages, #91). Only frame-ancestors, not a full
   // CSP; X-Frame-Options covers browsers without frame-ancestors. Iframes we embed (videos) are
   // unaffected.
-  { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
   { key: "X-Frame-Options", value: "SAMEORIGIN" },
 ];
+
+// Next.js applies config headers first and a route's own header only when it is not set yet, so a
+// global Content-Security-Policy would replace the sandbox CSP that the asset routes send for SVGs
+// (#88). Those routes set their own CSP (with frame-ancestors) in assetSecurityHeaders.
+const frameAncestors = { key: "Content-Security-Policy", value: "frame-ancestors 'self'" };
+const OWN_CSP_ROUTES = "/((?!api/site-assets/|api/offering-assets/).*)";
 
 const nextConfig: NextConfig = {
   // Route and action authorization uses forbidden() and app/forbidden.tsx.
@@ -37,6 +42,10 @@ const nextConfig: NextConfig = {
       {
         source: "/:path*",
         headers: securityHeaders,
+      },
+      {
+        source: OWN_CSP_ROUTES,
+        headers: [frameAncestors],
       },
     ];
   },
