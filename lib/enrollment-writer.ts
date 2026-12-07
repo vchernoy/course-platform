@@ -166,18 +166,74 @@ export async function writeSubscriberRecord(
 /**
  * Writes a Help-page question (#98) under the first free id of today (n = 1..DAILY_LIMIT), so the
  * daily limit holds without a read. "limit" when all of today's ids are taken.
+ *
+ * In a GitHub source each taken id costs a refused PUT plus a GET, ~20 calls with the token that
+ * records paid enrollments once the limit is reached (#103). So one listing of the month's folder
+ * comes first: ids it shows are skipped, and with all of today's taken it stops there. The listing
+ * only skips ids that exist, so the limit still rests on write-once files (a race or a listing that
+ * fails just means trying ids as before).
  */
 export async function writeQuestion(
   customer: string,
   q: Omit<Question, "id">,
   deps: WriteDeps = {}
 ): Promise<{ result: "created"; question: Question } | { result: "limit" }> {
+  const taken = await takenGitHubFiles(customer, path.posix.dirname(questionPath({ ...q, id: "x" })), deps);
   for (let n = 1; n <= DAILY_LIMIT; n++) {
     const question: Question = { ...q, id: questionId(q.email, q.at, n) };
+    if (taken.has(`${question.id}.yaml`)) continue;
     const body = serializeQuestion(question);
     if ((await writeNewFile(customer, questionPath(question), body, `Question about ${q.offering}`, deps)) === "created") return { result: "created", question };
   }
   return { result: "limit" };
+}
+
+/** GitHub's contents API lists at most this many entries of a folder (sorted by name). */
+const CONTENTS_LIST_MAX = 1000;
+
+/**
+ * File names in one folder of a GitHub enrollments source, read now: one contents listing. A folder
+ * of 1,000 or more entries is cut off by that API (question names start with the date, so today's
+ * would be the ones missing): then the folder's git tree is read instead (its sha from the parent's
+ * listing, then the tree: two more calls, exact up to 100,000 entries). Empty for a folder source
+ * (writes there cost no API calls), a missing folder, or a failed listing: callers use it only to
+ * skip files known to exist.
+ */
+async function takenGitHubFiles(customer: string, dir: string, deps: WriteDeps): Promise<Set<string>> {
+  const source = enrollmentsSource(customer, deps.projectRoot ?? process.cwd());
+  if (!source || source.type === "dir") return new Set();
+  const tokenEnv = source.enrollments?.tokenEnv;
+  const token = tokenEnv ? (deps.env ?? process.env)[tokenEnv]?.trim() : undefined;
+  if (!token) return new Set();
+  const fetchImpl = deps.fetch ?? fetch;
+  const headers = { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "course-platform" };
+  const api = `https://api.github.com/repos/${source.repo}`;
+  const ref = source.ref ? `?ref=${encodeURIComponent(source.ref)}` : "";
+  const contents = async (relative: string): Promise<{ name?: unknown; type?: unknown; sha?: unknown }[] | null> => {
+    const repoPath = source.path ? `${source.path}/${relative}` : relative;
+    const res = await fetchImpl(`${api}/contents/${repoPath.split("/").map(encodeURIComponent).join("/")}${ref}`, { headers, cache: "no-store" });
+    if (!res.ok) return null;
+    const body = await res.json();
+    return Array.isArray(body) ? body : null;
+  };
+  const files = (entries: { name?: unknown; type?: unknown }[]) => new Set(entries.filter((e) => e?.type === "file" && typeof e.name === "string").map((e) => e.name as string));
+  try {
+    const entries = await contents(dir);
+    if (!entries) return new Set();
+    if (entries.length < CONTENTS_LIST_MAX) return files(entries);
+    // Cut off: the folder's own tree lists everything (non-recursive, so only this folder).
+    const partial = files(entries);
+    const parent = await contents(path.posix.dirname(dir));
+    const sha = parent?.find((e) => e?.type === "dir" && e.name === path.posix.basename(dir))?.sha;
+    if (typeof sha !== "string" || !/^[0-9a-f]{40,64}$/.test(sha)) return partial;
+    const res = await fetchImpl(`${api}/git/trees/${sha}`, { headers, cache: "no-store" });
+    if (!res.ok) return partial;
+    const tree = (await res.json()) as { tree?: { path?: unknown; type?: unknown }[]; truncated?: unknown };
+    if (tree.truncated !== false || !Array.isArray(tree.tree)) return partial;
+    return new Set(tree.tree.filter((e) => e?.type === "blob" && typeof e.path === "string").map((e) => e.path as string));
+  } catch {
+    return new Set();
+  }
 }
 
 /** Records a status change of a question (new / answered / closed). */
