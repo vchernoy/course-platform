@@ -50,11 +50,23 @@ export type LiveCheckDeps = {
   now?: number;
 };
 
-export type Overdue = { session: string; paidAt: string; minutes: number };
+/**
+ * `minutes` since the record reached GitHub (its commit, or paidAt if later). `uncertain`: the commit
+ * time could not be read, so `minutes` counts from paidAt and may overstate the delay.
+ */
+export type Overdue = { session: string; paidAt: string; minutes: number; uncertain?: true };
 
 export type CustomerLiveCheck =
   | { customer: string; skipped: string }
-  | { customer: string; listed: number; pending: number; overdue: Overdue[]; error?: string };
+  | {
+      customer: string;
+      listed: number;
+      pending: number;
+      overdue: Overdue[];
+      /** Records missing here beyond the read cap (not checked this run); always alerted. */
+      unchecked?: number;
+      error?: string;
+    };
 
 /** The current UTC month and the one before, as yyyy-mm. */
 export function recentMonths(now: number): string[] {
@@ -82,6 +94,20 @@ export async function checkCustomerEnrollmentsLive(customer: string, deps: LiveC
     const repoPath = source.path ? `${source.path}/${relative}` : relative;
     return `https://api.github.com/repos/${source.repo}/contents/${repoPath.split("/").map(encodeURIComponent).join("/")}${ref}`;
   };
+  /** When the file's latest commit was made (ms), or null when GitHub can't tell. Never throws. */
+  const commitTime = async (relative: string): Promise<number | null> => {
+    const repoPath = source.path ? `${source.path}/${relative}` : relative;
+    const q = `path=${encodeURIComponent(repoPath)}${source.ref ? `&sha=${encodeURIComponent(source.ref)}` : ""}&per_page=1`;
+    try {
+      const res = await fetchImpl(`https://api.github.com/repos/${source.repo}/commits?${q}`, { headers, cache: "no-store" });
+      if (!res.ok) return null;
+      const list = (await res.json()) as { commit?: { committer?: { date?: string } } }[];
+      const ms = Date.parse(Array.isArray(list) ? (list[0]?.commit?.committer?.date ?? "") : "");
+      return Number.isFinite(ms) ? ms : null;
+    } catch {
+      return null;
+    }
+  };
 
   const local = new Set(deps.localSessions(customer));
   const missing: { session: string; file: string }[] = [];
@@ -107,6 +133,7 @@ export async function checkCustomerEnrollmentsLive(customer: string, deps: LiveC
   const overdue: Overdue[] = [];
   let pending = 0;
   let error: string | undefined;
+  // The current month's folder is listed first, so the newest (likeliest still alertable) are read first.
   for (const { session, file } of missing.slice(0, MAX_READS)) {
     try {
       const res = await fetchImpl(url(file), { headers: { ...headers, accept: "application/vnd.github.raw" }, cache: "no-store" });
@@ -121,15 +148,20 @@ export async function checkCustomerEnrollmentsLive(customer: string, deps: LiveC
       }
       const paidMs = typeof paidAt === "string" ? Date.parse(paidAt) : NaN;
       if (!Number.isFinite(paidMs)) throw new Error(`${session} has no valid paidAt`);
-      const age = now - paidMs;
-      if (age >= LIVE_AFTER_MS) overdue.push({ session, paidAt: paidAt as string, minutes: Math.floor(age / 60_000) });
-      else pending++;
+      // Age counts from when the record reached GitHub: paidAt is Stripe's event time, and a webhook
+      // retry can write the record hours later. Looked up only when paidAt alone says overdue. Unknown
+      // commit time → paidAt, marked uncertain (not alerted in frequent mode).
+      const committedMs = now - paidMs >= LIVE_AFTER_MS ? await commitTime(file) : paidMs;
+      const age = now - Math.max(paidMs, committedMs ?? 0);
+      if (age >= LIVE_AFTER_MS) {
+        overdue.push({ session, paidAt: paidAt as string, minutes: Math.floor(age / 60_000), ...(committedMs === null ? { uncertain: true as const } : {}) });
+      } else pending++;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
   }
-  if (missing.length > MAX_READS) error = `${missing.length - MAX_READS} more missing record(s) not checked this run`;
-  return { customer, listed, pending, overdue, ...(error ? { error } : {}) };
+  const unchecked = Math.max(0, missing.length - MAX_READS);
+  return { customer, listed, pending, overdue, ...(unchecked ? { unchecked } : {}), ...(error ? { error } : {}) };
 }
 
 /** Checks every customer in sources.yaml (sequentially; usually one). */
@@ -144,16 +176,23 @@ export function liveCheckAlert(results: readonly CustomerLiveCheck[], mode: Live
   const overdue = results
     .flatMap((r) => ("overdue" in r ? r.overdue.map((o) => ({ ...o, customer: r.customer })) : []))
     .filter((o) => o.minutes * 60_000 < DAILY_WINDOW_END_MS);
-  const due = mode === "daily" ? overdue.length > 0 : overdue.some((o) => o.minutes * 60_000 < FREQUENT_WINDOW_END_MS);
+  // More missing records than one run reads: the pipeline is broken whatever their ages, and the ones
+  // not read could be new stuck payments, so this alerts in both modes.
+  const overflow = results.flatMap((r) => ("unchecked" in r && r.unchecked ? [{ customer: r.customer, missing: r.unchecked + MAX_READS }] : []));
+  const due =
+    overflow.length > 0 || (mode === "daily" ? overdue.length > 0 : overdue.some((o) => !o.uncertain && o.minutes * 60_000 < FREQUENT_WINDOW_END_MS));
   if (!due) return null;
   overdue.sort((a, b) => b.minutes - a.minutes);
-  const shown = overdue.slice(0, 10).map((o) => `${o.customer}/${o.session} (paid ${o.minutes} min ago)`);
+  const shown = overdue.slice(0, 10).map((o) => `${o.customer}/${o.session} (${o.uncertain ? "paid" : "recorded"} ${o.minutes} min ago)`);
   if (overdue.length > shown.length) shown.push(`+${overdue.length - shown.length} more`);
   return {
     title: "Paid enrollment not live yet",
     details: {
       "Missing on the site": String(overdue.length),
       Checkouts: shown.join(", "),
+      "Not checked": overflow.length
+        ? overflow.map((o) => `${o.customer}: ${o.missing} enrollment records are missing from the deployment; only ${MAX_READS} checked`).join("; ")
+        : undefined,
       "What happens":
         "The record is in the users repository but not in the live deployment. The buyer's 6-hour pass works only in the browser they paid in. Check Vercel → Deployments and GitHub → Actions → \"Redeploy when content sources change\" (re-enable it if GitHub disabled it); run it with force to deploy now.",
     },

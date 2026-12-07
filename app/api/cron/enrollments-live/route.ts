@@ -27,7 +27,7 @@ export async function GET(request: Request) {
   const customers = results.map((r) =>
     "skipped" in r
       ? { customer: r.customer, skipped: r.skipped }
-      : { customer: r.customer, listed: r.listed, pending: r.pending, overdue: r.overdue.length, ...(r.error ? { error: r.error } : {}) }
+      : { customer: r.customer, listed: r.listed, pending: r.pending, overdue: r.overdue.length, ...(r.unchecked ? { unchecked: r.unchecked } : {}), ...(r.error ? { error: r.error } : {}) }
   );
   for (const c of customers) console.info(`[enrollments-live] ${JSON.stringify(c)}`);
   const mode = liveCheckMode(new URL(request.url).searchParams.get("mode"));

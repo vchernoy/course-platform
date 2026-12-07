@@ -18,10 +18,16 @@ const paidAt: Record<string, string> = {
 const BASE = "https://api.github.com/repos/acme/users/contents/data/config/enrollments";
 const env = { GITHUB_TOKEN_ENROLLMENTS_ACME: "ghp_writer" };
 
-function github(folders: Record<string, string[]>) {
+/** `committed`: commit time per session (default: its paidAt); "fail" makes the commits API answer 500. */
+function github(folders: Record<string, string[]>, committed: Record<string, string> | "fail" = {}) {
   const calls: string[] = [];
   const f = (async (url: string) => {
     calls.push(url);
+    const c = /\/repos\/acme\/users\/commits\?path=data%2Fconfig%2Fenrollments%2F\d{4}-\d{2}%2F(cs_[^.]+)\.yaml&sha=main&per_page=1$/.exec(url);
+    if (c) {
+      if (committed === "fail") return new Response("", { status: 500 });
+      return Response.json([{ sha: "abc", commit: { committer: { date: committed[c[1]!] ?? paidAt[c[1]!] } } }]);
+    }
     const m = /\/enrollments\/(\d{4}-\d{2})(?:\/(cs_[^.]+)\.yaml)?\?ref=main$/.exec(url);
     if (!m) return new Response("", { status: 500 });
     const [, month, session] = m;
@@ -54,14 +60,16 @@ describe("enrollment live check", () => {
     const gh = github({ "2027-03": [OLD, NEW], "2027-02": [STALE] });
     const results = await checkEnrollmentsLive({ projectRoot: tmp, env, fetch: gh.f, now: NOW, localSessions: () => [STALE] });
     assert.deepEqual(results, [{ customer: "acme", listed: 3, pending: 1, overdue: [{ session: OLD, paidAt: paidAt[OLD], minutes: 50 }] }]);
-    // One listing per folder, and a read only of the two files missing here (not of the present one).
-    assert.equal(gh.calls.length, 4);
+    // One listing per folder, a read of the two files missing here (not of the present one), and a
+    // commit lookup only for the one whose paidAt says overdue.
+    assert.equal(gh.calls.length, 5);
     assert.ok(gh.calls.includes(`${BASE}/2027-03?ref=main`) && gh.calls.includes(`${BASE}/2027-02?ref=main`));
     assert.ok(!gh.calls.some((u) => u.includes(STALE)));
+    assert.equal(gh.calls.filter((u) => u.includes("/commits?")).length, 1);
     for (const mode of ["frequent", "daily"] as const) {
       const alert = liveCheckAlert(results, mode);
       assert.ok(alert, mode);
-      assert.match(alert.details!.Checkouts!, new RegExp(`acme/${OLD} \\(paid 50 min ago\\)`));
+      assert.match(alert.details!.Checkouts!, new RegExp(`acme/${OLD} \\(recorded 50 min ago\\)`));
       assert.ok(!JSON.stringify(alert).includes("@"), "no email in the alert");
     }
   });
@@ -75,6 +83,40 @@ describe("enrollment live check", () => {
     assert.deepEqual(results, [{ customer: "acme", listed: 2, pending: 0, overdue: [] }]);
     assert.equal(liveCheckAlert(results, "frequent"), null);
     assert.equal(liveCheckAlert(results, "daily"), null);
+  });
+
+  it("counts from the commit: an old payment recorded recently by a webhook retry is pending, not alerted", async () => {
+    const recent = new Date(NOW - 20 * 60_000).toISOString();
+    let results = await checkEnrollmentsLive({ projectRoot: tmp, env, fetch: github({ "2027-03": [OLD] }, { [OLD]: recent }).f, now: NOW, localSessions: () => [] });
+    assert.deepEqual(results, [{ customer: "acme", listed: 1, pending: 1, overdue: [] }]);
+    assert.equal(liveCheckAlert(results, "frequent"), null);
+    assert.equal(liveCheckAlert(results, "daily"), null);
+    // Recorded 60 minutes ago, paid 3 days ago: overdue by the commit time, so alerted.
+    const hourAgo = new Date(NOW - 60 * 60_000).toISOString();
+    results = await checkEnrollmentsLive({ projectRoot: tmp, env, fetch: github({ "2027-02": [STALE] }, { [STALE]: hourAgo }).f, now: NOW, localSessions: () => [] });
+    assert.deepEqual(results, [{ customer: "acme", listed: 1, pending: 0, overdue: [{ session: STALE, paidAt: paidAt[STALE], minutes: 60 }] }]);
+    assert.ok(liveCheckAlert(results, "frequent"));
+  });
+
+  it("commit time unknown: falls back to paidAt; daily mode alerts, frequent mode doesn't", async () => {
+    const results = await checkEnrollmentsLive({ projectRoot: tmp, env, fetch: github({ "2027-03": [OLD] }, "fail").f, now: NOW, localSessions: () => [] });
+    assert.deepEqual(results, [{ customer: "acme", listed: 1, pending: 0, overdue: [{ session: OLD, paidAt: paidAt[OLD], minutes: 50, uncertain: true }] }]);
+    assert.equal(liveCheckAlert(results, "frequent"), null);
+    assert.match(liveCheckAlert(results, "daily")!.details!.Checkouts!, new RegExp(`acme/${OLD} \\(paid 50 min ago\\)`));
+  });
+
+  it("more missing records than the read cap: reads the current month first, at most 20, and alerts in both modes", async () => {
+    const many = Array.from({ length: 22 }, (_, i) => `cs_live_d${String(i).padStart(19, "0")}`);
+    for (const s of many) paidAt[s] = new Date(NOW - 10 * 60_000).toISOString(); // all still pending
+    const gh = github({ "2027-03": many, "2027-02": [STALE] });
+    const results = await checkEnrollmentsLive({ projectRoot: tmp, env, fetch: gh.f, now: NOW, localSessions: () => [] });
+    assert.deepEqual(results, [{ customer: "acme", listed: 23, pending: 20, overdue: [], unchecked: 3 }]);
+    assert.ok(!gh.calls.some((u) => u.includes(STALE)), "last month's file is beyond the cap");
+    assert.equal(gh.calls.filter((u) => /cs_live_d\d+\.yaml\?ref=main$/.test(u)).length, 20);
+    for (const mode of ["frequent", "daily"] as const) {
+      assert.equal(liveCheckAlert(results, mode)!.details!["Not checked"], "acme: 23 enrollment records are missing from the deployment; only 20 checked");
+    }
+    for (const s of many) delete paidAt[s];
   });
 
   it("frequent mode alerts while a payment is 45–75 minutes old; daily mode for any overdue in the last 48 h", () => {
