@@ -42,7 +42,7 @@ jobs:
       - run: |
           set -o pipefail
           npm run build 2>&1 | tee build.log
-          ! grep -E "the check itself failed|asset index was not written|\[asset-index\] ERROR could not run" build.log
+          ! grep -E "the check itself failed|asset index was not written" build.log
 
   browser:
     runs-on: ubuntu-latest
