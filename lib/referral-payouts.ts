@@ -19,6 +19,7 @@ import { paymentLock, type PaymentLock } from "@/lib/referral-stats";
 import { stripeClient } from "@/lib/stripe";
 import { platformCheckoutMetadata } from "@/lib/checkout";
 import { loadOffering } from "@/lib/offerings";
+import { canAdminSeeEnrollments } from "@/lib/admin-auth";
 
 export { REWARD_REFUND_KIND } from "@/lib/referral-rewards";
 
@@ -43,7 +44,9 @@ export type PayResult =
   | { result: "pending" }
   | { result: "not-due" }
   | { result: "no-cashback"; reason: string }
-  | { result: "unavailable"; reason: string };
+  | { result: "unavailable"; reason: string }
+  /** No lock shared by the server instances (Upstash Redis): two cashbacks could both be sent. Nothing is paid. */
+  | { result: "no-lock" };
 
 type StripeLike = Pick<Stripe, "checkout" | "paymentIntents" | "refunds">;
 type Deps = {
@@ -54,11 +57,13 @@ type Deps = {
   rewards?: RewardRow[];
   records?: ReturnType<typeof loadAllEnrollmentRecords>;
   settings?: ReferralSettings;
-  /** Runs `fn` while holding a lock on one payment, shared by all server instances; "busy" if taken. */
-  lock?: PaymentLock;
+  /** Runs `fn` while holding a lock on one payment, shared by all server instances; "busy" if taken. Null: none (no Redis). */
+  lock?: PaymentLock | null;
+  /** Whether the acting admin may see this offering's payments (payRewardAsCashback: canAdminSeeEnrollments). */
+  canSee?: (offering: string) => boolean;
 };
 
-type Candidate = { stripeSession: string; paymentIntent: string; room: number; recent: boolean; refunds: Stripe.Refund[] };
+type Candidate = { stripeSession: string; offering: string; paymentIntent: string; room: number; recent: boolean; refunds: Stripe.Refund[] };
 
 /** Every refund of a payment, following Stripe's pages (newest first). */
 async function allRefunds(stripe: StripeLike, paymentIntent: string): Promise<Stripe.Refund[]> {
@@ -98,7 +103,7 @@ async function candidatePayments(stripe: StripeLike, customer: string, records: 
     if (!charge) continue;
     const refunds = await allRefunds(stripe, pi);
     const room = charge.refunded || charge.currency !== row.currency ? 0 : cashbackRoom(charge.amount, charge.amount_refunded);
-    out.push({ stripeSession: r.stripeSession, paymentIntent: pi, room, recent: eligible.has(r.stripeSession), refunds });
+    out.push({ stripeSession: r.stripeSession, offering: r.offering, paymentIntent: pi, room, recent: eligible.has(r.stripeSession), refunds });
   }
   return out;
 }
@@ -181,9 +186,16 @@ async function context(customer: string, referredSession: string, deps: Deps) {
   return { nowMs, settings, row, records: deps.records ?? loadAllEnrollmentRecords(customer), write: deps.write ?? writeReferralPayout, recorded: deps.recorded ?? referralPayoutRecorded };
 }
 
-/** Pays one due reward as cashback, onto the newest of the referrer's payments with room for all of it. */
-export function payRewardAsCashback(customer: string, referredSession: string, deps: Deps = {}): Promise<PayResult> {
-  return oneAtATime(referredSession, deps, () => cashbackInner(customer, referredSession, deps));
+/**
+ * Pays one due reward as cashback, onto the newest of the referrer's payments with room for all of it,
+ * among the courses whose payments `adminEmail` may see (an owner of one course can't refund a payment
+ * of another). Refused without a shared lock (Upstash Redis): two payouts at once could both pay.
+ */
+export function payRewardAsCashback(customer: string, referredSession: string, adminEmail: string | undefined, deps: Deps = {}): Promise<PayResult> {
+  const lock = deps.lock === undefined ? paymentLock() : deps.lock;
+  if (!lock) return Promise.resolve({ result: "no-lock" });
+  const d: Deps = { ...deps, lock, canSee: deps.canSee ?? ((offering) => canAdminSeeEnrollments(adminEmail, offering)) };
+  return oneAtATime(referredSession, d, () => cashbackInner(customer, referredSession, d));
 }
 
 /**
@@ -191,14 +203,17 @@ export function payRewardAsCashback(customer: string, referredSession: string, d
  * instances, so the "already paid?" checks and the payment can't interleave with another payout of it.
  */
 async function oneAtATime(referredSession: string, deps: Deps, fn: () => Promise<PayResult>): Promise<PayResult> {
-  const got = await (deps.lock ?? paymentLock())(`reward:${referredSession}`, () =>
+  const run = () =>
     fn().catch((e: unknown) => {
       // Every payout checks Stripe first (is the referred purchase still paid? any earlier cashback?):
       // the restricted key needs read access for that, also for paying by hand (docs/discounts.md).
       if ((e as { type?: string })?.type === "StripePermissionError") return { result: "unavailable" as const, reason: "the Stripe key needs read access to payments and refunds" };
       throw e;
-    })
-  );
+    });
+  const lock = deps.lock === undefined ? paymentLock() : deps.lock;
+  // Without Redis only marking by hand gets here (cashback is refused before): it sends no money, and
+  // its record is write-once.
+  const got = lock ? await lock(`reward:${referredSession}`, run) : await run();
   return got === "busy" ? { result: "unavailable", reason: "another payout of this reward is running; try again in a minute" } : got;
 }
 
@@ -221,9 +236,14 @@ async function cashbackInner(customer: string, referredSession: string, deps: De
   if (row.status === "void" || !(await referredStillPaid(stripe, customer, row))) return { result: "not-due" };
   // All of it goes against an earlier reward whose purchase was refunded: nothing to send.
   if (row.amountMinor === 0) return recordOffset(customer, row, nowMs, write);
-  const recent = cands.filter((c) => c.recent && c.room >= row.amountMinor);
-  if (!recent.length) return { result: "no-cashback", reason: cands.some((c) => c.recent) ? "no recent payment has room for it" : "no recent platform payment of the referrer's" };
-  const lock = deps.lock ?? paymentLock();
+  // Earlier cashbacks are searched for on all of the referrer's payments (above), so none is missed;
+  // a new one goes only onto a payment of a course whose payments this admin may see.
+  const canSee = deps.canSee ?? (() => false);
+  const visible = cands.filter((c) => c.recent && canSee(c.offering));
+  const recent = visible.filter((c) => c.room >= row.amountMinor);
+  if (!recent.length) return { result: "no-cashback", reason: visible.length ? "no recent payment has room for it" : "no recent platform payment of the referrer's you can see" };
+  const lock = deps.lock;
+  if (!lock) return { result: "no-lock" };
   // One payout at a time per payment, across server instances: two rewards paid at once could
   // otherwise both see the same room and together refund the payment in full.
   let sent: { target: Candidate; refund: Stripe.Refund } | null = null;

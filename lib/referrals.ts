@@ -33,8 +33,26 @@ export function verifyReferralCode(secret: string | null, code: string | undefin
 }
 
 /**
+ * One mailbox, however it is spelled: lowercased, `+tag` dropped from the local part, and for Gmail
+ * (googlemail.com is gmail.com) the dots too. Only for telling the referrer and the buyer apart;
+ * access and everything else keep the address as given.
+ */
+export function canonicalEmailForReferral(email: string): string {
+  const e = email.trim().toLowerCase();
+  const at = e.lastIndexOf("@");
+  if (at <= 0) return e;
+  let local = e.slice(0, at);
+  let domain = e.slice(at + 1);
+  const plus = local.indexOf("+");
+  if (plus >= 0) local = local.slice(0, plus);
+  if (domain === "googlemail.com") domain = "gmail.com";
+  if (domain === "gmail.com") local = local.replace(/\./g, "");
+  return `${local}@${domain}`;
+}
+
+/**
  * Who gets the credit for this purchase: the referrer, unless it's the buyer themselves (same account
- * or same email) or the buyer has been a student of this customer before (referrals bring new people).
+ * or same mailbox: canonicalEmailForReferral) or the buyer has been a student of this customer before (referrals bring new people).
  */
 export function referralCredit(input: {
   referrerUserId: string | null;
@@ -45,7 +63,7 @@ export function referralCredit(input: {
 }): string | null {
   const { referrerUserId: ref } = input;
   if (!ref || ref === input.buyerUserId || input.buyerWasStudent) return null;
-  if (input.referrerEmail && input.referrerEmail.trim().toLowerCase() === input.buyerEmail.trim().toLowerCase()) return null;
+  if (input.referrerEmail && canonicalEmailForReferral(input.referrerEmail) === canonicalEmailForReferral(input.buyerEmail)) return null;
   return ref;
 }
 

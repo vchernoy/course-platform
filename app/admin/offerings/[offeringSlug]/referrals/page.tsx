@@ -31,6 +31,8 @@ const PAID_MESSAGES: Record<string, string> = {
   pending: "Stripe is still processing that cashback; it is recorded once it succeeds. Try again in a few minutes.",
   "not-due": "That reward isn't due (still in the hold, refunded, or not found).",
   "no-cashback": "Couldn't pay it as cashback",
+  "no-lock":
+    "Cashback payouts need Upstash Redis (KV_REST_API_URL / KV_REST_API_TOKEN), so two payouts can't run at once and pay twice. Nothing was paid. Connect Redis, or pay by hand and mark it paid.",
   unavailable: "Paying rewards isn't available right now",
   error: "Something went wrong; nothing was recorded. Check the logs before trying again.",
 };
