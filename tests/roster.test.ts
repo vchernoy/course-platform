@@ -183,7 +183,7 @@ describe("Past students from the previous platform (lib/past-students.ts)", () =
     assert.deepEqual(pick("?via=xl&course=all&status=past&q=olga"), [`${PAST_COURSE}:olga@mail.net`]);
     const csv = rosterCsv(past).trim().split("\n");
     assert.match(csv[0]!, /,past_purchases,unsubscribed$/);
-    assert.match(csv[1]!, /"2022-03-23 Course 370","yes"$/);
+    assert.match(csv[1]!, /"2022-03-23 Course 370 usd","yes"$/);
   });
 
   it("only owners of the whole customer see past students", () => {
@@ -205,5 +205,6 @@ describe("Past students from the previous platform (lib/past-students.ts)", () =
     const mixed = validatePastStudents([{ email: "m@mail.net", purchases: [{ product: "A", date: "2024-01-01", amount: 100, currency: "usd" }, { product: "B", date: "2024-02-01", amount: 100, currency: "eur" }] }, { email: "n@mail.net", purchases: [{ product: "A", date: "2024-01-01", amount: 100 }, { product: "B", date: "2024-02-01", amount: 50, currency: "usd" }] }]).students;
     const rows = buildRoster(input({ past: mixed }));
     assert.deepEqual(rows.map((r) => r.paid), [{ times: 2 }, { amount: 15000, currency: "usd", times: 2 }]);
+    assert.match(rosterCsv(rows), /"2024-01-01 A 100 usd; 2024-02-01 B 100 eur"/);
   });
 });

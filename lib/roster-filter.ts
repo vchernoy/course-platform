@@ -100,7 +100,7 @@ export function rosterCsv(rows: readonly RosterRow[]): string {
         r.members.map((m) => m.email).join(" "),
         r.addedAt ?? "",
         r.addedBy ?? "",
-        (r.purchases ?? []).map((p) => `${p.date} ${p.product}${p.amount !== undefined ? ` ${p.amount}` : ""}`).join("; "),
+        (r.purchases ?? []).map((p) => `${p.date} ${p.product}${p.amount !== undefined ? ` ${p.amount} ${p.currency ?? "usd"}` : ""}`).join("; "),
         r.unsubscribed ? "yes" : "",
       ]
         .map(q)
