@@ -11,5 +11,7 @@ const rows: RosterRow[] = [
   row({ email: "eve@example.com", status: "refunded", refunds: 1, addedAt: "2027-03-05" }),
   row({ email: "fay@example.com", paid: { amount: 48000, currency: "usd", times: 2 }, addedAt: "2027-03-06" }),
   row({ email: "old@example.com", offering: "fall", via: ["file"], status: "expired", until: "2026-12-31" }),
+  row({ email: "ann@example.com", name: "Ann Lee", offering: "past-xl", via: ["xl"], status: "past", paid: { amount: 45000, currency: "usd", times: 2 }, addedAt: "2023-07-07", purchases: [{ product: "Webinar", date: "2023-07-07", amount: 30, currency: "usd" }, { product: "Course, Sep", date: "2024-09-20", amount: 420, currency: "usd" }] }),
+  row({ email: "gus@example.com", name: "Gus Old", offering: "past-xl", via: ["xl"], status: "past", paid: { amount: 37000, currency: "usd", times: 1 }, addedAt: "2022-03-23", purchases: [{ product: "Course, Mar", date: "2022-03-23", amount: 370, currency: "usd" }], unsubscribed: true }),
 ];
-createRoot(document.querySelector("#root")!).render(<StudentsTable rows={rows} current="spring" titles={{ spring: "Spring class", fall: "Fall class" }} initialSearch={window.location.search} />);
+createRoot(document.querySelector("#root")!).render(<StudentsTable rows={rows} current="spring" titles={{ spring: "Spring class", fall: "Fall class", "past-xl": "Past (XL)" }} initialSearch={window.location.search} />);

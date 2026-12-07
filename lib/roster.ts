@@ -4,6 +4,8 @@ import { latestAccessChanges, accessChangeFor } from "@/lib/access-changes";
 import type { CreditEnrollment } from "@/lib/credits";
 import type { EnrollmentRecord, RefundRecord } from "@/lib/enrollment-records";
 import type { Household, Relation } from "@/lib/household";
+import type { PastPurchase, PastStudent } from "@/lib/past-students";
+import { PAST_COURSE } from "@/lib/roster-filter";
 import { normalizeEmail, studentAccessUntil, studentAllowsOffering, type StudentEntry, type StudentsConfig } from "@/lib/students";
 
 /**
@@ -12,10 +14,10 @@ import { normalizeEmail, studentAccessUntil, studentAllowsOffering, type Student
  * page filters in the browser (lib/roster-filter.ts). Pure: the page loads the inputs.
  */
 
-/** How someone got access, in the order shown. "file": a students.yaml row. */
-export const ROSTER_VIA = ["paid", "credit", "manual", "household", "file"] as const;
+/** How someone got access, in the order shown. "file": a students.yaml row; "xl": bought on the previous platform. */
+export const ROSTER_VIA = ["paid", "credit", "manual", "household", "file", "xl"] as const;
 export type RosterVia = (typeof ROSTER_VIA)[number];
-export const ROSTER_STATUS = ["active", "expired", "closed", "refunded"] as const;
+export const ROSTER_STATUS = ["active", "expired", "closed", "refunded", "past"] as const;
 export type RosterStatus = (typeof ROSTER_STATUS)[number];
 
 export type RosterRow = {
@@ -41,7 +43,13 @@ export type RosterRow = {
   addedAt?: string;
   /** The owner who gave access by hand (the first such change). */
   addedBy?: string;
+  /** Past students (PAST_COURSE): what they bought on the previous platform, oldest first. */
+  purchases?: PastPurchase[];
+  /** Past students: unsubscribed from the old mailing list. */
+  unsubscribed?: true;
 };
+
+export { PAST_COURSE, PAST_COURSE_TITLE } from "@/lib/roster-filter";
 
 export type RosterInput = {
   records: readonly (EnrollmentRecord & { refund?: RefundRecord })[];
@@ -53,6 +61,8 @@ export type RosterInput = {
   /** Everyone's access now (lib/students.ts loadStudentsForCustomer). */
   effective: StudentsConfig;
   today: string;
+  /** People who bought on the previous platform (lib/past-students.ts). */
+  past?: readonly PastStudent[];
 };
 
 type Draft = RosterRow & { paidLive: number; paidRefunded: number; householdRefunded: boolean };
@@ -144,6 +154,26 @@ export function buildRoster(input: RosterInput): RosterRow[] {
     const { paidLive: _l, paidRefunded: _r, householdRefunded: _h, ...row } = r;
     row.via.sort((a, b) => ROSTER_VIA.indexOf(a) - ROSTER_VIA.indexOf(b));
     out.push({ ...row, status, ...(until ? { until } : {}) });
+  }
+  // One row per past student: reference only, never access.
+  for (const p of input.past ?? []) {
+    const total = p.purchases.reduce((n, x) => n + (x.amount ?? 0), 0);
+    const currency = p.purchases.find((x) => x.currency)?.currency ?? "usd";
+    out.push({
+      email: normalizeEmail(p.email),
+      ...(p.name ? { name: p.name } : {}),
+      offering: PAST_COURSE,
+      via: ["xl"],
+      status: "past",
+      ...(p.purchases.length ? { paid: { amount: Math.round(total * 100), currency, times: p.purchases.length } } : {}),
+      refunds: 0,
+      discounts: [],
+      codes: [],
+      members: [],
+      ...(p.purchases[0] ? { addedAt: p.purchases[0].date } : {}),
+      purchases: p.purchases,
+      ...(p.unsubscribed ? { unsubscribed: true as const } : {}),
+    });
   }
   return out.sort((a, b) => a.offering.localeCompare(b.offering) || a.email.localeCompare(b.email));
 }

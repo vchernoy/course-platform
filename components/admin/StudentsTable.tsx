@@ -7,6 +7,7 @@ import {
   parseRosterFilters,
   rosterCsv,
   rosterFiltersQuery,
+  PAST_COURSE,
   SPECIAL,
   SPECIAL_LABEL,
   STATUS_LABEL,
@@ -15,13 +16,14 @@ import {
   type Special,
 } from "@/lib/roster-filter";
 
-const VIAS: RosterVia[] = ["paid", "credit", "manual", "household", "file"];
-const STATUSES: RosterStatus[] = ["active", "expired", "closed", "refunded"];
+const VIAS: RosterVia[] = ["paid", "credit", "manual", "household", "file", "xl"];
+const STATUSES: RosterStatus[] = ["active", "expired", "closed", "refunded", "past"];
 const STATUS_CLASS: Record<RosterStatus, string> = {
   active: "bg-emerald-50 text-emerald-900 border-emerald-200",
   expired: "bg-zinc-100 text-zinc-700 border-zinc-200",
   closed: "bg-zinc-100 text-zinc-700 border-zinc-300",
   refunded: "bg-amber-50 text-amber-900 border-amber-200",
+  past: "bg-sky-50 text-sky-900 border-sky-200",
 };
 
 function money(minor: number | undefined, currency = "usd"): string {
@@ -71,6 +73,11 @@ export function StudentsTable({ rows, current, titles, initialSearch = "" }: { r
     if (q !== window.location.search) window.history.replaceState(null, "", `${window.location.pathname}${q}${window.location.hash}`);
   }, [f, current]);
 
+  // Past students only have the status "Past": choosing their course shows it too.
+  const withPast = (n: RosterFilters): RosterFilters => {
+    const pastChosen = n.course === "all" ? rows.some((r) => r.offering === PAST_COURSE) : n.course.includes(PAST_COURSE);
+    return pastChosen && n.status.length && !n.status.includes("past") ? { ...n, status: [...n.status, "past"] } : n;
+  };
   const shown = useMemo(() => filterRoster(rows, f), [rows, f]);
   const offerings = useMemo(() => [...new Set([current, ...rows.map((r) => r.offering)])], [rows, current]);
   const manyCourses = f.course === "all" || f.course.length > 1;
@@ -88,7 +95,7 @@ export function StudentsTable({ rows, current, titles, initialSearch = "" }: { r
     <div data-students-table>
       <div className="space-y-2 rounded-xl border border-zinc-200 bg-white p-3">
         <Group label="Course">
-          <Chip on={f.course === "all"} onClick={() => setF({ ...f, course: f.course === "all" ? [current] : "all" })}>
+          <Chip on={f.course === "all"} onClick={() => setF(withPast({ ...f, course: f.course === "all" ? [current] : "all" }))}>
             All courses
           </Chip>
           {offerings.map((o) => (
@@ -97,7 +104,7 @@ export function StudentsTable({ rows, current, titles, initialSearch = "" }: { r
               on={f.course !== "all" && f.course.includes(o)}
               onClick={() => {
                 const next = toggle(f.course === "all" ? [] : f.course, o);
-                setF({ ...f, course: next.length ? next : [current] });
+                setF(withPast({ ...f, course: next.length ? next : [current] }));
               }}
             >
               {titles[o] ?? o}
@@ -190,8 +197,22 @@ export function StudentsTable({ rows, current, titles, initialSearch = "" }: { r
                 <td className="whitespace-nowrap px-3 py-2 text-zinc-700">{r.until ?? (r.status === "active" ? "no end" : "")}</td>
                 <td className="whitespace-nowrap px-3 py-2 text-zinc-700">
                   {r.paid ? money(r.paid.amount, r.paid.currency) : "—"}
-                  {r.paid && r.paid.times > 1 ? <div className="text-xs text-amber-700">paid {r.paid.times}×</div> : null}
+                  {r.paid && r.paid.times > 1 && r.offering !== PAST_COURSE ? <div className="text-xs text-amber-700">paid {r.paid.times}×</div> : null}
                   {r.refunds ? <div className="text-xs text-amber-700">{r.refunds} refunded</div> : null}
+                  {r.purchases?.length ? (
+                    <details className="text-xs text-zinc-600">
+                      <summary className="cursor-pointer">{r.purchases.length === 1 ? "1 purchase" : `${r.purchases.length} purchases`}</summary>
+                      <ul className="mt-1 space-y-0.5">
+                        {r.purchases.map((p, i) => (
+                          <li key={i} className="whitespace-normal">
+                            {p.date} · {p.product}
+                            {p.amount !== undefined ? ` · ${money(Math.round(p.amount * 100), p.currency)}` : ""}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  ) : null}
+                  {r.unsubscribed ? <div className="text-xs text-zinc-500">unsubscribed</div> : null}
                 </td>
                 <td className="px-3 py-2 text-xs text-zinc-700">{[...r.discounts, ...r.codes.filter((c) => !r.discounts.includes(c))].join(", ")}</td>
                 <td className="px-3 py-2 text-xs text-zinc-700">

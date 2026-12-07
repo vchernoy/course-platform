@@ -5,21 +5,26 @@ import type { RosterRow, RosterStatus, RosterVia } from "@/lib/roster";
  * `course` (offering slugs, or "all"), `via`, `status`, `has`, `q`. Within one group any chip
  * matches (OR); groups combine with AND. Browser-safe: no server imports.
  */
-export const SPECIAL = ["discount", "household", "member", "twice"] as const;
+/** The table's "course" for people who bought on the previous platform (not a real offering). */
+export const PAST_COURSE = "past-xl";
+export const PAST_COURSE_TITLE = "Past (XL)";
+
+export const SPECIAL = ["discount", "household", "member", "twice", "notnew"] as const;
 export type Special = (typeof SPECIAL)[number];
 export const SPECIAL_LABEL: Record<Special, string> = {
   discount: "With a discount or code",
   household: "Has household members",
   member: "Is a household member",
   twice: "Paid twice",
+  notnew: "Not in any new course",
 };
-export const VIA_LABEL: Record<RosterVia, string> = { paid: "Paid", credit: "Credit", manual: "Added by hand", household: "Household", file: "students.yaml" };
-export const STATUS_LABEL: Record<RosterStatus, string> = { active: "Active", expired: "Expired", closed: "Closed", refunded: "Refunded" };
+export const VIA_LABEL: Record<RosterVia, string> = { paid: "Paid", credit: "Credit", manual: "Added by hand", household: "Household", file: "students.yaml", xl: "XL (past)" };
+export const STATUS_LABEL: Record<RosterStatus, string> = { active: "Active", expired: "Expired", closed: "Closed", refunded: "Refunded", past: "Past" };
 
 export type RosterFilters = { course: string[] | "all"; via: RosterVia[]; status: RosterStatus[]; has: Special[]; q: string };
 
-const VIAS: readonly string[] = ["paid", "credit", "manual", "household", "file"];
-const STATUSES: readonly string[] = ["active", "expired", "closed", "refunded"];
+const VIAS: readonly string[] = ["paid", "credit", "manual", "household", "file", "xl"];
+const STATUSES: readonly string[] = ["active", "expired", "closed", "refunded", "past"];
 
 /** Filters from a query string; the defaults are this offering and active students. */
 export function parseRosterFilters(search: string, current: string): RosterFilters {
@@ -48,28 +53,31 @@ export function rosterFiltersQuery(f: RosterFilters, current: string): string {
   return s ? `?${s}` : "";
 }
 
-function hasSpecial(r: RosterRow, s: Special): boolean {
+function hasSpecial(r: RosterRow, s: Special, inNew: ReadonlySet<string>): boolean {
+  if (s === "notnew") return !inNew.has(r.email);
   if (s === "discount") return r.discounts.length > 0 || r.codes.length > 0;
   if (s === "household") return r.members.length > 0;
   if (s === "member") return !!r.householdOf;
-  return (r.paid?.times ?? 0) > 1;
+  return r.offering !== PAST_COURSE && (r.paid?.times ?? 0) > 1;
 }
 
 export function filterRoster(rows: readonly RosterRow[], f: RosterFilters): RosterRow[] {
   const q = f.q.trim().toLowerCase();
+  // Everyone with a row in a course on this platform, whatever its status.
+  const inNew = new Set(rows.filter((r) => r.offering !== PAST_COURSE).map((r) => r.email));
   return rows.filter(
     (r) =>
       (f.course === "all" || f.course.includes(r.offering)) &&
       (!f.via.length || r.via.some((v) => f.via.includes(v))) &&
       (!f.status.length || f.status.includes(r.status)) &&
-      (!f.has.length || f.has.some((s) => hasSpecial(r, s))) &&
+      (!f.has.length || f.has.some((s) => hasSpecial(r, s, inNew))) &&
       (!q || r.email.includes(q) || (r.name ?? "").toLowerCase().includes(q) || (r.householdOf ?? "").includes(q))
   );
 }
 
 /** The filtered rows as CSV for a spreadsheet; every field quoted, formula-looking cells defused. */
 export function rosterCsv(rows: readonly RosterRow[]): string {
-  const head = ["email", "name", "course", "how", "status", "access_until", "paid", "currency", "times_paid", "refunds", "discounts", "codes", "household_of", "relation", "household_members", "added", "added_by"];
+  const head = ["email", "name", "course", "how", "status", "access_until", "paid", "currency", "times_paid", "refunds", "discounts", "codes", "household_of", "relation", "household_members", "added", "added_by", "past_purchases", "unsubscribed"];
   const q = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`;
   const out = [head.join(",")];
   for (const r of rows) {
@@ -92,6 +100,8 @@ export function rosterCsv(rows: readonly RosterRow[]): string {
         r.members.map((m) => m.email).join(" "),
         r.addedAt ?? "",
         r.addedBy ?? "",
+        (r.purchases ?? []).map((p) => `${p.date} ${p.product}${p.amount !== undefined ? ` ${p.amount}` : ""}`).join("; "),
+        r.unsubscribed ? "yes" : "",
       ]
         .map(q)
         .join(",")

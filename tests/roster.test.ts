@@ -5,6 +5,8 @@ import type { EnrollmentRecord, RefundRecord } from "../lib/enrollment-records";
 import { foldHousehold, householdHostKey, type HouseholdEvent } from "../lib/household";
 import { buildRoster, rosterVisibleTo, type RosterInput } from "../lib/roster";
 import { validateAdminsContent } from "../lib/admins";
+import { validatePastStudents } from "../lib/past-students";
+import { PAST_COURSE } from "../lib/roster-filter";
 import { filterRoster, parseRosterFilters, rosterCsv, rosterFiltersQuery } from "../lib/roster-filter";
 import { mergeStudentsConfigs } from "../lib/students";
 
@@ -126,7 +128,7 @@ describe("Students filters (lib/roster-filter.ts)", () => {
     const lines = csv.trim().split("\n");
     assert.equal(lines.length, 2);
     assert.match(lines[0]!, /^email,name,course,how,status/);
-    assert.match(lines[1]!, /^"ann@mail.net","Ann Lee","c","paid","active","","480.00","usd","1","0","","FRIENDS","","","bob@mail.net","2027-03-01",""$/);
+    assert.match(lines[1]!, /^"ann@mail.net","Ann Lee","c","paid","active","","480.00","usd","1","0","","FRIENDS","","","bob@mail.net","2027-03-01","","",""$/);
     const evil = rosterCsv([{ ...rows[0]!, name: "=HYPERLINK(1)" }]);
     assert.match(evil, /"'=HYPERLINK\(1\)"/);
   });
@@ -148,5 +150,51 @@ describe("Students roster: who sees which rows", () => {
     assert.deepEqual(seen("c-owner@x.com"), ["c"]); // editor of d: no student data
     assert.deepEqual(seen("editor@x.com"), []);
     assert.deepEqual(seen(undefined), []);
+  });
+});
+
+describe("Past students from the previous platform (lib/past-students.ts)", () => {
+  const { students, skipped } = validatePastStudents([
+    { email: " Olga@Mail.net ", name: "Olga V", purchases: [{ product: "Course, Sep", date: new Date("2024-09-20T00:00:00Z"), amount: 420, currency: "USD" }, { product: "Webinar", date: "2023-07-07", amount: 30 }], unsubscribed: false },
+    { email: "gone@mail.net", purchases: [{ product: "Course", date: "2022-03-23", amount: 370 }, { product: "", date: "2022-01-01" }, { product: "x", date: "soon" }], unsubscribed: true },
+    { email: "not an email" },
+    "junk",
+  ]);
+
+  it("validates: normal emails, dates sorted, bad entries and purchases skipped", () => {
+    assert.equal(skipped, 2);
+    assert.deepEqual(students[0], { email: "olga@mail.net", name: "Olga V", purchases: [{ product: "Webinar", date: "2023-07-07", amount: 30 }, { product: "Course, Sep", date: "2024-09-20", amount: 420, currency: "usd" }] });
+    assert.deepEqual(students[1], { email: "gone@mail.net", purchases: [{ product: "Course", date: "2022-03-23", amount: 370 }], unsubscribed: true });
+    assert.deepEqual(validatePastStudents(null), { students: [], skipped: 0 });
+  });
+
+  it("one row each in the Past course: status Past, total paid, purchases; hidden by default; 'not in any new course'", () => {
+    const rows = buildRoster(input({ past: students, records: [pay({ email: "olga@mail.net" })], effective: { students: [{ email: "olga@mail.net", offerings: ["c"] }] } }));
+    const past = rows.filter((r) => r.offering === PAST_COURSE);
+    assert.deepEqual(past.map((r) => [r.email, r.via, r.status, r.paid, r.addedAt, r.purchases?.length, r.unsubscribed]), [
+      ["gone@mail.net", ["xl"], "past", { amount: 37000, currency: "usd", times: 1 }, "2022-03-23", 1, true],
+      ["olga@mail.net", ["xl"], "past", { amount: 45000, currency: "usd", times: 2 }, "2023-07-07", 2, undefined],
+    ]);
+    const pick = (search: string) => filterRoster(rows, parseRosterFilters(search, "c")).map((r) => `${r.offering}:${r.email}`);
+    assert.deepEqual(pick(""), ["c:olga@mail.net"]);
+    assert.deepEqual(pick(`?course=${PAST_COURSE}&status=past`), [`${PAST_COURSE}:gone@mail.net`, `${PAST_COURSE}:olga@mail.net`]);
+    assert.deepEqual(pick(`?course=${PAST_COURSE}&status=past&has=notnew`), [`${PAST_COURSE}:gone@mail.net`]); // Olga is in course c already
+    assert.deepEqual(pick(`?course=${PAST_COURSE}&status=past&has=twice`), []); // several old purchases aren't a repeat payment
+    assert.deepEqual(pick("?via=xl&course=all&status=past&q=olga"), [`${PAST_COURSE}:olga@mail.net`]);
+    const csv = rosterCsv(past).trim().split("\n");
+    assert.match(csv[0]!, /,past_purchases,unsubscribed$/);
+    assert.match(csv[1]!, /"2022-03-23 Course 370","yes"$/);
+  });
+
+  it("only owners of the whole customer see past students", () => {
+    const rows = buildRoster(input({ past: students }));
+    const config = validateAdminsContent({
+      admins: [
+        { email: "all@x.com", assignments: [{ role: "owner", scope: { type: "platform" } }] },
+        { email: "c-owner@x.com", assignments: [{ role: "owner", scope: { type: "offering", slug: "c" } }] },
+      ],
+    });
+    assert.equal(rosterVisibleTo(rows, config, "all@x.com").length, 2);
+    assert.equal(rosterVisibleTo(rows, config, "c-owner@x.com").length, 0);
   });
 });
