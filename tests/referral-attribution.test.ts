@@ -173,10 +173,32 @@ describe("referral settings (config/referrals.yaml)", () => {
     assert.equal(maySharePolicy(s, { ...r, share: "anyone" }, { email: "gone@mail.net", enrolledThis: false, enrolledAny: false }), false);
   });
 
+  it("shareGroups and notNewGroups: parsed, merged, top level only", () => {
+    const s = validateReferralSettings({ shareGroups: ["xl-course-students"], notNewGroups: ["xl-course-students", "xl-all-buyers"] });
+    assert.deepEqual(s.shareGroups, ["xl-course-students"]);
+    assert.deepEqual(s.notNewGroups, ["xl-course-students", "xl-all-buyers"]);
+    assert.deepEqual(validateReferralSettings(undefined).shareGroups, []);
+    assert.throws(() => validateReferralSettings({ shareGroups: "xl" }), /shareGroups must be a list/);
+    assert.throws(() => validateReferralSettings({ notNewGroups: ["Bad Name"] }), /notNewGroups\[0\]/);
+    assert.throws(() => validateReferralSettings({ offerings: { spring: { shareGroups: ["x"] } } }), /only be set at the top level/);
+    const m = mergeReferralSettings([parseReferralSettingsFile({ shareGroups: ["a"] }), parseReferralSettingsFile({ shareGroups: ["a", "b"] })]);
+    assert.deepEqual(m.shareGroups, ["a", "b"]);
+  });
+
+  it("a share group member shares like a promoter; disabled still wins", () => {
+    const s = validateReferralSettings({ disabled: ["gone@mail.net"] });
+    const r = rulesFor(s, "spring");
+    assert.equal(maySharePolicy(s, r, { email: "alum@mail.net", enrolledThis: false, enrolledAny: false, inShareGroup: true }), true);
+    assert.equal(maySharePolicy(s, r, { email: "alum@mail.net", enrolledThis: false, enrolledAny: false }), false);
+    assert.equal(maySharePolicy(s, { ...r, share: "approved" }, { email: "alum@mail.net", enrolledThis: false, enrolledAny: false, inShareGroup: true }), true);
+    assert.equal(maySharePolicy(s, r, { email: "gone@mail.net", enrolledThis: true, enrolledAny: true, inShareGroup: true }), false);
+  });
+
   it("which buyers count", () => {
     const r = rulesFor(DEFAULT_REFERRAL_SETTINGS, "spring");
     assert.equal(buyerEligible(r, { hadThisCourse: false, createdAtMs: 0 }, 100), true, "an older account, new to this course");
     assert.equal(buyerEligible(r, { hadThisCourse: true, createdAtMs: 0 }, 100), false);
+    assert.equal(buyerEligible(r, { hadThisCourse: false, createdAtMs: 0, inNotNewGroup: true }, 100), false, "a past student is not new");
     const strict = { ...r, eligible: "newAccounts" as const };
     assert.equal(buyerEligible(strict, { hadThisCourse: false, createdAtMs: 50_000 }, 100), false, "signed up before the click");
     assert.equal(buyerEligible(strict, { hadThisCourse: false, createdAtMs: 200_000 }, 100), true);

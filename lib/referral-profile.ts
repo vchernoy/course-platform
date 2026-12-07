@@ -31,6 +31,7 @@ import {
 import { recordSignup, statsStore } from "@/lib/referral-stats";
 import { rateAt, REFERRAL_DISCOUNT_ID } from "@/lib/referral-rewards";
 import type { DiscountRule } from "@/lib/discounts";
+import { groupsForEmail, loadDiscountsForCustomer } from "@/lib/discounts-load";
 
 export function loadReferralSettings(customer: string): ReferralSettings {
   return mergeReferralSettings(customerConfigFiles(customer, "referrals.yaml").map((f) => parseReferralSettingsFile(yaml.parse(readContentFile(f)))));
@@ -57,9 +58,20 @@ export function personCourses(customer: string, offering: string, person: { emai
   };
 }
 
+/** Whether this email is in any of these groups of config/discounts.yaml (loaded only when needed). */
+export function inAnyDiscountGroup(customer: string, email: string | null, groups: readonly string[]): boolean {
+  if (!email || groups.length === 0) return false;
+  const mine = groupsForEmail(customer, email, loadDiscountsForCustomer(customer));
+  return groups.some((g) => mine.has(g));
+}
+
 /** Whether this user's link counts for this course now. */
 export function mayShare(customer: string, offering: string, person: { email: string | null; userId: string }, settings = loadReferralSettings(customer)): boolean {
-  return maySharePolicy(settings, rulesFor(settings, offering), { email: person.email, ...personCourses(customer, offering, person) });
+  return maySharePolicy(settings, rulesFor(settings, offering), {
+    email: person.email,
+    ...personCourses(customer, offering, person),
+    inShareGroup: inAnyDiscountGroup(customer, person.email, settings.shareGroups),
+  });
 }
 
 type ClerkUserLike = { id: string; createdAt: number; privateMetadata: unknown };
@@ -182,7 +194,11 @@ export async function referrerForPurchase(
       referrerEmail,
       buyerUserId: buyer.userId,
       buyerEmail: buyer.email,
-      buyerWasStudent: !buyerEligible(rules, { hadThisCourse, createdAtMs: buyer.createdAtMs }, touch.at),
+      buyerWasStudent: !buyerEligible(
+        rules,
+        { hadThisCourse, createdAtMs: buyer.createdAtMs, inNotNewGroup: inAnyDiscountGroup(customer, buyer.email, settings.notNewGroups) },
+        touch.at
+      ),
     });
   } catch {
     return null; // deleted referrer, bad settings file, Clerk unreachable: no credit
