@@ -98,7 +98,7 @@ function renderVideo(props: VideoPlayerProps, scope: SigningScope) {
     const id = String(props.videoId ?? "").trim();
     if (!YOUTUBE_ID_RE.test(id)) {
       return (
-        <div className="my-8 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+        <div data-content-error="VideoPlayer" className="my-8 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
           YouTube video needs the 11-character <code className="font-mono">videoId</code>.
         </div>
       );
@@ -115,7 +115,7 @@ function renderVideo(props: VideoPlayerProps, scope: SigningScope) {
           {props.title ? (
             <figcaption className="mb-2 text-sm font-medium text-zinc-800">{props.title}</figcaption>
           ) : null}
-          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          <div data-content-error="VideoPlayer" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
             Cloudflare Stream needs a non-empty <code className="font-mono">playbackId</code>. Set it in
             MDX (<code className="font-mono">VideoPlayer</code> direct mode) or under{" "}
             <code className="font-mono">videos.yaml</code> for that asset id.
@@ -129,7 +129,7 @@ function renderVideo(props: VideoPlayerProps, scope: SigningScope) {
     const videoId = String(props.videoId ?? "").trim().toLowerCase();
     if (!isValidBunnyLibraryId(libraryId) || !isValidBunnyVideoId(videoId)) {
       return (
-        <div className="my-8 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+        <div data-content-error="VideoPlayer" className="my-8 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
           Bunny video needs a numeric <code className="font-mono">libraryId</code> and the video GUID as{" "}
           <code className="font-mono">videoId</code> (in <code className="font-mono">videos.yaml</code> or the MDX
           props).
@@ -197,7 +197,7 @@ export function createLessonVideoPlayer(videos: CourseVideoMap, offeringSlug?: s
       const row = videos[assetId];
       if (!row) {
         return (
-          <div className="my-8 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          <div data-content-error="VideoPlayer" className="my-8 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
             Unknown video <code className="font-mono">{assetId}</code>. Add{" "}
             <code className="font-mono">videos.{assetId}</code> in{" "}
             <code className="font-mono">content/offerings/&lt;slug&gt;/videos.yaml</code>.

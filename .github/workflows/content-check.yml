@@ -1,0 +1,96 @@
+name: Content check
+
+# Reusable: content repositories call this on their pull requests, so a broken lesson, offering.yaml
+# field or active-md calculator is caught before it merges (the production build only reports
+# content problems; it never stops a deploy for them). See docs/content-sources.md, "Checking
+# content on pull requests".
+#
+# It checks out this platform (public) and the calling repository, points the platform at that
+# checkout with a one-source config/sources.yaml (a `dir:` source), and runs `npm run check:content`
+# (lib/content-check.ts). No secrets: the caller's own checkout gives its files, and the users
+# (students) repository isn't needed.
+#
+# A content repository adds .github/workflows/content-check.yml:
+#
+#   on:
+#     pull_request:
+#   permissions:
+#     contents: read
+#   jobs:
+#     content:
+#       uses: vchernoy/course-platform/.github/workflows/content-check.yml@main
+
+on:
+  workflow_call:
+    inputs:
+      path:
+        description: "Subfolder of the repository that holds config/ and content/ (the source's `path:` in sources.yaml)"
+        type: string
+        default: ""
+      customer:
+        description: "Customer id shown in messages (default: the repository owner)"
+        type: string
+        default: ""
+      platform-ref:
+        description: "Branch or tag of the platform to check with"
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  check-content:
+    name: Check content
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the platform
+        uses: actions/checkout@v4
+        with:
+          repository: vchernoy/course-platform
+          ref: ${{ inputs.platform-ref }}
+          path: platform
+          persist-credentials: false
+
+      # In a reusable workflow `github` is the caller's context: this is the pull request's code.
+      - name: Check out the content under review
+        uses: actions/checkout@v4
+        with:
+          path: content-under-check
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: platform/package-lock.json
+
+      - name: Install the platform
+        working-directory: platform
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Use only the content under review
+        working-directory: platform
+        env:
+          CUSTOMER: ${{ inputs.customer || github.repository_owner }}
+          SOURCE_PATH: ${{ inputs.path }}
+        run: |
+          customer=$(printf '%s' "$CUSTOMER" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9' '-' | sed -E 's/-+/-/g; s/^-//; s/-$//')
+          [ -n "$customer" ] || customer=content
+          case "$SOURCE_PATH" in
+            /*|*..*|*[!A-Za-z0-9_./-]*) echo "::error::path must be a relative folder inside the repository"; exit 1 ;;
+          esac
+          {
+            echo "customers:"
+            echo "  - id: $customer"
+            echo "    sources:"
+            echo "      - dir: ../content-under-check"
+            echo "        id: under-review"
+            if [ -n "$SOURCE_PATH" ]; then echo "        path: \"$SOURCE_PATH\""; fi
+          } > config/sources.yaml
+          cat config/sources.yaml
+
+      - name: Check every offering and site
+        working-directory: platform
+        run: npm run check:content

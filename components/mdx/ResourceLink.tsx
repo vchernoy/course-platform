@@ -7,7 +7,7 @@ export type ResourceLinkMdxProps = { assetId: string };
 
 function amberBox(children: ReactNode) {
   return (
-    <div className="my-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+    <div data-content-error="ResourceLink" className="my-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
       {children}
     </div>
   );

@@ -1,0 +1,250 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { checkContent, formatProblem, needsRequest, withoutTitleHeading } from "../lib/content-check";
+
+// <NotifyMe> awaits Clerk's auth(); the tests decide what it does (the real one needs a request).
+const { auth } = vi.hoisted(() => ({ auth: vi.fn() }));
+vi.mock("@clerk/nextjs/server", async (orig) => ({ ...(await orig<object>()), auth }));
+
+/**
+ * lib/content-check.ts on a temp project (config/sources.yaml with one folder source), like
+ * tests/config-check.test.ts. Each broken file must be reported with its customer, item and file.
+ */
+let project: string;
+let cwd: { mockRestore: () => void };
+
+const put = (rel: string, body: string) => {
+  const file = path.join(project, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body, "utf8");
+};
+const course = (rel: string, body: string) => put(`repo/content/offerings/course/${rel}`, body);
+const site = (rel: string, body: string) => put(`repo/content/sites/blog/${rel}`, body);
+
+const OFFERING = `title: Course
+format: course
+modules:
+  - slug: module-1
+    title: One
+    lessons:
+      - slug: intro
+        title: Intro
+      - slug: calc
+        title: Calculator
+`;
+const CALC = "````active-md\n```calc\ninput years = 10\nfv = 1000 * 1.05 ^ years\n```\n\nYears: :edit{input=years}\n\nValue: :value[fv]{format=fixed:2}\n````\n";
+const SELFTEST = "```selftest\nquestions:\n  - question: Two plus two?\n    choices: [Three, Four]\n    answer: Four\n```\n";
+
+async function lines() {
+  const report = await checkContent();
+  return { report, lines: report.problems.map((p) => `${p.level} ${formatProblem(p)}`) };
+}
+
+beforeEach(() => {
+  project = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "content-check-")));
+  cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  put("config/sources.yaml", "customers:\n  - id: acme\n    sources:\n      - dir: repo\n");
+  course("offering.yaml", OFFERING);
+  course("module-1/intro.mdx", "# Intro\n\nHello <Callout type=\"tip\">Note</Callout>\n");
+  course("module-1/calc.mdx", `Some text.\n\n${CALC}\n${SELFTEST}`);
+  course("assets/savings.md", "```calc\ninput x = 2\ny = x * 3\n```\n\n:value[y]\n");
+  site("site.yaml", "title: Blog\nvisibility: public\nnavigation:\n  - title: Home\n    page: index\n");
+  site("pages/index.mdx", `Welcome.\n\n${CALC}`);
+});
+
+afterEach(() => {
+  cwd.mockRestore();
+  fs.rmSync(project, { recursive: true, force: true });
+});
+
+describe("content check (lib/content-check.ts)", () => {
+  it("good content passes, and everything is counted", async () => {
+    const { report, lines: found } = await lines();
+    expect(found).toEqual([]);
+    expect(report.counts).toMatchObject({ customers: 1, offerings: 1, lessons: 2, sites: 1, pages: 1, calculators: 2, selfTests: 1, errors: 0, warnings: 0 });
+  });
+
+  it("broken MDX in a lesson", async () => {
+    course("module-1/intro.mdx", "# Intro\n\nText\n\n<Callout type=\"tip\">\nnever closed\n");
+    const { lines: found } = await lines();
+    expect(found).toHaveLength(1);
+    // The page drops the leading "# Intro"; the line number still matches the file.
+    expect(found[0]).toMatch(/^error acme\/course\/module-1\/intro\.mdx: MDX does not compile: .*closing tag for `<Callout>` \(5:1/);
+  });
+
+  it("a broken active-md calculator, with its line in the lesson file", async () => {
+    course("module-1/calc.mdx", `Some text.\n\n${CALC.replace("1000 * 1.05", "1000 * rate")}`);
+    const { lines: found } = await lines();
+    expect(found[0]).toBe('error acme/course/module-1/calc.mdx: active-md block at line 3: unknown name "rate" (page line 6)');
+  });
+
+  it("a bad offering.yaml field", async () => {
+    course("offering.yaml", OFFERING.replace("format: course", "format: seminar"));
+    const { lines: found } = await lines();
+    expect(found).toEqual(['error acme/course/offering.yaml: "format" must be one of: course | webinar | workshop | mini-course']);
+  });
+
+  it("a broken self-test, a missing <ActiveDocument> file and an unknown component", async () => {
+    course("module-1/calc.mdx", `${SELFTEST.replace("answer: Four", "answer: Five")}\n<ActiveDocument source="../assets/missing.md" />\n`);
+    course("module-1/intro.mdx", "Hello <NoSuchThing />\n");
+    const { lines: found } = await lines();
+    expect(found).toEqual([
+      expect.stringMatching(/^error acme\/course\/module-1\/intro\.mdx: page fails to render: .*NoSuchThing/),
+      expect.stringMatching(/^error acme\/course\/module-1\/calc\.mdx: selftest block at line 1: /),
+      expect.stringMatching(/^error acme\/course\/module-1\/calc\.mdx: <ActiveDocument source="\.\.\/assets\/missing\.md"> at line 8: could not load the file/),
+    ]);
+  });
+
+  it("an <ActiveDocument> file with a broken calculator", async () => {
+    course("module-1/calc.mdx", '<ActiveDocument source="../assets/savings.md" />\n');
+    course("assets/savings.md", "```calc\ny = nothing * 3\n```\n");
+    const { lines: found } = await lines();
+    expect(found).toEqual(['error acme/course/module-1/calc.mdx: <ActiveDocument source="../assets/savings.md"> at line 1: unknown name "nothing" (file line 2)']);
+  });
+
+  it("components' own error boxes: unknown video, unknown resource, missing glossary term", async () => {
+    course("videos.yaml", "videos:\n  intro:\n    provider: youtube\n    videoId: dQw4w9WgXcQ\n");
+    course("module-1/intro.mdx", '<VideoPlayer assetId="intro" />\n\n<VideoPlayer assetId="nope" />\n\n<ResourceLink assetId="missing-sheet" />\n');
+    course("module-1/calc.mdx", "We cover <Term>ETF</Term> later.\n");
+    const { report, lines: found } = await lines();
+    expect(found).toEqual([
+      "error acme/course/module-1/intro.mdx: VideoPlayer shows an error box: Unknown video nope. Add videos.nope in content/offerings/<slug>/videos.yaml.",
+      "error acme/course/module-1/intro.mdx: ResourceLink shows an error box: Unknown resource missing-sheet. Add resources.missing-sheet in content/offerings/<slug>/resources.yaml.",
+      "warning acme/course/module-1/calc.mdx: <Term>ETF</Term> is not in glossary.yaml (shown as plain text)",
+    ]);
+    expect(report.counts.errors).toBe(2);
+  });
+
+  it("an invalid <Quiz> (its role=note fallback box)", async () => {
+    course("module-1/intro.mdx", '<Quiz question="Two plus two?" choices="not json" answer="0" />\n');
+    const { lines: found } = await lines();
+    expect(found).toEqual([expect.stringMatching(/^error acme\/course\/module-1\/intro\.mdx: Quiz shows an error box: Quiz could not load: use a JSON array string for choices/)]);
+    // A valid quiz passes.
+    course("module-1/intro.mdx", '<Quiz question="Two plus two?" choices=\'["Three","Four"]\' answer="1" />\n');
+    expect((await lines()).lines).toEqual([]);
+  });
+
+  it("a video player with a bad YouTube id (MDX props)", async () => {
+    course("module-1/intro.mdx", '<VideoPlayer provider="youtube" videoId="short" />\n');
+    const { lines: found } = await lines();
+    expect(found).toEqual(["error acme/course/module-1/intro.mdx: VideoPlayer shows an error box: YouTube video needs the 11-character videoId."]);
+  });
+
+  it("drafts are checked and labelled; their mistakes are warnings (work in progress)", async () => {
+    course("offering.yaml", OFFERING.replace("      - slug: calc\n", "      - slug: calc\n        draft: true\n"));
+    course("module-1/calc.mdx", "<Callout>\n");
+    site("site.yaml", "title: Blog\nvisibility: public\nnavigation:\n  - title: Home\n    page: index\npages:\n  soon:\n    opensAt: 2999-01-01\n");
+    site("pages/soon.mdx", "Oops {\n");
+    const { report, lines: found } = await lines();
+    expect(found).toEqual([
+      expect.stringMatching(/^warning acme\/course\/module-1\/calc\.mdx \[draft\]: MDX does not compile/),
+      expect.stringMatching(/^warning acme\/blog\/pages\/soon\.mdx \[scheduled\]: MDX does not compile/),
+    ]);
+    expect(report.counts).toMatchObject({ unreleased: 2, errors: 0, warnings: 2 });
+  });
+
+  it("a lesson listed but missing is an error; a lesson file nobody lists is a warning", async () => {
+    fs.renameSync(path.join(project, "repo/content/offerings/course/module-1/calc.mdx"), path.join(project, "repo/content/offerings/course/module-1/calculator.mdx"));
+    const { lines: found } = await lines();
+    expect(found).toEqual([
+      "error acme/course/module-1/calc.mdx: file is missing (offering.yaml modules[0].lessons[1] lists it)",
+      "warning acme/course/module-1/calculator.mdx: not listed under module module-1 in offering.yaml, so nobody can open it",
+    ]);
+  });
+
+  it("broken videos.yaml takes every lesson down", async () => {
+    course("videos.yaml", "intro: { provider: nope }\n");
+    const { lines: found } = await lines();
+    expect(found).toEqual([expect.stringMatching(/^error acme\/course\/videos\.yaml: .*every lesson of this offering shows "not found"/)]);
+  });
+
+  it("site pages: broken MDX, a broken calculator and a bad site.yaml", async () => {
+    site("pages/about.mdx", "Oops {\n");
+    site("pages/index.mdx", `Welcome.\n\n${CALC.replace("1.05", "growth")}`);
+    let { lines: found } = await lines();
+    expect(found).toEqual([
+      expect.stringMatching(/^error acme\/blog\/pages\/index\.mdx: active-md block at line 3: unknown name "growth"/),
+      expect.stringMatching(/^error acme\/blog\/pages\/about\.mdx: MDX does not compile/),
+    ]);
+    site("site.yaml", "title: Blog\nvisibility: everyone\nnavigation: []\n");
+    ({ lines: found } = await lines());
+    expect(found).toEqual([expect.stringMatching(/^error acme\/blog\/site\.yaml: /)]);
+  });
+
+  describe("async server components (<NotifyMe> on site pages)", () => {
+    beforeEach(() => {
+      vi.stubEnv("KIT_API_KEY_ACME", "test-key"); // NotifyMe renders (and calls auth()) only with a Kit key
+      site("pages/index.mdx", "Welcome.\n\n<NotifyMe />\n");
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      auth.mockReset();
+    });
+
+    it("an async component that resolves renders like on the server: no problem", async () => {
+      auth.mockImplementation(async () => {
+        await new Promise((r) => setTimeout(r, 5));
+        return { userId: null };
+      });
+      const { report, lines: found } = await lines();
+      expect(found).toEqual([]);
+      expect(auth).toHaveBeenCalled();
+      expect(report.counts.pages).toBe(1);
+    });
+
+    it("an async component that throws is an error", async () => {
+      auth.mockImplementation(async () => {
+        await new Promise((r) => setTimeout(r, 5));
+        throw new Error("notify-me exploded");
+      });
+      const { lines: found } = await lines();
+      expect(found).toEqual(["error acme/blog/pages/index.mdx: page fails to render: notify-me exploded"]);
+    });
+
+    it("a component that needs the live request is a warning, not an error", async () => {
+      auth.mockImplementation(async () => {
+        throw new Error("Clerk: auth() was called but Clerk can't detect usage of clerkMiddleware().");
+      });
+      const { report, lines: found } = await lines();
+      expect(found).toEqual([expect.stringMatching(/^warning acme\/blog\/pages\/index\.mdx: part of the page needs a live request/)]);
+      expect(report.counts.errors).toBe(0);
+    });
+  });
+
+  it("works without the users source, and names sources that are not on disk", async () => {
+    put("config/sources.yaml", "customers:\n  - id: acme\n    sources:\n      - dir: repo\n      - repo: acme/private-users\n        id: users\n        tokenEnv: GITHUB_TOKEN_ACME\n");
+    const { report, lines: found } = await lines();
+    expect(found).toEqual([]);
+    expect(report.missingSources).toEqual(["acme/users"]);
+    expect(report.missingDirSources).toEqual([]);
+    expect(report.counts.lessons).toBe(2);
+  });
+
+  it("names folder sources that are not on disk (a wrong path)", async () => {
+    put("config/sources.yaml", "customers:\n  - id: acme\n    sources:\n      - dir: repo\n        path: wrong\n");
+    const { report } = await lines();
+    expect(report.missingDirSources).toEqual(["acme/repo"]);
+    expect(report.counts.offerings + report.counts.sites).toBe(0);
+  });
+
+  it("no email addresses in messages", async () => {
+    site("site.yaml", "title: Blog\nvisibility: private\nsharedWith: [jane.doe@example.com, 42]\nnavigation: []\n");
+    const { lines: found } = await lines();
+    expect(found).toHaveLength(1);
+    expect(found.join("\n")).not.toMatch(/jane\.doe@/);
+  });
+
+  it("tells request-only errors (Clerk, next/headers) from real ones", () => {
+    expect(needsRequest(new Error("`headers` was called outside a request scope."))).toBe(true);
+    // Clerk's server entry outside Next.js's server runtime (no Kit key needed to hit it offline).
+    expect(needsRequest(new Error("This module cannot be imported from a Client Component module. It should only be used from a Server Component."))).toBe(true);
+    expect(needsRequest(new Error("Expected component `Foo` to be defined"))).toBe(false);
+  });
+
+  it("keeps line numbers when the title heading is dropped", () => {
+    expect(withoutTitleHeading("# Intro\n\nText", "Intro")).toBe("\n\nText");
+    expect(withoutTitleHeading("Text", "Intro")).toBe("Text");
+  });
+});
