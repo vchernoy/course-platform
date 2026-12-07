@@ -271,8 +271,8 @@ describe("cashback", () => {
     return { stripe: stripe as never, refunds, calls };
   }
 
-  function setup(referrerPaidMinor = 40000) {
-    const mine = rec({ userId: REF, paidAt: new Date(T0 - 30 * DAY).toISOString(), amount: referrerPaidMinor });
+  function setup(referrerPaidMinor = 40000, referrerOffering = "course-a") {
+    const mine = rec({ userId: REF, offering: referrerOffering, paidAt: new Date(T0 - 30 * DAY).toISOString(), amount: referrerPaidMinor });
     const referred = rec({ referredBy: REF, paidAt: new Date(T0 - 20 * DAY).toISOString() });
     const referred2 = rec({ referredBy: REF, paidAt: new Date(T0 - 19 * DAY).toISOString() });
     const records = [mine, referred, referred2];
@@ -290,6 +290,8 @@ describe("cashback", () => {
       rewards: referralRewards(records, new Map(), (o) => rewardsFor(settings, o), T0),
       write: async (_c: string, p: ReferralPayout) => (written.some((w) => w.referredSession === p.referredSession) ? "exists" : (written.push(p), "created")) as "created" | "exists",
       recorded: async (_c: string, s: string) => written.some((w) => w.referredSession === s),
+      // Stands in for the Redis lock: payouts run only with one (see the "no Redis" test).
+      lock: (async <T,>(_k: string, fn: () => Promise<T>) => fn()) as <T>(k: string, fn: () => Promise<T>) => Promise<T | "busy">,
     };
     return { mine, referred, referred2, fake, written, deps };
   }
@@ -405,6 +407,25 @@ describe("cashback", () => {
     assert.deepEqual(await markRewardPaidManually("c", referred.stripeSession, { ...deps, records }), { result: "already-paid" });
     assert.equal(written[0]!.method, "cashback");
     assert.equal(fake.calls.refunds, 1);
+  });
+  it("without Redis a cashback is refused (nothing could stop a second payout); marking by hand still works", async () => {
+    const { referred, fake, written, deps } = setup();
+    const { lock: _lock, ...noLock } = deps;
+    const res = await payRewardAsCashback("c", referred.stripeSession, noLock);
+    assert.equal(res.result, "unavailable");
+    assert.equal(fake.calls.refunds, 0);
+    assert.deepEqual(await markRewardPaidManually("c", referred.stripeSession, noLock), { result: "paid", method: "manual" });
+    assert.equal(written.length, 1);
+  });
+  it("a cashback goes only onto payments for courses the acting admin can see", async () => {
+    // The referrer paid only for course-b; the reward is course-a's.
+    const { referred, fake, written, deps } = setup(40000, "course-b");
+    assert.equal((await payRewardAsCashback("c", referred.stripeSession, deps)).result, "no-cashback");
+    assert.equal((await payRewardAsCashback("c", referred.stripeSession, { ...deps, mayPayFrom: (o) => o === "course-a" })).result, "no-cashback");
+    assert.equal(fake.calls.refunds, 0);
+    // An owner of both courses may pay it from the course-b payment.
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, { ...deps, mayPayFrom: () => true }), { result: "paid", method: "cashback" });
+    assert.equal(written[0]!.method, "cashback");
   });
   it("a cashback and a mark by hand of the same reward don't both go through", async () => {
     const { referred, fake, written, deps } = setup();

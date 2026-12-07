@@ -35,7 +35,8 @@ async function ownerCustomer(slug: string): Promise<string> {
 /** One reward of this course: as cashback, or recorded as paid by hand. */
 export async function payReferralRewardAction(formData: FormData): Promise<void> {
   const slug = String(formData.get("offering") ?? "");
-  if (!canAdminSeeEnrollments(await getCurrentUserEmail(), slug)) redirect("/admin");
+  const email = await getCurrentUserEmail();
+  if (!canAdminSeeEnrollments(email, slug)) redirect("/admin");
   const customer = await ownerCustomer(slug);
   const session = String(formData.get("session") ?? "");
   const how = String(formData.get("how") ?? "");
@@ -45,7 +46,7 @@ export async function payReferralRewardAction(formData: FormData): Promise<void>
   if (!row || row.offering !== slug) back(slug, "not-due");
   let result: PayResult;
   try {
-    result = how === "cashback" ? await payRewardAsCashback(customer, session) : await markRewardPaidManually(customer, session);
+    result = how === "cashback" ? await payRewardAsCashback(customer, session, { mayPayFrom: (o) => canAdminSeeEnrollments(email, o) }) : await markRewardPaidManually(customer, session);
   } catch (e) {
     console.error(`[referral-rewards] ${slug}: ${e instanceof Error ? e.message : String(e)}`);
     back(slug, "error");
@@ -56,7 +57,8 @@ export async function payReferralRewardAction(formData: FormData): Promise<void>
 /** Every due reward of this course as cashback; those that can't be paid that way stay due. */
 export async function payDueCashbacksAction(formData: FormData): Promise<void> {
   const slug = String(formData.get("offering") ?? "");
-  if (!canAdminSeeEnrollments(await getCurrentUserEmail(), slug)) redirect("/admin");
+  const email = await getCurrentUserEmail();
+  if (!canAdminSeeEnrollments(email, slug)) redirect("/admin");
   const customer = await ownerCustomer(slug);
   const due = loadReferralRewards(customer).filter((r) => r.offering === slug && r.status === "due");
   let paid = 0;
@@ -64,7 +66,7 @@ export async function payDueCashbacksAction(formData: FormData): Promise<void> {
   let failed = 0;
   for (const r of due) {
     try {
-      const res = await payRewardAsCashback(customer, r.referredSession);
+      const res = await payRewardAsCashback(customer, r.referredSession, { mayPayFrom: (o) => canAdminSeeEnrollments(email, o) });
       if (res.result === "paid") paid++;
       else if (res.result !== "already-paid") left++;
     } catch (e) {

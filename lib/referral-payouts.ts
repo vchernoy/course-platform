@@ -56,9 +56,14 @@ type Deps = {
   settings?: ReferralSettings;
   /** Runs `fn` while holding a lock on one payment, shared by all server instances; "busy" if taken. */
   lock?: PaymentLock;
+  /**
+   * Which courses' payments a cashback may go onto: those whose payments the acting admin can see.
+   * Default: only the referred course's own payments.
+   */
+  mayPayFrom?: (offering: string) => boolean;
 };
 
-type Candidate = { stripeSession: string; paymentIntent: string; room: number; recent: boolean; refunds: Stripe.Refund[] };
+type Candidate = { stripeSession: string; offering: string; paymentIntent: string; room: number; recent: boolean; refunds: Stripe.Refund[] };
 
 /** Every refund of a payment, following Stripe's pages (newest first). */
 async function allRefunds(stripe: StripeLike, paymentIntent: string): Promise<Stripe.Refund[]> {
@@ -98,7 +103,7 @@ async function candidatePayments(stripe: StripeLike, customer: string, records: 
     if (!charge) continue;
     const refunds = await allRefunds(stripe, pi);
     const room = charge.refunded || charge.currency !== row.currency ? 0 : cashbackRoom(charge.amount, charge.amount_refunded);
-    out.push({ stripeSession: r.stripeSession, paymentIntent: pi, room, recent: eligible.has(r.stripeSession), refunds });
+    out.push({ stripeSession: r.stripeSession, offering: r.offering, paymentIntent: pi, room, recent: eligible.has(r.stripeSession), refunds });
   }
   return out;
 }
@@ -183,15 +188,19 @@ async function context(customer: string, referredSession: string, deps: Deps) {
 
 /** Pays one due reward as cashback, onto the newest of the referrer's payments with room for all of it. */
 export function payRewardAsCashback(customer: string, referredSession: string, deps: Deps = {}): Promise<PayResult> {
-  return oneAtATime(referredSession, deps, () => cashbackInner(customer, referredSession, deps));
+  return oneAtATime(referredSession, deps, () => cashbackInner(customer, referredSession, deps), true);
 }
 
 /**
  * Paying one reward (cashback or by hand) runs under a lock on that reward, shared by all server
  * instances, so the "already paid?" checks and the payment can't interleave with another payout of it.
  */
-async function oneAtATime(referredSession: string, deps: Deps, fn: () => Promise<PayResult>): Promise<PayResult> {
-  const got = await (deps.lock ?? paymentLock())(`reward:${referredSession}`, () =>
+async function oneAtATime(referredSession: string, deps: Deps, fn: () => Promise<PayResult>, cashback = false): Promise<PayResult> {
+  const lock = deps.lock ?? paymentLock();
+  // Without a lock a cashback could run next to a mark by hand of the same reward, or next to another
+  // cashback onto the same payment: both would pay. Marking by hand alone is write-once, so it stays.
+  if (!lock) return cashback ? { result: "unavailable", reason: "cashback needs Upstash Redis (KV_REST_API_URL / KV_REST_API_TOKEN); mark it paid by hand instead" } : fn();
+  const got = await lock(`reward:${referredSession}`, () =>
     fn().catch((e: unknown) => {
       // Every payout checks Stripe first (is the referred purchase still paid? any earlier cashback?):
       // the restricted key needs read access for that, also for paying by hand (docs/discounts.md).
@@ -221,9 +230,12 @@ async function cashbackInner(customer: string, referredSession: string, deps: De
   if (row.status === "void" || !(await referredStillPaid(stripe, customer, row))) return { result: "not-due" };
   // All of it goes against an earlier reward whose purchase was refunded: nothing to send.
   if (row.amountMinor === 0) return recordOffset(customer, row, nowMs, write);
-  const recent = cands.filter((c) => c.recent && c.room >= row.amountMinor);
+  // Only onto a payment for a course whose payments the acting admin sees: an owner of one course must
+  // not refund part of another owner's course.
+  const mayPayFrom = deps.mayPayFrom ?? ((offering: string) => offering === row.offering);
+  const recent = cands.filter((c) => c.recent && c.room >= row.amountMinor && mayPayFrom(c.offering));
   if (!recent.length) return { result: "no-cashback", reason: cands.some((c) => c.recent) ? "no recent payment has room for it" : "no recent platform payment of the referrer's" };
-  const lock = deps.lock ?? paymentLock();
+  const lock = (deps.lock ?? paymentLock())!; // checked in oneAtATime
   // One payout at a time per payment, across server instances: two rewards paid at once could
   // otherwise both see the same room and together refund the payment in full.
   let sent: { target: Candidate; refund: Stripe.Refund } | null = null;
@@ -255,7 +267,9 @@ async function cashbackInner(customer: string, referredSession: string, deps: De
   // one is found and recorded by the next attempt, a failed one is tried again.
   if (refund.status !== "succeeded") return refund.status === "failed" || refund.status === "canceled" ? { result: "no-cashback", reason: "Stripe refused the refund" } : { result: "pending" };
   try {
-    await write(customer, payoutOf(row, nowMs, "cashback", { stripeSession: target.stripeSession, refund: refund.id }));
+    const written = await write(customer, payoutOf(row, nowMs, "cashback", { stripeSession: target.stripeSession, refund: refund.id }));
+    // A record was already there (it can't be, under the lock): the money went out twice. Say so loudly.
+    if (written === "exists") console.error(`[referral-rewards] cashback ${refund.id} was sent for ${referredSession}, which already had a payout record: check for a double payment`);
   } catch (e) {
     // The money went out; trying again finds the refund and only writes the record.
     throw new Error(`cashback ${refund.id} was sent but its record could not be written (${e instanceof Error ? e.message : String(e)}); try again to record it`);

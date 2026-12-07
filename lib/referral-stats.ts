@@ -37,13 +37,14 @@ export type PaymentLock = <T>(key: string, fn: () => Promise<T>) => Promise<T | 
 let lockRedis: { key: string; redis: Redis } | null = null;
 
 /**
- * A lock per Stripe payment for paying rewards (Redis SET NX with a 2-minute expiry). Without Redis
- * it only runs `fn`: the webhook still never revokes access over a cashback (lib/checkout.ts).
+ * A lock per Stripe payment for paying rewards (Redis SET NX with a 2-minute expiry), or null without
+ * Redis: then nothing can stop two payouts from running at once, so cashbacks are refused
+ * (lib/referral-payouts.ts) and only "paid by hand" (write-once) is possible.
  */
-export function paymentLock(env: Env = process.env): PaymentLock {
+export function paymentLock(env: Env = process.env): PaymentLock | null {
   const url = (env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL)?.trim();
   const token = (env.KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN)?.trim();
-  if (!url || !token) return (_key, fn) => fn();
+  if (!url || !token) return null;
   if (lockRedis?.key !== url) lockRedis = { key: url, redis: new Redis({ url, token }) };
   const redis = lockRedis.redis;
   return async (key, fn) => {
