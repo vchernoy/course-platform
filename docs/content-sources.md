@@ -99,7 +99,7 @@ Lesson and site pages are compiled when someone opens them, not by `next build`,
 - compiles and renders every lesson (and `live.mdx` note) and every site page with the pages' own MDX pipeline;
 - renders each ` ```active-md ` block and `<ActiveDocument>` file with the calculator renderer the page uses, and parses each ` ```selftest ` block.
 
-Drafts and scheduled pages are checked too, and labelled. Each problem names the customer, the offering or site, and the file:
+Drafts and scheduled pages are checked too, and labelled `[draft]` or `[scheduled]`; their problems are warnings, so work in progress doesn't block a pull request (fix them before publishing). A part of a page that only works with a live request, such as the signed-in state of `<NotifyMe />`, is skipped with a warning. Each problem names the customer, the offering or site, and the file:
 
 ```text
 [content-check] ERROR vchernoy/investing-basics-2026-05/module-1/lesson-3.mdx: active-md block at line 28: unknown name "rate" (page line 31)
@@ -128,7 +128,7 @@ jobs:
     #   path: classes/2027   # only if sources.yaml gives this repository a `path:`
 ```
 
-It checks out this platform's `main` (public) and the pull request's code, writes a one-source `config/sources.yaml` (a `dir:` source pointing at that checkout), installs the platform and runs `npm run check:content`. Errors fail the pull request; warnings only show in the log. Then, optionally, make the check required in the repository's branch protection.
+It checks out this platform's `main` (public) and the pull request's code, writes a one-source `config/sources.yaml` (a `dir:` source pointing at that checkout), installs the platform and runs `npm run check:content`. Errors fail the pull request; warnings (including every problem in a draft or scheduled page) only show in the log. Then, optionally, make the check required in the repository's branch protection.
 
 - **No secrets.** The repository's own checkout gives its files (also for a private repository), and the platform is public.
 - **No users repository needed.** Only `content/` is checked; students, admins and groups are not read.

@@ -13,7 +13,8 @@
  * - each ```active-md block and <ActiveDocument> file with the renderer the page uses
  *   (lib/active-render.ts), and each ```selftest block with the self-test parser (lib/self-test.ts).
  *
- * Drafts and scheduled pages are checked too (an editor publishes them later), and labelled.
+ * Drafts and scheduled pages are checked too (an editor publishes them later), and labelled; their
+ * problems are warnings, so work in progress doesn't block a content pull request.
  * It never needs the users (students) source: only content/ is read.
  *
  * The production build runs it in report-only mode after syncing sources (scripts/sync-sources.ts):
@@ -176,6 +177,30 @@ function inspectPage(
   });
 }
 
+/**
+ * Render the way the server renders a page: async server components (e.g. <NotifyMe>) and Suspense
+ * resolve before the HTML is complete. Errors thrown while rendering are collected in `errors`.
+ */
+async function renderToHtml(element: ReactElement, errors: unknown[]): Promise<string> {
+  const { prerender } = await import("react-dom/static");
+  const { prelude } = await prerender(element, {
+    onError(e) {
+      errors.push(e);
+    },
+  });
+  return await new Response(prelude).text();
+}
+
+/**
+ * Errors of components that read the request (Clerk's auth(), next/headers' cookies() or headers())
+ * or need Next.js's server runtime (`server-only` modules): they can't run offline, but they work on
+ * the live site, so they are not content mistakes.
+ */
+export function needsRequest(e: unknown): boolean {
+  const msg = e instanceof Error ? `${e.message}` : String(e);
+  return /outside a request scope|request scope|clerkMiddleware|auth\(\) was called|headers\(\) was called|cookies\(\) was called|was called outside|dynamic server usage|useRouter|app router to be mounted|should only be used from a Server Component|server-only/i.test(msg);
+}
+
 const ALERT_RE = /<aside role="alert">([\s\S]*?)<\/aside>/g;
 
 /** Compile and render one page with the pipeline its route uses, then inspect it. */
@@ -194,11 +219,21 @@ async function checkPage(
     return findings;
   }
   let html: string;
+  const renderErrors: unknown[] = [];
   try {
-    const { renderToStaticMarkup } = await import("react-dom/server");
-    html = renderToStaticMarkup(element);
+    html = await renderToHtml(element, renderErrors);
   } catch (e) {
-    findings.push({ level: "error", message: `page fails to render: ${cleanMessage(e)}` });
+    renderErrors.push(e);
+    html = "";
+  }
+  if (renderErrors.length) {
+    for (const e of renderErrors.filter((e, i) => renderErrors.findIndex((x) => cleanMessage(x) === cleanMessage(e)) === i)) {
+      findings.push(
+        needsRequest(e)
+          ? { level: "warning", message: `part of the page needs a live request (sign-in, cookies) and was not checked: ${cleanMessage(e)}` }
+          : { level: "error", message: `page fails to render: ${cleanMessage(e)}` }
+      );
+    }
     return findings;
   }
   // Any other message box the page would show instead of a component (none found above).
@@ -257,6 +292,9 @@ class Collector {
   problems: ContentProblem[] = [];
   counts: ContentCheckCounts = { customers: 0, offerings: 0, sites: 0, lessons: 0, pages: 0, calculators: 0, selfTests: 0, unreleased: 0, errors: 0, warnings: 0 };
   add(level: ProblemLevel, customer: string, item: string, file: string, message: unknown, release?: ReleaseLabel) {
+    // Draft and scheduled pages are still work in progress: their mistakes are listed, labelled,
+    // but don't fail the check (an editor fixes them before publishing).
+    if (release && level === "error") level = "warning";
     let msg = cleanMessage(message);
     // Loaders prefix their messages with the file name ("offering.yaml: ..."), which the line already has.
     const name = `${path.posix.basename(file)}: `;

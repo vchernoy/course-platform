@@ -2,7 +2,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { checkContent, formatProblem, withoutTitleHeading } from "../lib/content-check";
+import { checkContent, formatProblem, needsRequest, withoutTitleHeading } from "../lib/content-check";
+
+// <NotifyMe> awaits Clerk's auth(); the tests decide what it does (the real one needs a request).
+const { auth } = vi.hoisted(() => ({ auth: vi.fn() }));
+vi.mock("@clerk/nextjs/server", async (orig) => ({ ...(await orig<object>()), auth }));
 
 /**
  * lib/content-check.ts on a temp project (config/sources.yaml with one folder source), like
@@ -100,12 +104,17 @@ describe("content check (lib/content-check.ts)", () => {
     expect(found).toEqual(['error acme/course/module-1/calc.mdx: <ActiveDocument source="../assets/savings.md"> at line 1: unknown name "nothing" (file line 2)']);
   });
 
-  it("drafts are checked and labelled", async () => {
+  it("drafts are checked and labelled; their mistakes are warnings (work in progress)", async () => {
     course("offering.yaml", OFFERING.replace("      - slug: calc\n", "      - slug: calc\n        draft: true\n"));
     course("module-1/calc.mdx", "<Callout>\n");
+    site("site.yaml", "title: Blog\nvisibility: public\nnavigation:\n  - title: Home\n    page: index\npages:\n  soon:\n    opensAt: 2999-01-01\n");
+    site("pages/soon.mdx", "Oops {\n");
     const { report, lines: found } = await lines();
-    expect(found).toEqual([expect.stringMatching(/^error acme\/course\/module-1\/calc\.mdx \[draft\]: MDX does not compile/)]);
-    expect(report.counts.unreleased).toBe(1);
+    expect(found).toEqual([
+      expect.stringMatching(/^warning acme\/course\/module-1\/calc\.mdx \[draft\]: MDX does not compile/),
+      expect.stringMatching(/^warning acme\/blog\/pages\/soon\.mdx \[scheduled\]: MDX does not compile/),
+    ]);
+    expect(report.counts).toMatchObject({ unreleased: 2, errors: 0, warnings: 2 });
   });
 
   it("a lesson listed but missing is an error; a lesson file nobody lists is a warning", async () => {
@@ -136,6 +145,46 @@ describe("content check (lib/content-check.ts)", () => {
     expect(found).toEqual([expect.stringMatching(/^error acme\/blog\/site\.yaml: /)]);
   });
 
+  describe("async server components (<NotifyMe> on site pages)", () => {
+    beforeEach(() => {
+      vi.stubEnv("KIT_API_KEY_ACME", "test-key"); // NotifyMe renders (and calls auth()) only with a Kit key
+      site("pages/index.mdx", "Welcome.\n\n<NotifyMe />\n");
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      auth.mockReset();
+    });
+
+    it("an async component that resolves renders like on the server: no problem", async () => {
+      auth.mockImplementation(async () => {
+        await new Promise((r) => setTimeout(r, 5));
+        return { userId: null };
+      });
+      const { report, lines: found } = await lines();
+      expect(found).toEqual([]);
+      expect(auth).toHaveBeenCalled();
+      expect(report.counts.pages).toBe(1);
+    });
+
+    it("an async component that throws is an error", async () => {
+      auth.mockImplementation(async () => {
+        await new Promise((r) => setTimeout(r, 5));
+        throw new Error("notify-me exploded");
+      });
+      const { lines: found } = await lines();
+      expect(found).toEqual(["error acme/blog/pages/index.mdx: page fails to render: notify-me exploded"]);
+    });
+
+    it("a component that needs the live request is a warning, not an error", async () => {
+      auth.mockImplementation(async () => {
+        throw new Error("Clerk: auth() was called but Clerk can't detect usage of clerkMiddleware().");
+      });
+      const { report, lines: found } = await lines();
+      expect(found).toEqual([expect.stringMatching(/^warning acme\/blog\/pages\/index\.mdx: part of the page needs a live request/)]);
+      expect(report.counts.errors).toBe(0);
+    });
+  });
+
   it("works without the users source, and names sources that are not on disk", async () => {
     put("config/sources.yaml", "customers:\n  - id: acme\n    sources:\n      - dir: repo\n      - repo: acme/private-users\n        id: users\n        tokenEnv: GITHUB_TOKEN_ACME\n");
     const { report, lines: found } = await lines();
@@ -149,6 +198,13 @@ describe("content check (lib/content-check.ts)", () => {
     const { lines: found } = await lines();
     expect(found).toHaveLength(1);
     expect(found.join("\n")).not.toMatch(/jane\.doe@/);
+  });
+
+  it("tells request-only errors (Clerk, next/headers) from real ones", () => {
+    expect(needsRequest(new Error("`headers` was called outside a request scope."))).toBe(true);
+    // Clerk's server entry outside Next.js's server runtime (no Kit key needed to hit it offline).
+    expect(needsRequest(new Error("This module cannot be imported from a Client Component module. It should only be used from a Server Component."))).toBe(true);
+    expect(needsRequest(new Error("Expected component `Foo` to be defined"))).toBe(false);
   });
 
   it("keeps line numbers when the title heading is dropped", () => {
