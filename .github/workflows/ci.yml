@@ -37,7 +37,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run build
+      # The prebuild's content check and asset index never stop a build outside Vercel, so make
+      # sure here that they actually ran (a tsx/Node mismatch once broke both silently).
+      - run: |
+          set -o pipefail
+          npm run build 2>&1 | tee build.log
+          ! grep -E "the check itself failed|asset index was not written|\[asset-index\] ERROR could not run" build.log
 
   browser:
     runs-on: ubuntu-latest
