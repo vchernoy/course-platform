@@ -24,6 +24,9 @@ export type PaidRow = {
   paidTimes?: number;
 };
 
+/** A household not tied to a payment (lib/household.ts `host`), for the CSV. */
+export type HostedHouseholdCsv = { host: string; until?: string; status: "active" | "no access"; members: readonly HouseholdMember[] };
+
 export type ManualRow = { email: string; until?: string; status: "active" | "expired" };
 
 export type EnrollmentReport = {
@@ -181,7 +184,7 @@ export function enrollmentReport(
  * discounts, status); each household member follows it with role "household", the relation and the
  * payer's email, and no amount. Every field quoted.
  */
-export function paidRowsCsv(rows: readonly PaidRow[]): string {
+export function paidRowsCsv(rows: readonly PaidRow[], hosted: readonly HostedHouseholdCsv[] = []): string {
   const head = ["email", "name", "role", "relation", "payer_email", "paid_at", "amount", "currency", "list_amount", "discounts", "codes", "access_until", "status", "refunded_at", "stripe_session"];
   const q = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const money = (m?: number) => (m === undefined ? "" : (m / 100).toFixed(2));
@@ -194,6 +197,10 @@ export function paidRowsCsv(rows: readonly PaidRow[]): string {
     for (const m of r.household.members) {
       out.push(line([m.email, "", "household", m.relation, r.email, m.approvedAt, "", "", "", "", "", r.until ?? "", r.status, r.refundedAt ?? "", r.stripeSession]));
     }
+  }
+  // Households of students who didn't pay: payer_email is the host; status follows the host's access.
+  for (const h of hosted) {
+    for (const m of h.members) out.push(line([m.email, "", "household", m.relation, h.host, m.approvedAt, "", "", "", "", "", h.until ?? "", h.status, "", ""]));
   }
   return out.join("\n") + "\n";
 }

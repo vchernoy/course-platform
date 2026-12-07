@@ -168,6 +168,7 @@ The live site is the source of truth. A failed deploy is retried on a later run,
 | `VERCEL_DEPLOY_HOOK` | secret | Vercel → project Settings → Git → Deploy Hooks, branch `main`. It can only start a build. |
 | `SOURCES_READ_TOKEN` | secret | A fine-grained token with **Contents: Read-only** (and Metadata) on the private source repositories. It only reads commit ids. A source's own `tokenEnv` variable is used instead when the workflow has one. |
 | `SITE_URL` | variable, optional | Defaults to `https://activepress.app` |
+| `CRON_SECRET` | secret, optional | The same value as `CRON_SECRET` in Vercel. Each run then also checks that paid enrollments went live (alerts after 45 minutes; [selling-a-course.md](selling-a-course.md)). Without it only the daily check runs |
 
 Run it by hand from the Actions tab: **dry run** reports without deploying, and **force** deploys right away (for example after merging content).
 

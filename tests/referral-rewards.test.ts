@@ -35,6 +35,8 @@ const settings = validateReferralSettings({
   },
 });
 
+const ADMIN = "owner@example.com";
+
 type Rec = EnrollmentRecord & { refund?: RefundRecord };
 let n = 0;
 function rec(over: Partial<Rec>): Rec {
@@ -290,6 +292,9 @@ describe("cashback", () => {
       rewards: referralRewards(records, new Map(), (o) => rewardsFor(settings, o), T0),
       write: async (_c: string, p: ReferralPayout) => (written.some((w) => w.referredSession === p.referredSession) ? "exists" : (written.push(p), "created")) as "created" | "exists",
       recorded: async (_c: string, s: string) => written.some((w) => w.referredSession === s),
+      // A lock as Redis gives (here: always free), and an admin who sees every course.
+      lock: async <T,>(_key: string, fn: () => Promise<T>): Promise<T | "busy"> => fn(),
+      canSee: (_offering: string) => true,
     };
     return { mine, referred, referred2, fake, written, deps };
   }
@@ -307,7 +312,7 @@ describe("cashback", () => {
       const stripe = fake.stripe as unknown as { checkout: { sessions: { retrieve: (id: string) => Promise<object> } } };
       const orig = stripe.checkout.sessions.retrieve;
       stripe.checkout.sessions.retrieve = async (id: string) => (id === mine.stripeSession ? { ...(await orig(id)), metadata: metadata(mine) } : orig(id));
-      const res = await payRewardAsCashback("c", referred.stripeSession, deps);
+      const res = await payRewardAsCashback("c", referred.stripeSession, ADMIN, deps);
       assert.equal(res.result, "no-cashback");
       assert.equal(fake.calls.refunds, 0);
     }
@@ -315,13 +320,13 @@ describe("cashback", () => {
     const stripe = fake.stripe as unknown as { checkout: { sessions: { retrieve: (id: string) => Promise<object> } } };
     const orig = stripe.checkout.sessions.retrieve;
     stripe.checkout.sessions.retrieve = async (id: string) => (id === referred.stripeSession ? { ...(await orig(id)), metadata: metaOf(referred, "other-customer") } : orig(id));
-    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, deps), { result: "not-due" });
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, deps), { result: "not-due" });
     assert.equal(fake.calls.refunds, 0);
   });
 
   it("pays a due reward as a tagged partial refund, once", async () => {
     const { mine, referred, fake, written, deps } = setup();
-    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, deps), { result: "paid", method: "cashback" });
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, deps), { result: "paid", method: "cashback" });
     const r = fake.refunds.get("pi_REFERRER0001")!;
     assert.equal(r.length, 1);
     assert.equal(r[0]!.amount, 2000);
@@ -329,29 +334,81 @@ describe("cashback", () => {
     assert.equal(written[0]!.method, "cashback");
     assert.equal(written[0]!.cashback!.stripeSession, mine.stripeSession);
     // Again (record not deployed yet): seen as paid, no second refund.
-    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, deps), { result: "already-paid" });
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, deps), { result: "already-paid" });
     assert.equal(fake.calls.refunds, 1);
   });
   it("finds a cashback whose record wasn't written, and only records it", async () => {
     const { referred, fake, written, deps } = setup();
     const failing = { ...deps, write: async () => Promise.reject(new Error("GitHub down")) };
-    await assert.rejects(payRewardAsCashback("c", referred.stripeSession, failing), /was sent but its record could not be written/);
+    await assert.rejects(payRewardAsCashback("c", referred.stripeSession, ADMIN, failing), /was sent but its record could not be written/);
     assert.equal(written.length, 0);
-    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, deps), { result: "already-paid" });
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, deps), { result: "already-paid" });
     assert.equal(fake.calls.refunds, 1);
     assert.equal(written[0]!.method, "cashback");
   });
   it("leaves it for paying by hand when no payment has room", async () => {
     const { referred, fake, deps } = setup(2050);
-    const r = await payRewardAsCashback("c", referred.stripeSession, deps);
+    const r = await payRewardAsCashback("c", referred.stripeSession, ADMIN, deps);
     assert.equal(r.result, "no-cashback");
     assert.equal(fake.calls.refunds, 0);
     assert.deepEqual(await markRewardPaidManually("c", referred.stripeSession, deps), { result: "paid", method: "manual" });
-    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, deps), { result: "already-paid" });
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, deps), { result: "already-paid" });
+  });
+  it("without a shared lock (no Redis) no new cashback is sent; marking paid by hand still works", async () => {
+    const { referred, fake, written, deps } = setup();
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, { ...deps, lock: null }), { result: "no-lock" });
+    assert.equal(fake.calls.refunds, 0);
+    assert.equal(written.length, 0);
+    assert.deepEqual(await markRewardPaidManually("c", referred.stripeSession, { ...deps, lock: null }), { result: "paid", method: "manual" });
+  });
+  it("without a shared lock, a cashback Stripe already made is still recorded", async () => {
+    const { referred, fake, written, deps } = setup();
+    await assert.rejects(payRewardAsCashback("c", referred.stripeSession, ADMIN, { ...deps, write: async () => Promise.reject(new Error("down")) }));
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, { ...deps, lock: null }), { result: "already-paid" });
+    assert.equal(fake.calls.refunds, 1);
+    assert.equal(written[0]!.method, "cashback");
+  });
+  it("without a shared lock, an offset (nothing sent) is still recorded", async () => {
+    const { referred, fake, written, deps } = setup();
+    const refundedPaid = rec({ referredBy: REF, paidAt: new Date(T0 - 60 * DAY).toISOString(), refund: { stripeSession: "y", offering: "course-a", refundedAt: new Date(T0).toISOString(), source: "stripe" } });
+    const earlier: ReferralPayout = { referredSession: refundedPaid.stripeSession, offering: "course-a", referrer: REF, amount: 2000, currency: "usd", method: "manual", paidAt: new Date(T0 - 40 * DAY).toISOString(), source: "platform" };
+    const records = [...deps.records, refundedPaid];
+    const rewards = referralRewards(records, new Map([[earlier.referredSession, earlier]]), (o) => rewardsFor(settings, o), T0);
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, { ...deps, records, rewards, lock: null }), { result: "paid", method: "offset" });
+    assert.equal(fake.calls.refunds, 0);
+    assert.equal(written[0]!.method, "offset");
+  });
+  it("puts a cashback only onto a payment of a course the admin may see, but still finds an earlier one anywhere", async () => {
+    const { mine, referred, fake, written, deps } = setup();
+    // The referrer's newest payment is for another course of this customer, one this admin can't see.
+    const other = rec({ userId: REF, offering: "course-b", paidAt: new Date(T0 - 2 * DAY).toISOString() });
+    const stripe = fake.stripe as unknown as { checkout: { sessions: { retrieve: (id: string) => Promise<object> } }; paymentIntents: { retrieve: (pi: string) => Promise<object> } };
+    const [origSession, origPi] = [stripe.checkout.sessions.retrieve, stripe.paymentIntents.retrieve];
+    stripe.checkout.sessions.retrieve = async (id: string) => (id === other.stripeSession ? { id, payment_intent: "pi_OTHERCOURSE1", metadata: metaOf(other) } : origSession(id));
+    stripe.paymentIntents.retrieve = async (pi: string) =>
+      pi === "pi_OTHERCOURSE1"
+        ? { id: pi, latest_charge: { amount: 40000, amount_refunded: (fake.refunds.get(pi) ?? []).reduce((s, r) => s + r.amount, 0), refunded: false, paid: true, disputed: false, currency: "usd" } }
+        : origPi(pi);
+    const records = [...deps.records, other];
+    const onlyA = { ...deps, records, canSee: (o: string) => o === "course-a" };
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, onlyA), { result: "paid", method: "cashback" });
+    assert.equal(fake.refunds.get("pi_OTHERCOURSE1"), undefined);
+    assert.equal(fake.refunds.get("pi_REFERRER0001")!.length, 1);
+    assert.equal(written[0]!.cashback!.stripeSession, mine.stripeSession);
+    // Nothing visible to take it: no cashback, nothing sent.
+    const { referred: r2, fake: f2, deps: d2 } = setup();
+    assert.equal((await payRewardAsCashback("c", r2.stripeSession, ADMIN, { ...d2, canSee: () => false })).result, "no-cashback");
+    assert.equal(f2.calls.refunds, 0);
+    // An earlier cashback on a payment the admin can't see is still found: recorded, not paid twice.
+    const { referred: r3, fake: f3, written: w3, deps: d3 } = setup();
+    await assert.rejects(payRewardAsCashback("c", r3.stripeSession, ADMIN, { ...d3, write: async () => Promise.reject(new Error("down")) }));
+    assert.deepEqual(await payRewardAsCashback("c", r3.stripeSession, ADMIN, { ...d3, canSee: () => false }), { result: "already-paid" });
+    assert.equal(f3.calls.refunds, 1);
+    assert.equal(w3[0]!.method, "cashback");
   });
   it("marking paid by hand records a cashback found on Stripe instead", async () => {
     const { referred, written, deps } = setup();
-    await assert.rejects(payRewardAsCashback("c", referred.stripeSession, { ...deps, write: async () => Promise.reject(new Error("down")) }));
+    await assert.rejects(payRewardAsCashback("c", referred.stripeSession, ADMIN, { ...deps, write: async () => Promise.reject(new Error("down")) }));
     assert.deepEqual(await markRewardPaidManually("c", referred.stripeSession, deps), { result: "already-paid" });
     assert.equal(written[0]!.method, "cashback");
   });
@@ -368,14 +425,14 @@ describe("cashback", () => {
         held.delete(key);
       }
     };
-    const results = await Promise.all([referred, referred2].map((r) => payRewardAsCashback("c", r.stripeSession, { ...deps, lock })));
+    const results = await Promise.all([referred, referred2].map((r) => payRewardAsCashback("c", r.stripeSession, ADMIN, { ...deps, lock })));
     assert.deepEqual(results.map((r) => r.result).sort(), ["no-cashback", "paid"]);
     assert.equal(fake.calls.refunds, 1);
   });
   it("checks the referred purchase on Stripe: a refund since the deploy holds the reward", async () => {
     const { referred, fake, written, deps } = setup();
     fake.refunds.set("pi_REFERRED0001", [{ id: "re_BYOWNER00001", amount: 40000, metadata: {}, status: "succeeded", created: T0 / 1000 }]);
-    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, deps), { result: "not-due" });
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, deps), { result: "not-due" });
     assert.deepEqual(await markRewardPaidManually("c", referred.stripeSession, deps), { result: "not-due" });
     assert.equal(fake.calls.refunds, 0);
     assert.equal(written.length, 0);
@@ -383,23 +440,23 @@ describe("cashback", () => {
   it("records a cashback only once Stripe says it succeeded; a failed one is tried again", async () => {
     const { referred, fake, written, deps } = setup();
     fake.calls.nextStatus = "pending";
-    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, deps), { result: "pending" });
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, deps), { result: "pending" });
     assert.equal(written.length, 0);
-    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, deps), { result: "pending" });
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, deps), { result: "pending" });
     assert.deepEqual(await markRewardPaidManually("c", referred.stripeSession, deps), { result: "pending" });
     fake.refunds.get("pi_REFERRER0001")![0]!.status = "failed";
-    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, deps), { result: "paid", method: "cashback" });
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, deps), { result: "paid", method: "cashback" });
     assert.equal(fake.calls.refunds, 2);
     assert.equal(written.length, 1);
   });
   it("a referral cashback on the referred purchase (they referred someone too) doesn't hold the reward", async () => {
     const { referred, fake, deps } = setup();
     fake.refunds.set("pi_REFERRED0001", [{ id: "re_THEIRCASH0001", amount: 2000, metadata: { kind: REWARD_REFUND_KIND, referred_session: "cs_test_other0000001" }, status: "succeeded", created: T0 / 1000 }]);
-    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, deps), { result: "paid", method: "cashback" });
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, deps), { result: "paid", method: "cashback" });
   });
   it("finds an earlier cashback on a payment that was refunded since", async () => {
     const { mine, referred, fake, written, deps } = setup();
-    await assert.rejects(payRewardAsCashback("c", referred.stripeSession, { ...deps, write: async () => Promise.reject(new Error("down")) }));
+    await assert.rejects(payRewardAsCashback("c", referred.stripeSession, ADMIN, { ...deps, write: async () => Promise.reject(new Error("down")) }));
     const refundedMine = { ...mine, refund: { stripeSession: mine.stripeSession, offering: "course-a", refundedAt: new Date(T0).toISOString(), source: "stripe" as const } };
     const records = deps.records.map((r) => (r === mine ? refundedMine : r));
     assert.deepEqual(await markRewardPaidManually("c", referred.stripeSession, { ...deps, records }), { result: "already-paid" });
@@ -419,19 +476,19 @@ describe("cashback", () => {
       }
     };
     const d = { ...deps, lock };
-    const results = await Promise.all([payRewardAsCashback("c", referred.stripeSession, d), markRewardPaidManually("c", referred.stripeSession, d)]);
+    const results = await Promise.all([payRewardAsCashback("c", referred.stripeSession, ADMIN, d), markRewardPaidManually("c", referred.stripeSession, d)]);
     assert.deepEqual(results.map((r) => r.result), ["paid", "already-paid"]);
     assert.equal(written.length, 1);
     assert.equal(fake.calls.refunds, 1);
   });
   it("recovers a cashback sent before the referred purchase was refunded", async () => {
     const { referred, written, deps } = setup();
-    await assert.rejects(payRewardAsCashback("c", referred.stripeSession, { ...deps, write: async () => Promise.reject(new Error("down")) }));
+    await assert.rejects(payRewardAsCashback("c", referred.stripeSession, ADMIN, { ...deps, write: async () => Promise.reject(new Error("down")) }));
     const refunded = { ...referred, refund: { stripeSession: referred.stripeSession, offering: "course-a", refundedAt: new Date(T0).toISOString(), source: "stripe" as const } };
     const records = deps.records.map((r) => (r === referred ? refunded : r));
     const rewards = referralRewards(records, new Map(), (o) => rewardsFor(settings, o), T0);
     assert.equal(rewards.find((r) => r.referredSession === referred.stripeSession)!.status, "void");
-    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, { ...deps, records, rewards }), { result: "already-paid" });
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, { ...deps, records, rewards }), { result: "already-paid" });
     assert.equal(written[0]!.method, "cashback");
   });
   it("says so when the Stripe key can't read payments, and records nothing", async () => {
@@ -444,13 +501,13 @@ describe("cashback", () => {
   });
   it("recovers a cashback with what was sent then, not today's offset", async () => {
     const { referred, written, deps } = setup();
-    await assert.rejects(payRewardAsCashback("c", referred.stripeSession, { ...deps, write: async () => Promise.reject(new Error("down")) }));
+    await assert.rejects(payRewardAsCashback("c", referred.stripeSession, ADMIN, { ...deps, write: async () => Promise.reject(new Error("down")) }));
     // Since then another referred purchase was refunded after payout: today's row would show an offset.
     const refundedPaid = rec({ referredBy: REF, paidAt: new Date(T0 - 60 * DAY).toISOString(), refund: { stripeSession: "y", offering: "course-a", refundedAt: new Date(T0).toISOString(), source: "stripe" } });
     const earlier: ReferralPayout = { referredSession: refundedPaid.stripeSession, offering: "course-a", referrer: REF, amount: 2000, currency: "usd", method: "manual", paidAt: new Date(T0 - 40 * DAY).toISOString(), source: "platform" };
     const records = [...deps.records, refundedPaid];
     const rewards = referralRewards(records, new Map([[earlier.referredSession, earlier]]), (o) => rewardsFor(settings, o), T0);
-    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, { ...deps, records, rewards }), { result: "already-paid" });
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, { ...deps, records, rewards }), { result: "already-paid" });
     assert.deepEqual([written[0]!.amount, written[0]!.offset], [2000, undefined]);
   });
   it("records an offset instead of paying when the whole reward is owed back", async () => {
@@ -459,7 +516,7 @@ describe("cashback", () => {
     const earlier: ReferralPayout = { referredSession: refundedPaid.stripeSession, offering: "course-a", referrer: REF, amount: 2000, currency: "usd", method: "manual", paidAt: new Date(T0 - 40 * DAY).toISOString(), source: "platform" };
     const records = [...deps.records, refundedPaid];
     const rewards = referralRewards(records, new Map([[earlier.referredSession, earlier]]), (o) => rewardsFor(settings, o), T0);
-    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, { ...deps, records, rewards }), { result: "paid", method: "offset" });
+    assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, { ...deps, records, rewards }), { result: "paid", method: "offset" });
     assert.equal(fake.calls.refunds, 0);
     assert.deepEqual([written[0]!.method, written[0]!.amount, written[0]!.offset], ["offset", 0, 2000]);
   });
@@ -468,7 +525,7 @@ describe("cashback", () => {
     const fresh = rec({ referredBy: REF, paidAt: new Date(T0 - DAY).toISOString() });
     const records = [...deps.records, fresh];
     const d = { ...deps, records, rewards: referralRewards(records, new Map(), (o) => rewardsFor(settings, o), T0) };
-    assert.deepEqual(await payRewardAsCashback("c", fresh.stripeSession, d), { result: "not-due" });
+    assert.deepEqual(await payRewardAsCashback("c", fresh.stripeSession, ADMIN, d), { result: "not-due" });
     assert.deepEqual(await markRewardPaidManually("c", fresh.stripeSession, d), { result: "not-due" });
   });
 });

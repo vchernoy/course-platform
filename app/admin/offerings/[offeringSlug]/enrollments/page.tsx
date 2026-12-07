@@ -14,14 +14,16 @@ import { discountUses, loadDiscountsForCustomer } from "@/lib/discounts-load";
 import type { DiscountRule } from "@/lib/discounts";
 import { enrollmentReport, type EnrollmentStatus } from "@/lib/enrollments-report";
 import { formatMoney, loadOffering } from "@/lib/offerings";
-import { AdminHousehold } from "@/components/admin/AdminHousehold";
+import { AdminHostedHouseholds, AdminHousehold } from "@/components/admin/AdminHousehold";
+import { hostedHouseholdsOf } from "@/lib/household-hosted";
 import { householdSeats, RELATION_LABEL, RELATIONS } from "@/lib/household";
+import { ACCESS_MESSAGES, CREDIT_MESSAGES, DISCOUNT_MESSAGES, householdResultText, WELCOME_MESSAGES } from "@/lib/admin-messages";
 import { isSafeSlug } from "@/lib/slug";
 import { codeLinkRows, readCodeStats, type CodeLinkRow } from "@/lib/code-link-stats";
 import { statsStore, topSources } from "@/lib/referral-stats";
 import { loadManualStudentsForCustomer, loadStudentsForCustomer, studentAccessUntil, studentAllowsOffering, todayUtc } from "@/lib/students";
 
-type Props = { params: Promise<{ offeringSlug: string }>; searchParams?: Promise<{ household?: string | string[]; credit?: string; access?: string; discount?: string }> };
+type Props = { params: Promise<{ offeringSlug: string }>; searchParams?: Promise<{ household?: string | string[]; credit?: string; access?: string; welcome?: string; discount?: string }> };
 
 export const metadata: Metadata = { title: "Enrollments · Admin", robots: { index: false, follow: false } };
 
@@ -37,34 +39,6 @@ function Badge({ status }: { status: EnrollmentStatus }) {
 }
 
 /** Owners only: who bought this offering, for how much, with which discounts; refunds; manual students. */
-const CREDIT_MESSAGES: Record<string, string> = {
-  given: "Credit given. It shows here, and comes off the student's price, after the next deploy (about 15 minutes).",
-  email: "That isn't an email address.",
-  amount: "Enter an amount, e.g. 400 or 199.99.",
-  until: "The last day must be a date like 2027-12-31.",
-  courses: "List course slugs of this site, or choose any course.",
-  scope: "You can give credits only for courses you own.",
-  "scope-all": "Only owners of every course can give a credit for any course; list the courses instead.",
-  unavailable: "Credits can't be recorded right now (no writable enrollments source).",
-  error: "Something went wrong; nothing was recorded.",
-};
-
-const DISCOUNT_MESSAGES: Record<string, string> = {
-  created: "Saved. It works, and shows in this list, after the next deploy (about 15 minutes).",
-  stopped: "Discount stopped. It stops working with the next deploy (about 15 minutes); purchases already made keep it.",
-  code: "A code is 4 to 64 letters, digits, - or _ (e.g. WINTER10).",
-  taken: "That code is already used by another discount. Choose another one.",
-  percent: "Enter a percent between 0 and 100, e.g. 15.",
-  amount: "Enter an amount, e.g. 30 or 19.99.",
-  emails: "Enter one or more email addresses (at most 50), separated by commas.",
-  "needs-code": "A discount without a code applies by itself, so it needs a list of emails. For everyone, give it a code.",
-  "scope-all": "Only owners of every course can make a discount for all courses; make it for this course instead.",
-  dates: "Dates must look like 2027-12-31, and the last day can't be before the first one.",
-  uses: "Limits must be whole numbers, 1 or more (or empty for no limit).",
-  unavailable: "Discounts can't be recorded right now (no writable enrollments source).",
-  error: "Something went wrong; nothing was recorded.",
-};
-
 function discountValue(d: DiscountRule, money: (minor: number | undefined, currency?: string) => string, currency: string): string {
   return [d.percent !== undefined ? `${d.percent}%` : null, d.amountMinor !== undefined ? money(d.amountMinor, currency) : null].filter(Boolean).join(" + ");
 }
@@ -100,19 +74,6 @@ function discountRowsFor(customer: string, offeringSlug: string): { rows: Discou
   }
 }
 
-const ACCESS_MESSAGES: Record<string, string> = {
-  "done-grant": "Access given. It takes effect with the next deploy (about 15 minutes).",
-  "done-end": "Access closed. It takes effect with the next deploy (about 15 minutes). Refund the payment in Stripe separately if needed.",
-  "done-move": "Access moved to the new email. It takes effect with the next deploy (about 15 minutes); they sign in with the new email.",
-  email: "That isn't an email address.",
-  to: "The new email isn't an email address.",
-  same: "The new email is the same as the old one.",
-  until: "The last day must be a date like 2027-12-31.",
-  "no-access": "This email has no access to this course (yet), so there is nothing to close or move. Changes from the last 15 minutes may not show yet.",
-  unavailable: "Access changes can't be recorded right now (no writable enrollments source).",
-  error: "Something went wrong; nothing was recorded.",
-};
-
 const REASON: Record<NonNullable<AccessChange["reason"]>, string> = {
   added: "added",
   extended: "access set",
@@ -127,6 +88,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
   const householdResult = query.household;
   const creditState = query.credit;
   const accessState = query.access;
+  const welcomeState = query.welcome;
   const discountState = query.discount;
   if (!isSafeSlug(offeringSlug)) notFound();
   if (!canAdminSeeEnrollments(await getCurrentUserEmail(), offeringSlug)) forbidden();
@@ -170,13 +132,10 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
   const revenue = Object.entries(report.revenue).map(([c, m]) => money(m, c)).join(" + ") || "—";
   const sum = (by: Record<string, number>) => Object.entries(by).map(([c, m]) => money(m, c)).join(" + ") || "—";
   const seats = householdSeats(offering);
+  const hosted = hostedHouseholdsOf(customer, offeringSlug, today);
+  const hostedMembers = hosted.filter((h) => h.active).reduce((n, h) => n + h.members.length, 0);
   const result = typeof householdResult === "string" ? householdResult : undefined;
-  const resultText =
-    result === "approve" ? "Approved. They get access with the next deploy (about 15 minutes) and a welcome email."
-    : result === "decline" ? "Declined."
-    : result === "remove" ? "Removed. Their access ends with the next deploy."
-    : result?.startsWith("problem:") ? result.slice(8).slice(0, 200)
-    : result ? "Something went wrong; nothing was changed." : null;
+  const resultText = householdResultText(result);
 
   return (
     <main>
@@ -187,6 +146,12 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
         / Enrollments
       </p>
       <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-900">Enrollments</h1>
+      <p className="mt-1 text-sm">
+        <Link href={`/admin/offerings/${offeringSlug}/students`} className="text-zinc-900 underline underline-offset-2">
+          Try the new Students table
+        </Link>{" "}
+        <span className="text-zinc-500">: everyone in one list, with filters.</span>
+      </p>
       <p className="mt-2 max-w-3xl text-sm text-zinc-600">
         Paid checkouts recorded by the Stripe webhook (<code>config/enrollments/</code>), refunds (
         <code>config/refunds/</code>) and students added by hand (<code>students.yaml</code>). New payments appear after the next
@@ -199,7 +164,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
           ["Paid, expired", report.counts.expired],
           ["Refunded", report.counts.refunded],
           ["Added by hand", report.counts.manualActive],
-          ["Household members", report.counts.householdMembers],
+          ["Household members", report.counts.householdMembers + hostedMembers],
           ["Participants (paid + household)", report.counts.participants],
           ["Received (all payments)", sum(report.gross)],
           ["Refunded", sum(report.refunds)],
@@ -312,6 +277,16 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
             ))}
           </tbody>
         </table>
+        <AdminHostedHouseholds
+          offering={offeringSlug}
+          seats={seats}
+          households={hosted.map((h) => ({
+            key: h.key,
+            host: h.host,
+            hostAccess: h.active ? `has access${h.until ? ` until ${h.until}` : ""}` : "no access now (members have none either)",
+            members: h.members.map((m) => ({ email: m.email, relation: m.relation, approvedAt: m.approvedAt })),
+          }))}
+        />
       </section>
 
       {report.byDiscount.length ? (
@@ -533,7 +508,10 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
           row; if they pay again later, that payment counts as usual. Closing access doesn&apos;t refund anything: refund in Stripe if needed.
         </p>
         {accessState && ACCESS_MESSAGES[accessState] ? (
-          <p className="mt-2 rounded bg-zinc-100 px-3 py-2 text-sm text-zinc-800">{ACCESS_MESSAGES[accessState]}</p>
+          <p className="mt-2 rounded bg-zinc-100 px-3 py-2 text-sm text-zinc-800">
+            {ACCESS_MESSAGES[accessState]}
+            {welcomeState && WELCOME_MESSAGES[welcomeState] ? ` ${WELCOME_MESSAGES[welcomeState]}` : ""}
+          </p>
         ) : null}
         {writable ? (
           <form action={changeAccessAction} className="mt-3 grid max-w-xl gap-2 rounded-xl border border-zinc-200 bg-white p-4 text-sm" data-access-form>
@@ -557,6 +535,14 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
                 <input name="to" type="email" className="w-64 rounded border border-zinc-300 px-2 py-1" />
               </label>
             </fieldset>
+            <label className="flex items-start gap-2">
+              <input type="checkbox" name="welcome" defaultChecked className="mt-1" />
+              <span>
+                Send the welcome email (the same one a buyer gets: link to the course, how to sign in, next live session). For
+                &ldquo;Give access&rdquo; it goes to the email above, for &ldquo;Move&rdquo; to the new email. Untick it when you only extend
+                access.
+              </span>
+            </label>
             <button type="submit" className="mt-1 justify-self-start rounded bg-zinc-900 px-3 py-1.5 font-medium text-white hover:bg-zinc-700">
               Save change
             </button>

@@ -17,6 +17,7 @@ import { writeCreditEnrollment } from "@/lib/enrollment-writer";
 import { grantCookieName, GRANT_TTL_SECONDS, signGrant } from "@/lib/paid-access-grant";
 import { normalizeEmail } from "@/lib/students";
 import { REF_COOKIE } from "@/lib/referrals";
+import { accountEmails } from "@/lib/verified-email";
 import { welcomeCreditEnrollment } from "@/lib/credit-welcome";
 import { recordZoomPayment } from "@/lib/zoom-join";
 import { loadReferralSettings, referralDiscountRule, referrerForPurchase, syncReferralProfile } from "@/lib/referral-profile";
@@ -138,7 +139,7 @@ async function referrerFor(
   try {
     const user = await (await clerkClient()).users.getUser(buyer.userId);
     const referrals = await syncReferralProfile(user, request.cookies.get(REF_COOKIE)?.value);
-    return await referrerForPurchase(buyer.customer, buyer.offeringSlug, { userId: buyer.userId, email: buyer.email, createdAtMs: user.createdAt, referrals });
+    return await referrerForPurchase(buyer.customer, buyer.offeringSlug, { userId: buyer.userId, email: buyer.email, otherEmails: accountEmails(user), createdAtMs: user.createdAt, referrals });
   } catch {
     return null; // Clerk unreachable: no credit
   }

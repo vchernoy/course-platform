@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
-import { canAdminSeeEnrollments } from "@/lib/admin-auth";
+import { canAdminConnectTelegramBot, canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { PLATFORM_URL } from "@/lib/brand";
 import { customerOfOffering } from "@/lib/content-roots";
@@ -32,7 +32,10 @@ function Check({ ok, children }: { ok: boolean; children: React.ReactNode }) {
 export default async function AdminTelegramPage({ params, searchParams }: Props) {
   const { offeringSlug } = await params;
   if (!isSafeSlug(offeringSlug)) notFound();
-  if (!canAdminSeeEnrollments(await getCurrentUserEmail(), offeringSlug)) forbidden();
+  const email = await getCurrentUserEmail();
+  if (!canAdminSeeEnrollments(email, offeringSlug)) forbidden();
+  // The bot is platform-wide: only owners of all offerings may re-point its webhook (#118).
+  const canConnectBot = canAdminConnectTelegramBot(email, offeringSlug);
   let offering;
   try {
     offering = loadOffering(offeringSlug);
@@ -106,13 +109,15 @@ export default async function AdminTelegramPage({ params, searchParams }: Props)
           </Check>
           <Check ok={webhookOk}>
             Webhook points at this platform
-            {config ? (
+            {config && canConnectBot ? (
               <form action={connectTelegramWebhookAction} className="ml-2 inline">
                 <input type="hidden" name="offering" value={offeringSlug} />
                 <button type="submit" className="rounded border border-zinc-300 px-2 py-0.5 text-xs">
                   {webhookOk ? "Reconnect" : "Connect the bot"}
                 </button>
               </form>
+            ) : config && !webhookOk ? (
+              <span className="ml-2 text-zinc-500">— an owner of all offerings can connect it.</span>
             ) : null}
             {webhookResult === "ok" ? <span className="ml-2 text-emerald-700">Connected.</span> : webhookResult ? <span className="ml-2 text-amber-700">Didn&apos;t work; check the token.</span> : null}
           </Check>
@@ -131,7 +136,7 @@ export default async function AdminTelegramPage({ params, searchParams }: Props)
           </Check>
         </ul>
         {apiError ? <p className="mt-3 text-amber-800">Telegram: {apiError}</p> : null}
-        <p className="mt-3 text-zinc-600">In the group&apos;s settings, turn on “Approve new members”, so every join goes through the bot.</p>
+        <p className="mt-3 text-zinc-600">The bot&apos;s invite links ask for approval, so it lets in only the student each link was made for. Don&apos;t share the group&apos;s own invite link: revoke it in the group&apos;s Invite Links. (“Approve new members” only exists for public groups.)</p>
       </section>
 
       <section className="mt-8">

@@ -31,6 +31,29 @@ describe("referral links (#24)", () => {
     assert.equal(referralCredit({ ...base, referrerUserId: null }), null);
   });
 
+  it("no credit for another spelling of the referrer's own mailbox (+tag, Gmail dots)", () => {
+    const gmail = { referrerUserId: ANNA, referrerEmail: "test.referrer.0@gmail.com", buyerUserId: BOB, buyerWasStudent: false };
+    for (const buyerEmail of ["test.referrer.0+course@gmail.com", "testreferrer0@gmail.com", "Test.Referrer.0+x@googlemail.com"]) {
+      assert.equal(referralCredit({ ...gmail, buyerEmail }), null, buyerEmail);
+    }
+    const other = { ...gmail, referrerEmail: "anna@example.com" };
+    assert.equal(referralCredit({ ...other, buyerEmail: "Anna+promo@example.com" }), null);
+    // Dots count outside Gmail, and other people still give credit.
+    assert.equal(referralCredit({ ...other, buyerEmail: "an.na@example.com" }), ANNA);
+    assert.equal(referralCredit({ ...gmail, buyerEmail: "test.referrer.0@example.com" }), ANNA);
+    assert.equal(referralCredit({ ...gmail, buyerEmail: "test.referrer.1@gmail.com" }), ANNA);
+  });
+
+  it("checks every address of the referrer's and the buyer's, not only the primary ones", () => {
+    const base = { referrerUserId: ANNA, referrerEmail: "anna@example.com", referrerEmails: ["anna@example.com", "test.referrer.0@gmail.com"], buyerUserId: BOB, buyerWasStudent: false };
+    // A second address of the referrer's (or a primary switched away) buys from another account.
+    assert.equal(referralCredit({ ...base, buyerEmail: "test.referrer.0+buy@gmail.com" }), null);
+    assert.equal(referralCredit({ ...base, referrerEmail: null, buyerEmail: "testreferrer0@gmail.com" }), null);
+    // The buyer checks out with one address, but has the referrer's on the account too.
+    assert.equal(referralCredit({ ...base, buyerEmail: "bob@example.com", buyerEmails: ["bob@example.com", "anna+b@example.com"] }), null);
+    assert.equal(referralCredit({ ...base, buyerEmail: "bob@example.com", buyerEmails: ["bob@example.com", "bob2@example.com"] }), ANNA);
+  });
+
   it("the referrer goes through Stripe metadata into the record", () => {
     const offering = validateOfferingContent({
       title: "Spring",

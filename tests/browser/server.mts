@@ -1,5 +1,6 @@
 // Test-only isolated host: no Clerk, learner routes, private config or production data.
 import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
 import { build } from "esbuild";
 import { renderActive } from "@vchernoy/remark-active";
 import { createRequire } from "node:module";
@@ -23,10 +24,26 @@ questions:
     unit: dollars
 `));
 const html = renderActive(readActiveDocument("investing-basics-2026-05", "../assets/compound-interest.md"), { locale: "en-US" }).html;
+// The platform's own one-line `.active-document` rules from globals.css, for layout checks.
+const activeCss = readFileSync("app/globals.css", "utf8").split("\n").filter(line => line.startsWith(".active-document")).join("\n");
+const formattedInputs = renderActive("```calc\ninput amount = 10000\ninput years = 30\n```\n\n- Amount :edit[Amount]{input=amount format=int}\n- Years :edit[Years]{input=years}\n", { locale: "en-US" }).html;
+const wideRow = (age: number) => `| ${age} | $10,000 | 1 | 1 | $10,450 | $227,996 | $275,935 | $207,875 | $41,024 |`;
+const wideTable = renderActive(["| age | income | dependent | 8615 | standard deduction | balance before conversion | Roth Conversion | taxable | tax |", "|" + "---|".repeat(9), ...[18, 19, 23].map(wideRow)].join("\n"), { locale: "en-US" }).html;
 async function start() {
 const bundle = await build({ entryPoints: ["tests/browser/entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
 const persistBundle = await build({ entryPoints: ["tests/browser/persist-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
+// The admin editor with every server action throwing; esbuild swaps the action modules for stubs.
+const stub = { name: "editor-failure-stubs", setup(b: import("esbuild").PluginBuild) {
+  b.onResolve({ filter: /^(@\/lib\/(admin-preview-(site|lesson)-action|draft-(site|lesson)-actions)|next\/navigation)$/ }, () => ({ path: new URL("./editor-failure-stubs.ts", import.meta.url).pathname }));
+} };
+const editorBundle = await build({ entryPoints: ["tests/browser/editor-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", plugins: [stub], define: { "process.env.NODE_ENV": '"development"' } });
 const selfTestBundle = await build({ entryPoints: ["tests/browser/self-test-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
+// The admin's Students table (#167) with sample rows.
+// Its row actions are server actions: stubs that record the form fields instead.
+const actionStubs = { name: "students-action-stubs", setup(b: import("esbuild").PluginBuild) {
+  b.onResolve({ filter: /^@\/lib\/(access|credit|discount-code|household)-actions$/ }, () => ({ path: new URL("./students-action-stubs.ts", import.meta.url).pathname }));
+} };
+const studentsBundle = await build({ entryPoints: ["tests/browser/students-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", plugins: [actionStubs], define: { "process.env.NODE_ENV": '"development"' } });
 createServer((req, res) => {
   // Some browser builds ask for a favicon; answer it so their console stays free of 404s.
   if (req.url === "/favicon.ico") { res.writeHead(204); res.end(); return; }
@@ -40,6 +57,28 @@ createServer((req, res) => {
   if (req.url?.startsWith("/persist")) {
     res.setHeader("Content-Type", "text/html");
     res.end('<!doctype html><meta name="viewport" content="width=device-width"><div id="root"></div><script type="application/json" id="payload">' + JSON.stringify(html).replace(/</g, "\\u003c") + '</script><script type="module" src="/persist.js"></script>');
+    return;
+  }
+  if (req.url === "/students.js") { res.setHeader("Content-Type", "text/javascript"); res.end(studentsBundle.outputFiles[0].text); return; }
+  if (req.url === "/students" || req.url?.startsWith("/students?")) {
+    res.setHeader("Content-Type", "text/html");
+    res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><div id="root"></div><script type="module" src="/students.js"></script>');
+    return;
+  }
+  if (req.url === "/editor.js") { res.setHeader("Content-Type", "text/javascript"); res.end(editorBundle.outputFiles[0].text); return; }
+  if (req.url === "/editor") {
+    res.setHeader("Content-Type", "text/html");
+    res.end('<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module" src="/editor.js"></script>');
+    return;
+  }
+  if (req.url === "/formatted-inputs") {
+    res.setHeader("Content-Type", "text/html");
+    res.end('<!doctype html><meta name="viewport" content="width=device-width"><style>body{margin:0;padding:16px;font:16px sans-serif}' + activeCss + '</style><div class="active-document">' + formattedInputs + '</div>');
+    return;
+  }
+  if (req.url === "/wide-table") {
+    res.setHeader("Content-Type", "text/html");
+    res.end('<!doctype html><meta name="viewport" content="width=device-width"><style>body{margin:0;padding:16px;font:16px sans-serif}' + activeCss + '</style><main style="max-width:640px"><div class="active-document">' + wideTable + '</div></main>');
     return;
   }
   if (req.url === "/bundle.js") { res.setHeader("Content-Type", "text/javascript"); res.end(bundle.outputFiles[0].text); return; }

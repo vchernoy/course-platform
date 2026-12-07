@@ -14,8 +14,8 @@ export const maxDuration = 300;
 const BUDGET_MS = 270_000;
 
 /**
- * Daily job (vercel.json crons): reminder emails for live sessions 12–36 h ahead (lib/session-reminders.ts).
- * Vercel Cron calls it with `Authorization: Bearer $CRON_SECRET`; anything else gets 401. Without
+ * Daily job (vercel.json schedules): reminder emails for live sessions 12–36 h ahead (lib/session-reminders.ts).
+ * Vercel Schedules call it with `Authorization: Bearer $CRON_SECRET`; anything else gets 401. Without
  * CRON_SECRET or RESEND_API_KEY it does nothing. Answers with counts only.
  */
 function authorized(request: Request, secret: string): boolean {

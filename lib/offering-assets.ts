@@ -55,9 +55,13 @@ const EXT_MIME: Record<string, string> = {
  * run its own script (#88); this CSP stops that and has no effect on SVGs shown with <img>.
  */
 export function assetSecurityHeaders(filePath: string): Record<string, string> {
+  // These routes are left out of the global CSP in next.config.ts, so frame-ancestors (#91) is set here.
   return path.extname(filePath).toLowerCase() === ".svg"
-    ? { "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox" }
-    : {};
+    ? {
+        "Content-Security-Policy":
+          "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox; frame-ancestors 'self'",
+      }
+    : { "Content-Security-Policy": "frame-ancestors 'self'" };
 }
 
 export function mimeForFile(filePath: string): string {

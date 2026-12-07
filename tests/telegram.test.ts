@@ -89,6 +89,14 @@ describe("telegram bot (#97)", () => {
     assert.match(String(f.calls.at(-1)!.body.text), /Investing basics: https:\/\/t\.me\/\+personal/);
   });
 
+  it("a bare /start (Telegram's Start button) explains how to join, not that a link expired", async () => {
+    const f = fakeDeps({}, {});
+    await handleUpdate(start("/start"), f.deps);
+    assert.equal(f.saved.length, 0);
+    assert.equal(f.calls.length, 1);
+    assert.match(String(f.calls[0]!.body.text), /open the course page on the site/);
+  });
+
   it("/start with a bad or expired token links nothing", async () => {
     const f = fakeDeps({}, {});
     await handleUpdate(start("/start nope"), f.deps);
@@ -138,6 +146,36 @@ describe("telegram bot (#97)", () => {
     await handleUpdate(start(`/start ${signStartToken(SECRET, UID, NOW)}`), f.deps);
     assert.deepEqual(f.calls.slice(0, 2).map((c) => [c.method, c.body.user_id]), [["banChatMember", 999], ["unbanChatMember", 999]]);
     assert.equal(f.saved[0]!.patch.chats, null);
+  });
+
+  it("a start link is single use: once linked, it (or an older one) can't link another account; a new link can", async () => {
+    const users: Record<string, BotUser> = { [UID]: { id: UID, email: "pat@mail.net", telegram: null } };
+    const f = fakeDeps(users, { "pat@mail.net": ["basics"] });
+    f.deps.saveTelegram = async (userId, patch) => {
+      f.saved.push({ userId, patch });
+      users[userId] = { ...users[userId]!, telegram: { id: patch.id as number, linkedAt: patch.linkedAt as string } };
+    };
+    const older = signStartToken(SECRET, UID, NOW - 120)!;
+    const used = signStartToken(SECRET, UID, NOW - 60)!;
+    await handleUpdate(start(`/start ${used}`), f.deps); // the student links 111 at NOW
+    assert.equal(users[UID]!.telegram!.id, 111);
+    assert.equal(f.saved.length, 1);
+
+    // The same link leaked (still within its 30 minutes), and an older unused one: neither links 222.
+    for (const t of [used, older]) {
+      f.calls.length = 0;
+      await handleUpdate(start(`/start ${t}`, 222), f.deps);
+      assert.equal(users[UID]!.telegram!.id, 111);
+      assert.deepEqual(f.calls.map((c) => c.method), ["sendMessage"]);
+      assert.match(String(f.calls[0]!.body.text), /already used/);
+    }
+    // Not even again from the same account.
+    await handleUpdate(start(`/start ${used}`, 111), f.deps);
+    assert.equal(f.saved.length, 1);
+
+    // A new link from the course page relinks on purpose.
+    await handleUpdate(start(`/start ${signStartToken(SECRET, UID, NOW + 1)}`, 222), { ...f.deps, nowSeconds: () => NOW + 2 });
+    assert.equal(users[UID]!.telegram!.id, 222);
   });
 
   it("the daily cleanup removes people without access and keeps the rest", async () => {

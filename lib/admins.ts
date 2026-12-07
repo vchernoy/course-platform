@@ -487,8 +487,7 @@ function canGrantSite(assignments: readonly AdminAssignment[], siteSlug: string)
 }
 
 /**
- * Create/delete published site pages (filesystem `content/sites`) and save/discard/publish
- * site page drafts may run only when some
+ * Save/discard site page drafts may run only when some
  * assignment grants this site/platWildcard AND that assignment's role is owner or editor.
  * Viewer assignments that grant the site do not allow mutation.
  */

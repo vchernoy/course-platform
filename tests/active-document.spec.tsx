@@ -44,7 +44,9 @@ describe("ActiveDocument", () => {
     const html = await compile('<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>\n\nHello');
     expect(html).toContain('Hello'); expect(html).not.toContain('<script'); expect(html).not.toContain('<img');
     expect(await compile('```calc\ny = missing\n```\n\n:value[y]')).toContain('role="alert"');
-    expect(await compile('x'.repeat(65537))).toContain('at most 64 KiB');
+    expect(await compile('x'.repeat(128 * 1024 + 1))).toContain('at most 128 KiB');
+    // A source over the old 64 KiB cap still renders.
+    expect(await compile('word '.repeat(14000))).not.toContain('role="alert"');
     const outside = renderToStaticMarkup(await compileLessonMdxContentForHtmlPreview({offeringSlug:"investing-basics-2026-05",source:'{1 + 2}',videos:{},resources:{}}));
     expect(outside).not.toContain('>3<');
   });
@@ -58,7 +60,7 @@ describe("ActiveDocument", () => {
       fs.writeFileSync(path.join(assets, "ok.md"), "safe");
       fs.writeFileSync(path.join(root, "private.md"), "private");
       fs.symlinkSync(path.join(root, "private.md"), path.join(assets, "link.md"));
-      fs.writeFileSync(path.join(assets, "huge.md"), "x".repeat(65537));
+      fs.writeFileSync(path.join(assets, "huge.md"), "x".repeat(128 * 1024 + 1));
       expect(readActiveDocument("demo", "../assets/ok.md")).toBe("safe");
       for (const source of ["https://example.com/a.md", "/etc/passwd.md", "../assets/../../private.md", "../assets/link.md", "../assets/huge.md", "../assets/missing.md", "../assets/ok.mdx", "../assets/%2e%2e/private.md"]) {
         expect(() => readActiveDocument("demo", source)).toThrow();
