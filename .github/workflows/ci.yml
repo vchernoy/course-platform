@@ -42,7 +42,8 @@ jobs:
       - run: |
           set -o pipefail
           npm run build 2>&1 | tee build.log
-          ! grep -E "the check itself failed|asset index was not written" build.log
+          grep -q "^\[content-check\] checked " build.log || { echo "::error::the content check did not run"; exit 1; }
+          grep -q "^\[asset-index\] wrote " build.log || { echo "::error::the asset index was not written"; exit 1; }
 
   browser:
     runs-on: ubuntu-latest
