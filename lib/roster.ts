@@ -157,15 +157,17 @@ export function buildRoster(input: RosterInput): RosterRow[] {
   }
   // One row per past student: reference only, never access.
   for (const p of input.past ?? []) {
-    const total = p.purchases.reduce((n, x) => n + (x.amount ?? 0), 0);
-    const currency = p.purchases.find((x) => x.currency)?.currency ?? "usd";
+    // A total only when every purchase is in one currency (no currency means USD, as shown).
+    const currencies = new Set(p.purchases.map((x) => x.currency ?? "usd"));
+    const currency = [...currencies][0] ?? "usd";
+    const total = currencies.size === 1 ? p.purchases.reduce((n, x) => n + (x.amount ?? 0), 0) : undefined;
     out.push({
       email: normalizeEmail(p.email),
       ...(p.name ? { name: p.name } : {}),
       offering: PAST_COURSE,
       via: ["xl"],
       status: "past",
-      ...(p.purchases.length ? { paid: { amount: Math.round(total * 100), currency, times: p.purchases.length } } : {}),
+      ...(p.purchases.length ? { paid: { ...(total !== undefined ? { amount: Math.round(total * 100), currency } : {}), times: p.purchases.length } } : {}),
       refunds: 0,
       discounts: [],
       codes: [],
@@ -186,6 +188,8 @@ export function rosterVisibleTo(rows: readonly RosterRow[], config: AdminsConfig
   if (isCustomerOwnerFromConfig(config, email)) return [...rows];
   const allowed = new Map<string, boolean>();
   return rows.filter((r) => {
+    // Past students span the whole customer: never through an offering-level grant (e.g. offerings: ["*"]).
+    if (r.offering === PAST_COURSE) return false;
     if (!allowed.has(r.offering)) allowed.set(r.offering, canAdminSeeEnrollmentsFromConfig(config, email, r.offering));
     return allowed.get(r.offering)!;
   });

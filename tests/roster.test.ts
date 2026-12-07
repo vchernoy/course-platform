@@ -196,5 +196,14 @@ describe("Past students from the previous platform (lib/past-students.ts)", () =
     });
     assert.equal(rosterVisibleTo(rows, config, "all@x.com").length, 2);
     assert.equal(rosterVisibleTo(rows, config, "c-owner@x.com").length, 0);
+    // An owner of every offering (legacy wildcard) is still not an owner of the whole customer.
+    const legacy = validateAdminsContent({ admins: [{ email: "star@x.com", role: "owner", offerings: ["*"] }] });
+    assert.equal(rosterVisibleTo(rows, legacy, "star@x.com").length, 0);
+  });
+
+  it("no total across currencies", () => {
+    const mixed = validatePastStudents([{ email: "m@mail.net", purchases: [{ product: "A", date: "2024-01-01", amount: 100, currency: "usd" }, { product: "B", date: "2024-02-01", amount: 100, currency: "eur" }] }, { email: "n@mail.net", purchases: [{ product: "A", date: "2024-01-01", amount: 100 }, { product: "B", date: "2024-02-01", amount: 50, currency: "usd" }] }]).students;
+    const rows = buildRoster(input({ past: mixed }));
+    assert.deepEqual(rows.map((r) => r.paid), [{ times: 2 }, { amount: 15000, currency: "usd", times: 2 }]);
   });
 });
