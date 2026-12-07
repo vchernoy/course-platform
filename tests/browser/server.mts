@@ -39,7 +39,11 @@ const stub = { name: "editor-failure-stubs", setup(b: import("esbuild").PluginBu
 const editorBundle = await build({ entryPoints: ["tests/browser/editor-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", plugins: [stub], define: { "process.env.NODE_ENV": '"development"' } });
 const selfTestBundle = await build({ entryPoints: ["tests/browser/self-test-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
 // The admin's Students table (#167) with sample rows.
-const studentsBundle = await build({ entryPoints: ["tests/browser/students-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
+// Its row actions are server actions: stubs that record the form fields instead.
+const actionStubs = { name: "students-action-stubs", setup(b: import("esbuild").PluginBuild) {
+  b.onResolve({ filter: /^@\/lib\/(access|credit|discount-code|household)-actions$/ }, () => ({ path: new URL("./students-action-stubs.ts", import.meta.url).pathname }));
+} };
+const studentsBundle = await build({ entryPoints: ["tests/browser/students-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", plugins: [actionStubs], define: { "process.env.NODE_ENV": '"development"' } });
 createServer((req, res) => {
   // Some browser builds ask for a favicon; answer it so their console stays free of 404s.
   if (req.url === "/favicon.ico") { res.writeHead(204); res.end(); return; }

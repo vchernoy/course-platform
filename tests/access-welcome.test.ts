@@ -47,6 +47,12 @@ describe("welcome after an owner gives access (lib/access-welcome.ts)", () => {
     assert.deepEqual((calls[0]![1] as { record: unknown }).record, { email: "student@example.com", offering: "spring-2027" });
   });
 
+  it("a resend to someone who already has access doesn't say it opens soon", async () => {
+    const { calls, deps } = fakes();
+    await welcomeAccessGrant({ ...input, opensSoon: false }, deps);
+    assert.equal((calls[0]![1] as { opensSoon?: boolean }).opensSoon, undefined);
+  });
+
   it("passes on disabled and failed; never throws", async () => {
     assert.equal(await welcomeAccessGrant(input, fakes({ result: "disabled" }).deps), "disabled");
     assert.equal(await welcomeAccessGrant(input, fakes({ result: "failed" }).deps), "failed");

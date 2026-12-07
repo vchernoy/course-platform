@@ -7,7 +7,9 @@ import { buildRoster, rosterVisibleTo, type RosterInput } from "../lib/roster";
 import { validateAdminsContent } from "../lib/admins";
 import { validatePastStudents } from "../lib/past-students";
 import { PAST_COURSE } from "../lib/roster-filter";
-import { filterRoster, parseRosterFilters, rosterCsv, rosterFiltersQuery } from "../lib/roster-filter";
+import { filterRoster, mailingCsv, parseRosterFilters, rosterCsv, rosterFiltersQuery } from "../lib/roster-filter";
+import { adminReturnUrl } from "../lib/admin-return";
+import { studentsResultText } from "../lib/admin-messages";
 import { mergeStudentsConfigs } from "../lib/students";
 
 const S1 = "cs_test_aaaaaaaaaaaa";
@@ -56,6 +58,7 @@ describe("Students roster (lib/roster.ts)", () => {
     assert.equal(ann.status, "active");
     assert.equal(ann.until, "2027-07-01");
     assert.deepEqual(ann.paid, { amount: 40000, currency: "usd", times: 2 }); // latest amount, paid twice
+    assert.deepEqual(ann.sessions, [S2, S1], "payments to refund in Stripe, latest first");
     assert.deepEqual([ann.discounts, ann.codes], [["friends"], ["FRIENDS"]]);
     assert.deepEqual(ann.members, [{ email: "bob@mail.net", relation: "spouse" }]);
     assert.equal(ann.addedAt, "2027-03-01");
@@ -208,5 +211,48 @@ describe("Past students from the previous platform (lib/past-students.ts)", () =
     assert.match(rosterCsv(rows), /"2024-01-01 A 100 usd; 2024-02-01 B 100 eur"/);
     const unpriced = validatePastStudents([{ email: "u@mail.net", purchases: [{ product: "A", date: "2024-01-01", amount: 100 }, { product: "Gift", date: "2024-02-01" }] }]).students;
     assert.deepEqual(buildRoster(input({ past: unpriced }))[0]!.paid, { times: 2 });
+  });
+});
+
+describe("Students table actions: where forms go back to, results, mailing CSV", () => {
+  const form = (fields: Record<string, string>) => {
+    const f = new FormData();
+    for (const [k, v] of Object.entries(fields)) f.set(k, v);
+    return f;
+  };
+  it("forms from the table come back to it with the same filters; others to Enrollments", () => {
+    assert.equal(adminReturnUrl(form({}), "c", { access: "done-grant", welcome: undefined }, "access"), "/admin/offerings/c/enrollments?access=done-grant#access");
+    assert.equal(
+      adminReturnUrl(form({ return: "students", view: "?via=paid%2Ccredit&q=ann" }), "c", { access: "done-grant", welcome: "sent" }, "access"),
+      "/admin/offerings/c/students?via=paid%2Ccredit&q=ann&access=done-grant&welcome=sent#result"
+    );
+    // Only the table's own keys: no other parameter, path or host from the form.
+    assert.equal(
+      adminReturnUrl(form({ return: "students", view: "next=https://evil.example&access=forged&course=all#x" }), "c", { household: "problem:No seats left." }, "household"),
+      "/admin/offerings/c/students?course=all%23x&household=problem%3ANo+seats+left.#result"
+    );
+    assert.equal(adminReturnUrl(form({ return: "elsewhere", view: "q=x" }), "c", { credit: "given" }, "credits"), "/admin/offerings/c/enrollments?credit=given#credits");
+  });
+
+  it("result messages", () => {
+    assert.match(studentsResultText({ access: "done-grant", welcome: "sent" })!, /^Access given\..* Welcome email sent\.$/);
+    assert.equal(studentsResultText({ access: "welcome-sent" }), "Welcome email sent again.");
+    assert.equal(studentsResultText({ household: "problem:That student has no access to this course now." }), "That student has no access to this course now.");
+    assert.match(studentsResultText({ discount: "created" })!, /^Saved\./);
+    assert.equal(studentsResultText({ access: "made-up" }), null);
+    assert.equal(studentsResultText({}), null);
+  });
+
+  it("mailing CSV: one line per email, first names, the unsubscribed left out", () => {
+    const base = { via: ["paid" as const], status: "active" as const, refunds: 0, discounts: [], codes: [], members: [] };
+    const { csv, count, skipped } = mailingCsv([
+      { ...base, email: "ann@mail.net", offering: "c" },
+      { ...base, email: "ann@mail.net", offering: "past-xl", name: "Ann Lee" },
+      { ...base, email: "=cmd@mail.net", offering: "c", name: "Eve" },
+      { ...base, email: "gus@mail.net", offering: "past-xl", name: "Gus", unsubscribed: true },
+      { ...base, email: "gus@mail.net", offering: "c" },
+    ]);
+    assert.equal(csv, 'email,first_name\n"ann@mail.net","Ann"\n"\'=cmd@mail.net","Eve"\n');
+    assert.deepEqual([count, skipped], [2, 1]);
   });
 });

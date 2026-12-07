@@ -109,3 +109,16 @@ export function rosterCsv(rows: readonly RosterRow[]): string {
   }
   return out.join("\n") + "\n";
 }
+
+/**
+ * The selected people for a mailing-list import (e.g. Kit): one line per email, first name from the
+ * name. Anyone who unsubscribed from the old list is left out; `skipped` says how many.
+ */
+export function mailingCsv(rows: readonly RosterRow[]): { csv: string; count: number; skipped: number } {
+  const q = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`;
+  const off = new Set(rows.filter((r) => r.unsubscribed).map((r) => r.email));
+  const seen = new Map<string, string>();
+  for (const r of rows) if (!off.has(r.email) && (!seen.has(r.email) || (!seen.get(r.email) && r.name))) seen.set(r.email, r.name?.trim().split(/\s+/)[0] ?? "");
+  const lines = ["email,first_name", ...[...seen].map(([e, n]) => [e, n].map(q).join(","))];
+  return { csv: `${lines.join("\n")}\n`, count: seen.size, skipped: off.size };
+}

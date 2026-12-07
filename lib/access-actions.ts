@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { adminBack } from "@/lib/admin-return";
 import { welcomeAccessGrant } from "@/lib/access-welcome";
 import { PLATFORM_URL } from "@/lib/brand";
 import { requestOrigin } from "@/lib/request-origin";
@@ -17,9 +18,11 @@ import { loadStudentsForCustomer, normalizeEmail, studentAccessUntil, studentAll
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function back(slug: string, state: string, welcome?: string): never {
-  redirect(`/admin/offerings/${slug}/enrollments?access=${state}${welcome ? `&welcome=${welcome}` : ""}#access`);
-}
+type Back = (slug: string, state: string, welcome?: string) => never;
+const backFor =
+  (formData: FormData) =>
+  (slug: string, state: string, welcome?: string): never =>
+    adminBack(formData, slug, { access: state, welcome }, "access");
 
 /**
  * Owners: change one student's access to this offering (lib/access-changes.ts). Give access (add or
@@ -27,6 +30,7 @@ function back(slug: string, state: string, welcome?: string): never {
  * history stay under the old email). Takes effect with the next deploy, like credits.
  */
 export async function changeAccessAction(formData: FormData): Promise<void> {
+  const back: Back = backFor(formData);
   const slug = String(formData.get("offering") ?? "");
   const by = await getCurrentUserEmail();
   if (!isSafeSlug(slug) || !by || !canAdminSeeEnrollments(by, slug)) redirect("/admin");
@@ -93,4 +97,25 @@ export async function changeAccessAction(formData: FormData): Promise<void> {
     welcome = await welcomeAccessGrant({ customer, email: to.email, offering: slug, ...(to.until ? { until: to.until } : {}), siteOrigin });
   }
   back(slug, `done-${kind}`, welcome);
+}
+
+/**
+ * Owners: send the welcome email again to someone who has access to this offering now (lost it,
+ * or never got one). Nothing else changes.
+ */
+export async function resendWelcomeAction(formData: FormData): Promise<void> {
+  const back: Back = backFor(formData);
+  const slug = String(formData.get("offering") ?? "");
+  const by = await getCurrentUserEmail();
+  if (!isSafeSlug(slug) || !by || !canAdminSeeEnrollments(by, slug)) redirect("/admin");
+  const customer = customerOfOffering(slug);
+  if (!customer) back(slug, "error");
+  const email = normalizeEmail(String(formData.get("email") ?? ""));
+  if (!EMAIL_RE.test(email)) back(slug, "email");
+  const students = loadStudentsForCustomer(customer);
+  if (!studentAllowsOffering(students, email, slug)) back(slug, "no-access");
+  const until = studentAccessUntil(students, email, slug);
+  const siteOrigin = process.env.VERCEL_ENV === "production" ? PLATFORM_URL : await requestOrigin();
+  const result = await welcomeAccessGrant({ customer, email, offering: slug, ...(until ? { until } : {}), siteOrigin, opensSoon: false });
+  back(slug, `welcome-${result}`);
 }

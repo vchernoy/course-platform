@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { adminBack } from "@/lib/admin-return";
 import { canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { sendAlert } from "@/lib/alerts";
 import { canViewOffering, getCurrentUserEmail } from "@/lib/authz";
@@ -17,9 +18,11 @@ import { emailHasOfferingAccess, loadStudentsForCustomer, studentAccessUntil, st
 import { loadWelcomeIntro, sendWelcomeEmail } from "@/lib/welcome-email";
 import { recordZoomClosure } from "@/lib/zoom-join";
 
-function done(offering: string, result: string): never {
-  redirect(`/admin/offerings/${offering}/enrollments?household=${encodeURIComponent(result)}#household`);
-}
+type Back = (offering: string, result: string) => never;
+const doneFor =
+  (formData: FormData) =>
+  (offering: string, result: string): never =>
+    adminBack(formData, offering, { household: result }, "household");
 
 const BUSY = "problem:This household changed just now. Please reload the page and try again.";
 
@@ -98,6 +101,7 @@ export async function requestHouseholdMemberAction(formData: FormData): Promise<
  * to have access themselves (not as someone's household member).
  */
 export async function decideHouseholdAction(formData: FormData): Promise<void> {
+  const done: Back = doneFor(formData);
   const offering = String(formData.get("offering") ?? "");
   if (!isSafeSlug(offering)) return;
   const page = `/admin/offerings/${offering}/enrollments`;

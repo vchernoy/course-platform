@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { RosterRow, RosterStatus, RosterVia } from "@/lib/roster";
+import { StudentActions, type StudentActionsProps } from "@/components/admin/StudentActions";
 import {
   filterRoster,
   parseRosterFilters,
@@ -65,8 +66,23 @@ function Group({ label, children }: { label: string; children: React.ReactNode }
  * The admin's Students table (#167): every person with a way into the customer's offerings, one row
  * each, filtered in the browser. Filters live in the URL query (lib/roster-filter.ts).
  */
-export function StudentsTable({ rows, current, titles, initialSearch = "" }: { rows: RosterRow[]; current: string; titles: Record<string, string>; initialSearch?: string }) {
+export function StudentsTable({
+  rows,
+  current,
+  titles,
+  initialSearch = "",
+  actions,
+}: {
+  rows: RosterRow[];
+  current: string;
+  titles: Record<string, string>;
+  initialSearch?: string;
+  /** Without it the table has no selection (e.g. read-only views). */
+  actions?: Omit<StudentActionsProps, "selected" | "current" | "view" | "onClear">;
+}) {
   const [f, setF] = useState<RosterFilters>(() => parseRosterFilters(initialSearch, current));
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  const keyOf = (r: RosterRow) => `${r.offering} ${r.email}`;
   // Keep the filters in the address (replace, so Back leaves the page).
   useEffect(() => {
     const q = rosterFiltersQuery(f, current);
@@ -81,6 +97,17 @@ export function StudentsTable({ rows, current, titles, initialSearch = "" }: { r
   const shown = useMemo(() => filterRoster(rows, f), [rows, f]);
   const offerings = useMemo(() => [...new Set([current, ...rows.map((r) => r.offering)])], [rows, current]);
   const manyCourses = f.course === "all" || f.course.length > 1;
+  // Only rows still shown count as selected, so a filter change never acts on hidden people.
+  const selected = useMemo(() => shown.filter((r) => picked.has(keyOf(r))), [shown, picked]);
+  const allShownPicked = shown.length > 0 && selected.length === shown.length;
+  const pick = (r: RosterRow) =>
+    setPicked((p) => {
+      const n = new Set(p);
+      if (n.has(keyOf(r))) n.delete(keyOf(r));
+      else n.add(keyOf(r));
+      return n;
+    });
+  const cols = (manyCourses ? 9 : 8) + (actions ? 1 : 0);
 
   const download = () => {
     const blob = new Blob([rosterCsv(shown)], { type: "text/csv;charset=utf-8" });
@@ -157,11 +184,26 @@ export function StudentsTable({ rows, current, titles, initialSearch = "" }: { r
           Download CSV ({shown.length})
         </button>
       </div>
+      {actions && selected.length ? (
+        <StudentActions {...actions} selected={selected} current={current} view={rosterFiltersQuery(f, current)} onClear={() => setPicked(new Set())} />
+      ) : actions ? (
+        <p className="mt-2 text-xs text-zinc-500">Tick people in the table to give access, a household member, a credit or a discount, or to find a payment to refund.</p>
+      ) : null}
 
       <div className="mt-2 overflow-x-auto rounded-xl border border-zinc-200 bg-white">
         <table className="min-w-full text-sm">
           <thead className="border-b border-zinc-200 bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500">
             <tr>
+              {actions ? (
+                <th className="w-8 px-3 py-2">
+                  <input
+                    type="checkbox"
+                    aria-label={allShownPicked ? "Unselect all shown" : "Select all shown"}
+                    checked={allShownPicked}
+                    onChange={() => setPicked(allShownPicked ? new Set() : new Set(shown.map(keyOf)))}
+                  />
+                </th>
+              ) : null}
               <th className="px-3 py-2 font-medium">Student</th>
               {manyCourses ? <th className="px-3 py-2 font-medium">Course</th> : null}
               <th className="px-3 py-2 font-medium">How</th>
@@ -175,7 +217,12 @@ export function StudentsTable({ rows, current, titles, initialSearch = "" }: { r
           </thead>
           <tbody className="divide-y divide-zinc-100">
             {shown.map((r) => (
-              <tr key={`${r.offering} ${r.email}`} className="align-top" data-student-row>
+              <tr key={keyOf(r)} className={`align-top ${picked.has(keyOf(r)) ? "bg-sky-50" : ""}`} data-student-row>
+                {actions ? (
+                  <td className="px-3 py-2">
+                    <input type="checkbox" aria-label={`Select ${r.email}`} checked={picked.has(keyOf(r))} onChange={() => pick(r)} />
+                  </td>
+                ) : null}
                 <td className="px-3 py-2">
                   <div className="text-zinc-900">{r.email}</div>
                   {r.name ? <div className="text-xs text-zinc-500">{r.name}</div> : null}
@@ -233,7 +280,7 @@ export function StudentsTable({ rows, current, titles, initialSearch = "" }: { r
             ))}
             {!shown.length ? (
               <tr>
-                <td colSpan={manyCourses ? 9 : 8} className="px-3 py-6 text-center text-sm text-zinc-500">
+                <td colSpan={cols} className="px-3 py-6 text-center text-sm text-zinc-500">
                   No one matches these filters.
                 </td>
               </tr>
