@@ -401,3 +401,19 @@ describe("strings built at run time in expressions: every file counts as used by
     expect(usesOf(index, courseAsset("unused.png"))).toEqual([]);
   });
 });
+
+describe("pages as their routes load them", () => {
+  it("indexes a site page whose file is a symlink (the /s route renders it)", () => {
+    site("pages/index.mdx", "Hi\n");
+    site("elsewhere/real.mdx", "![p](../assets/page.png)\n");
+    fs.symlinkSync(path.join(project, "repo/content/sites/blog/elsewhere/real.mdx"), path.join(project, "repo/content/sites/blog/pages/linked.mdx"));
+    expect(usesOf(buildSiteAssetIndex("blog"), siteAsset("page.png"))).toEqual(["page:linked"]);
+  });
+
+  it("skips a lesson file its route can't read (it shows not found to everyone) instead of failing", () => {
+    course("module-1/more.mdx", "![m](../assets/md-image.png)\n");
+    fs.mkdirSync(path.join(project, "repo/content/offerings/course/module-1/intro.mdx"), { recursive: true });
+    const index = buildOfferingAssetIndex("course");
+    expect(usesOf(index, courseAsset("md-image.png"))).toEqual(["lesson:more"]);
+  });
+});

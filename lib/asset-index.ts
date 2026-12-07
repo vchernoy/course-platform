@@ -54,7 +54,7 @@ import { buildOfferingAssetHref } from "@/lib/offering-assets";
 import { loadOfferingResources, type OfferingResourceMap } from "@/lib/offering-resources";
 import { loadOffering } from "@/lib/offerings";
 import { buildSiteAssetHref } from "@/lib/site-assets";
-import { listSitePageSlugs, loadSite } from "@/lib/sites";
+import { loadSite, sitePageSlugsOnDisk } from "@/lib/sites";
 import { logProdDiagnostic } from "@/lib/logger";
 import { isSafeAssetSegment, isSafeSlug } from "@/lib/slug";
 
@@ -497,6 +497,19 @@ function readIfExists(file: string): string | null {
   return fs.existsSync(/*turbopackIgnore: true*/ file) ? readContentFile(file) : null;
 }
 
+/**
+ * A lesson, live note or site page file as its route loads it (loadLessonSource,
+ * loadSitePageSource: exists, symlinks followed, then readContentFile), or null when the route
+ * would show "not found" (no file, or one it refuses to read): such a page shows nothing to anyone.
+ */
+function renderableSource(file: string): string | null {
+  try {
+    return readIfExists(file);
+  } catch {
+    return null;
+  }
+}
+
 /** The index of one offering. Throws when it can't be built completely (the route then fails closed). */
 export function buildOfferingAssetIndex(offeringSlug: string): AssetIndex {
   const dir = itemDir("offerings", offeringSlug);
@@ -524,15 +537,16 @@ export function buildOfferingAssetIndex(offeringSlug: string): AssetIndex {
     for (const lesson of mod.lessons) {
       // A listed lesson without its file shows "not found" to everyone: nothing to index.
       const file = lessonFile(mod.slug, lesson.slug);
-      if (!file || !fs.existsSync(/*turbopackIgnore: true*/ file)) continue;
-      const source = readContentFile(file);
+      const source = file ? renderableSource(file) : null;
+      if (source === null) continue;
       builder.use(referencesOrScan(prepareLessonMdxSource(source, offeringSlug), lessonCtx(`/offerings/${offeringSlug}/${lesson.slug}`)), { kind: "lesson", lesson: lesson.slug });
     }
     // The module's live-session note, shown on the module's first page while the session is on.
     const live = lessonFile(mod.slug, "live");
-    if (live && fs.existsSync(/*turbopackIgnore: true*/ live)) {
+    const liveSource = live ? renderableSource(live) : null;
+    if (liveSource !== null) {
       const first = mod.lessons[0]?.slug ?? "live";
-      builder.use(referencesOrScan(prepareLessonMdxSource(readContentFile(live), offeringSlug), lessonCtx(`/offerings/${offeringSlug}/${first}`)), { kind: "live-note", module: mod.slug });
+      builder.use(referencesOrScan(prepareLessonMdxSource(liveSource, offeringSlug), lessonCtx(`/offerings/${offeringSlug}/${first}`)), { kind: "live-note", module: mod.slug });
     }
   }
 
@@ -573,9 +587,11 @@ export function buildSiteAssetIndex(siteSlug: string): AssetIndex {
   const apiPrefix = `/api/site-assets/${siteSlug}/`;
   const parse = mdxParser("mdx", [...siteRemarkPlugins()] as PluggableList);
   const readDocument = builder.activeDocumentReader((src) => readSiteActiveDocument(siteSlug, src));
-  for (const page of listSitePageSlugs(siteSlug)) {
-    // listSitePageSlugs gives `index` or safe slugs: the file is pages/<page>.mdx (sitePageFilePath).
-    const source = readContentFile(path.join(/*turbopackIgnore: true*/ dir, "pages", `${page}.mdx`));
+  // Every page the /s routes can render: any pages/<slug>.mdx, symlinks included (not only the
+  // regular files listSitePageSlugs lists for the admin).
+  for (const page of sitePageSlugsOnDisk(siteSlug)) {
+    const source = renderableSource(path.join(/*turbopackIgnore: true*/ dir, "pages", `${page}.mdx`));
+    if (source === null) continue;
     const ctx: AssetRefContext = {
       apiPrefix,
       pagePath: page === "index" ? `/s/${siteSlug}` : `/s/${siteSlug}/${page}`,

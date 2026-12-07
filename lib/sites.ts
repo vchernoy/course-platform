@@ -321,6 +321,24 @@ export function listSitePageSlugs(siteSlug: string): string[] {
   return out;
 }
 
+/**
+ * Every page slug the site routes can render: each `pages/<slug>.mdx` entry whatever its type
+ * (a symlink too, as loadSitePageSource follows it), with `index` or a safe slug. The asset index
+ * (lib/asset-index.ts) uses it so it covers exactly the pages people can open.
+ */
+export function sitePageSlugsOnDisk(siteSlug: string): string[] {
+  assertSafeSlug("siteSlug", siteSlug);
+  const dir = sitePagesDir(siteSlug);
+  if (!fs.existsSync(dir)) return [];
+  const out: string[] = [];
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.endsWith(".mdx")) continue;
+    const base = name.slice(0, -".mdx".length);
+    if (base === "index" || isSafeSlug(base)) out.push(base);
+  }
+  return out.sort();
+}
+
 export function loadSitePageSource(siteSlug: string, pageSlug: string): string {
   assertSafeSlug("siteSlug", siteSlug);
   if (pageSlug !== "index") {

@@ -335,3 +335,21 @@ describe("production without the build's index file (prebuild lost it)", () => {
     expect((await getOffering("unused.png")).status).toBe(200);
   });
 });
+
+describe("symlinked pages: the index covers exactly what the routes render", () => {
+  it("serves an image shared by a draft page and an open page whose file is a symlink", async () => {
+    put("repo/content/sites/blog/sources/linked.mdx", "![s](../assets/draft.png)\n");
+    fs.symlinkSync(path.join(project, "repo/content/sites/blog/sources/linked.mdx"), path.join(project, "repo/content/sites/blog/pages/linked-post.mdx"));
+    const res = await getSite("draft.png");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("public, max-age=3600");
+  });
+
+  it("serves a draft lesson's file to a student when an open lesson's symlinked file uses it too", async () => {
+    fs.rmSync(path.join(project, "repo/content/offerings/course/module-1/open.mdx"));
+    put("repo/content/offerings/course/shared-src/open.mdx", "![d](../assets/draft.png)\n");
+    fs.symlinkSync(path.join(project, "repo/content/offerings/course/shared-src/open.mdx"), path.join(project, "repo/content/offerings/course/module-1/open.mdx"));
+    as(STUDENT);
+    expect((await getOffering("draft.png")).status).toBe(200);
+  });
+});
