@@ -334,6 +334,12 @@ export function loadStudentsForCustomer(customer: string, opts: { household?: bo
   ]);
 }
 
+/** Whether `email` has a place in a household not tied to a payment, for this offering, today. */
+export function hasHostedHouseholdAccess(own: StudentsConfig, households: ReadonlyMap<string, Household>, email: string, offering: string, today: string): boolean {
+  const e = normalizeEmail(email);
+  return hostedHouseholdRows(own, households, today).some((h) => normalizeEmail(h.row.email) === e && h.row.offerings.includes(offering));
+}
+
 /**
  * Members of households not tied to a payment (lib/household.ts `host`): each gets the host's own
  * access to that offering (same end date and recordings) while the host has it (`own` holds no

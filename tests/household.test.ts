@@ -11,9 +11,10 @@ import { enrollmentReport, paidRowsCsv } from "../lib/enrollments-report";
 import { foldHousehold, householdHostKey, isHostKey, householdEventPath, householdEventSeq, householdProblem, householdSeats, serializeHouseholdEvent, validateHouseholdEvent, type HouseholdEvent } from "../lib/household";
 import { payerRecord } from "../lib/household-payer";
 import { hostedHouseholdsOf } from "../lib/household-hosted";
-import { hostedHouseholdRows } from "../lib/students";
+import { hasHostedHouseholdAccess, hostedHouseholdRows } from "../lib/students";
 import { newAccessChangeId } from "../lib/access-changes";
 import { writeAccessChange } from "../lib/enrollment-writer";
+import { refundBlocks } from "../lib/zoom-join";
 import { validateOfferingContent } from "../lib/offerings";
 import yaml from "yaml";
 
@@ -140,7 +141,10 @@ describe("household members (#96)", () => {
     assert.deepEqual(hostedHouseholdRows(own, households, "2027-08-01"), []); // host's access over
     assert.deepEqual(hostedHouseholdRows({ students: [] }, households, "2027-04-01"), []); // host has no own access (closed, or only a household place)
     assert.deepEqual(hostedHouseholdRows({ students: [{ email: "host@mail.net", offerings: ["other"] }] }, households, "2027-04-01"), []);
-    // Payment households are not hosted ones.
+    assert.equal(hasHostedHouseholdAccess(own, households, " PAT@mail.net", "c", "2027-04-01"), true);
+    assert.equal(hasHostedHouseholdAccess(own, households, "pat@mail.net", "other", "2027-04-01"), false);
+    assert.equal(hasHostedHouseholdAccess(own, households, "pat@mail.net", "c", "2027-08-01"), false);
+        // Payment households are not hosted ones.
     assert.deepEqual(hostedHouseholdRows(own, foldHousehold([ev({ kind: "approve", by: "o@x.com" })]), "2027-04-01"), []);
   });
 
@@ -242,6 +246,10 @@ describe("household events in a folder source: live state, serialized writes, ac
     assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), true);
     assert.deepEqual(hostedHouseholdsOf("acme", "c").map((h) => [h.host, h.active, h.members.map((m) => m.email)]), [[host, true, ["pat@mail.net"]]]);
     assert.ok(!loadStudentsForCustomer("acme", { household: false }).students.some((x) => x.email === "pat@mail.net"));
+    // Their own refunded purchase doesn't block personal Zoom links while this place lasts (#68).
+    await writeEnrollmentRecord("acme", { email: "pat@mail.net", offering: "c", paidAt: "2027-03-01T10:00:00.000Z", stripeSession: "cs_test_pppppppppppp", source: "stripe" });
+    await writeRefundRecord("acme", { stripeSession: "cs_test_pppppppppppp", offering: "c", refundedAt: "2027-03-05T00:00:00.000Z", source: "stripe" });
+    assert.equal(refundBlocks("acme", "c", "pat@mail.net", { paid: [], refunded: ["cs_test_pppppppppppp"] }), false);
     // A member of that household hosting their own: grants nothing (no chains).
     const chained = householdHostKey("c", "pat@mail.net");
     await writeHouseholdEvent("acme", { ...ev({ kind: "approve", by: "o@x.com", email: "kid@mail.net", relation: "child" }), stripeSession: chained, host: "pat@mail.net" }, 1);
@@ -252,6 +260,7 @@ describe("household events in a folder source: live state, serialized writes, ac
     assert.equal(emailHasOfferingAccess(host, "c"), false);
     assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), false);
     assert.equal(hostedHouseholdsOf("acme", "c")[0]!.active, false);
+    assert.equal(refundBlocks("acme", "c", "pat@mail.net", { paid: [], refunded: ["cs_test_pppppppppppp"] }), true);
   });
 
   it("household members have access, but never go into the mailing-list import", async () => {
