@@ -4,6 +4,7 @@ import { customerConfigFiles, customerOfOffering, readContentFile } from "@/lib/
 import { householdAccessRows, loadAccessChanges, loadCreditEnrollments, loadEnrollmentRecords, loadHouseholds, type EnrollmentRecord } from "@/lib/enrollment-records";
 import { grantRows, latestAccessChanges, withoutOverridden } from "@/lib/access-changes";
 import type { CreditEnrollment } from "@/lib/credits";
+import type { Household } from "@/lib/household";
 import { isIsoCalendarDate } from "./dates";
 import { isSafeSlug } from "@/lib/slug";
 
@@ -300,11 +301,21 @@ export function loadStudentsForCustomer(customer: string, opts: { household?: bo
   const records = loadEnrollmentRecords(customer);
   // Owners' access changes (lib/access-changes.ts) override every way in that started before them.
   const latest = latestAccessChanges(loadAccessChanges(customer));
-  const household = opts.household === false ? [] : householdAccessRows(records, loadHouseholds(customer));
   const credits = loadCreditEnrollments(customer);
-  return mergeStudentsConfigs([
+  // Everyone's own access: no household places. Hosts of a household not tied to a payment are
+  // looked up here, so a household member can't host one (no chains).
+  const own: StudentsConfig[] = [
     ...customerConfigFiles(customer, "students.yaml").map((f) => ({ students: withoutOverridden(readStudentsFile(f).students, latest) })),
     { students: withoutOverridden(studentsFromEnrollmentRecords(records).students, latest, (_r, i) => records[i]!.paidAt) },
+    { students: withoutOverridden(studentsFromCreditEnrollments(credits).students, latest, (_r, i) => credits[i]!.enrolledAt) },
+    { students: grantRows(latest) },
+  ];
+  if (opts.household === false) return mergeStudentsConfigs(own);
+  const households = loadHouseholds(customer);
+  const household = householdAccessRows(records, households);
+  const hosted = hostedHouseholdRows(mergeStudentsConfigs(own), households, todayUtc());
+  return mergeStudentsConfigs([
+    ...own,
     // Household members (#96): the payer's access, same offering, `until` and recordings window.
     {
       students: withoutOverridden(
@@ -318,9 +329,42 @@ export function loadStudentsForCustomer(customer: string, opts: { household?: bo
         (_r, i) => household[i]!.approvedAt
       ),
     },
-    { students: withoutOverridden(studentsFromCreditEnrollments(credits).students, latest, (_r, i) => credits[i]!.enrolledAt) },
-    { students: grantRows(latest) },
+    // Households of students who didn't pay through the site: the host's access as it is now.
+    { students: withoutOverridden(hosted.map((h) => h.row), latest, (_r, i) => hosted[i]!.approvedAt) },
   ]);
+}
+
+/** Whether `email` has a place in a household not tied to a payment, for this offering, today. */
+export function hasHostedHouseholdAccess(own: StudentsConfig, households: ReadonlyMap<string, Household>, email: string, offering: string, today: string): boolean {
+  const e = normalizeEmail(email);
+  return hostedHouseholdRows(own, households, today).some((h) => normalizeEmail(h.row.email) === e && h.row.offerings.includes(offering));
+}
+
+/**
+ * Members of households not tied to a payment (lib/household.ts `host`): each gets the host's own
+ * access to that offering (same end date and recordings) while the host has it (`own` holds no
+ * household places, so a member can't pass access on). Pure.
+ */
+export function hostedHouseholdRows(
+  own: StudentsConfig,
+  households: ReadonlyMap<string, Household>,
+  today: string
+): { row: StudentEntry; host: string; approvedAt: string }[] {
+  const out: { row: StudentEntry; host: string; approvedAt: string }[] = [];
+  for (const h of households.values()) {
+    if (!h.host || !studentAllowsOffering(own, h.host, h.offering, today)) continue;
+    const until = studentAccessUntil(own, h.host, h.offering);
+    const recordings = studentRecordingGrants(own, h.host, h.offering);
+    for (const m of h.members) {
+      if (normalizeEmail(m.email) === normalizeEmail(h.host)) continue;
+      out.push({
+        row: { email: m.email, offerings: [h.offering], ...(until ? { until: { [h.offering]: until } } : {}), ...(recordings.length ? { recordings: { [h.offering]: recordings } } : {}) },
+        host: h.host,
+        approvedAt: m.approvedAt,
+      });
+    }
+  }
+  return out;
 }
 
 export function canAccessOfferingWithConfig(

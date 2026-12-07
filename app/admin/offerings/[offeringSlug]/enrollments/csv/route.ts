@@ -3,6 +3,7 @@ import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
 import { loadAllEnrollmentRecords, loadHouseholds } from "@/lib/enrollment-records";
 import { enrollmentReport, paidRowsCsv } from "@/lib/enrollments-report";
+import { hostedHouseholdsOf } from "@/lib/household-hosted";
 import { isSafeSlug } from "@/lib/slug";
 import { loadManualStudentsForCustomer, todayUtc } from "@/lib/students";
 
@@ -14,7 +15,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ off
   const customer = customerOfOffering(offeringSlug);
   if (!customer) return new Response("Not found", { status: 404 });
   const report = enrollmentReport(offeringSlug, loadAllEnrollmentRecords(customer), loadManualStudentsForCustomer(customer), todayUtc(), loadHouseholds(customer));
-  return new Response(paidRowsCsv(report.paid), {
+  const hosted = hostedHouseholdsOf(customer, offeringSlug).map((h) => ({ host: h.host, ...(h.until ? { until: h.until } : {}), status: h.active ? ("active" as const) : ("no access" as const), members: h.members }));
+  return new Response(paidRowsCsv(report.paid, hosted), {
     headers: {
       "content-type": "text/csv; charset=utf-8",
       "content-disposition": `attachment; filename="${offeringSlug}-enrollments.csv"`,

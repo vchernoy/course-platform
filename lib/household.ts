@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import yaml from "yaml";
 import { isSafeSlug } from "@/lib/slug";
 
@@ -10,6 +11,11 @@ import { isSafeSlug } from "@/lib/slug";
  * `config/household/<checkout session id>/<seq>.yaml`. The platform never edits a file;
  * the current state is the events folded in time order (foldHousehold). An owner can also delete a
  * file by hand, which simply removes that event.
+ *
+ * Any student can host a household, not only a payer: an owner adds members to someone given access
+ * by hand, with a credit or in students.yaml. Such a household is keyed by `householdHostKey` (a hash
+ * of the offering and the host's email, so no email in the path) and its events carry `host`; its
+ * members get the host's own access, whatever it is now (lib/students.ts), and lose it with the host's.
  */
 
 export const HOUSEHOLD_DIR = "config/household";
@@ -20,6 +26,7 @@ export const KINDS = ["request", "approve", "decline", "remove"] as const;
 export type HouseholdKind = (typeof KINDS)[number];
 
 export type HouseholdEvent = {
+  /** The payment's Checkout Session id, or `householdHostKey(offering, host)` for a host who didn't pay. */
   stripeSession: string;
   offering: string;
   kind: HouseholdKind;
@@ -29,9 +36,22 @@ export type HouseholdEvent = {
   at: string;
   /** "payer" for a request; the deciding admin's email for approve / decline / remove. */
   by: string;
+  /** The host's email, for a household not tied to a payment (key from householdHostKey). */
+  host?: string;
 };
 
 const SESSION = /^cs_(test|live)_[A-Za-z0-9]{10,200}$/;
+const HOST_KEY = /^h_[0-9a-f]{32}$/;
+
+/** The household key of a student who didn't pay through the site: no email in it (it names a folder). */
+export function householdHostKey(offering: string, host: string): string {
+  return `h_${createHash("sha256").update(`${offering}\n${normalize(host)}`).digest("hex").slice(0, 32)}`;
+}
+
+/** Whether a household key is a host's (not a Checkout Session id). */
+export function isHostKey(key: string): boolean {
+  return HOST_KEY.test(key);
+}
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
 
 export function normalize(email: string): string {
@@ -51,9 +71,15 @@ export function validateHouseholdEvent(raw: unknown): HouseholdEvent {
     return v.trim();
   };
   const stripeSession = str("stripeSession");
-  if (!SESSION.test(stripeSession)) throw new Error("stripeSession must be a Checkout Session id");
+  if (!SESSION.test(stripeSession) && !HOST_KEY.test(stripeSession)) throw new Error("stripeSession must be a Checkout Session id or a host key");
   const offering = str("offering");
   if (!isSafeSlug(offering)) throw new Error("offering must be a slug");
+  let host: string | undefined;
+  if (HOST_KEY.test(stripeSession)) {
+    host = normalize(str("host"));
+    if (!isEmail(host)) throw new Error("host must be an email address");
+    if (householdHostKey(offering, host) !== stripeSession) throw new Error("stripeSession doesn't match the host and offering");
+  } else if (r.host !== undefined) throw new Error("host is only for a household not tied to a payment");
   const kind = str("kind") as HouseholdKind;
   if (!KINDS.includes(kind)) throw new Error(`kind must be one of ${KINDS.join(", ")}`);
   const email = normalize(str("email"));
@@ -64,7 +90,8 @@ export function validateHouseholdEvent(raw: unknown): HouseholdEvent {
   if (Number.isNaN(Date.parse(at))) throw new Error("at must be an ISO timestamp");
   const by = normalize(str("by"));
   if (by !== "payer" && !isEmail(by)) throw new Error('by must be "payer" or an email');
-  return { stripeSession, offering, kind, email, relation, at, by };
+  if (host !== undefined && kind === "request") throw new Error("a host's household has no requests: an owner adds members");
+  return { stripeSession, offering, kind, email, relation, at, by, ...(host !== undefined ? { host } : {}) };
 }
 
 /**
@@ -89,7 +116,7 @@ export function serializeHouseholdEvent(e: HouseholdEvent): string {
 
 export type HouseholdMember = { email: string; relation: Relation; requestedAt?: string; approvedAt: string; approvedBy: string };
 export type HouseholdRequest = { email: string; relation: Relation; requestedAt: string; decidedAt?: string; decidedBy?: string };
-export type Household = { stripeSession: string; offering: string; members: HouseholdMember[]; pending: HouseholdRequest[]; declined: HouseholdRequest[] };
+export type Household = { stripeSession: string; offering: string; host?: string; members: HouseholdMember[]; pending: HouseholdRequest[]; declined: HouseholdRequest[] };
 
 /** The current household of every payment, from its events in time order. */
 export function foldHousehold(events: readonly HouseholdEvent[]): Map<string, Household> {
@@ -98,7 +125,7 @@ export function foldHousehold(events: readonly HouseholdEvent[]): Map<string, Ho
   for (const e of sorted) {
     let h = out.get(e.stripeSession);
     if (!h) {
-      h = { stripeSession: e.stripeSession, offering: e.offering, members: [], pending: [], declined: [] };
+      h = { stripeSession: e.stripeSession, offering: e.offering, ...(e.host ? { host: e.host } : {}), members: [], pending: [], declined: [] };
       out.set(e.stripeSession, h);
     }
     if (h.offering !== e.offering) continue; // an event can't move a payment to another offering
