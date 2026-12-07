@@ -11,7 +11,8 @@
  *   `](../assets/` rewrite (prepareLessonMdxSource / prepareSiteMdxSource). Images go through the
  *   `img` mapper (CourseImage / SiteImage: a bare `chart.png` is a file under `assets/`);
  * - HTML typed into MDX: `<img src>` and `<a href>`, resolved against the page's own URL;
- * - `<CourseImage src>` (lessons) and `<ResourceLink assetId>` (a `local` row of resources.yaml);
+ * - `<CourseImage src>` (lessons) and `<ResourceLink assetId>` (a `local` row of resources.yaml, or
+ *   an `external` row whose URL is this offering's asset API on any host);
  * - `<ActiveDocument source="../assets/x.md">`: the calculator file itself, and the images and
  *   links inside it; ```active-md blocks: the images and links inside them;
  * - MDX expressions and ESM (`src={"x.png"}`, `{cond && <CourseImage src="x.png" />}`,
@@ -173,6 +174,24 @@ function apiUrlsInText(text: string, apiPrefix: string): string[][] {
   return out;
 }
 
+/**
+ * The files a `<ResourceLink assetId>` row shows: a `local` row's file, or, for an `external` row
+ * whose URL is this item's asset API on any host (`https://…/api/offering-assets/<slug>/…`), that
+ * file. Matched on the path alone, so an unknown host still counts (fail closed).
+ */
+function resourceRefs(ctx: AssetRefContext, id: string, out: string[][]): void {
+  const row = ctx.resources && Object.hasOwn(ctx.resources, id) ? ctx.resources[id] : undefined;
+  if (row?.type === "local") out.push(row.pathSegments);
+  else if (row?.type === "external") {
+    out.push(...apiUrlsInText(row.url, ctx.apiPrefix));
+    try {
+      out.push(...apiUrlsInText(new URL(row.url).pathname, ctx.apiPrefix)); // `..` and the like resolved
+    } catch {
+      // not a URL: the raw text above is all there is
+    }
+  }
+}
+
 function jsxStringAttribute(node: { attributes?: unknown[] }, name: string): string | undefined {
   for (const a of node.attributes ?? []) {
     const attr = a as { type?: string; name?: string; value?: unknown };
@@ -278,8 +297,7 @@ export function assetReferences(prepared: string, ctx: AssetRefContext): string[
   const link = (href: string | undefined) => add(href !== undefined && ctx.linkHref ? ctx.linkHref(href) : href);
   const resource = (id: string | undefined) => {
     const key = id?.trim() ?? "";
-    const row = ctx.resources && Object.hasOwn(ctx.resources, key) ? ctx.resources[key] : undefined;
-    if (row?.type === "local") out.push(row.pathSegments);
+    resourceRefs(ctx, key, out);
   };
   const activeDocument = (source: string | undefined) => {
     if (!ctx.readActiveDocument || typeof source !== "string") return;
@@ -382,8 +400,7 @@ export function scanText(prepared: string, ctx: AssetRefContext): string[][] {
     push(m[1]!);
     push(ctx.imgHref(m[1]!));
     const id = m[1]!.trim();
-    const row = ctx.resources && Object.hasOwn(ctx.resources, id) ? ctx.resources[id] : undefined;
-    if (row?.type === "local") out.push(row.pathSegments);
+    resourceRefs(ctx, id, out);
     if (ctx.readActiveDocument && id.startsWith("../assets/")) {
       const segments = decodedSegments(id.slice("../assets/".length));
       if (segments) out.push(segments);

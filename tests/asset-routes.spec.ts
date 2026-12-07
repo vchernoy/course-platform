@@ -180,6 +180,18 @@ describe("offering assets", () => {
     expect((await getOffering("shared.png")).status).toBe(200);
   });
 
+  it("denies a draft lesson's file linked as an external resource with our own asset URL", async () => {
+    put(
+      "repo/content/offerings/course/resources.yaml",
+      "resources:\n  answers:\n    type: external\n    label: Answers\n    url: https://any-host.example.com/api/offering-assets/course/unused.png\n",
+    );
+    put("repo/content/offerings/course/module-1/draft.mdx", '![d](../assets/draft.png)\n\n<ResourceLink assetId="answers" />\n');
+    as(STUDENT);
+    expect((await getOffering("unused.png")).status).toBe(404);
+    as(EDITOR);
+    expect((await getOffering("unused.png")).status).toBe(200);
+  });
+
   it("keeps course access for unused files", async () => {
     as(STUDENT);
     expect((await getOffering("unused.png")).status).toBe(200);

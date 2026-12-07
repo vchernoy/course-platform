@@ -153,6 +153,33 @@ describe("offering asset index: each way a lesson uses a file", () => {
     expect(usesOf(index, courseAsset("relative-html.png"))).toEqual([]);
   });
 
+  it("finds ResourceLink external rows whose URL is this offering's asset API, on any host", () => {
+    course(
+      "resources.yaml",
+      [
+        "resources:",
+        "  answers:",
+        "    type: external",
+        "    label: Answers",
+        "    url: https://cdn.example.net/api/offering-assets/course/unused.png",
+        "  dotted:",
+        "    type: external",
+        "    label: Dotted",
+        "    url: https://example.com/api/offering-assets/course/x/../nested/deep.png?download=1",
+        "  other:",
+        "    type: external",
+        "    label: Other course",
+        "    url: https://example.com/api/offering-assets/other/bare.png",
+        "",
+      ].join("\n"),
+    );
+    course("module-1/more.mdx", '<ResourceLink assetId="answers" />\n\n<ResourceLink assetId={"dotted"} />\n\n<ResourceLink assetId="other" />\n');
+    const index = buildOfferingAssetIndex("course");
+    expect(usesOf(index, courseAsset("unused.png"))).toEqual(["lesson:more"]);
+    expect(usesOf(index, courseAsset("nested/deep.png"))).toContain("lesson:more");
+    expect(usesOf(index, courseAsset("bare.png"))).not.toContain("lesson:more");
+  });
+
   it("finds ResourceLink (resources.yaml local rows)", () => {
     expect(usesOf(buildOfferingAssetIndex("course"), courseAsset("worksheet.pdf"))).toEqual(["lesson:intro"]);
   });
