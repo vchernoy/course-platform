@@ -21,6 +21,23 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+      # Every lesson and site page in this repository's content/, compiled like the pages do
+      # (lib/content-check.ts). Content repositories run the same check: content-check.yml.
+      - run: npm run check:content
+
+  # The production build, with no secrets: private sources are skipped (not strict outside Vercel),
+  # the public test sources are cloned, and the content check runs in report-only mode.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
 
   browser:
     runs-on: ubuntu-latest

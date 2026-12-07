@@ -40,11 +40,16 @@ export type CompileSitePageMdxParams = {
  * Component map stays public-safe — no offering/video/quiz/course-only MDX tags. ActiveMD is
  * allowed: its output is sanitized server-side and it reads only this site's own assets.
  */
+/** The site pages' remark plugins: also used to parse a page the same way outside rendering (lib/content-check.ts). */
+export function siteRemarkPlugins() {
+  // Fenced ```active-md blocks become ActiveDocumentInline before MDX parses their braces.
+  return [[remarkGfm, { singleTilde: false }], remarkActiveBlocks, remarkDirective, remarkColonText, remarkRuNotes, remarkCalloutDirectives, remarkMath] as const;
+}
+
 function siteMdxOptions(): NonNullable<MDXRemoteProps["options"]> {
   return {
     mdxOptions: {
-      // Fenced ```active-md blocks become ActiveDocumentInline before MDX parses their braces.
-      remarkPlugins: [[remarkGfm, { singleTilde: false }], remarkActiveBlocks, remarkDirective, remarkColonText, remarkRuNotes, remarkCalloutDirectives, remarkMath],
+      remarkPlugins: [...siteRemarkPlugins()] as NonNullable<NonNullable<MDXRemoteProps["options"]>["mdxOptions"]>["remarkPlugins"],
       rehypePlugins: [
         // First: HTML typed into MDX is limited before other plugins add their own markup (#88).
         rehypeMdxHtmlAllowlist,

@@ -4,9 +4,10 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "prebuild": "tsx scripts/sync-sources.ts",
+    "prebuild": "tsx scripts/sync-sources.ts && (tsx --conditions=import scripts/check-content.ts --report-only || echo '[content-check] could not run; the build continues')",
     "build": "next build",
     "sync:sources": "tsx scripts/sync-sources.ts",
+    "check:content": "tsx --conditions=import scripts/check-content.ts",
     "new-offering": "tsx scripts/new-offering.ts",
     "start": "next start",
     "lint": "eslint .",

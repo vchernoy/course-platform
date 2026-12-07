@@ -1,21 +1,11 @@
-import { renderActive } from "@vchernoy/remark-active";
-import { ACTIVE_DOCUMENT_MAX_BYTES, readActiveDocument, readSiteActiveDocument } from "@/lib/active-document";
+import { readActiveDocument, readSiteActiveDocument } from "@/lib/active-document";
+import { renderActiveSource } from "@/lib/active-render";
 import { ActiveDocumentClient } from "./ActiveDocumentClient";
 
 function renderDocument(source: string, preview: boolean) {
-  if (typeof source !== "string" || Buffer.byteLength(source, "utf8") > ACTIVE_DOCUMENT_MAX_BYTES) {
-    return <aside role="alert">ActiveDocument must contain at most 128 KiB of Markdown.</aside>;
-  }
-  let rendered: ReturnType<typeof renderActive>;
-  try {
-    rendered = renderActive(source, { locale: "en-US" });
-  } catch {
-    return <aside role="alert">ActiveDocument could not render this Markdown.</aside>;
-  }
-  if (rendered.messages.some(message => message.severity === "error")) {
-    return <aside role="alert">ActiveDocument: {rendered.messages.map(message =>
-      `${message.line ?? "?"}:${message.column ?? "?"} ${message.message}`).join("; ")}</aside>;
-  }
+  // Shared with the content check (lib/content-check.ts), so it reports exactly what the page shows.
+  const rendered = renderActiveSource(source);
+  if (!rendered.ok) return <aside role="alert">{rendered.error}</aside>;
   if (preview) return <section aria-label="Interactive document preview">
     <div className="active-document" dangerouslySetInnerHTML={{ __html: rendered.html }} />
   </section>;

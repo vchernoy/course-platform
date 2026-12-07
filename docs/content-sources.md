@@ -91,6 +91,51 @@ After fetching, the same script loads each customer's `admins.yaml`, `students.y
 
 Until it's fixed, the scheduled redeploy check keeps trying (and failing) every run, so the change never goes live half-applied.
 
+**When a lesson or page has a mistake**
+
+Lesson and site pages are compiled when someone opens them, not by `next build`, so a broken lesson would deploy and fail only for the student who opens it. After the config check, `prebuild` runs the **content check** ([`lib/content-check.ts`](../lib/content-check.ts), `npm run check:content`). For every offering and site of every customer it:
+
+- loads `offering.yaml`, `videos.yaml`, `resources.yaml`, `glossary.yaml`, `announcements.yaml` and `site.yaml` with the site's own loaders;
+- compiles and renders every lesson (and `live.mdx` note) and every site page with the pages' own MDX pipeline;
+- renders each ` ```active-md ` block and `<ActiveDocument>` file with the calculator renderer the page uses, and parses each ` ```selftest ` block.
+
+Drafts and scheduled pages are checked too, and labelled. Each problem names the customer, the offering or site, and the file:
+
+```text
+[content-check] ERROR vchernoy/investing-basics-2026-05/module-1/lesson-3.mdx: active-md block at line 28: unknown name "rate" (page line 31)
+[content-check] ERROR vchernoy/roth-ira-webinar-2026-04/offering.yaml: "format" must be one of: course | webinar | workshop | mini-course
+[content-check] warning vchernoy/investing-basics-2026-05/module-1/extra.mdx: not listed under module module-1 in offering.yaml, so nobody can open it
+[content-check] checked 2 offering(s), 4 lesson(s), 1 site(s), 2 page(s), 2 calculator block(s), 1 self-test(s): 2 error(s), 1 warning(s)
+[content-check] 3 problem(s); the build continues. Only people who open those pages see them; fix them in the content repository.
+```
+
+**In the build, content problems never stop the deploy.** The same deploy makes paid enrollments go live (the Stripe webhook's records count once the next build has them), so a typo in a lesson must not hold up payments. The build only prints the list (`--report-only`, which exits 0 even if the check itself fails). To keep mistakes out of the live site, run the check where it can fail: `npm run check:content` locally (after `npm run sync:sources` for the repositories you have tokens for), this repository's CI (its own `content/`), and the pull requests of content repositories (below).
+
+## Checking content on pull requests
+
+A content repository can run the same check on its pull requests with this repository's reusable workflow [`.github/workflows/content-check.yml`](../.github/workflows/content-check.yml). Add one small file to the content repository, `.github/workflows/content-check.yml`:
+
+```yaml
+name: Content check
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  content:
+    uses: vchernoy/course-platform/.github/workflows/content-check.yml@main
+    # with:
+    #   path: classes/2027   # only if sources.yaml gives this repository a `path:`
+```
+
+It checks out this platform's `main` (public) and the pull request's code, writes a one-source `config/sources.yaml` (a `dir:` source pointing at that checkout), installs the platform and runs `npm run check:content`. Errors fail the pull request; warnings only show in the log. Then, optionally, make the check required in the repository's branch protection.
+
+- **No secrets.** The repository's own checkout gives its files (also for a private repository), and the platform is public.
+- **No users repository needed.** Only `content/` is checked; students, admins and groups are not read.
+- **Only this repository is checked:** slugs that clash with another source's only show up in the build.
+- Optional inputs: `path` (the source's subfolder), `customer` (the id shown in messages; default the repository owner), `platform-ref` (default `main`).
+- It takes about a minute or two (mostly `npm ci`).
+
 ## Adding a repository
 
 1. **Create the repo** (private for paid content or user lists) with any of the folders above. To start a course, copy an existing offering folder into `content/offerings/<new-slug>/`.
@@ -104,7 +149,8 @@ Until it's fixed, the scheduled redeploy check keeps trying (and failing) every 
 5. **Nothing to set up for redeploys.** This repository's workflow
    [`redeploy-on-source-change.yml`](../.github/workflows/redeploy-on-source-change.yml) checks every
    15 minutes whether any source has new commits since the live build (`/build-info.json`) and, if so,
-   calls the Vercel deploy hook. Content repos need no workflow or secret of their own. If the new
+   calls the Vercel deploy hook. Content repos need no workflow or secret of their own (the
+   [pull request check](#checking-content-on-pull-requests) is optional and needs no secret either). If the new
    repo is private, make sure the `SOURCES_READ_TOKEN` Actions secret of this repository can read it
    (or update that token). To deploy at once, run **Actions → Redeploy when content sources change →
    Run workflow**.
