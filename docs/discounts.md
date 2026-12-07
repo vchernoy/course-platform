@@ -161,6 +161,9 @@ eligible: newCustomers    # newCustomers: never bought this course | newAccounts
                           # signed up after the click
 promoters: [blogger@example.com]   # may share without enrolling
 disabled: [spammer@example.com]    # their links stop counting (and disappear from their page)
+shareGroups: [xl-course-students]  # members of these groups (from discounts.yaml) may share too,
+                                   # like promoters: e.g. past students who never bought here
+notNewGroups: [xl-course-students] # buyers in these groups are never new: no credit, no referred discount
 offerings:                # per course, overriding the keys above (not the lists)
   my-course: { attribution: last, windowDays: 30, rewards: { holdDays: 30 } }
 rewards:                  # see "Rewards" below; without it nobody gets anything
@@ -175,13 +178,15 @@ rewards:                  # see "Rewards" below; without it nobody gets anything
 
 "Enrolled" means paid and not refunded, or a `students.yaml` row for the course. Alumni rows count.
 
+`shareGroups` and `notNewGroups` name groups of `config/discounts.yaml` (see "Groups" above), so one list of past students serves both discounts and referrals. A name that isn't a group there stops the build. A typical setup for past students of another platform: both set to the same group, so they get links and their friends count, but a past student buying through another past student's link doesn't.
+
 ### How a click is attributed
 
 - **Recording:** a click is kept per course, with both the first and the last link opened. Until the visitor signs in, it lives in a cookie, signed together with its time, so it can't be backdated. On sign-in (dashboard, the course page, or checkout), the clicks move into their Clerk profile (`privateMetadata.referrals`) with the referrer's verified user id, so they survive a new device. Self-clicks and bad codes are dropped.
 - **At checkout:** the counting click is the first or the last, per `attribution`, inside `windowDays`. If the first click is too old, the last one can still count. The purchase is credited only if all of these hold:
-  - the referrer's link still counts (`share`, `promoters`, not `disabled`);
+  - the referrer's link still counts (`share`, `promoters`, `shareGroups`, not `disabled`);
   - the buyer isn't the referrer (same account or email);
-  - the buyer is new to the course (`eligible`). A refunded purchase or a `students.yaml` row means not new.
+  - the buyer is new to the course (`eligible`). A refunded purchase, a `students.yaml` row or a `notNewGroups` group means not new.
 
   The enrollment record gets `referredBy: <referrer's user id>` (no email). Nothing ever blocks the checkout.
 

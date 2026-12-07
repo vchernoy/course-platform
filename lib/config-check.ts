@@ -23,7 +23,24 @@ const CHECKS: { file: string; load: (customer: string) => unknown }[] = [
   { file: "discounts.yaml", load: loadDiscountsForCustomer },
   { file: "referrals.yaml", load: loadReferralSettings },
   { file: "groups.yaml", load: loadGroupsForCustomer },
+  { file: "referrals.yaml", load: referralGroupsExist },
 ];
+
+/** shareGroups / notNewGroups of referrals.yaml must name groups of discounts.yaml (a typo would silently match nobody). */
+export function referralGroupsExist(customer: string): void {
+  let settings: ReturnType<typeof loadReferralSettings>;
+  let known: ReturnType<typeof loadDiscountsForCustomer>["config"]["groups"];
+  try {
+    settings = loadReferralSettings(customer);
+    if (!settings.shareGroups.length && !settings.notNewGroups.length) return;
+    known = loadDiscountsForCustomer(customer).config.groups;
+  } catch {
+    return; // a broken referrals.yaml or discounts.yaml is already reported by its own check
+  }
+  for (const [key, list] of [["shareGroups", settings.shareGroups], ["notNewGroups", settings.notNewGroups]] as const) {
+    for (const g of list) if (!Object.hasOwn(known, g)) throw new Error(`${key}: group ${g} is not in discounts.yaml groups`);
+  }
+}
 
 /** Problems in one customer's config files, one message each (empty: all good). */
 export function checkCustomerConfig(customer: string): string[] {

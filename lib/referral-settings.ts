@@ -10,6 +10,10 @@
  *                             # up after the click
  *   promoters: [a@example.com]  # may share without enrolling (with any `share` but anyone)
  *   disabled: [b@example.com]   # links that no longer count
+ *   shareGroups: [xl-course-students]  # members of these groups (config/discounts.yaml) may share
+ *                             # too, like promoters (e.g. past students who never bought here)
+ *   notNewGroups: [xl-course-students] # buyers in these groups are not new: no referral credit
+ *                             # and no referred discount for them
  *   offerings:                # per course, overriding the keys above (not the lists)
  *     my-course: { attribution: last, windowDays: 30 }
  *   rewards:                  # money; without it nobody gets anything (see docs/discounts.md)
@@ -47,13 +51,17 @@ export type OfferingReferralRules = Partial<ReferralRules> & { rewards?: Partial
 export type ReferralSettings = ReferralRules & {
   promoters: string[];
   disabled: string[];
+  /** Groups of config/discounts.yaml whose members may share, like promoters. */
+  shareGroups: string[];
+  /** Groups of config/discounts.yaml whose members are never new buyers. */
+  notNewGroups: string[];
   rewards: RewardRules;
   offerings: Record<string, OfferingReferralRules>;
 };
 
 export const DEFAULT_REFERRAL_RULES: ReferralRules = { attribution: "first", windowDays: 60, share: "enrolled", eligible: "newCustomers" };
 export const DEFAULT_REWARD_RULES: RewardRules = { holdDays: 14, cashbackDays: 180, referrer: [], referred: [] };
-export const DEFAULT_REFERRAL_SETTINGS: ReferralSettings = { ...DEFAULT_REFERRAL_RULES, promoters: [], disabled: [], rewards: DEFAULT_REWARD_RULES, offerings: {} };
+export const DEFAULT_REFERRAL_SETTINGS: ReferralSettings = { ...DEFAULT_REFERRAL_RULES, promoters: [], disabled: [], shareGroups: [], notNewGroups: [], rewards: DEFAULT_REWARD_RULES, offerings: {} };
 
 const SHARE = new Set<ShareRule>(["enrolled", "enrolledAny", "approved", "anyone"]);
 const ELIGIBLE = new Set<EligibleRule>(["newCustomers", "newAccounts"]);
@@ -112,7 +120,7 @@ function rewards(v: unknown, where: string): Partial<RewardRules> {
 function rules(o: Record<string, unknown>, where: string): Partial<ReferralRules> {
   const out: Partial<ReferralRules> = {};
   for (const k of Object.keys(o)) {
-    if (!["attribution", "windowDays", "share", "eligible", "promoters", "disabled", "offerings", "rewards"].includes(k)) fail(`${where}${k}`, "is not a known setting");
+    if (!["attribution", "windowDays", "share", "eligible", "promoters", "disabled", "shareGroups", "notNewGroups", "offerings", "rewards"].includes(k)) fail(`${where}${k}`, "is not a known setting");
   }
   if (o.attribution !== undefined) {
     if (o.attribution !== "first" && o.attribution !== "last") fail(`${where}attribution`, "must be first or last");
@@ -139,16 +147,24 @@ function emails(v: unknown, where: string): string[] {
   return v.map((e, i) => (typeof e === "string" && EMAIL_RE.test(e.trim()) ? normalizeEmail(e) : fail(`${where}[${i}]`, "must be an email")));
 }
 
+function groupIds(v: unknown, where: string): string[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) return fail(where, "must be a list of group names from discounts.yaml");
+  return v.map((g, i) => (typeof g === "string" && isSafeSlug(g.trim()) ? g.trim() : fail(`${where}[${i}]`, "must be a group name (lowercase letters, digits, -)")));
+}
+
 /** One file as written: only the keys it sets (defaults come after merging all files). */
 export type ReferralSettingsFile = Partial<ReferralRules> & {
   promoters: string[];
   disabled: string[];
+  shareGroups: string[];
+  notNewGroups: string[];
   rewards: Partial<RewardRules>;
   offerings: Record<string, OfferingReferralRules>;
 };
 
 export function parseReferralSettingsFile(raw: unknown): ReferralSettingsFile {
-  if (raw === null || raw === undefined) return { promoters: [], disabled: [], rewards: {}, offerings: Object.create(null) };
+  if (raw === null || raw === undefined) return { promoters: [], disabled: [], shareGroups: [], notNewGroups: [], rewards: {}, offerings: Object.create(null) };
   if (!isObj(raw)) return fail("", "root must be a mapping");
   const offerings: Record<string, OfferingReferralRules> = Object.create(null);
   if (raw.offerings !== undefined && raw.offerings !== null) {
@@ -157,7 +173,7 @@ export function parseReferralSettingsFile(raw: unknown): ReferralSettingsFile {
       if (!isSafeSlug(slug)) fail(`offerings.${slug}`, "is not a course slug");
       if (!isObj(v)) fail(`offerings.${slug}`, "must be a mapping");
       const o = v as Record<string, unknown>;
-      for (const k of ["promoters", "disabled", "offerings"]) if (k in o) fail(`offerings.${slug}.${k}`, "can only be set at the top level");
+      for (const k of ["promoters", "disabled", "shareGroups", "notNewGroups", "offerings"]) if (k in o) fail(`offerings.${slug}.${k}`, "can only be set at the top level");
       offerings[slug] = { ...rules(o, `offerings.${slug}.`), ...(o.rewards !== undefined ? { rewards: rewards(o.rewards, `offerings.${slug}.rewards`) } : {}) };
     }
   }
@@ -165,6 +181,8 @@ export function parseReferralSettingsFile(raw: unknown): ReferralSettingsFile {
     ...rules(raw, ""),
     promoters: emails(raw.promoters, "promoters"),
     disabled: emails(raw.disabled, "disabled"),
+    shareGroups: groupIds(raw.shareGroups, "shareGroups"),
+    notNewGroups: groupIds(raw.notNewGroups, "notNewGroups"),
     rewards: raw.rewards !== undefined ? rewards(raw.rewards, "rewards") : {},
     offerings,
   };
@@ -181,6 +199,8 @@ export function mergeReferralSettings(files: readonly ReferralSettingsFile[]): R
     if (f.eligible !== undefined) out.eligible = f.eligible;
     out.promoters = [...new Set([...out.promoters, ...f.promoters])];
     out.disabled = [...new Set([...out.disabled, ...f.disabled])];
+    out.shareGroups = [...new Set([...out.shareGroups, ...f.shareGroups])];
+    out.notNewGroups = [...new Set([...out.notNewGroups, ...f.notNewGroups])];
     for (const [slug, r] of Object.entries(f.offerings)) {
       const prev = out.offerings[slug] ?? {};
       const rw = prev.rewards || r.rewards ? { rewards: { ...prev.rewards, ...r.rewards } } : {};
@@ -210,16 +230,17 @@ export function rewardsFor(settings: ReferralSettings, offering: string): Reward
 /**
  * Whether this person's link counts for this course. `enrolledThis` / `enrolledAny`: they paid (not
  * refunded) or have a students.yaml row, for this course / any course of the customer.
+ * `inShareGroup`: they are in one of `shareGroups` (shares like a promoter).
  */
 export function maySharePolicy(
   settings: ReferralSettings,
   rules: ReferralRules,
-  person: { email: string | null; enrolledThis: boolean; enrolledAny: boolean }
+  person: { email: string | null; enrolledThis: boolean; enrolledAny: boolean; inShareGroup?: boolean }
 ): boolean {
   const e = person.email ? normalizeEmail(person.email) : null;
   if (!e || settings.disabled.includes(e)) return false;
   if (rules.share === "anyone") return true;
-  if (settings.promoters.includes(e)) return true;
+  if (settings.promoters.includes(e) || person.inShareGroup) return true;
   if (rules.share === "enrolled") return person.enrolledThis;
   if (rules.share === "enrolledAny") return person.enrolledAny;
   return false; // approved: promoters only
@@ -227,10 +248,15 @@ export function maySharePolicy(
 
 /**
  * Whether a buyer can be credited to someone: never bought this course (refunded purchases and
- * students.yaml rows count as bought) and, with newAccounts, signed up after the click.
+ * students.yaml rows count as bought), not in one of `notNewGroups` (`inNotNewGroup`) and, with
+ * newAccounts, signed up after the click.
  */
-export function buyerEligible(rules: ReferralRules, buyer: { hadThisCourse: boolean; createdAtMs: number | null }, clickAtSec: number): boolean {
-  if (buyer.hadThisCourse) return false;
+export function buyerEligible(
+  rules: ReferralRules,
+  buyer: { hadThisCourse: boolean; createdAtMs: number | null; inNotNewGroup?: boolean },
+  clickAtSec: number
+): boolean {
+  if (buyer.hadThisCourse || buyer.inNotNewGroup) return false;
   if (rules.eligible === "newAccounts") return buyer.createdAtMs !== null && buyer.createdAtMs >= clickAtSec * 1000;
   return true;
 }
