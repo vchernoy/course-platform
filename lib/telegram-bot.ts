@@ -1,4 +1,4 @@
-import { inviteName, userFromInviteName, verifyStartToken, type TelegramLink } from "@/lib/telegram";
+import { inviteName, readStartToken, startTokenNewerThanLink, userFromInviteName, type TelegramLink } from "@/lib/telegram";
 
 /**
  * What the bot does with each Telegram update (#97), with every outside call passed in, so the rules
@@ -82,14 +82,22 @@ async function onMessage(msg: NonNullable<Update["message"]>, deps: BotDeps): Pr
     await deps.call("sendMessage", { chat_id: msg.chat.id, text: "To join a course group, open the course page on the site and press “Join the Telegram group”." });
     return;
   }
-  const userId = verifyStartToken(deps.linkSecret, token, deps.nowSeconds());
-  if (!userId) {
+  const verified = readStartToken(deps.linkSecret, token, deps.nowSeconds());
+  if (!verified) {
     await deps.call("sendMessage", { chat_id: msg.chat.id, text: "This link has expired or isn't valid. Open the course page again and press “Join the Telegram group”." });
     return;
   }
+  const userId = verified.userId;
   const user = await deps.getUser(userId);
   if (!user?.email) {
     await deps.call("sendMessage", { chat_id: msg.chat.id, text: "We couldn't find your account. Sign in on the site and try again." });
+    return;
+  }
+  // Single use: a link made at or before the current link (this one once used, or an older one) links
+  // nothing, so a leaked link can't move the student's Telegram link to another account. A new link
+  // from the course page can.
+  if (!startTokenNewerThanLink(verified.issuedAt, user.telegram)) {
+    await deps.call("sendMessage", { chat_id: msg.chat.id, text: "This link was already used. Open the course page again and press “Join the Telegram group” for a new one." });
     return;
   }
   // Linking another Telegram account replaces the old one; the old one leaves the groups first. If

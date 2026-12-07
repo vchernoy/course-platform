@@ -56,6 +56,16 @@ export function signStartToken(secret: string, userId: string, nowSeconds: numbe
 
 /** The Clerk user id a start token was made for, or null (bad, tampered or expired). */
 export function verifyStartToken(secret: string, token: string | undefined, nowSeconds: number): string | null {
+  return readStartToken(secret, token, nowSeconds)?.userId ?? null;
+}
+
+/**
+ * The user a valid start token was made for, and when it was made: its signed expiry minus the fixed
+ * lifetime, so the token already carries its issue time. The bot links with a token only if it was
+ * made after the current link (startTokenNewerThanLink): a used or leaked link can't link another
+ * account, while a fresh one from the course page always can.
+ */
+export function readStartToken(secret: string, token: string | undefined, nowSeconds: number): { userId: string; issuedAt: number } | null {
   if (!token || token.length > 64) return null;
   const m = /^([A-Za-z0-9]{10,32})-([0-9a-z]{1,8})-([A-Za-z0-9_-]{22})$/.exec(token);
   if (!m) return null;
@@ -64,7 +74,15 @@ export function verifyStartToken(secret: string, token: string | undefined, nowS
   if (!Number.isSafeInteger(exp) || exp <= nowSeconds || exp > nowSeconds + LINK_TTL_SECONDS) return null;
   const a = Buffer.from(linkSignature(secret, userId, exp));
   const b = Buffer.from(m[3]!);
-  return a.length === b.length && timingSafeEqual(a, b) ? userId : null;
+  return a.length === b.length && timingSafeEqual(a, b) ? { userId, issuedAt: exp - LINK_TTL_SECONDS } : null;
+}
+
+/** Whether a start token made at `issuedAt` (seconds) may (re)link: only one made after the current link. */
+export function startTokenNewerThanLink(issuedAt: number, link: Pick<TelegramLink, "linkedAt"> | null): boolean {
+  if (!link) return true;
+  const linkedMs = Date.parse(link.linkedAt);
+  // A stored link without a readable time: don't lock the student out of linking.
+  return !Number.isFinite(linkedMs) || issuedAt * 1000 > linkedMs;
 }
 
 /** The invite link's name: the Clerk user it was made for (≤ 32 characters, no email). */
