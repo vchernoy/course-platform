@@ -1,3 +1,5 @@
+import { buildOfferingAssetHref } from "@/lib/offering-assets";
+
 type Props = {
   courseSlug: string;
   src: string;
@@ -5,23 +7,8 @@ type Props = {
   className?: string;
 };
 
-function resolvedSrc(courseSlug: string, src: string): string {
-  const s = src.trim();
-  if (!s) return "";
-  if (s.startsWith("http://") || s.startsWith("https://")) return s;
-  if (s.startsWith("/")) return s;
-
-  const encoded = s
-    .split("/")
-    .filter(Boolean)
-    .map((seg) => encodeURIComponent(seg))
-    .join("/");
-
-  return `/api/offering-assets/${courseSlug}/${encoded}`;
-}
-
 export function CourseImage({ courseSlug, src, alt, className }: Props) {
-  const href = resolvedSrc(courseSlug, src);
+  const href = buildOfferingAssetHref(courseSlug, src);
   if (!href) return null;
 
   return (

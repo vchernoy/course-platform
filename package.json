@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "prebuild": "tsx scripts/sync-sources.ts && (tsx --conditions=import scripts/check-content.ts --report-only || echo '[content-check] could not run; the build continues')",
+    "prebuild": "tsx scripts/sync-sources.ts && (tsx --conditions=import scripts/check-content.ts --report-only || echo '[content-check] could not run; the build continues') && (tsx --conditions=import scripts/build-asset-index.ts || (test \"$VERCEL\" != 1 && test \"$SOURCES_STRICT\" != 1 && echo '[asset-index] ERROR could not run; the build continues and the server builds each index on first use'))",
+    "build:asset-index": "tsx --conditions=import scripts/build-asset-index.ts",
     "build": "next build",
     "sync:sources": "tsx scripts/sync-sources.ts",
     "check:content": "tsx --conditions=import scripts/check-content.ts",

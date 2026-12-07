@@ -139,8 +139,9 @@ Setup and env vars: [Auth and visibility](./auth-and-visibility.md).
 
 1. Lesson MDX may reference `../assets/...` or `<CourseImage />`; URLs are rewritten to `/api/offering-assets/[offeringSlug]/...`.
 2. The API route validates Clerk session and allowlist, resolves paths under the offering’s `assets/` directory, and streams files.
+3. Per file, [`lib/asset-index.ts`](../lib/asset-index.ts) knows which lessons (and pages, for site assets) use it, and [`lib/asset-access.ts`](../lib/asset-access.ts) serves it only to someone who can see one of them now, with the page routes' own visibility checks ([Per-file asset access](./auth-and-visibility.md#per-file-asset-access)).
 
-Unauthorized requests receive 401/403; lesson bodies never bypass this for filesystem assets.
+Unauthorized requests receive 401/403, and a file of a lesson or page the viewer can't see gets the same 404 as a missing file; lesson bodies never bypass this for filesystem assets.
 
 ## Visibility model
 

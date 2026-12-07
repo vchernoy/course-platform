@@ -226,7 +226,7 @@ Validated by [`lib/offering-resources.ts`](../lib/offering-resources.ts). Missin
 
 Path: `content/offerings/<offeringSlug>/assets/`
 
-Binary files (images, PDFs, etc.) served through [`app/api/offering-assets/[offeringSlug]/[...path]/route.ts`](../app/api/offering-assets/%5BofferingSlug%5D/%5B...path%5D/route.ts). Same Clerk + allowlist checks as lessons.
+Binary files (images, PDFs, etc.) served through [`app/api/offering-assets/[offeringSlug]/[...path]/route.ts`](../app/api/offering-assets/%5BofferingSlug%5D/%5B...path%5D/route.ts). Same Clerk + allowlist checks as lessons, and per file: a file that lessons use (images, links, `ResourceLink`, `ActiveDocument` files...) is served only to people who can open one of those lessons now, so a draft or scheduled lesson's attachment stays hidden until it opens; other files (the cover, unused files) need course access only. See [Auth and visibility — Per-file asset access](./auth-and-visibility.md#per-file-asset-access).
 
 ## Sites (`site.yaml` + `pages/`)
 
@@ -295,8 +295,9 @@ Path: **`content/sites/<siteSlug>/assets/`**
 
 Optional binaries (images, PDFs, text files, etc.). Served via [**`/api/site-assets/[siteSlug]/[...path]`**](../app/api/site-assets/%5BsiteSlug%5D/%5B...path%5D/route.ts):
 
-- **Open public or unlisted** site: assets are served **without Clerk** (same as `/s/*` HTML — intentionally public at the asset URL). Assets belong to the site, not a page: images of a draft or private page inside such a site are reachable by URL.
+- **Open public or unlisted** site: assets are served **without Clerk** (same as `/s/*` HTML).
 - **Private, draft or not-yet-open** site: requires **Clerk** and the site's team (`sites` row in [`config/admins.yaml`](../config/admins.yaml)) or, once open, a `sharedWith` email of the site or any of its pages; see [Auth and visibility — Site asset API](./auth-and-visibility.md#site-asset-api).
+- **Files that pages use** follow those pages: an image of a draft, scheduled, private (`sharedWith`) or group (`access`) page is served only to people who can read that page (or another page using it); everyone else gets 404, as for a missing file. Files no page uses follow the site. See [Per-file asset access](./auth-and-visibility.md#per-file-asset-access).
 
 MDX under **`pages/`** rewrites **`](../assets/...`** to that API (see [`prepareSiteMdxSource`](../lib/mdx-site-compile.tsx)). Path segments must satisfy **[`isSafeAssetSegment`](../lib/slug.ts)** after URL decoding.
 

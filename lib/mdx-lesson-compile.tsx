@@ -253,6 +253,11 @@ export async function compileLessonMdxContent(params: CompileLessonMdxParams): P
   return content;
 }
 
+/** Announcement bodies' remark plugins (plain Markdown): also used to parse them outside rendering. */
+export function announcementRemarkPlugins() {
+  return [[remarkGfm, { singleTilde: false }], remarkDirective, remarkColonText, remarkRuNotes, remarkCalloutDirectives] as const;
+}
+
 /**
  * A short Markdown text (course announcements): no MDX components, expressions, calculators or
  * self-tests, so nothing in it can fail later while the page renders. Tables, links, callouts and
@@ -265,7 +270,7 @@ export async function compileAnnouncementMarkdown(params: CompileLessonMdxParams
     options: {
       mdxOptions: {
         format: "md",
-        remarkPlugins: [[remarkGfm, { singleTilde: false }], remarkDirective, remarkColonText, remarkRuNotes, remarkCalloutDirectives],
+        remarkPlugins: [...announcementRemarkPlugins()] as NonNullable<NonNullable<MDXRemoteProps["options"]>["mdxOptions"]>["remarkPlugins"],
         rehypePlugins: [rehypeScrollableTables],
       },
     },

@@ -112,6 +112,11 @@ Drafts and scheduled pages are checked too, and labelled `[draft]` or `[schedule
 
 **In the build, content problems never stop the deploy.** The same deploy makes paid enrollments go live (the Stripe webhook's records count once the next build has them), so a typo in a lesson must not hold up payments. The build only prints the list (`--report-only`, which exits 0 even if the check itself fails). To keep mistakes out of the live site, run the check where it can fail: `npm run check:content` locally (after `npm run sync:sources` for the repositories you have tokens for), this repository's CI (its own `content/`), and the pull requests of content repositories (below).
 
+**The asset index.** Last, `prebuild` writes `generated/asset-index.json` ([`scripts/build-asset-index.ts`](../scripts/build-asset-index.ts), `npm run build:asset-index`): which lessons and pages use each file under `assets/` ([Per-file asset access](./auth-and-visibility.md#per-file-asset-access)). It is bundled with the server, and production on Vercel reads it instead of parsing every lesson when an asset is first requested; content from this repository and GitHub sources can't change within a deployment there. Folder (`dir:`) sources, `npm run dev` and self-hosted servers (`next start` off Vercel, where the admin can publish to disk) build the index on request instead and follow edits within a couple of seconds, symlinked files and folders included.
+
+- An offering or site it can't index is logged as `[asset-index] ERROR …` and left out; the build goes on (a content problem never stops it). The server tries that index again on first use, and serves the files it covers to the team only if that fails too.
+- If the file can't be written at all (the step crashes or times out), the build **fails on Vercel** (or with `SOURCES_STRICT=1`), like a source that can't be fetched, so the previous deployment keeps serving. Elsewhere it logs an ERROR and goes on, and the server builds each index on first use.
+
 ## Checking content on pull requests
 
 A content repository can run the same check on its pull requests with this repository's reusable workflow [`.github/workflows/content-check.yml`](../.github/workflows/content-check.yml). Add one small file to the content repository, `.github/workflows/content-check.yml`:

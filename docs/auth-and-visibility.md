@@ -58,7 +58,7 @@ No database sync: edit YAML and reload.
 - Each page and its metadata check the viewer with [`sitePageView`](../lib/site-access.ts) (#73): `draft` / `opensAt` (site or page) admit only the site's team (`canAdminAccessSite`: owners, editors, viewers); `private` admits the team plus `sharedWith` emails (signed in with Clerk); `public` and `unlisted` admit everyone. Anyone else → **404**. Omitted visibility is private. Rules and examples: [Content layout — Who sees a site and its pages](./content-layout.md#who-sees-a-site-and-its-pages).
 - Not public or not open: page metadata sets **`robots: noindex, nofollow`** (same pattern as `/p`).
 - Anonymous visitors cost no Clerk user lookup ([`currentSiteViewer`](../lib/site-viewer.ts) reads the session first).
-- **`../assets/`** references in site MDX rewrite to **`/api/site-assets/...`** ([`lib/mdx-site-compile.tsx`](../lib/mdx-site-compile.tsx)). Whether those URLs require Clerk depends on **`site.yaml`** visibility — see [Site asset API](#site-asset-api).
+- **`../assets/`** references in site MDX rewrite to **`/api/site-assets/...`** ([`lib/mdx-site-compile.tsx`](../lib/mdx-site-compile.tsx)). Whether those URLs require Clerk depends on **`site.yaml`** visibility, and a file a page uses follows that page — see [Site asset API](#site-asset-api).
 
 ### `/p/[offeringSlug]`
 
@@ -138,7 +138,7 @@ access: group:investing-alumni                  # a user group (below)
 access: [group:investing-alumni, group:friends] # any of these
 ```
 
-Anyone else sees the page's title and first paragraph, then **Sign in to read** (signed out) or **This page is for <group title>** (signed in, not in a group). The content is never sent to them. Pages with `access` other than `public` are `noindex`. The team (admins.yaml) always reads them. Images under the site's `assets/` follow the site's visibility, not `access`: don't put anything secret in an image of a group page on a public site.
+Anyone else sees the page's title and first paragraph, then **Sign in to read** (signed out) or **This page is for <group title>** (signed in, not in a group). The content is never sent to them. Pages with `access` other than `public` are `noindex`. The team (admins.yaml) always reads them. Files under the site's `assets/` that the page uses follow the page: only people who can read it fetch them ([Per-file asset access](#per-file-asset-access)).
 
 ### User groups
 
@@ -169,14 +169,29 @@ friends:
 |-------|-----------|----------------------------|-------------|
 | `/p/*` HTML | If `public`/`unlisted` | Same | Same |
 | `/offerings/*` lesson MDX | N/A (middleware) | 403 on layout | Served |
-| `/api/offering-assets/...` | 401 | 403 | Stream after path validation |
+| `/api/offering-assets/...` | 401 | 403 | Stream after path validation, if a lesson using the file is open to them ([below](#per-file-asset-access)); else 404 |
 
 #### Site asset API
 
-[`/api/site-assets/[siteSlug]/[...path]`](../app/api/site-assets/%5BsiteSlug%5D/%5B...path%5D/route.ts) serves files under **`content/sites/<siteSlug>/assets/`**.
+[`/api/site-assets/[siteSlug]/[...path]`](../app/api/site-assets/%5BsiteSlug%5D/%5B...path%5D/route.ts) serves files under **`content/sites/<siteSlug>/assets/`**. First the site's own rule ([`siteAssetAccess`](../lib/site-access.ts)):
 
-- **Open public or unlisted site** ([`siteAssetAccess`](../lib/site-access.ts)): assets are served **without Clerk**. This is intentional: `/s/*` HTML is already public for those visibilities, so direct asset URLs are not treated as a separate confidentiality layer — including images of a draft or private page inside such a site.
+- **Open public or unlisted site**: no sign-in needed.
 - **Private, draft or not-yet-open site**: requires signed-in Clerk and **`canAdminAccessSite`** (same **`sites`** scope as `/admin/sites/[siteSlug]`) or, once the site is open, a **`sharedWith`** email of the site or any of its pages. No session → **401**; otherwise not allowed → **403**. Invalid path or missing file → **404**.
+
+Then the file's own rule ([Per-file asset access](#per-file-asset-access)): a file that pages use is served only to someone who can read one of them.
+
+#### Per-file asset access
+
+Each offering and each site has one shared `assets/` folder, so both asset routes look up which lessons or pages use the requested file ([`lib/asset-index.ts`](../lib/asset-index.ts)) and decide with the same functions the lesson and site page routes use ([`lib/asset-access.ts`](../lib/asset-access.ts)).
+
+- **What counts as using a file:** Markdown images and links (`../assets/…`, a bare `chart.png` in an image, reference-style links), `<CourseImage src>`, HTML `<img src>` / `<a href>` in MDX, `<ResourceLink assetId>` (a `local` row of `resources.yaml`, or an `external` row whose URL is the offering's own `/api/offering-assets/<slug>/…`, on any host), `<ActiveDocument source>` (the calculator file and the images and links inside it, even when the file is too large to show), images and links inside ```` ```active-md ```` blocks, MDX expressions and ESM (`src={…}`, `{cond && <CourseImage … />}`, `export const …`: every string in them that names an existing file in any of these ways counts, since they can't be followed exactly; if they build a string at run time, such as `"q3-" + name`, a template with `${…}` or `.join()`, the page may show any file: it counts as a use of every file that no lesson or page names explicitly, and of no other. So a draft page that builds names restricts the unreferenced files to its viewers, while an open page that builds names never widens a file some draft names; when open and restricted pages both build names, the open one lets in everyone the course or site rule does. The offering-wide or site-wide files below stay exempt), and any `/api/offering-assets/<slug>/…` or `/api/site-assets/<slug>/…` URL written in the source (a self-test, a full URL). Lessons, live-session notes (`<module>/live.mdx`) and announcements of an offering, and every page of a site, are parsed with their own MDX parser and remark plugins. A file is identified by its real path under `assets/`, so a symlink to it is the same file.
+- **A file some lessons or pages use** is served only if the viewer can see at least one of them **now**: an open lesson of their course (not a draft, not before its `opensAt`); a live note while its session is on; an announcement they are shown; a site page that is open, visible to them (`visibility`, `sharedWith`) and not locked by `access` (members, groups). Owners and editors of the offering (not while viewing as a student) and the site's team are always served. A file shared by an open and a draft lesson is served.
+- **A file no lesson or page uses** keeps the route's own rule: course access for offering assets, the site's rule above for site assets. So does a file also named in offering-wide or site-wide settings (`coverImage` in `offering.yaml`, or an asset URL in `offering.yaml`, `glossary.yaml`, `videos.yaml` or `site.yaml`), since it shows outside any one page.
+- **Refused files answer 404**, exactly like a missing file (same body and headers), so a URL never tells whether a hidden file exists. The course and site checks before it (401 / 403) don't depend on the file.
+- **If the index can't be built** (for example a broken `resources.yaml`, `announcements.yaml` or `site.yaml`), only the team is served; everyone else gets 404, and the server logs `index_failed` (no email or path).
+- **Where the index comes from:** in production on Vercel, from `generated/asset-index.json`, written by the build ([Content sources](./content-sources.md)) and read once per server instance; content from this repository and GitHub sources is fixed for a deployment there, since the admin can't publish to disk. If that file is missing or broken, or lacks an offering or site, the server builds that index on first use and keeps it for the instance (logging `prebuilt_missing_building_on_demand` once); only if that fails too is the item fail-closed. Folder (`dir:`) sources, development and self-hosted production (where the admin publishes drafts and creates or deletes site pages on disk) build it on request, cached per offering or site and rebuilt when a file in its folder changes (checked at most every two seconds; a symlinked file or folder counts with its target). Publishing a draft and creating or deleting a site page also drop that item's cached index, so the next request uses the new content.
+- **Caching:** Offering assets are always `Cache-Control: private`. Site assets are `public` (cacheable by the CDN) only when anyone may fetch them: an open public or unlisted site, and a file no page uses or one on a page anyone can read; every other served file is `private`, and 404s are `private, no-store`.
+- A lesson that doesn't parse (its page shows an error) is scanned as text for the same forms, so its files still count as used by it.
 
 - **404:** [`app/not-found.tsx`](../app/not-found.tsx); loaders call `notFound()` for bad slugs or missing files.
 - **403:** offering layout when email lacks slug.

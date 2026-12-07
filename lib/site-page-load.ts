@@ -28,8 +28,25 @@ export async function loadSitePageForViewer(siteSlug: string, pageSlug: string):
   } catch {
     return null;
   }
-  let viewer = await currentSiteViewer(siteSlug);
   const now = Date.now();
+  const hit = sitePageViewFor(siteSlug, site, pageSlug, await currentSiteViewer(siteSlug), now);
+  if (!hit) return null;
+  return { site, ...hit, ownLabel: sitePageOwnLabel(site, hit.view, now) };
+}
+
+/**
+ * How this viewer may see one page of a loaded site (sitePageView), with the viewer's user groups
+ * looked up when the page is for groups; null when they may not open it. Shared by the page routes
+ * (above) and the site asset API (lib/asset-access.ts), so both decide the same way.
+ */
+export function sitePageViewFor(
+  siteSlug: string,
+  site: SiteMeta,
+  pageSlug: string,
+  viewerIn: SiteViewer,
+  now: number
+): Pick<ViewerSitePage, "view" | "viewer" | "lockedFor"> | null {
+  let viewer = viewerIn;
   // Group pages (#47): look up this reader's groups only when the page needs them.
   const access = sitePageAccess(site, pageSlug);
   let lockedFor: UserGroup[] | undefined;
@@ -49,7 +66,7 @@ export async function loadSitePageForViewer(siteSlug: string, pageSlug: string):
   }
   const view = sitePageView(site, pageSlug, viewer, now);
   if (!view) return null;
-  return { site, view, viewer, ownLabel: sitePageOwnLabel(site, view, now), ...(view.locked && lockedFor ? { lockedFor } : {}) };
+  return { view, viewer, ...(view.locked && lockedFor ? { lockedFor } : {}) };
 }
 
 /** The page's MDX source, or null when the file is missing. */

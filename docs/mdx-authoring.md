@@ -18,7 +18,7 @@ Lesson MDX syntax, components, and compile pipeline. Related: [Content layout](.
 
 ### Site asset URLs vs visibility
 
-If someone obtains a **direct** `/api/site-assets/...` URL: for **public/unlisted** sites the handler serves **without Clerk** (assets follow site visibility — they are not secret if the site is public). For **private** sites, the handler requires **Clerk + site admin** scope — see [Auth and visibility](./auth-and-visibility.md#site-asset-api).
+If someone obtains a **direct** `/api/site-assets/...` URL: for **public/unlisted** sites the handler serves **without Clerk**; for **private** sites it requires **Clerk** and the site's team or a `sharedWith` email. On top of that, a file that pages use is served only to people who can read one of those pages, so the image of a draft or group page stays with the page (404 for everyone else). The same holds for lesson files under `/api/offering-assets/...`: a draft or scheduled lesson's files open with the lesson. See [Auth and visibility](./auth-and-visibility.md#per-file-asset-access).
 
 ## Compile pipeline
 
