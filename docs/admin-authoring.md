@@ -14,7 +14,7 @@ Each row uses an **`assignments`** array (**non-empty**). Do **not** mix **`assi
 
 Every assignment has:
 
-- **`role`** — `owner` \| `editor` \| `viewer` (validated at load time). **`canAdminAccess*`** (read-only admin pages and preview) does not distinguish roles. Anything that writes — saving, discarding or publishing a lesson or site page draft, and **Phase 4A** site page create/delete — additionally requires **`canAdminMutateOffering`** / **`canAdminMutateSite`** (see below): a **`viewer`** assignment is read-only.
+- **`role`** — `owner` \| `editor` \| `viewer` (validated at load time). **`canAdminAccess*`** (read-only admin pages and preview) does not distinguish roles. Anything that writes — saving, discarding or publishing a lesson or site page draft, and **Phase 4A** site page create/delete — additionally requires **`canAdminMutateOffering`** / **`canAdminMutateSite`** (see below): a **`viewer`** assignment is read-only. Publishing and Phase 4A create/delete further require **`owner`** (`canAdminPublish*`).
 - **`scope`** — a mapping **`type`** and optional **`slug`**:
   - **`platform`** — no **`slug`**; **`slug` must not** be present. Grants access to **all offerings** **and** **all sites** (same breadth as legacy **`"*"`** on both **`offerings`** and **`sites`** together). Does **not** add separate capabilities such as manage-admins, billing, or global settings — only the same **`/admin/offerings/*`** / **`/admin/sites/*`** gates as elsewhere.
   - **`offering`** — **`slug`** required — a safe slug under **`content/offerings/<slug>/`** grants only that offering.
@@ -52,7 +52,7 @@ A **reference copy** of an all-legacy admins file (same shape as an earlier `con
 - `listAdminAllowedOfferingSlugs(email, allOfferingSlugs)` — drives **`/admin/offerings`**.
 - `canAdminAccessSite(email, siteSlug)` — gate **`/admin/sites/[siteSlug]`**.
 - `listAdminAllowedSiteSlugs(email, allSiteSlugs)` — drives **`/admin/sites`**.
-- `canAdminMutateSite(email, siteSlug)` — site page draft edit page and save/discard actions, plus **Phase 4A** published site page create/delete on disk; requires **`owner`** or **`editor`** on an assignment that **grants this site** (`platform` / **`wildcard_sites`** / scoped **`site`**). **Offering-only** editors do not qualify; **viewer** never qualifies.
+- `canAdminMutateSite(email, siteSlug)` — site page draft edit page and save/discard actions (**Phase 4A** create/delete of published pages uses `canAdminPublishSite`, owners only); requires **`owner`** or **`editor`** on an assignment that **grants this site** (`platform` / **`wildcard_sites`** / scoped **`site`**). **Offering-only** editors do not qualify; **viewer** never qualifies.
 
 [`lib/admins.ts`](../lib/admins.ts) holds pure parsers plus **`…FromConfig`** helpers — useful for tests and offline validation; route handlers and server actions should prefer **`admin-auth`** wrappers above.
 
@@ -66,7 +66,7 @@ A **reference copy** of an all-legacy admins file (same shape as an earlier `con
 
 - **Where:** [`/admin/sites/[siteSlug]`](../app/admin/sites/[siteSlug]/page.tsx) — form to create a page (title, slug, optional **add to navigation**); per-page **Delete** (not **`index`** / home).
 - **What it writes:** `content/sites/<siteSlug>/pages/<slug>.mdx` with a minimal starter body; optional append to **`site.yaml` `navigation`**. **Delete** removes the MDX file and drops a matching **`navigation` `page`** entry if present. **Assets are not deleted.**
-- **Who:** [`canAdminMutateSite`](../lib/admin-auth.ts) plus signed-in user. Evaluated **per assignment** (same site-grant predicate as site access, but **excluding** `viewer` and **excluding** assignments that do not grant this site).
+- **Who:** [`canAdminPublishSite`](../lib/admin-auth.ts) plus signed-in user: **`owner`** on an assignment that grants this site (#118). Create/delete change published files with no draft step, so they need the same right as publishing; editors and viewers see the controls disabled.
 - **Where it runs:** Local / self-hosted only — same guard as **Publish locally**: [`sitePageFilesystemMutationBlockedReason()`](../lib/drafts/deployment-policy.ts) on Vercel (`VERCEL=1`) returns the same message as blocked local publish (`LOCAL_PUBLISH_BLOCKED_ON_VERCEL_MESSAGE`). Server actions: [`lib/admin-site-page-actions.ts`](../lib/admin-site-page-actions.ts); filesystem helpers: [`lib/admin-site-page-crud.ts`](../lib/admin-site-page-crud.ts).
 - **Out of scope:** No automatic draft cleanup when deleting a published page (orphan drafts remain possible). No GitHub publishing, DB, offering/lesson CRUD, rename, or drag/drop nav reorder.
 

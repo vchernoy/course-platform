@@ -22,7 +22,7 @@ The admin page `/admin/offerings/<slug>/telegram` shows the setup status, who is
    - `CRON_SECRET`, if it isn't set yet (the daily job uses it).
 
    Then redeploy.
-3. On `/admin/offerings/<slug>/telegram`, press **Connect the bot**.
+3. On `/admin/offerings/<slug>/telegram`, press **Connect the bot**. The bot is shared by the whole platform, so the button is only for owners with `platform` scope in `admins.yaml`.
 4. Optional: to get notes in Telegram, send any message to your bot, find your chat id (for example with @userinfobot), and set `TELEGRAM_OWNER_CHAT_ID`.
 
 ## Setup, per stream

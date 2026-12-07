@@ -2,7 +2,7 @@
 
 import { findCollectionItem } from "@/lib/content-roots";
 import { forbidden } from "next/navigation";
-import { canAdminMutateSite } from "@/lib/admin-auth";
+import { canAdminPublishSite } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import type { DraftMutationResult } from "@/lib/draft-action-result";
 import {
@@ -14,6 +14,10 @@ import { sitePageFilesystemMutationBlockedReason } from "@/lib/drafts/deployment
 import { loadSite } from "@/lib/sites";
 import { isSafeSlug } from "@/lib/slug";
 
+/*
+ * Create/delete write published pages under content/sites directly (no draft step), so they need
+ * the publish right: site owners only (#118). Editors work through drafts.
+ */
 export async function createSitePageAction(
   siteSlug: string,
   input: CreateSitePageInput
@@ -24,7 +28,7 @@ export async function createSitePageAction(
   }
 
   const email = await getCurrentUserEmail();
-  if (!email || !canAdminMutateSite(email, siteSlug)) {
+  if (!email || !canAdminPublishSite(email, siteSlug)) {
     forbidden();
   }
 
@@ -55,7 +59,7 @@ export async function deleteSitePageAction(
   }
 
   const email = await getCurrentUserEmail();
-  if (!email || !canAdminMutateSite(email, siteSlug)) {
+  if (!email || !canAdminPublishSite(email, siteSlug)) {
     forbidden();
   }
 

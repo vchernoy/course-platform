@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
-import { canAdminSeeEnrollments } from "@/lib/admin-auth";
+import { canAdminConnectTelegramBot, canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { PLATFORM_URL } from "@/lib/brand";
 import { customerOfOffering } from "@/lib/content-roots";
@@ -32,7 +32,10 @@ function Check({ ok, children }: { ok: boolean; children: React.ReactNode }) {
 export default async function AdminTelegramPage({ params, searchParams }: Props) {
   const { offeringSlug } = await params;
   if (!isSafeSlug(offeringSlug)) notFound();
-  if (!canAdminSeeEnrollments(await getCurrentUserEmail(), offeringSlug)) forbidden();
+  const email = await getCurrentUserEmail();
+  if (!canAdminSeeEnrollments(email, offeringSlug)) forbidden();
+  // The bot is platform-wide: only customer-wide owners may re-point its webhook (#118).
+  const canConnectBot = canAdminConnectTelegramBot(email, offeringSlug);
   let offering;
   try {
     offering = loadOffering(offeringSlug);
@@ -106,13 +109,15 @@ export default async function AdminTelegramPage({ params, searchParams }: Props)
           </Check>
           <Check ok={webhookOk}>
             Webhook points at this platform
-            {config ? (
+            {config && canConnectBot ? (
               <form action={connectTelegramWebhookAction} className="ml-2 inline">
                 <input type="hidden" name="offering" value={offeringSlug} />
                 <button type="submit" className="rounded border border-zinc-300 px-2 py-0.5 text-xs">
                   {webhookOk ? "Reconnect" : "Connect the bot"}
                 </button>
               </form>
+            ) : config && !webhookOk ? (
+              <span className="ml-2 text-zinc-500">— a platform-scope owner can connect it.</span>
             ) : null}
             {webhookResult === "ok" ? <span className="ml-2 text-emerald-700">Connected.</span> : webhookResult ? <span className="ml-2 text-amber-700">Didn&apos;t work; check the token.</span> : null}
           </Check>

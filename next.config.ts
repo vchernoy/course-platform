@@ -8,6 +8,11 @@ const securityHeaders = [
     value: "camera=(), microphone=(), geolocation=()",
   },
   { key: "X-DNS-Prefetch-Control", value: "on" },
+  // No framing by other sites (clickjacking on admin pages, #91). Only frame-ancestors, not a full
+  // CSP; X-Frame-Options covers browsers without frame-ancestors. Iframes we embed (videos) are
+  // unaffected.
+  { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
+  { key: "X-Frame-Options", value: "SAMEORIGIN" },
 ];
 
 const nextConfig: NextConfig = {
