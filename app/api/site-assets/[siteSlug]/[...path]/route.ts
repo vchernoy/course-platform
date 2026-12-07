@@ -2,8 +2,9 @@ import { createReadStream } from "fs";
 import { stat } from "fs/promises";
 import { Readable } from "node:stream";
 import { auth } from "@clerk/nextjs/server";
+import { siteAssetServing } from "@/lib/asset-access";
 import { logDevWarning, logProdDiagnostic } from "@/lib/logger";
-import { assetSecurityHeaders, mimeForFile } from "@/lib/offering-assets";
+import { assetNotFound, assetSecurityHeaders, mimeForFile } from "@/lib/offering-assets";
 import { safeSiteAssetFilePath } from "@/lib/site-assets";
 import { loadSite } from "@/lib/sites";
 import { siteAssetAccess } from "@/lib/site-access";
@@ -13,25 +14,29 @@ import { isSafeSlug } from "@/lib/slug";
 type RouteCtx = { params: Promise<{ siteSlug: string; path: string[] }> };
 
 /**
- * Site asset access follows the site (lib/site-access.ts, #73):
- * - **Open public / unlisted site:** served **without** Clerk — intentional, because the site HTML on
- *   `/s/*` is already public; asset URLs are not a separate confidentiality boundary (images of a
- *   draft or narrowed page inside such a site are reachable by URL).
- * - **Private, draft or not-yet-open site:** signed-in Clerk user who is on the site's team
- *   (`canAdminAccessSite`) or, once it is open, in its `sharedWith` (site or any page).
+ * Site asset access (lib/site-access.ts, #73; per file, lib/asset-access.ts):
+ * - **The site:** an open public or unlisted site needs no sign-in; a private, draft or not-yet-open
+ *   site needs a signed-in member of its team (`canAdminAccessSite`) or, once it is open, someone in
+ *   its `sharedWith` (site or any page) — 401 / 403 otherwise.
+ * - **The file:** one used by pages is served only to someone who can read one of those pages now
+ *   (not a draft or scheduled page, a private page they aren't shared on, or a group page they
+ *   aren't in); 404 otherwise, the same as a missing file. Files no page uses (layout, logo,
+ *   unused files) follow the site.
+ * - **Caching:** `public` only when anyone may fetch the file (open public or unlisted site, and an
+ *   unused file or one on a page anyone can read); everything else is `private`.
  */
 export async function GET(_req: Request, ctx: RouteCtx) {
   const { siteSlug, path: segments } = await ctx.params;
 
   if (!isSafeSlug(siteSlug)) {
-    return new Response("Not found", { status: 404 });
+    return assetNotFound();
   }
 
   let site;
   try {
     site = loadSite(siteSlug);
   } catch {
-    return new Response("Not found", { status: 404 });
+    return assetNotFound();
   }
 
   const now = Date.now();
@@ -49,15 +54,19 @@ export async function GET(_req: Request, ctx: RouteCtx) {
 
   const filePath = safeSiteAssetFilePath(siteSlug, segments);
   if (!filePath) {
-    return new Response("Not found", { status: 404 });
+    return assetNotFound();
   }
 
-  const cacheControl = isPublic ? "public, max-age=3600" : "private, max-age=3600";
+  const serving = await siteAssetServing(siteSlug, site, filePath, isPublic, now);
+  if (!serving) {
+    return assetNotFound();
+  }
+  const cacheControl = serving === "public" ? "public, max-age=3600" : "private, max-age=3600";
 
   try {
     const st = await stat(filePath);
     if (!st.isFile()) {
-      return new Response("Not found", { status: 404 });
+      return assetNotFound();
     }
 
     const nodeStream = createReadStream(filePath);
@@ -75,6 +84,6 @@ export async function GET(_req: Request, ctx: RouteCtx) {
   } catch (err) {
     logDevWarning("site-assets:get", err);
     logProdDiagnostic("site-assets", "stream_failed");
-    return new Response("Not found", { status: 404 });
+    return assetNotFound();
   }
 }

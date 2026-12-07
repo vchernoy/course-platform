@@ -111,9 +111,10 @@ export function canEnterSite(site: SiteMeta, viewer: SiteViewer, nowMs: number):
 }
 
 /**
- * Site assets (`/api/site-assets/...`) follow the site, not single pages: anyone may fetch them when
- * the site is open and not private ("public", no sign-in needed); otherwise only the team and the
- * people it is shared with. Images of a draft page inside a public site are reachable by URL.
+ * The site's own rule for its assets (`/api/site-assets/...`): anyone may fetch them when the site
+ * is open and not private ("public", no sign-in needed); otherwise only the team and the people it
+ * is shared with. A file that pages use is narrowed further, to the people who can read one of
+ * those pages (lib/asset-access.ts), so a draft or group page's images stay with the page.
  */
 export function siteAssetAccess(site: SiteMeta, viewer: SiteViewer | null, nowMs: number): "public" | "allowed" | "denied" {
   const open = siteRelease(site, nowMs).state === "open";
