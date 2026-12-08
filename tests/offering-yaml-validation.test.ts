@@ -23,6 +23,16 @@ describe("validateOfferingContent", () => {
     assert.equal(o.modules[0]!.slug, "module-1");
   });
 
+  it("salesPage: a site and a page (default index); anything else is refused", () => {
+    const base = { title: "T", format: "course", modules: minimalModules };
+    assert.deepEqual(validateOfferingContent({ ...base, salesPage: { site: "shop" } }).salesPage, { site: "shop", page: "index" });
+    assert.deepEqual(validateOfferingContent({ ...base, salesPage: { site: "shop", page: "buy" } }).salesPage, { site: "shop", page: "buy" });
+    assert.equal(validateOfferingContent(base).salesPage, undefined);
+    for (const bad of ["shop", { page: "index" }, { site: "../x" }, { site: "shop", page: "a/b" }, { site: "shop", extra: 1 }, null]) {
+      assert.throws(() => validateOfferingContent({ ...base, salesPage: bad }), /salesPage/, JSON.stringify(bad));
+    }
+  });
+
   it("accepts optional published and visibility", () => {
     const o = validateOfferingContent({
       title: "T",

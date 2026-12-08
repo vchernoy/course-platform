@@ -20,8 +20,7 @@ import { canAccessOfferingNow, canEditOffering, getCurrentUserEmail, viewAsFor }
 import { customerOfOffering } from "@/lib/content-roots";
 import { kitApiKey } from "@/lib/kit";
 import type { OfferingEnrollment } from "@/lib/offerings";
-import { enrollmentsWritable } from "@/lib/enrollment-writer";
-import { stripeCheckoutConfigured } from "@/lib/stripe";
+import { platformPaymentsReady } from "@/lib/payments-ready";
 import { modulesForLanding } from "@/lib/offering-release";
 import { parseCodesInput } from "@/lib/discounts";
 import { quoteForBuyer } from "@/lib/discounts-load";
@@ -56,7 +55,7 @@ async function referralDiscountFor(customer: string, offeringSlug: string, email
 async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, enrollment: OfferingEnrollment | undefined, codeInput: unknown) {
   if (enrollment?.status !== "open" || enrollment.amount === undefined) return undefined;
   const customer = customerOfOffering(offeringSlug);
-  const paymentsReady = stripeCheckoutConfigured() && Boolean(customer && enrollmentsWritable(customer));
+  const paymentsReady = platformPaymentsReady(offeringSlug);
   const { userId } = await auth();
   if (!userId) {
     // A link with ?code=… opened before signing in: carry the codes through sign-in (shown back to them).

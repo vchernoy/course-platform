@@ -20,6 +20,7 @@ import { emailRecordingsUntil, formatRecordingsDate } from "@/lib/recordings";
 import { listedOfferings, listedSites, type ListedOffering, type ListedSite } from "@/lib/listings";
 import { nextSession, sessionDate, sessionTimeRange, SESSION_ZONES } from "@/lib/live-sessions";
 import { announcementsForViewer, loadOfferingAnnouncements } from "@/lib/announcements";
+import { AVAILABLE_SECTION_ID, EmptyDashboard, publiclyListedCount } from "@/components/dashboard/EmptyDashboard";
 
 type GroupKey = "courses" | "webinars" | "workshops";
 
@@ -138,8 +139,8 @@ function UnlistedBadge({ label = "Unlisted" }: { label?: string }) {
 function AvailableSection({ offerings, sites }: { offerings: ListedOffering[]; sites: ListedSite[] }) {
   if (offerings.length === 0 && sites.length === 0) return null;
   return (
-    <section aria-labelledby="group-available" className="mt-12">
-      <h2 id="group-available" className="text-lg font-semibold tracking-tight text-zinc-900">
+    <section aria-labelledby={AVAILABLE_SECTION_ID} className="mt-12">
+      <h2 id={AVAILABLE_SECTION_ID} className="text-lg font-semibold tracking-tight text-zinc-900">
         More classes and pages
       </h2>
       <ul className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -253,14 +254,7 @@ export default async function DashboardPage() {
         </div>
 
         {accessible.length === 0 ? (
-          <div className="mt-10 rounded-xl border border-dashed border-zinc-300 bg-zinc-50/80 px-6 py-10 text-center">
-            <p className="text-base font-medium text-zinc-900">You&apos;re not enrolled in a class yet.</p>
-            <p className="mx-auto mt-2 max-w-md text-sm text-zinc-600">
-              {available.length
-                ? "Pick a class below to see the program and enroll. Classes you join appear here."
-                : "Classes you join appear here."}
-            </p>
-          </div>
+          <EmptyDashboard email={email} hasAvailable={available.length > 0} browse={publiclyListedCount(available, sites) > 0} />
         ) : (
           <div className="mt-10 space-y-12">
             {GROUP_ORDER.map((key) => {
