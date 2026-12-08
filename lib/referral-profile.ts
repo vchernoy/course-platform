@@ -80,8 +80,8 @@ type ClerkUserLike = { id: string; createdAt: number; privateMetadata: unknown }
 
 /**
  * The browser's clicks that may go into this user's profile: each signed by us, our code, not their
- * own link. Clicks on a site page count for the course whose `salesPage` it is (merged with that
- * course's `/p` clicks), and for nothing when it is no course's sales page.
+ * own link. A click on a course's sales page counts for the course its link named (merged with that
+ * course's `/p` clicks), only while that page is still its sales page, open to anyone; else it's dropped.
  */
 async function cookieClicks(userId: string, cookieValue: string | undefined): Promise<Record<string, ProfileEntry>> {
   const entries = parseRefCookie(cookieValue);

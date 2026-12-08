@@ -17,8 +17,9 @@ import { isCodeLinkOpen } from "@/lib/code-link-via";
 
 // Referral links (#24; lib/referral-attribution.ts): /p/<course>?ref=<code> adds the click to the
 // cookie (first and last per course), each click signed with its time so it can't be backdated.
-// A link to a course's sales page on a site, /s/<site>[/<page>]?ref=<code>, is kept under that
-// page's key; the server maps it to the course whose `salesPage` it is (lib/referral-sales-page.ts).
+// A link to a course's sales page on a site, /s/<site>[/<page>]?ref=<code>&c=<course>, is kept
+// under `<site>/<page>:<course>` (signed); it counts only while that page is still that course's
+// sales page (lib/referral-sales-page.ts). A site page link without `c` records nothing.
 // The code's own signature is checked when the clicks move into the profile. An anonymous browser id (for unique-visitor counts) goes to the
 // page in a request header.
 
@@ -35,7 +36,7 @@ export default clerkMiddleware(async (auth, req) => {
   }
   const ref = req.nextUrl.searchParams.get("ref");
   const offering = landingOffering(req.nextUrl.pathname);
-  const clickKey = ref ? referralLandingKey(req.nextUrl.pathname) : null;
+  const clickKey = ref ? referralLandingKey(req.nextUrl.pathname, req.nextUrl.searchParams.get("c")) : null;
   const secret = referralSecret();
   if (ref && clickKey && secret && REF_CODE_RE.test(ref)) {
     const vid = req.cookies.get(VISITOR_COOKIE)?.value;

@@ -2,9 +2,10 @@
  * Referral attribution (#24), edge-safe (no Node APIs: middleware imports it).
  *
  * A click on `/p/<course>?ref=<code>` is kept per course with its first and last time. A click on a
- * site page, `/s/<site>[/<page>]?ref=<code>`, is kept under that page's key (`<site>/<page>`): the
- * edge can't read offering.yaml, so the server maps it to the course whose `salesPage` it is when the
- * clicks are read (lib/referral-sales-page.ts); a page that is no course's sales page credits nobody. The browser
+ * course's sales page, `/s/<site>[/<page>]?ref=<code>&c=<course>`, is kept under the key
+ * `<site>/<page>:<course>`, signed like any click, so the course it was made for is fixed at the
+ * click. When clicks are read it counts only while that page is still exactly that course's sales
+ * page, open to anyone (lib/referral-sales-page.ts); otherwise it is dropped. The browser
  * keeps the codes in a cookie until the visitor signs in; then they move into the Clerk profile
  * (`privateMetadata.referrals`) with the referrer's verified user id instead of the code
  * (lib/referral-profile.ts). Which click counts (first or last) and for how long is a setting
@@ -25,19 +26,22 @@ const MAX_COURSES = 4;
 export type Touch = { code: string; at: number; sig: string };
 /**
  * One course's clicks in the cookie; `at` in seconds since the epoch. `offering` is the course slug,
- * or a site page's key (salesPageKey) for clicks on a sales page, mapped to its course on the server.
+ * or a sales page key (salesPageKey) for clicks on a course's sales page, checked on the server.
  */
 export type CookieEntry = { offering: string; first: Touch; last: Touch };
 
-/** The cookie key of a click on a site page: `<site>/<page>` (never a course slug: those have no "/"). */
-export function salesPageKey(site: string, page: string): string {
-  return `${site}/${page}`;
+/**
+ * The cookie key of a click on a course's sales page: `<site>/<page>:<course>` (never a course slug:
+ * those have no "/"). The course is part of the signed key: a click counts only for it.
+ */
+export function salesPageKey(site: string, page: string, offering: string): string {
+  return `${site}/${page}:${offering}`;
 }
 
-/** The site and page of a sales page key, or null for anything else (a course slug, a bad key). */
-export function parseSalesPageKey(key: string): { site: string; page: string } | null {
-  const m = /^([^/]+)\/([^/]+)$/.exec(key);
-  return m && isSafeSlug(m[1]!) && isSafeSlug(m[2]!) ? { site: m[1]!, page: m[2]! } : null;
+/** The site, page and course of a sales page key, or null for anything else (a course slug, a bad key). */
+export function parseSalesPageKey(key: string): { site: string; page: string; offering: string } | null {
+  const m = /^([^/:]+)\/([^/:]+):([^/:]+)$/.exec(key);
+  return m && isSafeSlug(m[1]!) && isSafeSlug(m[2]!) && isSafeSlug(m[3]!) ? { site: m[1]!, page: m[2]!, offering: m[3]! } : null;
 }
 
 /** A key clicks may be kept under: a course slug or a site page key. */
@@ -114,17 +118,18 @@ export function landingOffering(pathname: string): string | null {
 }
 
 /**
- * The key a referral click on this path is kept under: the course of `/p/<course>`, or the page key
- * of a site page, `/s/<site>` (its home page, `index`) or `/s/<site>/<page>`. Null for anything else.
+ * The key a referral click on this path is kept under: the course of `/p/<course>`, or, on a site
+ * page (`/s/<site>`, its home page `index`, or `/s/<site>/<page>`) with the course it is for
+ * (`c=<course>`), the sales page key. Null for anything else, also a site page without `c`.
  */
-export function referralLandingKey(pathname: string): string | null {
-  const course = landingOffering(pathname);
-  if (course) return course;
+export function referralLandingKey(pathname: string, course?: string | null): string | null {
+  const own = landingOffering(pathname);
+  if (own) return own;
   const m = /^\/s\/([^/]+)(?:\/([^/]+))?\/?$/.exec(pathname);
-  if (!m) return null;
+  if (!m || !course) return null;
   const site = m[1]!;
   const page = m[2] ?? "index";
-  return isSafeSlug(site) && isSafeSlug(page) ? salesPageKey(site, page) : null;
+  return isSafeSlug(site) && isSafeSlug(page) && isSafeSlug(course) ? salesPageKey(site, page, course) : null;
 }
 
 /** In the profile: the referrer's user id instead of the code. */

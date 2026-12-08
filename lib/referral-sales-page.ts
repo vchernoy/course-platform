@@ -1,12 +1,13 @@
 /**
  * Referral links to a course's sales page on a site (#24, `salesPage` in offering.yaml). Server-only.
  *
- * The Share page links to `/s/<site>[/<page>]?ref=<code>` when the course has a `salesPage` anyone
- * may read, else to `/p/<course>?ref=<code>` (still accepted for old links). The middleware keeps a
- * click on a site page under the page's key (it runs on the edge and can't read offering.yaml); this
- * maps the key to the one course whose `salesPage` that page is. A page that isn't exactly one
- * course's sales page (of the site's own customer) credits nobody, so a `?ref` on any other site
- * page is ignored.
+ * The Share page links to `/s/<site>[/<page>]?ref=<code>&c=<course>` when the course has a
+ * `salesPage` anyone may read, else to `/p/<course>?ref=<code>` (still accepted for old links). The
+ * middleware keeps the click under `<site>/<page>:<course>`, signed, so the course is fixed when the
+ * link is opened. It counts (on the page, when it moves into the profile, at checkout) only while
+ * that page is still exactly that course's sales page (of the site's own customer) and open to
+ * anyone: a `salesPage` added or moved later never takes old clicks, and a `?ref` on any other site
+ * page, or without `c`, counts for nothing.
  */
 import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
 import { listOfferingSlugs, loadOffering, type OfferingMeta } from "@/lib/offerings";
@@ -33,10 +34,22 @@ export function offeringForSalesPage(site: string, page: string): string | null 
   return hits.length === 1 ? hits[0]! : null;
 }
 
-/** The course a click key (lib/referral-attribution.ts) is for: a course slug as is, a sales page key mapped. */
-export function offeringForClickKey(key: string): string | null {
+/**
+ * Whether a click on this course's sales page counts for it now: the page is still exactly its
+ * sales page, and anyone may read the page (as the Share page requires to hand out the link).
+ */
+export function salesPageClickCounts(site: string, page: string, offering: string, nowMs: number = Date.now()): boolean {
+  return offeringForSalesPage(site, page) === offering && salesPageOpenToAnyone(site, page, nowMs);
+}
+
+/**
+ * The course a click key (lib/referral-attribution.ts) counts for: a course slug as is; a sales
+ * page key's own course while salesPageClickCounts, else null (the click is dropped).
+ */
+export function offeringForClickKey(key: string, nowMs: number = Date.now()): string | null {
   const sp = parseSalesPageKey(key);
-  return sp ? offeringForSalesPage(sp.site, sp.page) : key;
+  if (!sp) return key;
+  return salesPageClickCounts(sp.site, sp.page, sp.offering, nowMs) ? sp.offering : null;
 }
 
 /** Whether a visitor who isn't signed in may read this site page now (not a draft, not private, not locked). */
@@ -52,11 +65,12 @@ export function salesPageOpenToAnyone(site: string, page: string, nowMs: number 
 }
 
 /**
- * Where a referral link of this course points (without `?ref`): its sales page on a site when it
- * has one that anyone may read and that is only this course's, else `/p/<course>`.
+ * A referral link of this course (path and query): its sales page on a site,
+ * `/s/<site>[/<page>]?ref=<code>&c=<course>`, when it has one that anyone may read and that is only
+ * this course's; else `/p/<course>?ref=<code>`.
  */
-export function referralLinkPath(slug: string, offering: Pick<OfferingMeta, "salesPage">, nowMs: number = Date.now()): string {
+export function referralLinkHref(slug: string, offering: Pick<OfferingMeta, "salesPage">, code: string, nowMs: number = Date.now()): string {
   const sp = offering.salesPage;
-  if (sp && salesPageOpenToAnyone(sp.site, sp.page, nowMs) && offeringForSalesPage(sp.site, sp.page) === slug) return sitePageHref(sp);
-  return `/p/${slug}`;
+  if (sp && salesPageClickCounts(sp.site, sp.page, slug, nowMs)) return `${sitePageHref(sp)}?${new URLSearchParams({ ref: code, c: slug }).toString()}`;
+  return `/p/${slug}?${new URLSearchParams({ ref: code }).toString()}`;
 }

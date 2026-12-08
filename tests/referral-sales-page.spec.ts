@@ -75,7 +75,7 @@ vi.mock("@/lib/referral-stats", async (importOriginal) => {
   };
 });
 
-import { offeringForSalesPage, referralLinkPath } from "@/lib/referral-sales-page";
+import { offeringForSalesPage, referralLinkHref } from "@/lib/referral-sales-page";
 import { trackReferralVisit, trackSalesPageReferralVisit } from "@/lib/referral-visit";
 import { referralsWithCookie } from "@/lib/referral-profile";
 import { referralCode, referralSecret } from "@/lib/referrals";
@@ -131,20 +131,23 @@ beforeEach(() => {
   state.pending = [];
 });
 
+const SHOP = salesPageKey("shop", "buy", "spring");
+
 describe("Share page link", () => {
-  it("points at the course's sales page when anyone may read it, else at /p", () => {
-    expect(referralLinkPath("spring", state.offerings.spring as OfferingMeta)).toBe("/s/shop/buy");
-    expect(referralLinkPath("homepage", state.offerings.homepage as OfferingMeta)).toBe("/s/home");
-    expect(referralLinkPath("plain", state.offerings.plain as OfferingMeta)).toBe("/p/plain");
+  const href = (slug: string) => referralLinkHref(slug, state.offerings[slug] as OfferingMeta, code);
+  it("points at the course's sales page, naming the course, when anyone may read it; else at /p", () => {
+    expect(href("spring")).toBe(`/s/shop/buy?ref=${code}&c=spring`);
+    expect(href("homepage")).toBe(`/s/home?ref=${code}&c=homepage`);
+    expect(href("plain")).toBe(`/p/plain?ref=${code}`);
     // A private page, a page shared by two courses, a site of another customer: /p.
-    expect(referralLinkPath("privpage", state.offerings.privpage as OfferingMeta)).toBe("/p/privpage");
-    expect(referralLinkPath("twin1", state.offerings.twin1 as OfferingMeta)).toBe("/p/twin1");
-    expect(referralLinkPath("other", state.offerings.other as OfferingMeta)).toBe("/p/other");
-    // A draft page, a page for a group: /p.
+    expect(href("privpage")).toBe(`/p/privpage?ref=${code}`);
+    expect(href("twin1")).toBe(`/p/twin1?ref=${code}`);
+    expect(href("other")).toBe(`/p/other?ref=${code}`);
+    // A draft page, a page for members: /p.
     state.sites.shop = { title: "Shop", visibility: "public", navigation: nav, pages: { buy: { draft: true } } };
-    expect(referralLinkPath("spring", state.offerings.spring as OfferingMeta)).toBe("/p/spring");
+    expect(href("spring")).toBe(`/p/spring?ref=${code}`);
     state.sites.shop = { title: "Shop", visibility: "public", access: "members", navigation: nav };
-    expect(referralLinkPath("spring", state.offerings.spring as OfferingMeta)).toBe("/p/spring");
+    expect(href("spring")).toBe(`/p/spring?ref=${code}`);
   });
   it("a site page is the sales page of exactly one course of the site's customer", () => {
     expect(offeringForSalesPage("shop", "buy")).toBe("spring");
@@ -158,7 +161,7 @@ describe("Share page link", () => {
 
 describe("a click on the sales page", () => {
   it("is counted for its course, like a click on /p", async () => {
-    await trackSalesPageReferralVisit("shop", "buy", code);
+    await trackSalesPageReferralVisit("shop", "buy", code, "spring");
     await settle();
     expect(state.clicks).toEqual([{ offering: "spring", referrer: REFERRER, visitor: "11111111-2222-3333-4444-555555555555", source: "t.example.com" }]);
     // The same visit on /p counts the same way.
@@ -168,24 +171,28 @@ describe("a click on the sales page", () => {
   });
   it("from a link preview or a bot isn't counted", async () => {
     state.headers["user-agent"] = "TelegramBot (like TwitterBot)";
-    await trackSalesPageReferralVisit("shop", "buy", code);
+    await trackSalesPageReferralVisit("shop", "buy", code, "spring");
     await settle();
     expect(state.clicks).toEqual([]);
   });
-  it("on an unrelated site page, or with a bad code, counts for nothing", async () => {
-    await trackSalesPageReferralVisit("blog", "index", code);
-    await trackSalesPageReferralVisit("shop", "index", code);
-    await trackSalesPageReferralVisit("shared", "index", code);
-    await trackSalesPageReferralVisit("shop", "buy", "user_REFERRER0001.forgedforgedforg");
-    await trackSalesPageReferralVisit("shop", "buy", ["x"]);
+  it("without the course, for another course, on an unrelated or private page, or with a bad code, counts for nothing", async () => {
+    await trackSalesPageReferralVisit("shop", "buy", code, undefined);
+    await trackSalesPageReferralVisit("shop", "buy", code, ["spring"]);
+    await trackSalesPageReferralVisit("shop", "buy", code, "plain");
+    await trackSalesPageReferralVisit("blog", "index", code, "spring");
+    await trackSalesPageReferralVisit("shop", "index", code, "spring");
+    await trackSalesPageReferralVisit("shared", "index", code, "twin1");
+    await trackSalesPageReferralVisit("privsite", "index", code, "privpage");
+    await trackSalesPageReferralVisit("shop", "buy", "user_REFERRER0001.forgedforgedforg", "spring");
+    await trackSalesPageReferralVisit("shop", "buy", ["x"], "spring");
     await settle();
     expect(state.clicks).toEqual([]);
   });
   it("moves into the signed-in visitor's profile under its course, merged with its /p clicks", async () => {
     state.user = { id: VISITOR, createdAt: 0, privateMetadata: {} };
     // The middleware already kept an earlier /p click and this page's click in the cookie.
-    state.cookie = await clickCookie(salesPageKey("shop", "buy"), 2000, await clickCookie("spring", 1000));
-    await trackSalesPageReferralVisit("shop", "buy", code);
+    state.cookie = await clickCookie(SHOP, 2000, await clickCookie("spring", 1000));
+    await trackSalesPageReferralVisit("shop", "buy", code, "spring");
     await settle();
     const referrals = (state.user.privateMetadata.referrals ?? {}) as Record<string, { first: { at: number }; last: { at: number; referrer: string } }>;
     expect(Object.keys(referrals)).toEqual(["spring"]);
@@ -199,22 +206,36 @@ describe("a click on the sales page", () => {
 describe("clicks read at checkout and on the course page", () => {
   const buyer = () => ({ id: VISITOR, createdAt: 0, privateMetadata: {} });
   it("a sales page click counts for its course", async () => {
-    const got = await referralsWithCookie(buyer(), await clickCookie(salesPageKey("shop", "buy"), 1000));
+    const got = await referralsWithCookie(buyer(), await clickCookie(SHOP, 1000));
     expect(got).toEqual({ spring: { first: { referrer: REFERRER, at: 1000 }, last: { referrer: REFERRER, at: 1000 } } });
   });
-  it("a click on any other site page is ignored", async () => {
-    let cookie = await clickCookie(salesPageKey("blog", "index"), 1000);
-    cookie = await clickCookie(salesPageKey("shared", "index"), 1100, cookie);
-    cookie = await clickCookie(salesPageKey("theirs", "index"), 1200, cookie);
+  it("a click on any other site page, or for a course that page isn't the sales page of, is ignored", async () => {
+    let cookie = await clickCookie(salesPageKey("blog", "index", "spring"), 1000);
+    cookie = await clickCookie(salesPageKey("shared", "index", "twin1"), 1100, cookie);
+    cookie = await clickCookie(salesPageKey("theirs", "index", "other"), 1200, cookie);
+    cookie = await clickCookie(salesPageKey("shop", "buy", "plain"), 1300, cookie);
     expect(await referralsWithCookie(buyer(), cookie)).toEqual({});
   });
-  it("a click signed for one page can't be moved to the sales page", async () => {
-    const touch = await signedTouch(secret, salesPageKey("blog", "index"), code, 1000);
-    const forged = serializeRefCookie(withClick([], salesPageKey("shop", "buy"), touch));
-    expect(await referralsWithCookie(buyer(), forged)).toEqual({});
+  it("a click stays with the course it was made for: salesPage moved to another course later, it's dropped", async () => {
+    const cookie = await clickCookie(SHOP, 1000);
+    state.offerings.spring = course({});
+    state.offerings.plain = course({ salesPage: { site: "shop", page: "buy" } });
+    expect(await referralsWithCookie(buyer(), cookie)).toEqual({});
+  });
+  it("a sales page that is no longer open to anyone drops its clicks", async () => {
+    const cookie = await clickCookie(SHOP, 1000);
+    state.sites.shop = { title: "Shop", visibility: "private", sharedWith: ["someone@example.com"], navigation: nav };
+    expect(await referralsWithCookie(buyer(), cookie)).toEqual({});
+  });
+  it("a click signed for one page or course can't be moved to another", async () => {
+    for (const signedFor of [salesPageKey("blog", "index", "spring"), salesPageKey("shop", "buy", "plain"), "spring"]) {
+      const touch = await signedTouch(secret, signedFor, code, 1000);
+      const forged = serializeRefCookie(withClick([], SHOP, touch));
+      expect(await referralsWithCookie(buyer(), forged)).toEqual({});
+    }
   });
   it("first and last across /p and the sales page", async () => {
-    let cookie = await clickCookie(salesPageKey("shop", "buy"), 500);
+    let cookie = await clickCookie(SHOP, 500);
     cookie = await clickCookie("spring", 900, cookie);
     const got = await referralsWithCookie(buyer(), cookie);
     expect(got.spring).toEqual({ first: { referrer: REFERRER, at: 500 }, last: { referrer: REFERRER, at: 900 } });

@@ -161,7 +161,7 @@ friends:
 
 ## Middleware
 
-[`middleware.ts`](../middleware.ts) is Clerk's `clerkMiddleware`. Its `config.matcher` runs it on every path except `_next` internals and paths with a dot (static files), plus `/` and all `/api` routes, so `auth()` works in pages and route handlers everywhere. Inside it, `isProtectedRoute` (`createRouteMatcher` for `/offerings(.*)`, `/dashboard(.*)`, `/courses(.*)`, `/admin(.*)`) decides where it runs `auth.protect()`, which sends anonymous visitors to sign-in. Other paths (`/`, `/p/*`, `/s/*`, `/api/*`) are not protected there; each page or route handler checks access itself. The middleware also records referral clicks on `/p/<slug>?ref=…` and on site pages, `/s/<site>[/<page>]?ref=…`, which count only for the course whose `salesPage` that page is ([discounts](./discounts.md#referral-links)).
+[`middleware.ts`](../middleware.ts) is Clerk's `clerkMiddleware`. Its `config.matcher` runs it on every path except `_next` internals and paths with a dot (static files), plus `/` and all `/api` routes, so `auth()` works in pages and route handlers everywhere. Inside it, `isProtectedRoute` (`createRouteMatcher` for `/offerings(.*)`, `/dashboard(.*)`, `/courses(.*)`, `/admin(.*)`) decides where it runs `auth.protect()`, which sends anonymous visitors to sign-in. Other paths (`/`, `/p/*`, `/s/*`, `/api/*`) are not protected there; each page or route handler checks access itself. The middleware also records referral clicks on `/p/<slug>?ref=…` and on a course's sales page, `/s/<site>[/<page>]?ref=…&c=<course>`, which count only for that course while the page is still its `salesPage` ([discounts](./discounts.md#referral-links)).
 
 ## Security boundaries
 

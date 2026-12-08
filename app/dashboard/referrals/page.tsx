@@ -13,7 +13,7 @@ import { rateNow, referralRewards, referrerRewardsText } from "@/lib/referral-re
 import { getCurrentUserEmail } from "@/lib/authz";
 import { loadReferralSettings, mayShare } from "@/lib/referral-profile";
 import { rewardsFor, rulesFor, type ReferralSettings } from "@/lib/referral-settings";
-import { referralLinkPath } from "@/lib/referral-sales-page";
+import { referralLinkHref } from "@/lib/referral-sales-page";
 import { coursesWithClicks, NO_STATS, readStats, statsStore, type LinkStats } from "@/lib/referral-stats";
 
 export const metadata: Metadata = { title: "Share a course", robots: { index: false, follow: false } };
@@ -54,9 +54,9 @@ export default async function ReferralsPage() {
       const o = loadOffering(slug);
       // Listed publicly (not unlisted), released, and sold through platform checkout: the only flow
       // that carries the referral to the payment. A `salesPage` on a site only changes where the
-      // link points (referralLinkPath), not which courses get one.
+      // link points (referralLinkHref), not which courses get one.
       const listed = o.visibility === "public" && isPublicOfferingLanding(o) && offeringReleased(o);
-      return listed && o.enrollment?.status === "open" && o.enrollment.amount !== undefined ? [{ slug, title: o.title, path: referralLinkPath(slug, o) }] : [];
+      return listed && o.enrollment?.status === "open" && o.enrollment.amount !== undefined ? [{ slug, title: o.title, salesPage: o.salesPage }] : [];
     } catch {
       return [];
     }
@@ -136,7 +136,7 @@ export default async function ReferralsPage() {
       ) : (
         <ul className="mt-6 space-y-4">
           {courses.map((c) => {
-            const link = `${origin}${c.path}?ref=${code}`;
+            const link = `${origin}${referralLinkHref(c.slug, c, code)}`;
             return (
               <li key={c.slug} className="rounded-lg border border-zinc-200 bg-white p-4">
                 <p className="font-medium text-zinc-900">{c.title}</p>

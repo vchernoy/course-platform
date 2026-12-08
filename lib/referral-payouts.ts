@@ -29,6 +29,7 @@ import { platformCheckoutMetadata } from "@/lib/checkout";
 import { listOfferingSlugs, loadOffering } from "@/lib/offerings";
 import { canAdminGiveCredit, canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { customerOfOffering } from "@/lib/content-roots";
+import { verifiedAccountEmail } from "@/lib/verified-email";
 
 export { REWARD_REFUND_KIND } from "@/lib/referral-rewards";
 
@@ -73,7 +74,7 @@ type Deps = {
   /** The credit given for a reward, as it is in the enrollments source now (creditInSource), or null. */
   readCredit?: (customer: string, creditId: string) => Promise<Credit | null>;
   writeCredit?: typeof writeCredit;
-  /** The referrer's email, the one a credit belongs to (their Clerk primary address). */
+  /** The referrer's verified email, the one a credit belongs to (clerkVerifiedEmail), or null. */
   referrerEmail?: (userId: string) => Promise<string | null>;
   /** The courses a reward credit is for: "all" or the ones the acting admin owns (payRewardAsCredit). */
   creditOfferings?: (offering: string) => "all" | string[];
@@ -394,11 +395,14 @@ export function rewardCreditOfferings(adminEmail: string | undefined, offering: 
   return listOfferingSlugs().filter((o) => customerOfOffering(o) === customer && canAdminSeeEnrollments(adminEmail, o));
 }
 
-/** The referrer's primary email in Clerk, or null (deleted account, Clerk unreachable). */
-async function clerkPrimaryEmail(userId: string): Promise<string | null> {
+/**
+ * The referrer's verified email in Clerk (the primary one when verified, else another verified one),
+ * or null: none verified, deleted account, Clerk unreachable. A credit belongs to whoever signs in
+ * with that address, so it never goes to an address the referrer hasn't proven is theirs.
+ */
+async function clerkVerifiedEmail(userId: string): Promise<string | null> {
   try {
-    const user = await (await clerkClient()).users.getUser(userId);
-    return user.primaryEmailAddress?.emailAddress ?? null;
+    return verifiedAccountEmail(await (await clerkClient()).users.getUser(userId)) ?? null;
   } catch {
     return null;
   }
@@ -441,8 +445,8 @@ async function creditInner(customer: string, referredSession: string, deps: Deps
   if (row.status === "void" || !(await referredStillPaid(stripe, customer, row))) return { result: "not-due" };
   if (row.amountMinor === 0) return recordOffset(customer, row, nowMs, write);
   if (!deps.lock) return { result: "no-lock" };
-  const email = await (deps.referrerEmail ?? clerkPrimaryEmail)(row.referrer);
-  if (!email) return { result: "unavailable", reason: "the referrer has no email address" };
+  const email = await (deps.referrerEmail ?? clerkVerifiedEmail)(row.referrer);
+  if (!email) return { result: "unavailable", reason: "the referrer has no verified email" };
   const offerings = (deps.creditOfferings ?? (() => [row.offering]))(row.offering);
   if (offerings !== "all" && !offerings.length) return { result: "unavailable", reason: "you own no course this credit could be for" };
   const credit: Credit = {

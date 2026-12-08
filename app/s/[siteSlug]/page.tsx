@@ -13,7 +13,7 @@ import { trackSalesPageReferralVisit } from "@/lib/referral-visit";
 
 type Props = {
   params: Promise<{ siteSlug: string }>;
-  searchParams: Promise<{ ref?: string | string[] }>;
+  searchParams: Promise<{ ref?: string | string[]; c?: string | string[] }>;
 };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -50,7 +50,10 @@ export default async function SiteIndexPage({ params, searchParams }: Props) {
   }
 
   // Referral links to a course's sales page (#24): counted like on /p/<course>, for that course only.
-  if (hit.view.release.state === "open") await trackSalesPageReferralVisit(siteSlug, "index", (await searchParams).ref);
+  if (hit.view.release.state === "open") {
+    const sp = await searchParams;
+    await trackSalesPageReferralVisit(siteSlug, "index", sp.ref, sp.c);
+  }
 
   const content = await compileSitePageMdx({ siteSlug, source });
 

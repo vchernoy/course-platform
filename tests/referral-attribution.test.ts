@@ -75,33 +75,44 @@ describe("referral clicks in the cookie", () => {
 });
 
 describe("referral clicks on a course's sales page (a site page)", () => {
-  it("a site page takes a click under its own key; /p still takes the course", () => {
+  it("a site page link with its course takes a click under page and course; /p still takes the course", () => {
     assert.equal(referralLandingKey("/p/spring"), "spring");
-    assert.equal(referralLandingKey("/s/shop"), "shop/index");
-    assert.equal(referralLandingKey("/s/shop/"), "shop/index");
-    assert.equal(referralLandingKey("/s/shop/buy"), "shop/buy");
-    assert.equal(referralLandingKey("/s/shop/buy/"), "shop/buy");
-    assert.equal(referralLandingKey("/s/shop/buy/more"), null);
-    assert.equal(referralLandingKey("/s/bad--site"), null);
-    assert.equal(referralLandingKey("/s/shop/Bad"), null);
-    assert.equal(referralLandingKey("/dashboard"), null);
+    assert.equal(referralLandingKey("/p/spring", "other"), "spring", "c is only for site pages");
+    assert.equal(referralLandingKey("/s/shop", "spring"), "shop/index:spring");
+    assert.equal(referralLandingKey("/s/shop/", "spring"), "shop/index:spring");
+    assert.equal(referralLandingKey("/s/shop/buy", "spring"), "shop/buy:spring");
+    assert.equal(referralLandingKey("/s/shop/buy/", "spring"), "shop/buy:spring");
+    // Without the course (c=), or a bad one: no click is kept.
+    assert.equal(referralLandingKey("/s/shop/buy"), null);
+    assert.equal(referralLandingKey("/s/shop/buy", null), null);
+    assert.equal(referralLandingKey("/s/shop/buy", ""), null);
+    assert.equal(referralLandingKey("/s/shop/buy", "../x"), null);
+    assert.equal(referralLandingKey("/s/shop/buy", "a:b"), null);
+    assert.equal(referralLandingKey("/s/shop/buy/more", "spring"), null);
+    assert.equal(referralLandingKey("/s/bad--site", "spring"), null);
+    assert.equal(referralLandingKey("/s/shop/Bad", "spring"), null);
+    assert.equal(referralLandingKey("/dashboard", "spring"), null);
     assert.equal(landingOffering("/s/shop"), null, "discount-code links stay /p only");
   });
-  it("its key is never a course slug, and round-trips through the cookie", async () => {
-    assert.equal(salesPageKey("shop", "buy"), "shop/buy");
-    assert.deepEqual(parseSalesPageKey("shop/buy"), { site: "shop", page: "buy" });
+  it("its key is never a course slug, names the course, and round-trips through the cookie", async () => {
+    assert.equal(salesPageKey("shop", "buy", "spring"), "shop/buy:spring");
+    assert.deepEqual(parseSalesPageKey("shop/buy:spring"), { site: "shop", page: "buy", offering: "spring" });
     assert.equal(parseSalesPageKey("spring"), null);
-    assert.equal(parseSalesPageKey("shop/../x"), null);
-    assert.equal(parseSalesPageKey("../buy"), null);
+    assert.equal(parseSalesPageKey("shop/buy"), null, "the course is required");
+    assert.equal(parseSalesPageKey("shop/../x:spring"), null);
+    assert.equal(parseSalesPageKey("../buy:spring"), null);
+    assert.equal(parseSalesPageKey("shop/buy:spring:fall"), null);
     const secret = "own:test";
-    const touch = await signedTouch(secret, "shop/buy", codeA, 1000);
-    const c = withClick(withClick([], "spring", t(codeB, 900)), "shop/buy", touch);
+    const touch = await signedTouch(secret, "shop/buy:spring", codeA, 1000);
+    const c = withClick(withClick([], "spring", t(codeB, 900)), "shop/buy:spring", touch);
     assert.deepEqual(parseRefCookie(serializeRefCookie(c)), c);
-    // Signed for the page: not valid for a course (or another page), and the other way round.
-    assert.equal(await touchValid(secret, "shop/buy", touch), true);
+    // Signed for that page and course: not valid for the course itself, another page or another course.
+    assert.equal(await touchValid(secret, "shop/buy:spring", touch), true);
     assert.equal(await touchValid(secret, "spring", touch), false);
-    assert.equal(await touchValid(secret, "shop/index", touch), false);
-    assert.deepEqual(withClick([], "shop/../x", touch), []);
+    assert.equal(await touchValid(secret, "shop/index:spring", touch), false);
+    assert.equal(await touchValid(secret, "shop/buy:fall", touch), false);
+    assert.deepEqual(withClick([], "shop/buy", touch), [], "a key without the course isn't kept");
+    assert.deepEqual(parseRefCookie(`shop/buy~${codeA}~5~${"y".repeat(16)}~${codeA}~6~${"y".repeat(16)}`), [], "nor read");
   });
 });
 

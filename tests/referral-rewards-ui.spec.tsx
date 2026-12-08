@@ -102,6 +102,6 @@ describe("Admin → Referrals → Rewards", () => {
     expect(rewardNoticeText({ paid: "batch-credit", n: "2", left: "1" })).toBe("Paid 2 as credit for a later class. 1 couldn't be paid that way: pay them by hand.");
     expect(rewardNoticeText({ paid: "batch", n: "1", left: "2" })).toBe("Paid 1 as cashback. 2 couldn't be paid that way: pay them as credit or by hand.");
     expect(rewardNoticeText({ paid: "no-lock" })).toContain("credit payouts need Upstash Redis");
-    expect(rewardNoticeText({ paid: "unavailable", why: "the referrer has no email address" })).toBe("Paying rewards isn't available right now: the referrer has no email address.");
+    expect(rewardNoticeText({ paid: "unavailable", why: "the referrer has no verified email" })).toBe("Paying rewards isn't available right now: the referrer has no verified email.");
   });
 });

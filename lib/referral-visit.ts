@@ -8,7 +8,8 @@ import { after } from "next/server";
 import { cookies, headers } from "next/headers";
 import { clerkClient, currentUser } from "@clerk/nextjs/server";
 import { isBot, parseRefCookie, REF_CODE_RE, REF_COOKIE, referralSecret, salesPageKey, serializeRefCookie, signedTouch, sourceHost, withClick } from "@/lib/referral-attribution";
-import { offeringForSalesPage } from "@/lib/referral-sales-page";
+import { salesPageClickCounts } from "@/lib/referral-sales-page";
+import { isSafeSlug } from "@/lib/slug";
 import { verifyReferralCode } from "@/lib/referrals";
 import { syncReferralProfile } from "@/lib/referral-profile";
 import { recordClick, statsStore } from "@/lib/referral-stats";
@@ -51,15 +52,14 @@ export async function trackReferralVisit(offering: string, refParam: unknown, co
 }
 
 /**
- * On a site page (`/s/<site>[/<page>]?ref=<code>`): the same as on `/p/<course>` for the course whose
- * `salesPage` this page is. On any other page the `ref` counts for nothing (the click the middleware
- * kept for the page is ignored when clicks are read, lib/referral-profile.ts).
+ * On a site page (`/s/<site>[/<page>]?ref=<code>&c=<course>`): the same as on `/p/<course>`, when
+ * this page is that course's sales page and open to anyone (salesPageClickCounts). Otherwise the
+ * `ref` counts for nothing (and the click the middleware kept is dropped when clicks are read).
  */
-export async function trackSalesPageReferralVisit(site: string, page: string, refParam: unknown): Promise<void> {
+export async function trackSalesPageReferralVisit(site: string, page: string, refParam: unknown, courseParam: unknown): Promise<void> {
   try {
-    if (typeof refParam !== "string" || !REF_CODE_RE.test(refParam)) return;
-    const offering = offeringForSalesPage(site, page);
-    if (offering) await trackReferralVisit(offering, refParam, salesPageKey(site, page));
+    if (typeof refParam !== "string" || !REF_CODE_RE.test(refParam) || typeof courseParam !== "string" || !isSafeSlug(courseParam)) return;
+    if (salesPageClickCounts(site, page, courseParam)) await trackReferralVisit(courseParam, refParam, salesPageKey(site, page, courseParam));
   } catch {
     // Referrals must never break a page.
   }
