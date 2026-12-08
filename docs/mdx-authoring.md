@@ -223,7 +223,7 @@ Simply put: returns earn further returns.
 
 ## Contact form (site pages)
 
-`<ContactForm />` puts a **Write to us** form on a site page, for visitors who are not enrolled yet (enrolled students have the course's Help page, [help-questions.md](./help-questions.md)). The visitor leaves an email, an optional name and a question; the course team gets it by email, with the visitor as reply-to.
+`<ContactForm />` puts a **Write to us** form on a site page, for visitors who are not enrolled yet (enrolled students have the course's Help page, [help-questions.md](./help-questions.md)). The visitor leaves an email, an optional name and a question; the course team gets it by email, with the visitor as reply-to. After sending, the form gives way to a **Message sent** panel (with the text quoted back and a **Write another** button); an error shows in a red box by the button and keeps what was typed.
 
 ```mdx
 Остались вопросы? [Напишите нам](#contact)

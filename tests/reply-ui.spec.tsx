@@ -1,0 +1,130 @@
+/**
+ * What people see after sending: the contact form's "Message sent" panel and error box, the Help
+ * page's conversations and reply results, and the admin's reply box and results.
+ */
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { QuestionWithStatus } from "@/lib/questions";
+import type { Reply } from "@/lib/replies";
+
+const nav = vi.hoisted(() => ({ query: "" }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(nav.query) }));
+
+import { ReplyThread } from "@/components/admin/ReplyThread";
+import { QuestionThread } from "@/components/help/QuestionThread";
+import { ContactFormClient } from "@/components/site/ContactFormClient";
+
+const action = async () => undefined;
+const QID = "20270302-0123456789ab-1";
+const question = (over: Partial<QuestionWithStatus> = {}): QuestionWithStatus => ({
+  id: QID,
+  offering: "course",
+  topic: "material",
+  email: "pat@example.com",
+  message: "Why is <it> negative?",
+  at: "2027-03-02T10:00:00.000Z",
+  status: "answered",
+  ...over,
+});
+const team: Reply = { id: "20270303T091500123Z-1", parent: QID, scope: "course", from: "team", by: "owner@example.com", message: "See https://example.com/l2 please.", at: "2027-03-03T09:15:00.123Z" };
+const student: Reply = { id: "20270303T101500000Z-1", parent: QID, scope: "course", from: "student", message: "Thanks, but www.x and https://evil.example", at: "2027-03-03T10:15:00.000Z" };
+
+beforeEach(() => {
+  nav.query = "";
+});
+
+describe("contact form result", () => {
+  const form = (lang: "en" | "ru" = "en", email?: string) => renderToStaticMarkup(<ContactFormClient site="promo" page="index" lang={lang} email={email} />);
+
+  it("?contact=ok (no JavaScript): a Message sent panel instead of the form, with Write another", () => {
+    nav.query = "contact=ok";
+    const out = form("en", "student@example.com");
+    expect(out).toContain('role="status"');
+    expect(out).toContain('data-contact-state="ok"');
+    expect(out).toContain("Message sent");
+    expect(out).toContain("student@example.com");
+    expect(out).toContain('href="?#contact"');
+    expect(out).toContain("Write another");
+    expect(out).not.toContain("<form");
+    expect(out).not.toContain("data-contact-sent-quote"); // the text isn't known without JavaScript
+    const ru = form("ru");
+    expect(ru).toContain("Сообщение отправлено");
+    expect(ru).toContain("Написать ещё");
+    expect(ru).toContain("Мы ответим по email.");
+  });
+
+  it("an error is a red alert box by the button, and the form stays", () => {
+    nav.query = "contact=limit";
+    const out = form();
+    expect(out).toContain('role="alert"');
+    expect(out).toContain("today&#x27;s limit");
+    expect(out).toContain("<form");
+    expect(out.indexOf('role="alert"')).toBeLessThan(out.indexOf('type="submit"'));
+  });
+
+  it("no state, no box", () => {
+    const out = form();
+    expect(out).not.toContain('role="alert"');
+    expect(out).not.toContain('role="status"');
+  });
+});
+
+describe("the student's conversation on the Help page", () => {
+  const html = (q: QuestionWithStatus, replies: Reply[], result?: Parameters<typeof QuestionThread>[0]["result"]) =>
+    renderToStaticMarkup(<QuestionThread question={q} replies={replies} action={action} result={result} />);
+
+  it("their messages on the right, the course team's on the left, with the anchor the email links to", () => {
+    const out = html(question(), [team, student]); // oldest first, as mergeReplies hands them
+    expect(out).toContain(`id="q-${QID}"`);
+    const order = [...out.matchAll(/data-from="(\w+)"/g)].map((m) => m[1]);
+    expect(order).toEqual(["student", "team", "student"]);
+    expect(out).toContain("Course team");
+    expect(out).not.toContain("owner@example.com"); // who on the team isn't shown to students
+    expect(out).toContain("justify-end");
+    expect(out).toContain("Why is &lt;it&gt; negative?");
+    // Team links are links; a student's aren't.
+    expect(out).toContain('href="https://example.com/l2"');
+    expect(out).not.toContain('href="https://evil.example"');
+    expect(out).toContain('rel="noopener noreferrer nofollow"');
+    expect(out).toContain("data-student-reply");
+    expect(out).toContain(`name="id" value="${QID}"`);
+  });
+
+  it("no reply box on a closed question", () => {
+    const out = html(question({ status: "closed" }), [team]);
+    expect(out).not.toContain("data-student-reply");
+    expect(out).toContain("This question is closed");
+  });
+
+  it("the outcome of a reply: a status on success, an alert otherwise", () => {
+    expect(html(question(), [], "ok")).toMatch(/role="status"[^>]*data-replied="ok"/);
+    expect(html(question(), [], "ok")).toContain("✓ Reply sent");
+    const err = html(question(), [], "links");
+    expect(err).toMatch(/role="alert"[^>]*data-replied="links"/);
+    expect(err).toContain("leave links out");
+  });
+});
+
+describe("the admin's reply box", () => {
+  const html = (kind: "question" | "contact", result?: Parameters<typeof ReplyThread>[0]["result"]) =>
+    renderToStaticMarkup(
+      <ReplyThread kind={kind} replies={[team, student]} action={action} hidden={{ offering: "course", id: QID }} note="Sent by email to visitor@example.com" result={result} to="visitor@example.com" />
+    );
+
+  it("shows the conversation with who on the team wrote, and the reply form", () => {
+    const out = html("question");
+    expect(out).toContain("Team (owner@example.com)");
+    expect(out).toContain("Student");
+    expect(out).toContain("Send reply");
+    expect(out).toContain('name="offering" value="course"');
+    expect(out).toContain('maxLength="4000"');
+  });
+
+  it("results are visible: sent, saved without email, errors", () => {
+    expect(html("contact", "sent")).toContain("Reply sent by email to visitor@example.com.");
+    expect(html("question", "sent")).toContain("short email with a link");
+    expect(html("question", "sent")).toMatch(/role="status"/);
+    expect(html("question", "unsent")).toMatch(/role="alert"/);
+    expect(html("contact", "error")).toContain("it wasn&#x27;t saved");
+  });
+});

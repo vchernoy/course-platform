@@ -16,6 +16,7 @@ import { contactFormsInPage } from "@/lib/contact-forms";
 import { contactHashSecret, contactThrottle, releaseContactThrottle, throttleStore } from "@/lib/contact-throttle";
 import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
 import { countFilesWithPrefix, enrollmentsWritable, writeContactMessage } from "@/lib/enrollment-writer";
+import { pushLive } from "@/lib/live-store";
 import { loadOffering, type OfferingMeta } from "@/lib/offerings";
 import { fallbackRecipient, sendQuestionEmail } from "@/lib/question-email";
 import { helpRecipients } from "@/lib/questions";
@@ -151,6 +152,8 @@ export async function submitContactForm(form: FormData, ctx: { ip: string | null
   }
 
   const m = written.message;
+  // Recorded: the instant copy shows it in the admin before the next deploy.
+  await pushLive("contact:m", siteSlug, m);
   const admins = loadAdminsForCustomer(customer);
   // The same people Help sends "Something else" questions to; the site's owners without a course.
   const team = offeringSlug ? helpRecipients(offering?.help, admins, offeringSlug, "other") : siteRecipients(admins, siteSlug);

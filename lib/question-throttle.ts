@@ -56,9 +56,22 @@ export function clearQuestionLimitNotes(): void {
 
 /** "limit" when the person may not ask again today (decided without GitHub); "ok" to go on. */
 export async function questionThrottle(offering: string, email: string, atIso: string, store: ThrottleStore | null = throttleStore()): Promise<"ok" | "limit"> {
+  return (await questionThrottleState(offering, email, atIso, store)) === "limit" ? "limit" : "ok";
+}
+
+/**
+ * Like questionThrottle, but says when Redis couldn't count ("unavailable": no Redis, or it failed;
+ * nothing was taken), so a caller with no other bound (student replies) can apply its own cap.
+ */
+export async function questionThrottleState(
+  offering: string,
+  email: string,
+  atIso: string,
+  store: ThrottleStore | null = throttleStore(),
+): Promise<"ok" | "limit" | "unavailable"> {
   const key = throttleKey(offering, email, atIso);
   if (limitReached.has(key)) return "limit";
-  if (!store) return "ok";
+  if (!store) return "unavailable";
   let count: number;
   try {
     const k = `ap:q:${key}`;
@@ -67,7 +80,7 @@ export async function questionThrottle(offering: string, email: string, atIso: s
     await store.expire(k, 2 * 24 * 3600);
   } catch (e) {
     console.error(`[help] question throttle unavailable: ${e instanceof Error ? e.message : "error"}`);
-    return "ok";
+    return "unavailable";
   }
   if (count > DAILY_LIMIT) {
     // A refused try holds no slot: the counter stays recorded + in flight, so if an in-flight

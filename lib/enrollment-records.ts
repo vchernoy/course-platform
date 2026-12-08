@@ -1,6 +1,25 @@
 import fs from "fs";
-import { foldQuestions, QUESTION_STATUS_DIR, QUESTIONS_DIR, validateQuestion, validateQuestionStatus, type QuestionWithStatus } from "@/lib/questions";
-import { CONTACT_DIR, CONTACT_STATUS_DIR, foldContactMessages, validateContactMessage, validateContactStatus, type ContactWithStatus } from "@/lib/contact";
+import {
+  foldQuestions,
+  QUESTION_STATUS_DIR,
+  QUESTIONS_DIR,
+  validateQuestion,
+  validateQuestionStatus,
+  type Question,
+  type QuestionStatusEvent,
+  type QuestionWithStatus,
+} from "@/lib/questions";
+import {
+  CONTACT_DIR,
+  CONTACT_STATUS_DIR,
+  foldContactMessages,
+  validateContactMessage,
+  validateContactStatus,
+  type ContactMessage,
+  type ContactStatusEvent,
+  type ContactWithStatus,
+} from "@/lib/contact";
+import { CONTACT_REPLIES_DIR, QUESTION_REPLIES_DIR, validateReply, type Reply } from "@/lib/replies";
 import path from "path";
 import yaml from "yaml";
 import { contentRoots, readContentFile } from "@/lib/content-roots";
@@ -318,12 +337,47 @@ export function usedCreditIds(customer: string): Set<string> {
   return out;
 }
 
-/** Help-page questions (#98) of one offering, with their latest status, newest first. */
-export function loadQuestions(customer: string, offering: string): QuestionWithStatus[] {
-  if (!isSafeSlug(offering)) return [];
+/** Help-page questions (#98) of one offering and their status changes, as stored (not folded). */
+export function loadQuestionRecords(customer: string, offering: string): { questions: Question[]; events: QuestionStatusEvent[] } {
+  if (!isSafeSlug(offering)) return { questions: [], events: [] };
   const questions = loadValidated(customer, path.join(QUESTIONS_DIR, offering), validateQuestion, "questions").filter((q) => q.offering === offering);
   const events = loadValidated(customer, path.join(QUESTION_STATUS_DIR, offering), validateQuestionStatus, "question-status").filter((e) => e.offering === offering);
+  return { questions, events };
+}
+
+/** Help-page questions (#98) of one offering, with their latest status, newest first. */
+export function loadQuestions(customer: string, offering: string): QuestionWithStatus[] {
+  const { questions, events } = loadQuestionRecords(customer, offering);
   return foldQuestions(questions, events);
+}
+
+/** Replies on one offering's Help questions (lib/replies.ts), as stored. */
+export function loadQuestionReplies(customer: string, offering: string): Reply[] {
+  if (!isSafeSlug(offering)) return [];
+  return loadValidated(customer, path.join(QUESTION_REPLIES_DIR, offering), validateReply, "question-replies").filter((r) => r.scope === offering);
+}
+
+/** Replies on one site's contact messages (lib/replies.ts), as stored. */
+export function loadContactReplies(customer: string, site: string): Reply[] {
+  if (!isSafeSlug(site)) return [];
+  return loadValidated(customer, path.join(CONTACT_REPLIES_DIR, site), validateReply, "contact-replies").filter((r) => r.scope === site);
+}
+
+/**
+ * Site contact-form messages (lib/contact.ts) and their status changes, as stored: of one site, or
+ * (with `offering`) those about one course, from any of the customer's sites.
+ */
+export function loadContactRecords(customer: string, filter: { site: string } | { offering: string }): { messages: ContactMessage[]; events: ContactStatusEvent[] } {
+  const site = "site" in filter ? filter.site : undefined;
+  const offering = "offering" in filter ? filter.offering : undefined;
+  if (site !== undefined && !isSafeSlug(site)) return { messages: [], events: [] };
+  if (offering !== undefined && !isSafeSlug(offering)) return { messages: [], events: [] };
+  const sub = (dir: string) => (site ? path.join(dir, site) : dir);
+  const messages = loadValidated(customer, sub(CONTACT_DIR), validateContactMessage, "contact").filter(
+    (m) => (site ? m.site === site : true) && (offering ? m.offering === offering : true)
+  );
+  const events = loadValidated(customer, sub(CONTACT_STATUS_DIR), validateContactStatus, "contact-status").filter((e) => (site ? e.site === site : true));
+  return { messages, events };
 }
 
 /**
@@ -331,14 +385,6 @@ export function loadQuestions(customer: string, offering: string): QuestionWithS
  * or (with `offering`) those about one course, from any of the customer's sites.
  */
 export function loadContactMessages(customer: string, filter: { site: string } | { offering: string }): ContactWithStatus[] {
-  const site = "site" in filter ? filter.site : undefined;
-  const offering = "offering" in filter ? filter.offering : undefined;
-  if (site !== undefined && !isSafeSlug(site)) return [];
-  if (offering !== undefined && !isSafeSlug(offering)) return [];
-  const sub = (dir: string) => (site ? path.join(dir, site) : dir);
-  const messages = loadValidated(customer, sub(CONTACT_DIR), validateContactMessage, "contact").filter(
-    (m) => (site ? m.site === site : true) && (offering ? m.offering === offering : true)
-  );
-  const events = loadValidated(customer, sub(CONTACT_STATUS_DIR), validateContactStatus, "contact-status").filter((e) => (site ? e.site === site : true));
+  const { messages, events } = loadContactRecords(customer, filter);
   return foldContactMessages(messages, events);
 }

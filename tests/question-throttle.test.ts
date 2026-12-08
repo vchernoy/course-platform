@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
-import { clearQuestionLimitNotes, noteQuestionLimit, questionThrottle, releaseQuestionThrottle, throttleStore, type ThrottleStore } from "../lib/question-throttle";
+import { clearQuestionLimitNotes, noteQuestionLimit, questionThrottle, questionThrottleState, releaseQuestionThrottle, throttleStore, type ThrottleStore } from "../lib/question-throttle";
 import { DAILY_LIMIT } from "../lib/questions";
 
 function fakeRedis() {
@@ -65,6 +65,10 @@ describe("help question throttle, before any GitHub call (#103)", () => {
   it("a Redis error lets the question through (the files still hold the limit)", async () => {
     const broken: ThrottleStore = { incr: (async () => Promise.reject(new Error("down"))) as never, decr: (async () => Promise.reject(new Error("down"))) as never, expire: (async () => 1) as never };
     assert.equal(await questionThrottle("spring-2027", "pat@example.com", AT, broken), "ok");
+    // Callers with no other bound (student replies) can tell it apart from a counted try.
+    assert.equal(await questionThrottleState("spring-2027", "pat@example.com", AT, broken), "unavailable");
+    assert.equal(await questionThrottleState("spring-2027", "pat@example.com", AT, null), "unavailable");
+    assert.equal(await questionThrottleState("spring-2027", "pat@example.com", AT, fakeRedis().store), "ok");
     await releaseQuestionThrottle("spring-2027", "pat@example.com", AT, broken); // errors ignored
   });
 

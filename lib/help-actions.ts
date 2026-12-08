@@ -7,6 +7,7 @@ import { sendAlert } from "@/lib/alerts";
 import { canViewOffering, getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
 import { enrollmentsWritable, writeQuestion, writeQuestionStatus } from "@/lib/enrollment-writer";
+import { pushLive } from "@/lib/live-store";
 import { findLessonMeta, loadOffering } from "@/lib/offerings";
 import { fallbackRecipient, sendQuestionEmail } from "@/lib/question-email";
 import { noteQuestionLimit, questionThrottle, releaseQuestionThrottle } from "@/lib/question-throttle";
@@ -66,6 +67,8 @@ export async function askQuestionAction(formData: FormData): Promise<void> {
   }
 
   const q = written.question;
+  // Recorded: the instant copy lets the asker (and the team) see it before the next deploy.
+  await pushLive("help:q", slug, q);
   const to = helpRecipients(offering.help, loadAdminsForCustomer(customer), slug, topic);
   const mail = composeQuestionEmail(q, {
     offeringTitle: offering.title,
@@ -93,10 +96,12 @@ export async function setQuestionStatusAction(formData: FormData): Promise<void>
   if (!customer || !isQuestionId(id) || !isQuestionStatus(status)) redirect(`/admin/offerings/${slug}/questions`);
   let state = "saved";
   try {
-    await writeQuestionStatus(customer, { id, offering: slug, status, at: new Date().toISOString(), by: email });
+    const event = { id, offering: slug, status, at: new Date().toISOString(), by: email };
+    await writeQuestionStatus(customer, event);
+    await pushLive("help:st", slug, event);
   } catch (e) {
     console.error(`[help] ${slug}: status of ${id} not saved: ${e instanceof Error ? e.message : "error"}`);
     state = "error";
   }
-  redirect(`/admin/offerings/${slug}/questions?status=${state}#q-${id}`);
+  redirect(`/admin/offerings/${slug}/questions?status=${state}&to=${id}#q-${id}`);
 }
