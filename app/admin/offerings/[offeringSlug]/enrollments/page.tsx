@@ -15,6 +15,9 @@ import type { DiscountRule } from "@/lib/discounts";
 import { enrollmentReport, type EnrollmentStatus } from "@/lib/enrollments-report";
 import { formatMoney, loadOffering } from "@/lib/offerings";
 import { AdminHostedHouseholds, AdminHousehold } from "@/components/admin/AdminHousehold";
+import { Person } from "@/components/admin/Person";
+import { personNames } from "@/lib/person-names";
+import { loadPastStudents } from "@/lib/past-students";
 import { hostedHouseholdsOf } from "@/lib/household-hosted";
 import { householdSeats, RELATION_LABEL, RELATIONS } from "@/lib/household";
 import { ACCESS_MESSAGES, CREDIT_MESSAGES, DISCOUNT_MESSAGES, householdResultText, WELCOME_MESSAGES } from "@/lib/admin-messages";
@@ -102,6 +105,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
   if (!customer) notFound();
 
   const allRecords = loadAllEnrollmentRecords(customer);
+  const names = personNames(allRecords, loadPastStudents(customer));
   const report = enrollmentReport(offeringSlug, allRecords, loadManualStudentsForCustomer(customer), todayUtc(), loadHouseholds(customer));
   // Discount-code links (lib/code-link-stats.ts): opens need Redis; paid uses come from the records.
   const store = statsStore();
@@ -213,7 +217,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
                     <td className="px-3 py-2">
                       <div className="font-medium text-zinc-900">{r.email}</div>
                       {r.name ? <div className="text-xs text-zinc-500">{r.name}</div> : null}
-                      <AdminHousehold offering={offeringSlug} row={r} seats={seats} />
+                      <AdminHousehold offering={offeringSlug} row={r} seats={seats} names={names} />
                     </td>
                     <td className="whitespace-nowrap px-3 py-2">{r.paidAt.slice(0, 10)}</td>
                     <td className="whitespace-nowrap px-3 py-2">
@@ -280,6 +284,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
         <AdminHostedHouseholds
           offering={offeringSlug}
           seats={seats}
+          names={names}
           households={hosted.map((h) => ({
             key: h.key,
             host: h.host,
@@ -338,7 +343,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
             </thead>
             <tbody>
               {discountRows.map(({ rule: d, admin, uses, status }) => {
-                const who = "everyone" in d.who && d.who.everyone ? "everyone" : [...d.who.emails, ...d.who.groups.map((g) => `group ${g}`)].join(", ");
+                const who = "everyone" in d.who && d.who.everyone ? "everyone" : [...d.who.emails.map((e) => <Person key={e} email={e} names={names} />), ...d.who.groups.map((g) => `group ${g}`)];
                 const from = dayOf(d.startsMs);
                 const until = dayOf(d.endsMs, true);
                 return (
@@ -350,7 +355,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
                     </td>
                     <td className="px-3 py-1">{discountValue(d, money, currency)}</td>
                     <td className="max-w-xs px-3 py-1 text-zinc-700">
-                      {who}
+                      {typeof who === "string" ? who : who.map((w, i) => <span key={i}>{i ? ", " : null}{w}</span>)}
                       {d.offerings === "all" ? " · all courses" : d.offerings.length > 1 ? ` · ${d.offerings.length} courses` : ""}
                     </td>
                     <td className="px-3 py-1 text-zinc-600">{from || until ? `${from ?? "…"} – ${until ?? "…"}` : "any time"}</td>
@@ -489,7 +494,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
           <ul className="mt-3 divide-y divide-zinc-100 rounded-xl border border-zinc-200 bg-white text-sm" data-enrollments="manual">
             {report.manual.map((m) => (
               <li key={m.email} className="flex items-center justify-between gap-4 px-3 py-2">
-                <span className="text-zinc-900">{m.email}</span>
+                <Person email={m.email} names={names} className="text-zinc-900" />
                 <span className="flex items-center gap-3 text-zinc-600">
                   {m.until ? `until ${m.until}` : "no end"}
                   <Badge status={m.status} />
@@ -552,7 +557,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
           <ul className="mt-3 divide-y divide-zinc-100 rounded-xl border border-zinc-200 bg-white text-sm" data-access-changes>
             {changes.map((c) => (
               <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                <span className="text-zinc-900">{c.email}</span>
+                <Person email={c.email} names={names} className="text-zinc-900" />
                 <span className="text-zinc-600">
                   {c.reason ? REASON[c.reason] : c.action === "end" ? "closed" : "access set"}
                   {c.action === "grant" ? (c.until ? ` until ${c.until}` : ", no end") : ""} · {c.at.slice(0, 10)} by {c.by}
@@ -607,7 +612,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
           <ul className="mt-3 divide-y divide-zinc-100 rounded-xl border border-zinc-200 bg-white text-sm" data-credits>
             {credits.map((c) => (
               <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                <span className="text-zinc-900">{c.email}</span>
+                <Person email={c.email} names={names} className="text-zinc-900" />
                 <span className="text-zinc-600">
                   {c.percent !== undefined ? (c.percent === 100 ? "free seat" : `${c.percent}%`) : money(c.amount, c.currency)} ·{" "}
                   {c.offerings === "all" ? "any course" : c.offerings.join(", ")}

@@ -4,6 +4,7 @@ import { forbidden, notFound } from "next/navigation";
 import { canAdminMutateOffering } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
+import { loadPersonNames, nameOf } from "@/lib/person-names";
 import { MailtoLink } from "@/components/MailtoLink";
 import { ContactMessageList } from "@/components/admin/ContactMessageList";
 import { isReplyState, ReplyThread } from "@/components/admin/ReplyThread";
@@ -42,6 +43,7 @@ export default async function AdminQuestionsPage({ params, searchParams }: Props
   const sp = await searchParams;
   const live = liveStore();
   const all = await questionsNow(customer, offeringSlug, live);
+  const names = loadPersonNames(customer);
   const showAll = sp.show === "all";
   // The message just answered or marked stays in view, even when it's no longer new.
   const to = isQuestionId(sp.to) ? sp.to : undefined;
@@ -112,6 +114,7 @@ export default async function AdminQuestionsPage({ params, searchParams }: Props
                 ) : null}
               </div>
               <p className="mt-2 font-medium text-zinc-900">
+                {nameOf(names, q.email) ? `${nameOf(names, q.email)} · ` : ""}
                 <MailtoLink email={q.email} className="underline-offset-2 hover:underline" />
               </p>
               <p className="mt-2 whitespace-pre-wrap text-zinc-800">{q.message}</p>

@@ -6,6 +6,7 @@ import type { EnrollmentRecord, RefundRecord } from "@/lib/enrollment-records";
 import type { Household, Relation } from "@/lib/household";
 import type { PastPurchase, PastStudent } from "@/lib/past-students";
 import { PAST_COURSE } from "@/lib/roster-filter";
+import { personNames } from "@/lib/person-names";
 import { normalizeEmail, studentAccessUntil, studentAllowsOffering, type StudentEntry, type StudentsConfig } from "@/lib/students";
 
 /**
@@ -179,6 +180,12 @@ export function buildRoster(input: RosterInput): RosterRow[] {
       purchases: p.purchases,
       ...(p.unsubscribed ? { unsubscribed: true as const } : {}),
     });
+  }
+  // A name known anywhere for this person (another course's payment, past students) fills every row.
+  const names = personNames(input.records, input.past ?? []);
+  for (const r of out) {
+    const name = names.get(r.email);
+    if (!r.name && name) r.name = name;
   }
   return out.sort((a, b) => a.offering.localeCompare(b.offering) || a.email.localeCompare(b.email));
 }

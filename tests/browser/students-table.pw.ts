@@ -39,7 +39,8 @@ test("statuses, all courses, search and household links", async ({ page }) => {
   await page.getByRole("searchbox", { name: "Search by email or name" }).fill("ann");
   // Ann by email, and Bob as a member of Ann's household.
   expect(await emails(page)).toEqual(["ann@example.com", "bob@example.com"]);
-  await expect(page.getByText("member of ann@example.com (spouse)")).toBeVisible();
+  await expect(page.getByText("member of Ann Lee · ann@example.com (spouse)")).toBeVisible();
+  await expect(page.getByText("+ bob@example.com (spouse)").first()).toBeVisible();
   await expect(page.getByText("+ bob@example.com (spouse)")).toBeVisible();
 
   await page.goto("/students?has=twice");
