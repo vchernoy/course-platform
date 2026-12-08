@@ -1,0 +1,71 @@
+import { auth } from "@clerk/nextjs/server";
+import Link from "next/link";
+import { ContactFormClient } from "@/components/site/ContactFormClient";
+import { CONTACT_WORDS } from "@/components/site/contact-words";
+import { getCurrentUserEmail } from "@/lib/authz";
+import { contactPagePath } from "@/lib/contact";
+import { throttleStore } from "@/lib/contact-throttle";
+import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
+import { enrollmentsWritable } from "@/lib/enrollment-writer";
+import { isSafeSlug } from "@/lib/slug";
+
+/**
+ * "Write to us" on a site page (`<ContactForm />`, lib/contact-submit.ts): a visitor who is not
+ * enrolled asks the course team a question by email. Rendered with id="contact", so
+ * `[Write to us](#contact)` links to it. Like NotifyMe, a signed-in visitor sees their verified
+ * email instead of a field. Renders nothing until the customer's users source can record messages.
+ * Without Redis (the anonymous limits) a signed-out visitor is asked to sign in.
+ */
+export async function ContactForm({
+  siteSlug,
+  pageSlug,
+  offering,
+  lang = "en",
+  title,
+  text,
+  button,
+}: {
+  siteSlug: string;
+  pageSlug: string;
+  /** The course the questions are about: its team gets them (the site's owners without one). */
+  offering?: string;
+  lang?: "en" | "ru";
+  title?: string;
+  text?: string;
+  button?: string;
+}) {
+  const w = CONTACT_WORDS[lang];
+  const customer = customerOfSite(siteSlug);
+  if (offering !== undefined && (!isSafeSlug(offering) || !customer || customerOfOffering(offering) !== customer)) {
+    return (
+      <aside role="alert" data-content-error="ContactForm" className="my-8 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+        ContactForm: offering &quot;{offering}&quot; is not a course of this site&apos;s customer.
+      </aside>
+    );
+  }
+  if (!customer || !enrollmentsWritable(customer)) return null;
+  const { userId } = await auth();
+  const email = userId ? await getCurrentUserEmail() : undefined;
+  const here = contactPagePath(siteSlug, pageSlug) ?? `/s/${siteSlug}`;
+
+  return (
+    <section id="contact" aria-labelledby="contact-title" className="not-prose my-8 scroll-mt-20 rounded-xl border border-zinc-200 bg-white p-5" data-contact-form>
+      <h2 id="contact-title" className="text-base font-semibold text-zinc-900">
+        {title ?? w.title}
+      </h2>
+      <p className="mt-1 text-sm text-zinc-600">{text ?? w.text}</p>
+      {!email && !throttleStore() ? (
+        // Anonymous messages need the Redis limits; signed-in ones are limited by the stored files.
+        <p className="mt-3 text-sm text-zinc-700" data-contact-sign-in>
+          <Link href={`/sign-in?redirect_url=${encodeURIComponent(`${here}#contact`)}`} className="font-medium text-zinc-900 underline underline-offset-2">
+            {w.signInLink}
+          </Link>
+          {lang === "ru" ? "" : " "}
+          {w.signInRest}
+        </p>
+      ) : (
+        <ContactFormClient site={siteSlug} page={pageSlug} offering={offering} lang={lang} email={email} button={button} />
+      )}
+    </section>
+  );
+}

@@ -23,6 +23,16 @@ import {
   type Question,
   type QuestionStatusEvent,
 } from "@/lib/questions";
+import {
+  contactId,
+  contactPath,
+  contactStatusPath,
+  EMAIL_DAILY_LIMIT as CONTACT_EMAIL_DAILY_LIMIT,
+  serializeContactMessage,
+  serializeContactStatus,
+  type ContactMessage,
+  type ContactStatusEvent,
+} from "@/lib/contact";
 import { creditEnrollmentPath, creditPath, serializeCredit, serializeCreditEnrollment, validateCredit, validateCreditEnrollment, type Credit, type CreditEnrollment } from "@/lib/credits";
 import { referralPayoutPath, serializeReferralPayout, validateReferralPayout, type ReferralPayout } from "@/lib/referral-rewards";
 import { enrollmentsSource, sourceRootDir, type SourceSpec } from "@/lib/sources";
@@ -202,16 +212,31 @@ const CONTENTS_LIST_MAX = 1000;
 async function takenGitHubFiles(customer: string, dir: string, deps: WriteDeps): Promise<Set<string>> {
   const source = enrollmentsSource(customer, deps.projectRoot ?? process.cwd());
   if (!source || source.type === "dir") return new Set();
+  // A cut-off listing still names files that exist: enough to skip them.
+  return (await listGitHubFolder(source, dir, deps))?.names ?? new Set();
+}
+
+/**
+ * File names in one folder of a GitHub source (see takenGitHubFiles): none for a missing folder, null
+ * when it could not be read (no token, an HTTP error). `complete` is false for a listing cut off at
+ * 1,000 entries whose full tree could not be read.
+ */
+async function listGitHubFolder(
+  source: Extract<SourceSpec, { type: "github" }>,
+  dir: string,
+  deps: WriteDeps
+): Promise<{ names: Set<string>; complete: boolean } | null> {
   const tokenEnv = source.enrollments?.tokenEnv;
   const token = tokenEnv ? (deps.env ?? process.env)[tokenEnv]?.trim() : undefined;
-  if (!token) return new Set();
+  if (!token) return null;
   const fetchImpl = deps.fetch ?? fetch;
   const headers = { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "course-platform" };
   const api = `https://api.github.com/repos/${source.repo}`;
   const ref = source.ref ? `?ref=${encodeURIComponent(source.ref)}` : "";
-  const contents = async (relative: string): Promise<{ name?: unknown; type?: unknown; sha?: unknown }[] | null> => {
+  const contents = async (relative: string): Promise<{ name?: unknown; type?: unknown; sha?: unknown }[] | "missing" | null> => {
     const repoPath = source.path ? `${source.path}/${relative}` : relative;
     const res = await fetchImpl(`${api}/contents/${repoPath.split("/").map(encodeURIComponent).join("/")}${ref}`, { headers, cache: "no-store" });
+    if (res.status === 404) return "missing";
     if (!res.ok) return null;
     const body = await res.json();
     return Array.isArray(body) ? body : null;
@@ -219,26 +244,83 @@ async function takenGitHubFiles(customer: string, dir: string, deps: WriteDeps):
   const files = (entries: { name?: unknown; type?: unknown }[]) => new Set(entries.filter((e) => e?.type === "file" && typeof e.name === "string").map((e) => e.name as string));
   try {
     const entries = await contents(dir);
-    if (!entries) return new Set();
-    if (entries.length < CONTENTS_LIST_MAX) return files(entries);
+    if (entries === "missing") return { names: new Set(), complete: true };
+    if (!entries) return null;
+    if (entries.length < CONTENTS_LIST_MAX) return { names: files(entries), complete: true };
     // Cut off: the folder's own tree lists everything (non-recursive, so only this folder).
-    const partial = files(entries);
+    const partial = { names: files(entries), complete: false };
     const parent = await contents(path.posix.dirname(dir));
-    const sha = parent?.find((e) => e?.type === "dir" && e.name === path.posix.basename(dir))?.sha;
+    const sha = Array.isArray(parent) ? parent.find((e) => e?.type === "dir" && e.name === path.posix.basename(dir))?.sha : undefined;
     if (typeof sha !== "string" || !/^[0-9a-f]{40,64}$/.test(sha)) return partial;
     const res = await fetchImpl(`${api}/git/trees/${sha}`, { headers, cache: "no-store" });
     if (!res.ok) return partial;
     const tree = (await res.json()) as { tree?: { path?: unknown; type?: unknown }[]; truncated?: unknown };
     if (tree.truncated !== false || !Array.isArray(tree.tree)) return partial;
-    return new Set(tree.tree.filter((e) => e?.type === "blob" && typeof e.path === "string").map((e) => e.path as string));
+    return { names: new Set(tree.tree.filter((e) => e?.type === "blob" && typeof e.path === "string").map((e) => e.path as string)), complete: true };
   } catch {
-    return new Set();
+    return null;
   }
+}
+
+/**
+ * How many files whose names start with `prefix` the given folders of the customer's enrollments
+ * source hold now (a folder source is read from disk, a GitHub one through one listing per folder).
+ * A missing folder counts 0; null when any folder could not be read.
+ */
+export async function countFilesWithPrefix(customer: string, dirs: readonly string[], prefix: string, deps: WriteDeps = {}): Promise<number | null> {
+  const projectRoot = deps.projectRoot ?? process.cwd();
+  const source = enrollmentsSource(customer, projectRoot);
+  if (!source) return null;
+  let total = 0;
+  for (const dir of dirs) {
+    let names: Iterable<string>;
+    if (source.type === "github") {
+      const listed = await listGitHubFolder(source, dir, deps);
+      if (!listed?.complete) return null;
+      names = listed.names;
+    } else {
+      try {
+        names = fs
+          .readdirSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ sourceRootDir(projectRoot, customer, source), dir), { withFileTypes: true })
+          .filter((d) => d.isFile())
+          .map((d) => d.name);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+        return null;
+      }
+    }
+    for (const n of names) if (n.startsWith(prefix)) total++;
+  }
+  return total;
 }
 
 /** Records a status change of a question (new / answered / closed). */
 export async function writeQuestionStatus(customer: string, e: QuestionStatusEvent, deps: WriteDeps = {}): Promise<"created" | "exists"> {
   return writeNewFile(customer, questionStatusPath(e), serializeQuestionStatus(e), `Question ${e.id} ${e.status}`, deps);
+}
+
+/**
+ * Writes a site contact-form message (lib/contact.ts) under the first free id of today, like
+ * writeQuestion: "limit" when all of this email's ids for today are taken.
+ */
+export async function writeContactMessage(
+  customer: string,
+  m: Omit<ContactMessage, "id">,
+  deps: WriteDeps = {}
+): Promise<{ result: "created"; message: ContactMessage } | { result: "limit" }> {
+  const taken = await takenGitHubFiles(customer, path.posix.dirname(contactPath({ ...m, id: "x" })), deps);
+  for (let n = 1; n <= CONTACT_EMAIL_DAILY_LIMIT; n++) {
+    const message: ContactMessage = { ...m, id: contactId(m.email, m.at, n, m.verified) };
+    if (taken.has(`${message.id}.yaml`)) continue;
+    const body = serializeContactMessage(message);
+    if ((await writeNewFile(customer, contactPath(message), body, `Contact message on ${m.site}`, deps)) === "created") return { result: "created", message };
+  }
+  return { result: "limit" };
+}
+
+/** Records a status change of a contact-form message (new / answered / closed). */
+export async function writeContactStatus(customer: string, e: ContactStatusEvent, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  return writeNewFile(customer, contactStatusPath(e), serializeContactStatus(e), `Contact message ${e.id} ${e.status}`, deps);
 }
 
 type WriteDeps = { fetch?: Fetch; env?: Record<string, string | undefined>; projectRoot?: string };

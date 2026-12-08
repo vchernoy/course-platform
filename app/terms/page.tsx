@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { MailtoLink } from "@/components/MailtoLink";
 import { LegalPage } from "@/components/legal/LegalPage";
 import { PLATFORM_CONTACT_EMAIL, PLATFORM_NAME } from "@/lib/brand";
 
 export const metadata: Metadata = { title: `Terms of use · ${PLATFORM_NAME}` };
 
 export default function TermsPage() {
-  const mail = <a href={`mailto:${PLATFORM_CONTACT_EMAIL}`}>{PLATFORM_CONTACT_EMAIL}</a>;
+  const mail = <MailtoLink email={PLATFORM_CONTACT_EMAIL} />;
   return (
     <LegalPage title="Terms of use" updated="December 3, 2026">
       <p>

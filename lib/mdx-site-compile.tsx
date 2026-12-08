@@ -1,5 +1,6 @@
 import { MDXProvider } from "@mdx-js/react";
 import { NotifyMe } from "@/components/NotifyMe";
+import { ContactForm } from "@/components/site/ContactForm";
 import { remarkColonText } from "@/lib/mdx-colon-text";
 import { compileMDX, type MDXRemoteProps } from "next-mdx-remote/rsc";
 import type { ComponentProps, ImgHTMLAttributes, ReactElement } from "react";
@@ -33,6 +34,10 @@ export type CompileSitePageMdxParams = {
   source: string;
   /** Admin HTML preview: render ActiveMD as static sanitized HTML (the preview client activates it). */
   preview?: boolean;
+  /** The page being rendered ("index" for the home page): forms on it post for this page. */
+  pageSlug?: string;
+  /** The page's language (sitePageLanguage): the default language of forms' own words. */
+  language?: "en" | "ru";
 };
 
 /**
@@ -46,32 +51,41 @@ export function siteRemarkPlugins() {
   return [[remarkGfm, { singleTilde: false }], remarkActiveBlocks, remarkDirective, remarkColonText, remarkRuNotes, remarkCalloutDirectives, remarkMath] as const;
 }
 
+/** The site pages' rehype plugins: also used to read a page's tree outside rendering (lib/contact-forms.ts). */
+export function siteRehypePlugins() {
+  return [
+    // First: HTML typed into MDX is limited before other plugins add their own markup (#88).
+    rehypeMdxHtmlAllowlist,
+    rehypeScrollableTables,
+    rehypeKatex,
+    rehypeSlug,
+    [
+      rehypeAutolinkHeadings,
+      {
+        behavior: "prepend",
+        test: ["h2", "h3"],
+        properties: {
+          className: ["heading-permalink"],
+        },
+      },
+    ],
+  ] as const;
+}
+
 function siteMdxOptions(): NonNullable<MDXRemoteProps["options"]> {
   return {
     mdxOptions: {
       remarkPlugins: [...siteRemarkPlugins()] as NonNullable<NonNullable<MDXRemoteProps["options"]>["mdxOptions"]>["remarkPlugins"],
-      rehypePlugins: [
-        // First: HTML typed into MDX is limited before other plugins add their own markup (#88).
-        rehypeMdxHtmlAllowlist,
-        rehypeScrollableTables,
-        rehypeKatex,
-        rehypeSlug,
-        [
-          rehypeAutolinkHeadings,
-          {
-            behavior: "prepend",
-            test: ["h2", "h3"],
-            properties: {
-              className: ["heading-permalink"],
-            },
-          },
-        ],
-      ],
+      rehypePlugins: [...siteRehypePlugins()] as NonNullable<NonNullable<MDXRemoteProps["options"]>["mdxOptions"]>["rehypePlugins"],
     },
   };
 }
 
-function siteMdxComponents(siteSlug: string, preview: boolean) {
+type SitePageContext = { pageSlug?: string; language?: "en" | "ru" };
+
+const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+
+function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageContext = {}) {
   return {
     Anchor,
     // ActiveMD calculators for promo/blog pages: site-local ../assets/*.md or fenced active-md blocks.
@@ -95,6 +109,25 @@ function siteMdxComponents(siteSlug: string, preview: boolean) {
           topic={typeof props.topic === "string" ? props.topic : undefined}
         />
       ),
+    // <ContactForm /> (optional offering, title, text, button, lang): "Write to us", a visitor's question
+    // emailed to the course team (lib/contact-submit.ts). id="contact", so [Write to us](#contact) links
+    // to it. Its words follow the page's language unless lang= says otherwise.
+    ContactForm: (props: { offering?: string; title?: string; text?: string; button?: string; lang?: string }) =>
+      preview || !page.pageSlug ? (
+        <p id="contact" className="rounded-md border border-dashed border-zinc-300 p-3 text-sm text-zinc-500">
+          [Contact form]
+        </p>
+      ) : (
+        <ContactForm
+          siteSlug={siteSlug}
+          pageSlug={page.pageSlug}
+          offering={str(props.offering)?.trim() || undefined}
+          lang={props.lang === "ru" || props.lang === "en" ? props.lang : (page.language ?? "en")}
+          title={str(props.title)}
+          text={str(props.text)}
+          button={str(props.button)}
+        />
+      ),
     img: (props: ImgHTMLAttributes<HTMLImageElement>) => (
       <SiteImage
         siteSlug={siteSlug}
@@ -108,13 +141,13 @@ function siteMdxComponents(siteSlug: string, preview: boolean) {
 
 /** Compile site page MDX for `/s/*` (uses {@link SiteImage} + asset URL rewrite). */
 export async function compileSitePageMdx(params: CompileSitePageMdxParams): Promise<ReactElement> {
-  const { siteSlug, source, preview = false } = params;
+  const { siteSlug, source, preview = false, pageSlug, language } = params;
   const mdxSource = prepareSiteMdxSource(source, siteSlug);
 
   const { content } = await compileMDX({
     source: mdxSource,
     options: siteMdxOptions(),
-    components: siteMdxComponents(siteSlug, preview) as ComponentProps<typeof MDXProvider>["components"],
+    components: siteMdxComponents(siteSlug, preview, { pageSlug, language }) as ComponentProps<typeof MDXProvider>["components"],
   });
   return content;
 }

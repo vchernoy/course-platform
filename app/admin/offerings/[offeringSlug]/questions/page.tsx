@@ -4,7 +4,9 @@ import { forbidden, notFound } from "next/navigation";
 import { canAdminMutateOffering } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
-import { loadQuestions } from "@/lib/enrollment-records";
+import { MailtoLink } from "@/components/MailtoLink";
+import { ContactMessageList } from "@/components/admin/ContactMessageList";
+import { loadContactMessages, loadQuestions } from "@/lib/enrollment-records";
 import { setQuestionStatusAction } from "@/lib/help-actions";
 import { getOrderedLessons, loadOffering } from "@/lib/offerings";
 import { QUESTION_STATUSES, TOPIC_LABEL, type QuestionStatus } from "@/lib/questions";
@@ -39,6 +41,9 @@ export default async function AdminQuestionsPage({ params, searchParams }: Props
   const showAll = sp.show === "all";
   const shown = showAll ? all : all.filter((q) => q.status === "new");
   const titleOf = new Map(getOrderedLessons(offering).map((l) => [l.lessonSlug, l.title]));
+  // Visitors' messages about this course from site contact forms (`<ContactForm offering=...>`).
+  const allContact = loadContactMessages(customer, { offering: offeringSlug });
+  const shownContact = showAll ? allContact : allContact.filter((m) => m.status === "new");
   const counts = Object.fromEntries(QUESTION_STATUSES.map((s) => [s, all.filter((q) => q.status === s).length])) as Record<QuestionStatus, number>;
 
   return (
@@ -51,7 +56,7 @@ export default async function AdminQuestionsPage({ params, searchParams }: Props
       </p>
       <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-900">Questions</h1>
       <p className="mt-2 max-w-3xl text-sm text-zinc-600">
-        From the course&apos;s Help page. Each one is also emailed to the team (reply to the email to answer). Stored in the private users
+        From the course&apos;s Help page, and below, from site contact forms about this course. Each one is also emailed to the team (reply to the email to answer). Stored in the private users
         source (<code>config/questions/</code>); new ones and status changes appear after the next deploy, about 15 minutes.
       </p>
       {sp.status === "saved" ? (
@@ -96,9 +101,7 @@ export default async function AdminQuestionsPage({ params, searchParams }: Props
                 ) : null}
               </div>
               <p className="mt-2 font-medium text-zinc-900">
-                <a href={`mailto:${q.email}`} className="underline-offset-2 hover:underline">
-                  {q.email}
-                </a>
+                <MailtoLink email={q.email} className="underline-offset-2 hover:underline" />
               </p>
               <p className="mt-2 whitespace-pre-wrap text-zinc-800">{q.message}</p>
               {q.statusBy ? <p className="mt-2 text-xs text-zinc-500">Marked {LABEL[q.status].toLowerCase()} by {q.statusBy}</p> : null}
@@ -114,6 +117,16 @@ export default async function AdminQuestionsPage({ params, searchParams }: Props
             </li>
           ))}
         </ul>
+      )}
+
+      <h2 className="mt-10 text-lg font-semibold text-zinc-900">From site contact forms</h2>
+      <p className="mt-1 max-w-3xl text-sm text-zinc-600">
+        Visitors (usually not enrolled) who wrote through a site page&apos;s &quot;Write to us&quot; form about this course (<code>config/contact/</code>).
+      </p>
+      {shownContact.length === 0 ? (
+        <p className="mt-4 text-sm text-zinc-600">{showAll ? "No messages yet." : "No new messages."}</p>
+      ) : (
+        <ContactMessageList messages={shownContact} offering={offeringSlug} />
       )}
     </main>
   );

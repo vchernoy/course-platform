@@ -70,7 +70,7 @@ export default async function SitePage({ params, searchParams }: Props) {
     await trackSalesPageReferralVisit(siteSlug, pageSlug, sp.ref, sp.c);
   }
 
-  const content = await compileSitePageMdx({ siteSlug, source });
+  const content = await compileSitePageMdx({ siteSlug, source, pageSlug, language: sitePageLanguage(hit.site, pageSlug) });
 
   return (
     <article className="lesson-mdx" lang={sitePageLanguage(hit.site, pageSlug)}>

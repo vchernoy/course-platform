@@ -14,6 +14,7 @@ Lesson MDX syntax, components, and compile pipeline. Related: [Content layout](.
 - **Assets:** put files in **`content/sites/<siteSlug>/assets/`**. In MDX, reference **`![alt](../assets/file.png)`** or **`[label](../assets/file.pdf)`** — the compiler rewrites **`](../assets/`** to **`/api/site-assets/<siteSlug>/...`** ([`prepareSiteMdxSource`](../lib/mdx-site-compile.tsx)).
 - **`SiteImage`** / markdown **`img`** resolve relative paths through [`SiteImage`](../components/mdx/SiteImage.tsx) (same spirit as **`CourseImage`** for offerings). **`http(s)`** and absolute **`/`** URLs pass through unchanged.
 - **ActiveMD calculators** work on site pages too (promo pages, blog posts): fenced ```` ```active-md ```` blocks, or `<ActiveDocument source="../assets/<file>.md" />`, which reads from **this site's** `assets/` folder. Same rules as in lessons; see [ActiveMD](#optional-activemd-document-0131).
+- **Forms:** `<NotifyMe />` (email me about new classes, see [email-list.md](./email-list.md)) and `<ContactForm />` (a visitor writes to the course team, see [Contact form](#contact-form-site-pages)).
 - **No** `lesson:` / `offering:` link resolver, **`Quiz`**, **`VideoPlayer`**, **`ResourceLink`**, or **`CourseImage`** on site pages.
 
 ### Site asset URLs vs visibility
@@ -219,6 +220,27 @@ Simply put: returns earn further returns.
   them; the choice is remembered in their browser. It is separate from the Russian switch.
 - Admin preview always shows them, dimmed.
 - The platform's own buttons and messages (sign in, pay, checkout) stay in English for now.
+
+## Contact form (site pages)
+
+`<ContactForm />` puts a **Write to us** form on a site page, for visitors who are not enrolled yet (enrolled students have the course's Help page, [help-questions.md](./help-questions.md)). The visitor leaves an email, an optional name and a question; the course team gets it by email, with the visitor as reply-to.
+
+```mdx
+Остались вопросы? [Напишите нам](#contact)
+
+<ContactForm offering="investing-basics-next" />
+```
+
+- **`offering`** (optional, a plain string: `offering={…}` is dropped like any expression prop): the course the questions are about. Its team gets them: the people Help sends "Something else" questions to (`help.other` in `offering.yaml`, default the owners). Without it, the site's owners get them. It must be a course of the same customer; another customer's course shows an error box (and `npm run check:content` reports it). When nobody matches, the customer's support address gets it.
+- **`title`**, **`text`**, **`button`** (optional): replace the form's heading, intro and button text.
+- **`lang`** (optional, `en` or `ru`): the form's own words. By default they follow the page's language (`language:` in `site.yaml`), so a Russian page gets a Russian form.
+- The form has `id="contact"`, so `[Write to us](#contact)` scrolls to it. Use it once per page.
+- **Signed-in visitors** see "We'll reply to &lt;their verified email&gt;" instead of an email field (like `<NotifyMe />`), and that address is used.
+- **Signed-out visitors** type their email. This needs Upstash Redis (`KV_REST_API_URL` / `KV_REST_API_TOKEN`, or `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`) for the daily limits; without it they see "Sign in to write to us" (Russian: "Войдите, чтобы написать нам") with a sign-in link back to the form.
+- The form shows only when the customer's private users source can record messages (the `enrollments:` source in `sources.yaml`); otherwise nothing renders. In the admin preview it is a placeholder.
+- After sending: "Thanks! We'll reply to your email." / "Спасибо! Мы ответим на ваш email." Errors say what to fix: a bad email, an empty or too long message (4,000 characters; 100 for the name), links in the message, today's limit, or a failure to send.
+
+Where messages are stored, who gets them, and the limits: [help-questions.md](./help-questions.md#site-contact-form-write-to-us).
 
 ## Self-tests (several questions with a score)
 

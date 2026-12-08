@@ -1,5 +1,6 @@
 import fs from "fs";
 import { foldQuestions, QUESTION_STATUS_DIR, QUESTIONS_DIR, validateQuestion, validateQuestionStatus, type QuestionWithStatus } from "@/lib/questions";
+import { CONTACT_DIR, CONTACT_STATUS_DIR, foldContactMessages, validateContactMessage, validateContactStatus, type ContactWithStatus } from "@/lib/contact";
 import path from "path";
 import yaml from "yaml";
 import { contentRoots, readContentFile } from "@/lib/content-roots";
@@ -323,4 +324,21 @@ export function loadQuestions(customer: string, offering: string): QuestionWithS
   const questions = loadValidated(customer, path.join(QUESTIONS_DIR, offering), validateQuestion, "questions").filter((q) => q.offering === offering);
   const events = loadValidated(customer, path.join(QUESTION_STATUS_DIR, offering), validateQuestionStatus, "question-status").filter((e) => e.offering === offering);
   return foldQuestions(questions, events);
+}
+
+/**
+ * Site contact-form messages (lib/contact.ts) with their latest status, newest first: of one site,
+ * or (with `offering`) those about one course, from any of the customer's sites.
+ */
+export function loadContactMessages(customer: string, filter: { site: string } | { offering: string }): ContactWithStatus[] {
+  const site = "site" in filter ? filter.site : undefined;
+  const offering = "offering" in filter ? filter.offering : undefined;
+  if (site !== undefined && !isSafeSlug(site)) return [];
+  if (offering !== undefined && !isSafeSlug(offering)) return [];
+  const sub = (dir: string) => (site ? path.join(dir, site) : dir);
+  const messages = loadValidated(customer, sub(CONTACT_DIR), validateContactMessage, "contact").filter(
+    (m) => (site ? m.site === site : true) && (offering ? m.offering === offering : true)
+  );
+  const events = loadValidated(customer, sub(CONTACT_STATUS_DIR), validateContactStatus, "contact-status").filter((e) => (site ? e.site === site : true));
+  return foldContactMessages(messages, events);
 }

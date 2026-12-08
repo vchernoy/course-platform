@@ -55,7 +55,7 @@ export default async function SiteIndexPage({ params, searchParams }: Props) {
     await trackSalesPageReferralVisit(siteSlug, "index", sp.ref, sp.c);
   }
 
-  const content = await compileSitePageMdx({ siteSlug, source });
+  const content = await compileSitePageMdx({ siteSlug, source, pageSlug: "index", language: sitePageLanguage(hit.site, "index") });
 
   return (
     <article className="lesson-mdx" lang={sitePageLanguage(hit.site, "index")}>
