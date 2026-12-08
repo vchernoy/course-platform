@@ -1,0 +1,223 @@
+/**
+ * Replies (lib/reply-actions.ts): who may answer what, that a reply is in the users source before it
+ * is copied to Redis (never only in Redis), and what each email holds.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { questionId } from "@/lib/questions";
+
+const QID = questionId("pat@example.com", "2027-03-02T10:00:00.000Z", 1);
+const CID = questionId("unverified:visitor@example.com", "2027-03-02T10:00:00.000Z", 1);
+
+const state = vi.hoisted(() => ({
+  email: undefined as string | undefined,
+  canView: true,
+  writable: true,
+  writeThrows: false,
+  throttle: "ok" as "ok" | "limit",
+  sendResult: "sent" as "sent" | "failed" | "disabled",
+  questions: [] as Record<string, unknown>[],
+  contacts: [] as Record<string, unknown>[],
+  log: [] as string[],
+  replies: [] as Record<string, unknown>[],
+  statuses: [] as Record<string, unknown>[],
+  mails: [] as { to: readonly string[]; replyTo: string; subject: string; text: string; html: string }[],
+  released: 0,
+}));
+
+vi.mock("next/navigation", () => ({
+  redirect: (to: string) => {
+    throw new Error(`REDIRECT ${to}`);
+  },
+}));
+vi.mock("@/lib/authz", () => ({ getCurrentUserEmail: async () => state.email, canViewOffering: async () => state.canView }));
+vi.mock("@/lib/admin-auth", () => ({
+  canAdminMutateOffering: (e: string | undefined, slug: string) => (e === "course-owner@example.com" && slug === "course") || (e === "other-owner@example.com" && slug === "other"),
+  canAdminMutateSite: (e: string | undefined, site: string) => e === "site-editor@example.com" && site === "promo",
+}));
+vi.mock("@/lib/content-roots", () => ({
+  customerOfOffering: (s: string) => (s === "course" || s === "other" ? "acme" : null),
+  customerOfSite: (s: string) => (s === "promo" ? "acme" : null),
+}));
+vi.mock("@/lib/enrollment-writer", () => ({
+  enrollmentsWritable: () => state.writable,
+  countFilesWithPrefix: async () => 0,
+  writeReply: async (_c: string, kind: string, r: Record<string, unknown>) => {
+    if (state.writeThrows) throw new Error("GitHub refused the record (HTTP 500)");
+    const reply = { ...r, id: "20270303T091500123Z-1" };
+    state.log.push(`write ${kind}`);
+    state.replies.push(reply);
+    return reply;
+  },
+  writeQuestionStatus: async (_c: string, e: Record<string, unknown>) => void state.statuses.push(e),
+  writeContactStatus: async (_c: string, e: Record<string, unknown>) => void state.statuses.push(e),
+}));
+vi.mock("@/lib/live-store", () => ({ pushLive: async (list: string) => (state.log.push(`live ${list}`), true), liveStore: () => null }));
+vi.mock("@/lib/threads", () => ({ questionsNow: async () => state.questions, contactMessagesNow: async () => state.contacts }));
+vi.mock("@/lib/offerings", () => ({ loadOffering: (s: string) => ({ slug: s, title: "Investing Basics", help: undefined }) }));
+vi.mock("@/lib/sites", () => ({ loadSite: () => ({ title: "Promo site" }) }));
+vi.mock("@/lib/admins", async (orig) => ({
+  ...(await orig<typeof import("@/lib/admins")>()),
+  loadAdminsForCustomer: () => ({ admins: [{ email: "course-owner@example.com", assignments: [{ role: "owner", scope: { type: "offering", slug: "course" } }] }] }),
+}));
+vi.mock("@/lib/question-email", () => ({
+  sendQuestionEmail: async (_c: string, mail: (typeof state.mails)[number]) => (state.mails.push(mail), state.sendResult),
+  fallbackRecipient: () => "support@example.com",
+}));
+vi.mock("@/lib/question-throttle", () => ({
+  questionThrottle: async () => state.throttle,
+  releaseQuestionThrottle: async () => void state.released++,
+  throttleStore: () => ({}),
+}));
+vi.mock("@/lib/alerts", () => ({ sendAlert: async () => undefined }));
+vi.mock("@/lib/request-origin", () => ({ requestOrigin: async () => "https://site.example" }));
+vi.mock("@/lib/welcome-email", () => ({ welcomeSender: () => ({ from: "Team <hello@example.com>", replyTo: "Support <support@example.com>" }) }));
+
+import { replyToContactAction, replyToQuestionAction, studentReplyAction } from "@/lib/reply-actions";
+
+const form = (fields: Record<string, string>) => {
+  const f = new FormData();
+  for (const [k, v] of Object.entries(fields)) f.set(k, v);
+  return f;
+};
+const run = (p: Promise<void>) => p.then(() => "returned", (e: Error) => e.message);
+
+beforeEach(() => {
+  Object.assign(state, {
+    email: undefined,
+    canView: true,
+    writable: true,
+    writeThrows: false,
+    throttle: "ok",
+    sendResult: "sent",
+    questions: [{ id: QID, offering: "course", topic: "material", email: "Pat@Example.com", message: "Why?", at: "2027-03-02T10:00:00.000Z", status: "new" }],
+    contacts: [{ id: CID, site: "promo", page: "index", offering: "course", name: "Sam", email: "visitor@example.com", verified: false, message: "Is it <online>?", at: "2027-03-02T10:00:00.000Z", status: "new" }],
+    log: [],
+    replies: [],
+    statuses: [],
+    mails: [],
+    released: 0,
+  });
+});
+
+describe("team reply on a Help question", () => {
+  const reply = (message = "See https://example.com/lesson-2") => run(replyToQuestionAction(form({ offering: "course", id: QID, message })));
+
+  it("refuses anyone who may not change the course, and writes nothing", async () => {
+    for (const email of [undefined, "pat@example.com", "other-owner@example.com", "site-editor@example.com"]) {
+      state.email = email;
+      expect(await reply()).toBe("REDIRECT /admin");
+    }
+    expect(state.log).toEqual([]);
+    expect(state.mails).toEqual([]);
+  });
+
+  it("records it, then copies it to Redis, marks it answered and emails the student only a link", async () => {
+    state.email = "course-owner@example.com";
+    expect(await reply()).toBe(`REDIRECT /admin/offerings/course/questions?reply=sent&to=${QID}#q-${QID}`);
+    expect(state.log).toEqual(["write question", "live help:r", "live help:st"]);
+    expect(state.replies[0]).toMatchObject({ parent: QID, scope: "course", from: "team", by: "course-owner@example.com", message: "See https://example.com/lesson-2" });
+    expect(state.statuses[0]).toMatchObject({ id: QID, status: "answered", by: "course-owner@example.com" });
+    const mail = state.mails[0]!;
+    expect(mail.to).toEqual(["Pat@Example.com"]);
+    expect(mail.replyTo).toBe("Support <support@example.com>");
+    expect(mail.subject).toBe("Reply to your question about Investing Basics");
+    expect(mail.text).toContain(`https://site.example/offerings/course/help#q-${QID}`);
+    expect(mail.text + mail.html).not.toContain("lesson-2");
+  });
+
+  it("a failed write keeps nothing in Redis and sends nothing", async () => {
+    state.email = "course-owner@example.com";
+    state.writeThrows = true;
+    expect(await reply()).toContain("reply=error");
+    expect(state.log).toEqual([]);
+    expect(state.mails).toEqual([]);
+  });
+
+  it("empty, too long, unknown id, and a failed email are told apart", async () => {
+    state.email = "course-owner@example.com";
+    expect(await reply("  ")).toContain("reply=empty");
+    expect(await reply("x".repeat(4001))).toContain("reply=long");
+    state.questions = [];
+    expect(await reply()).toContain("reply=missing");
+    expect(await run(replyToQuestionAction(form({ offering: "course", id: "../x", message: "hi" })))).toBe("REDIRECT /admin/offerings/course/questions");
+    expect(state.log).toEqual([]);
+    state.questions = [{ id: QID, offering: "course", topic: "material", email: "pat@example.com", message: "Why?", at: "2027-03-02T10:00:00.000Z", status: "answered" }];
+    state.sendResult = "failed";
+    expect(await reply()).toContain("reply=unsent");
+    expect(state.log).toEqual(["write question", "live help:r"]); // already answered: no new status
+  });
+});
+
+describe("team reply on a contact message", () => {
+  const reply = (fields: Record<string, string> = {}) => run(replyToContactAction(form({ site: "promo", id: CID, message: "Yes, it's <b>online</b>", ...fields })));
+
+  it("the site's team, or the course's team for a message about their course; nobody else", async () => {
+    state.email = "other-owner@example.com";
+    expect(await reply({ offering: "other" })).toBe("REDIRECT /admin");
+    state.email = "course-owner@example.com";
+    expect(await reply()).toBe("REDIRECT /admin"); // not from the course's page
+    state.contacts = [{ ...state.contacts[0], offering: undefined }];
+    expect(await reply({ offering: "course" })).toBe("REDIRECT /admin"); // not about this course
+    expect(state.log).toEqual([]);
+    state.email = "site-editor@example.com";
+    expect(await reply()).toBe(`REDIRECT /admin/sites/promo/messages?reply=sent&to=${CID}#c-${CID}`);
+  });
+
+  it("emails the reply itself to the visitor, reply-to the support address", async () => {
+    state.email = "course-owner@example.com";
+    expect(await reply({ offering: "course" })).toBe(`REDIRECT /admin/offerings/course/questions?reply=sent&to=${CID}#c-${CID}`);
+    expect(state.log).toEqual(["write contact", "live contact:r", "live contact:st"]);
+    const mail = state.mails[0]!;
+    expect(mail.to).toEqual(["visitor@example.com"]);
+    expect(mail.replyTo).toBe("Support <support@example.com>");
+    expect(mail.text).toContain("Yes, it's <b>online</b>");
+    expect(mail.html).toContain("Yes, it&#39;s &lt;b&gt;online&lt;/b&gt;");
+    expect(mail.html).not.toContain("<b>online");
+  });
+});
+
+describe("a student's reply on the Help page", () => {
+  const reply = (message = "Still stuck on step 2", id = QID) => run(studentReplyAction(form({ offering: "course", id, message })));
+  const back = (s: string) => `REDIRECT /offerings/course/help?replied=${s}&q=${QID}#q-${QID}`;
+
+  it("only on their own question, checked on the server", async () => {
+    state.email = undefined;
+    expect(await reply()).toBe("REDIRECT /offerings/course");
+    state.email = "sam@example.com";
+    expect(await reply()).toBe(back("missing"));
+    state.email = "pat@example.com";
+    state.canView = false;
+    expect(await reply()).toBe("REDIRECT /offerings/course");
+    expect(state.log).toEqual([]);
+  });
+
+  it("records it, reopens the question and emails the team with reply-to the student", async () => {
+    state.email = "pat@example.com";
+    state.questions = [{ ...state.questions[0], status: "answered" }];
+    expect(await reply()).toBe(back("ok"));
+    expect(state.log).toEqual(["write question", "live help:r", "live help:st"]);
+    expect(state.replies[0]).toEqual({ parent: QID, scope: "course", from: "student", message: "Still stuck on step 2", at: expect.any(String), id: "20270303T091500123Z-1" });
+    expect(state.statuses[0]).toMatchObject({ status: "new", by: "student" });
+    const mail = state.mails[0]!;
+    expect(mail.to).toEqual(["course-owner@example.com"]);
+    expect(mail.replyTo).toBe("pat@example.com");
+    expect(mail.text).toContain(`/admin/offerings/course/questions?show=all#q-${QID}`);
+  });
+
+  it("question rules: no links, the day's limit, not on a closed question; a failed write is given back", async () => {
+    state.email = "pat@example.com";
+    expect(await reply("see https://evil.example")).toBe(back("links"));
+    state.throttle = "limit";
+    expect(await reply()).toBe(back("limit"));
+    state.throttle = "ok";
+    state.questions = [{ ...state.questions[0], status: "closed" }];
+    expect(await reply()).toBe(back("closed"));
+    expect(state.log).toEqual([]);
+    state.questions = [{ ...state.questions[0], status: "new" }];
+    state.writeThrows = true;
+    expect(await reply()).toBe(back("error"));
+    expect(state.released).toBe(1);
+    expect(state.log).toEqual([]);
+    expect(state.mails).toEqual([]);
+  });
+});

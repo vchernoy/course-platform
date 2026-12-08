@@ -13,6 +13,12 @@ export const CONTACT_WORDS = {
     replyTo: "We'll reply to",
     signInLink: "Sign in",
     signInRest: "to write to us.",
+    sentTitle: "Message sent",
+    sentText: "Thanks! The course team got your message.",
+    sentReplyTo: "We'll reply to",
+    sentReplyByEmail: "We'll reply by email.",
+    yourMessage: "Your message",
+    writeAnother: "Write another",
   },
   ru: {
     title: "Напишите нам",
@@ -25,6 +31,12 @@ export const CONTACT_WORDS = {
     replyTo: "Ответим на",
     signInLink: "Войдите",
     signInRest: ", чтобы написать нам.",
+    sentTitle: "Сообщение отправлено",
+    sentText: "Спасибо! Команда курса получила ваше сообщение.",
+    sentReplyTo: "Ответим на",
+    sentReplyByEmail: "Мы ответим по email.",
+    yourMessage: "Ваше сообщение",
+    writeAnother: "Написать ещё",
   },
 } as const;
 

@@ -33,6 +33,7 @@ import {
   type ContactMessage,
   type ContactStatusEvent,
 } from "@/lib/contact";
+import { REPLY_TRIES, replyId, replyPath, serializeReply, type Reply, type ReplyKind } from "@/lib/replies";
 import { creditEnrollmentPath, creditPath, serializeCredit, serializeCreditEnrollment, validateCredit, validateCreditEnrollment, type Credit, type CreditEnrollment } from "@/lib/credits";
 import { referralPayoutPath, serializeReferralPayout, validateReferralPayout, type ReferralPayout } from "@/lib/referral-rewards";
 import { enrollmentsSource, sourceRootDir, type SourceSpec } from "@/lib/sources";
@@ -321,6 +322,21 @@ export async function writeContactMessage(
 /** Records a status change of a contact-form message (new / answered / closed). */
 export async function writeContactStatus(customer: string, e: ContactStatusEvent, deps: WriteDeps = {}): Promise<"created" | "exists"> {
   return writeNewFile(customer, contactStatusPath(e), serializeContactStatus(e), `Contact message ${e.id} ${e.status}`, deps);
+}
+
+/**
+ * Writes a reply on a Help question or a contact message (lib/replies.ts) under the first free id of
+ * its millisecond (n = 1..REPLY_TRIES); never overwrites. Throws when it can't be recorded. No email
+ * in the commit message.
+ */
+export async function writeReply(customer: string, kind: ReplyKind, r: Omit<Reply, "id">, deps: WriteDeps = {}): Promise<Reply> {
+  for (let n = 1; n <= REPLY_TRIES; n++) {
+    const reply: Reply = { ...r, id: replyId(r.at, n) };
+    const body = serializeReply(reply);
+    const what = kind === "question" ? `question ${r.parent}` : `contact message ${r.parent}`;
+    if ((await writeNewFile(customer, replyPath(kind, reply), body, `Reply (${r.from}) on ${what}`, deps)) === "created") return reply;
+  }
+  throw new Error("no free reply id");
 }
 
 type WriteDeps = { fetch?: Fetch; env?: Record<string, string | undefined>; projectRoot?: string };

@@ -1,14 +1,16 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CONTACT_STATE_TEXT, CONTACT_WORDS } from "@/components/site/contact-words";
 import { isContactState, MAX_CONTACT_MESSAGE, MAX_EMAIL, MAX_NAME, type ContactState } from "@/lib/contact-shared";
 import { HONEYPOT_FIELD } from "@/lib/subscribe";
 
 /**
- * The fields of `<ContactForm>`. Posts to /api/contact; with JavaScript the answer shows in place
- * (what was typed stays on an error), without it the page reloads with ?contact=<state>.
+ * The fields of `<ContactForm>`. Posts to /api/contact; with JavaScript the answer shows in place,
+ * without it the page reloads with ?contact=<state>. On success the form gives way to a "Message
+ * sent" panel (the sent text quoted back with JavaScript, the reply address, "Write another"), which
+ * takes the focus; an error shows in a red box by the button and keeps what was typed.
  */
 export function ContactFormClient({
   site,
@@ -29,23 +31,86 @@ export function ContactFormClient({
   const w = CONTACT_WORDS[lang];
   const fromUrl = useSearchParams()?.get("contact");
   const [state, setState] = useState<ContactState | null>(isContactState(fromUrl) ? fromUrl : null);
+  const [sent, setSent] = useState<{ message: string; email?: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (state === "ok") panel.current?.focus();
+  }, [state]);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const formEl = e.currentTarget;
+    const data = new FormData(formEl);
     setBusy(true);
     let next: ContactState = "error";
     try {
-      const res = await fetch("/api/contact", { method: "POST", body: new FormData(formEl), headers: { accept: "application/json" } });
+      const res = await fetch("/api/contact", { method: "POST", body: data, headers: { accept: "application/json" } });
       const body = (await res.json().catch(() => null)) as { state?: unknown } | null;
       if (res.ok && isContactState(body?.state)) next = body.state;
     } catch {
       next = "error";
     }
-    if (next === "ok") formEl.reset();
+    if (next === "ok") {
+      const typed = String(data.get("email") ?? "").trim();
+      setSent({ message: String(data.get("message") ?? "").trim(), ...(typed ? { email: typed } : {}) });
+    }
     setState(next);
     setBusy(false);
+  }
+
+  function writeAnother(e: { preventDefault(): void }) {
+    e.preventDefault();
+    setSent(null);
+    setState(null);
+  }
+
+  if (state === "ok") {
+    const replyTo = email ?? sent?.email;
+    return (
+      <div
+        ref={panel}
+        role="status"
+        tabIndex={-1}
+        data-contact-state="ok"
+        className="mt-3 rounded-xl border-2 border-emerald-300 bg-emerald-50 px-4 py-4 text-emerald-950 outline-none"
+      >
+        <p className="flex items-center gap-2 text-base font-semibold">
+          <span aria-hidden="true" className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-sm text-white">
+            ✓
+          </span>
+          {w.sentTitle}
+        </p>
+        <p className="mt-2 text-sm">{w.sentText}</p>
+        {sent?.message ? (
+          <figure className="mt-3">
+            <figcaption className="text-xs font-medium text-emerald-900/80">{w.yourMessage}</figcaption>
+            <blockquote className="mt-1 whitespace-pre-wrap break-words rounded-lg border-l-4 border-emerald-300 bg-white px-3 py-2 text-sm text-zinc-800" data-contact-sent-quote>
+              {sent.message}
+            </blockquote>
+          </figure>
+        ) : null}
+        <p className="mt-3 text-sm">
+          {replyTo ? (
+            <>
+              {w.sentReplyTo} <span className="font-medium">{replyTo}</span>.
+            </>
+          ) : (
+            w.sentReplyByEmail
+          )}
+        </p>
+        {/* A link, so it works without JavaScript too: the same page without ?contact=. */}
+        <a
+          href="?#contact"
+          onClick={writeAnother}
+          className="mt-3 inline-block rounded-lg border border-emerald-400 bg-white px-4 py-2 text-sm font-medium text-emerald-900 no-underline hover:bg-emerald-100"
+          data-contact-write-another
+        >
+          {w.writeAnother}
+        </a>
+      </div>
+    );
   }
 
   const input = "w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm";
@@ -78,14 +143,14 @@ export function ContactFormClient({
         {w.message}
         <textarea name="message" required maxLength={MAX_CONTACT_MESSAGE} rows={5} className={`mt-1 ${input}`} />
       </label>
+      {state ? (
+        <div role="alert" data-contact-state={state} className="rounded-lg border-2 border-red-300 bg-red-50 px-3 py-2 text-sm font-medium text-red-800">
+          {CONTACT_STATE_TEXT[lang][state]}
+        </div>
+      ) : null}
       <button type="submit" disabled={busy} className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-60">
         {busy ? w.sending : (button ?? w.button)}
       </button>
-      {state ? (
-        <p role="status" data-contact-state={state} className={`text-sm ${state === "ok" ? "text-emerald-800" : "text-red-700"}`}>
-          {CONTACT_STATE_TEXT[lang][state]}
-        </p>
-      ) : null}
     </form>
   );
 }

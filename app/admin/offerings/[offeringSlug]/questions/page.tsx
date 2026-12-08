@@ -6,13 +6,16 @@ import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
 import { MailtoLink } from "@/components/MailtoLink";
 import { ContactMessageList } from "@/components/admin/ContactMessageList";
-import { loadContactMessages, loadQuestions } from "@/lib/enrollment-records";
+import { isReplyState, ReplyThread } from "@/components/admin/ReplyThread";
 import { setQuestionStatusAction } from "@/lib/help-actions";
+import { liveStore } from "@/lib/live-store";
+import { replyToQuestionAction } from "@/lib/reply-actions";
+import { contactMessagesNow, contactRepliesNow, questionRepliesNow, questionsNow } from "@/lib/threads";
 import { getOrderedLessons, loadOffering } from "@/lib/offerings";
-import { QUESTION_STATUSES, TOPIC_LABEL, type QuestionStatus } from "@/lib/questions";
+import { isQuestionId, QUESTION_STATUSES, TOPIC_LABEL, type QuestionStatus } from "@/lib/questions";
 import { isSafeSlug } from "@/lib/slug";
 
-type Props = { params: Promise<{ offeringSlug: string }>; searchParams: Promise<{ status?: string; show?: string }> };
+type Props = { params: Promise<{ offeringSlug: string }>; searchParams: Promise<{ status?: string; show?: string; reply?: string; to?: string }> };
 
 export const metadata: Metadata = { title: "Questions · Admin", robots: { index: false, follow: false } };
 
@@ -37,13 +40,19 @@ export default async function AdminQuestionsPage({ params, searchParams }: Props
   const customer = customerOfOffering(offeringSlug);
   if (!customer) notFound();
   const sp = await searchParams;
-  const all = loadQuestions(customer, offeringSlug);
+  const live = liveStore();
+  const all = await questionsNow(customer, offeringSlug, live);
   const showAll = sp.show === "all";
-  const shown = showAll ? all : all.filter((q) => q.status === "new");
+  // The message just answered or marked stays in view, even when it's no longer new.
+  const to = isQuestionId(sp.to) ? sp.to : undefined;
+  const replyState = isReplyState(sp.reply) ? sp.reply : undefined;
+  const shown = showAll ? all : all.filter((q) => q.status === "new" || q.id === to);
+  const replies = await questionRepliesNow(customer, offeringSlug, live);
   const titleOf = new Map(getOrderedLessons(offering).map((l) => [l.lessonSlug, l.title]));
   // Visitors' messages about this course from site contact forms (`<ContactForm offering=...>`).
-  const allContact = loadContactMessages(customer, { offering: offeringSlug });
-  const shownContact = showAll ? allContact : allContact.filter((m) => m.status === "new");
+  const allContact = await contactMessagesNow(customer, { offering: offeringSlug }, live);
+  const shownContact = showAll ? allContact : allContact.filter((m) => m.status === "new" || m.id === to);
+  const contactReplies = await contactRepliesNow(customer, shownContact.map((m) => m.site), live);
   const counts = Object.fromEntries(QUESTION_STATUSES.map((s) => [s, all.filter((q) => q.status === s).length])) as Record<QuestionStatus, number>;
 
   return (
@@ -56,15 +65,17 @@ export default async function AdminQuestionsPage({ params, searchParams }: Props
       </p>
       <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-900">Questions</h1>
       <p className="mt-2 max-w-3xl text-sm text-zinc-600">
-        From the course&apos;s Help page, and below, from site contact forms about this course. Each one is also emailed to the team (reply to the email to answer). Stored in the private users
-        source (<code>config/questions/</code>); new ones and status changes appear after the next deploy, about 15 minutes.
+        From the course&apos;s Help page, and below, from site contact forms about this course. Each one is also emailed to the team. Answer with <strong>Send reply</strong>{" "}
+        under a message: a student sees your reply on the course&apos;s Help page and gets a short email with a link; a contact-form visitor gets your reply by email. Stored in the
+        private users source (<code>config/questions/</code>, <code>config/question-replies/</code>)
+        {live ? "; new messages, replies and status changes show here at once." : "; new messages, replies and status changes appear after the next deploy, about 15 minutes."}
       </p>
       {sp.status === "saved" ? (
         <p role="status" className="mt-3 text-sm text-emerald-800">
-          Saved. It shows here after the next deploy.
+          {live ? "Saved." : "Saved. It shows here after the next deploy."}
         </p>
       ) : sp.status === "error" ? (
-        <p role="status" className="mt-3 text-sm text-red-700">
+        <p role="alert" className="mt-3 text-sm text-red-700">
           Couldn&apos;t save that. Please try again.
         </p>
       ) : null}
@@ -105,6 +116,14 @@ export default async function AdminQuestionsPage({ params, searchParams }: Props
               </p>
               <p className="mt-2 whitespace-pre-wrap text-zinc-800">{q.message}</p>
               {q.statusBy ? <p className="mt-2 text-xs text-zinc-500">Marked {LABEL[q.status].toLowerCase()} by {q.statusBy}</p> : null}
+              <ReplyThread
+                kind="question"
+                replies={replies.get(q.id) ?? []}
+                action={replyToQuestionAction}
+                hidden={{ offering: offeringSlug, id: q.id }}
+                note="The student sees it on the Help page and gets a short email with a link (not the reply itself). Links are fine."
+                result={to === q.id ? replyState : undefined}
+              />
               <form action={setQuestionStatusAction} className="mt-3 flex flex-wrap gap-2">
                 <input type="hidden" name="offering" value={offeringSlug} />
                 <input type="hidden" name="id" value={q.id} />
@@ -126,7 +145,7 @@ export default async function AdminQuestionsPage({ params, searchParams }: Props
       {shownContact.length === 0 ? (
         <p className="mt-4 text-sm text-zinc-600">{showAll ? "No messages yet." : "No new messages."}</p>
       ) : (
-        <ContactMessageList messages={shownContact} offering={offeringSlug} />
+        <ContactMessageList messages={shownContact} offering={offeringSlug} replies={contactReplies} result={to && replyState ? { to, state: replyState } : undefined} />
       )}
     </main>
   );

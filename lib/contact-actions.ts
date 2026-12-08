@@ -1,13 +1,14 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { canAdminMutateOffering, canAdminMutateSite } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
+import { canAdminActOnContact } from "@/lib/contact-access";
 import { isQuestionId, isQuestionStatus } from "@/lib/questions";
 import { customerOfSite } from "@/lib/content-roots";
-import { loadContactMessages } from "@/lib/enrollment-records";
 import { writeContactStatus } from "@/lib/enrollment-writer";
+import { pushLive } from "@/lib/live-store";
 import { isSafeSlug } from "@/lib/slug";
+import { contactMessagesNow } from "@/lib/threads";
 
 /**
  * Owners and editors mark a contact-form message answered, closed, or new again: the site's, or (from
@@ -23,17 +24,17 @@ export async function setContactStatusAction(formData: FormData): Promise<void> 
   const email = await getCurrentUserEmail();
   const customer = customerOfSite(site);
   if (!email || !customer || !isQuestionId(id) || !isQuestionStatus(status)) redirect("/admin");
-  const allowed =
-    canAdminMutateSite(email, site) ||
-    // A course's team may answer the messages about their course, wherever the form is.
-    Boolean(offering && canAdminMutateOffering(email, offering) && loadContactMessages(customer, { site }).some((m) => m.id === id && m.offering === offering));
-  if (!allowed) redirect("/admin");
+  // A course's team may answer the messages about their course, wherever the form is.
+  const message = offering ? (await contactMessagesNow(customer, { site })).find((m) => m.id === id) : undefined;
+  if (!canAdminActOnContact(email, site, offering || undefined, message)) redirect("/admin");
   let state = "saved";
   try {
-    await writeContactStatus(customer, { id, site, status, at: new Date().toISOString(), by: email });
+    const event = { id, site, status, at: new Date().toISOString(), by: email };
+    await writeContactStatus(customer, event);
+    await pushLive("contact:st", site, event);
   } catch (e) {
     console.error(`[contact] ${site}: status of ${id} not saved: ${e instanceof Error ? e.message : "error"}`);
     state = "error";
   }
-  redirect(`${back}?status=${state}#c-${id}`);
+  redirect(`${back}?status=${state}&to=${id}#c-${id}`);
 }

@@ -1,8 +1,11 @@
 import Link from "next/link";
 import { MailtoLink } from "@/components/MailtoLink";
+import { ReplyThread } from "@/components/admin/ReplyThread";
 import type { ContactWithStatus } from "@/lib/contact";
 import { setContactStatusAction } from "@/lib/contact-actions";
 import { QUESTION_STATUSES, type QuestionStatus } from "@/lib/questions";
+import type { Reply } from "@/lib/replies";
+import { replyToContactAction, type ReplyState } from "@/lib/reply-actions";
 
 const LABEL: Record<QuestionStatus, string> = { new: "New", answered: "Answered", closed: "Closed" };
 const BADGE: Record<QuestionStatus, string> = {
@@ -13,9 +16,21 @@ const BADGE: Record<QuestionStatus, string> = {
 
 /**
  * Visitors' messages from site contact forms (lib/contact.ts), for the site's Messages page and a
- * course's Questions page (`offering`: the status buttons come back there).
+ * course's Questions page (`offering`: the status buttons and replies come back there). Under each
+ * message: its conversation (`replies`, keyed `<site>/<id>`) and a reply box; the reply is emailed to
+ * the visitor's address. `result`: the outcome of the last reply, shown at message `to`.
  */
-export function ContactMessageList({ messages, offering }: { messages: readonly ContactWithStatus[]; offering?: string }) {
+export function ContactMessageList({
+  messages,
+  offering,
+  replies,
+  result,
+}: {
+  messages: readonly ContactWithStatus[];
+  offering?: string;
+  replies?: ReadonlyMap<string, readonly Reply[]>;
+  result?: { to: string; state: ReplyState };
+}) {
   return (
     <ul className="mt-6 space-y-4" data-admin-contact-messages>
       {messages.map((m) => (
@@ -40,6 +55,15 @@ export function ContactMessageList({ messages, offering }: { messages: readonly 
           </p>
           <p className="mt-2 whitespace-pre-wrap text-zinc-800">{m.message}</p>
           {m.statusBy ? <p className="mt-2 text-xs text-zinc-500">Marked {LABEL[m.status].toLowerCase()} by {m.statusBy}</p> : null}
+          <ReplyThread
+            kind="contact"
+            replies={replies?.get(`${m.site}/${m.id}`) ?? []}
+            action={replyToContactAction}
+            hidden={{ site: m.site, ...(offering ? { offering } : {}), id: m.id }}
+            note={`Sent by email to ${m.email}${m.verified ? "" : " (typed by the visitor, not verified)"}; replies to it come to your support address.`}
+            result={result?.to === m.id ? result.state : undefined}
+            to={m.email}
+          />
           <form action={setContactStatusAction} className="mt-3 flex flex-wrap gap-2">
             <input type="hidden" name="site" value={m.site} />
             {offering ? <input type="hidden" name="offering" value={offering} /> : null}
