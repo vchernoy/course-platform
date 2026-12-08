@@ -51,27 +51,32 @@ export function siteRemarkPlugins() {
   return [[remarkGfm, { singleTilde: false }], remarkActiveBlocks, remarkDirective, remarkColonText, remarkRuNotes, remarkCalloutDirectives, remarkMath] as const;
 }
 
+/** The site pages' rehype plugins: also used to read a page's tree outside rendering (lib/contact-forms.ts). */
+export function siteRehypePlugins() {
+  return [
+    // First: HTML typed into MDX is limited before other plugins add their own markup (#88).
+    rehypeMdxHtmlAllowlist,
+    rehypeScrollableTables,
+    rehypeKatex,
+    rehypeSlug,
+    [
+      rehypeAutolinkHeadings,
+      {
+        behavior: "prepend",
+        test: ["h2", "h3"],
+        properties: {
+          className: ["heading-permalink"],
+        },
+      },
+    ],
+  ] as const;
+}
+
 function siteMdxOptions(): NonNullable<MDXRemoteProps["options"]> {
   return {
     mdxOptions: {
       remarkPlugins: [...siteRemarkPlugins()] as NonNullable<NonNullable<MDXRemoteProps["options"]>["mdxOptions"]>["remarkPlugins"],
-      rehypePlugins: [
-        // First: HTML typed into MDX is limited before other plugins add their own markup (#88).
-        rehypeMdxHtmlAllowlist,
-        rehypeScrollableTables,
-        rehypeKatex,
-        rehypeSlug,
-        [
-          rehypeAutolinkHeadings,
-          {
-            behavior: "prepend",
-            test: ["h2", "h3"],
-            properties: {
-              className: ["heading-permalink"],
-            },
-          },
-        ],
-      ],
+      rehypePlugins: [...siteRehypePlugins()] as NonNullable<NonNullable<MDXRemoteProps["options"]>["mdxOptions"]>["rehypePlugins"],
     },
   };
 }

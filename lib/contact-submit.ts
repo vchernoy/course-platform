@@ -5,35 +5,33 @@ import {
   cleanContactName,
   cleanMessage,
   composeContactEmail,
-  contactFormsInSource,
+  contactMonthDir,
+  contactPagePath,
+  STORED_CUSTOMER_DAILY_LIMIT,
+  STORED_SITE_DAILY_LIMIT,
   siteRecipients,
   type ContactState,
 } from "@/lib/contact";
-import { contactThrottle, releaseContactThrottle, throttleStore } from "@/lib/contact-throttle";
+import { contactFormsInPage } from "@/lib/contact-forms";
+import { contactHashSecret, contactThrottle, releaseContactThrottle, throttleStore } from "@/lib/contact-throttle";
 import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
-import { enrollmentsWritable, writeContactMessage } from "@/lib/enrollment-writer";
+import { countFilesWithPrefix, enrollmentsWritable, writeContactMessage } from "@/lib/enrollment-writer";
 import { loadOffering, type OfferingMeta } from "@/lib/offerings";
 import { fallbackRecipient, sendQuestionEmail } from "@/lib/question-email";
 import { helpRecipients } from "@/lib/questions";
 import { sitePageViewFor, sitePageSourceOrNull } from "@/lib/site-page-load";
 import { sitePageTitle } from "@/lib/site-page-meta";
 import { currentSiteViewer } from "@/lib/site-viewer";
-import { loadSite, type SiteMeta } from "@/lib/sites";
+import { listSiteSlugs, loadSite, type SiteMeta } from "@/lib/sites";
 import { isSafeSlug } from "@/lib/slug";
 import { HONEYPOT_FIELD } from "@/lib/subscribe";
-
-/** The page a form is on, from the submitted `site` and `page`, or null when they aren't slugs. */
-export function contactPagePath(site: unknown, page: unknown): string | null {
-  if (typeof site !== "string" || !isSafeSlug(site)) return null;
-  if (page === "index" || page === "" || page === undefined || page === null) return `/s/${site}`;
-  return typeof page === "string" && isSafeSlug(page) ? `/s/${site}/${page}` : null;
-}
 
 /**
  * Handles one submit of a site's `<ContactForm>` (POST /api/contact). The message goes to the course
  * team (Help's recipients for the form's offering, else the site's owners) with the visitor as
  * reply-to; nothing is ever sent to the address the visitor typed. Order: cheap checks first, then
- * the page's visibility, then Redis limits, and only then GitHub (record) and Resend (email). Logs
+ * the page's visibility, the input, Redis limits, the page's forms (parsed MDX), the stored daily
+ * cap, and only then GitHub (record) and Resend (email). Logs
  * hold slugs and ids only, never an email, a name, an IP address or the message.
  */
 export async function submitContactForm(form: FormData, ctx: { ip: string | null; origin: string; now?: Date }): Promise<ContactState> {
@@ -60,10 +58,7 @@ export async function submitContactForm(form: FormData, ctx: { ip: string | null
   if (!hit || hit.view.locked || hit.view.release.state !== "open") return "unavailable";
   const source = sitePageSourceOrNull(siteSlug, pageSlug);
   if (source === null) return "unavailable";
-  // And only for a form the page really has: its offering comes from the page, not from the visitor.
-  const forms = contactFormsInSource(source);
   const offeringSlug = String(form.get("offering") ?? "").trim() || undefined;
-  if (!forms.includes(offeringSlug)) return "unavailable";
   let offering: OfferingMeta | undefined;
   if (offeringSlug) {
     if (!isSafeSlug(offeringSlug) || customerOfOffering(offeringSlug) !== customer) return "unavailable";
@@ -76,6 +71,7 @@ export async function submitContactForm(form: FormData, ctx: { ip: string | null
   if (!enrollmentsWritable(customer)) return "unavailable";
 
   // Signed in: the verified account email (the form only shows it). Otherwise what they typed.
+  const verified = Boolean(viewer.email);
   const email = viewer.email ?? cleanContactEmail(form.get("email"));
   if (!email) return "invalid";
   const name = cleanContactName(form.get("name"));
@@ -83,15 +79,50 @@ export async function submitContactForm(form: FormData, ctx: { ip: string | null
   const cleaned = cleanMessage(form.get("message"));
   if ("error" in cleaned) return cleaned.error;
 
-  // Limits before any GitHub call or email. Without Redis only signed-in visitors may write (their
-  // daily limit is the write-once files); anonymous ones are asked to sign in.
+  // Redis limits before parsing the page or any GitHub call or email. Without Redis (or a secret to
+  // hash its keys) only signed-in visitors may write; anonymous ones are asked to sign in. A Redis
+  // error refuses anonymous visitors and leaves signed-in ones to the stored cap below.
   const at = now.toISOString();
-  const store = throttleStore();
-  if (!store && !viewer.email) return "signin";
-  if (store) {
-    const t = await contactThrottle(siteSlug, ctx.ip, email, at, store);
+  const secret = contactHashSecret();
+  const store = secret ? throttleStore() : null;
+  if (!store && !verified) return "signin";
+  const who = { site: siteSlug, customer, ip: ctx.ip, email, verified };
+  let holding = false;
+  if (store && secret) {
+    const t = await contactThrottle(who, at, store, secret);
     if (t === "limit") return "limit";
-    if (t === "error" && !viewer.email) return "error";
+    if (t === "error" && !verified) return "error";
+    holding = t === "ok";
+  }
+  const giveBack = async () => {
+    if (holding && store && secret) await releaseContactThrottle(who, at, store, secret);
+  };
+
+  // Only for a form the page really has (read from its parsed MDX): the offering comes from the
+  // page, not from the visitor.
+  const forms = await contactFormsInPage(siteSlug, source);
+  if (!forms?.includes(offeringSlug)) {
+    await giveBack();
+    return "unavailable";
+  }
+
+  // The cap that needs no Redis: today's stored messages of this site and of the customer's sites.
+  const day = at.slice(0, 10).replace(/-/g, "");
+  const siteDir = contactMonthDir(siteSlug, at);
+  const otherDirs = listSiteSlugs()
+    .filter((s) => s !== siteSlug && customerOfSite(s) === customer)
+    .map((s) => contactMonthDir(s, at));
+  const siteCount = await countFilesWithPrefix(customer, [siteDir], day);
+  const otherCount = siteCount === null || siteCount >= STORED_SITE_DAILY_LIMIT ? 0 : await countFilesWithPrefix(customer, otherDirs, day);
+  if (siteCount === null || otherCount === null) {
+    console.error(`[contact] ${siteSlug}: could not count today's messages`);
+    await giveBack();
+    return "error";
+  }
+  if (siteCount >= STORED_SITE_DAILY_LIMIT || siteCount + otherCount >= STORED_CUSTOMER_DAILY_LIMIT) {
+    console.error(`[contact] ${siteSlug}: daily cap of stored messages reached`);
+    await giveBack();
+    return "limit";
   }
 
   let written;
@@ -102,16 +133,20 @@ export async function submitContactForm(form: FormData, ctx: { ip: string | null
       ...(offeringSlug ? { offering: offeringSlug } : {}),
       ...(name.name ? { name: name.name } : {}),
       email,
-      verified: Boolean(viewer.email),
+      verified,
       message: cleaned.message,
       at,
     });
   } catch (e) {
     console.error(`[contact] ${siteSlug}/${pageSlug}: could not record a message: ${e instanceof Error ? e.message : "error"}`);
-    if (store) await releaseContactThrottle(siteSlug, ctx.ip, email, at, store);
+    await giveBack();
     return "error";
   }
-  if (written.result === "limit") return "limit";
+  if (written.result === "limit") {
+    // Nothing recorded: the try holds no slot of the other limits.
+    await giveBack();
+    return "limit";
+  }
 
   const m = written.message;
   const admins = loadAdminsForCustomer(customer);

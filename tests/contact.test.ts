@@ -8,10 +8,11 @@ import {
   cleanContactEmail,
   cleanContactName,
   composeContactEmail,
-  contactFormsInSource,
   contactPath,
   contactStatusPath,
+  contactId,
   EMAIL_DAILY_LIMIT,
+  IP_DAILY_LIMIT,
   foldContactMessages,
   serializeContactMessage,
   siteRecipients,
@@ -19,9 +20,9 @@ import {
   type ContactMessage,
 } from "../lib/contact";
 import { MAX_CONTACT_MESSAGE } from "../lib/contact-shared";
-import { contactThrottle, contactThrottleSlots, releaseContactThrottle, type ThrottleStore } from "../lib/contact-throttle";
+import { contactHashSecret, contactThrottle, contactThrottleSlots, ipBucket, releaseContactThrottle, type ThrottleStore } from "../lib/contact-throttle";
 import { loadContactMessages } from "../lib/enrollment-records";
-import { writeContactMessage, writeContactStatus } from "../lib/enrollment-writer";
+import { countFilesWithPrefix, writeContactMessage, writeContactStatus } from "../lib/enrollment-writer";
 import { MAX_MESSAGE } from "../lib/questions";
 import yaml from "yaml";
 
@@ -85,9 +86,9 @@ describe("site contact messages (lib/contact.ts)", () => {
     assert.equal(cleanContactEmail("a@example.com\nBcc: b@example.com"), null);
   });
 
-  it("finds the page's forms and their offering", () => {
-    assert.deepEqual(contactFormsInSource("Hi\n\n<ContactForm />\n<ContactForm offering=\"course\" lang='ru' />"), [undefined, "course"]);
-    assert.deepEqual(contactFormsInSource("<ContactFormX />"), []);
+  it("a typed address gets other ids than the same verified one", () => {
+    assert.notEqual(contactId("pat@example.com", AT, 1, false), contactId("pat@example.com", AT, 1, true));
+    assert.equal(contactId("Pat@Example.com", AT, 1, true), contactId("pat@example.com", AT, 1, true));
   });
 
   it("folds status events, newest message first", () => {
@@ -127,31 +128,64 @@ describe("site contact messages (lib/contact.ts)", () => {
 });
 
 describe("contact throttle (lib/contact-throttle.ts)", () => {
-  it("no email or IP address in any key", () => {
-    for (const { key } of contactThrottleSlots("promo", "203.0.113.7", "pat@example.com", AT)) {
-      assert.doesNotMatch(key, /example|203\.0/);
-    }
+  const SECRET = "test-secret";
+  const anon = { site: "promo", customer: "acme", ip: "203.0.113.7", email: "pat@example.com", verified: false };
+
+  it("hashes keys with a server secret (REFERRAL_SECRET, else the Clerk key), never plain", () => {
+    assert.equal(contactHashSecret({}), null);
+    assert.match(contactHashSecret({ CLERK_SECRET_KEY: "sk_test_x" })!, /clerk:sk_test_x$/);
+    assert.match(contactHashSecret({ CLERK_SECRET_KEY: "sk_test_x", REFERRAL_SECRET: "r" })!, /own:r$/);
+    const a = contactThrottleSlots(anon, AT, "one").map((s) => s.key);
+    const b = contactThrottleSlots(anon, AT, "two").map((s) => s.key);
+    assert.notDeepEqual(a, b);
+    for (const key of a) assert.doesNotMatch(key, /example|203\.0|pat/);
   });
 
-  it("refuses past the per-email limit and takes nothing back from the other counters", async () => {
+  it("counts IPv4 addresses whole and IPv6 addresses by /64", () => {
+    assert.equal(ipBucket("203.0.113.7"), "v4:203.0.113.7");
+    assert.equal(ipBucket("::ffff:203.0.113.7"), "v4:203.0.113.7");
+    assert.equal(ipBucket("2001:db8:1:2:aaaa::1"), ipBucket("2001:db8:1:2:ffff:ffff:ffff:ffff"));
+    assert.equal(ipBucket("2001:db8:1:2:aaaa::1"), "v6:2001:db8:1:2::/64");
+    assert.equal(ipBucket("2001:0DB8:0001:0002::"), "v6:2001:db8:1:2::/64");
+    assert.equal(ipBucket("2001:db8::1"), "v6:2001:db8:0:0::/64");
+    assert.equal(ipBucket("::1:2:3:4:5:1.2.3.4"), "v6:0:1:2:3::/64");
+    assert.notEqual(ipBucket("2001:db8:1:2::1"), ipBucket("2001:db8:1:3::1"));
+    assert.equal(ipBucket(null), "unknown");
+    assert.equal(ipBucket("garbage"), "unknown");
+  });
+
+  it("anonymous: per IP /64 and per email; a refused try takes nothing", async () => {
     const r = fakeRedis();
-    for (let i = 0; i < EMAIL_DAILY_LIMIT; i++) assert.equal(await contactThrottle("promo", `198.51.100.${i}`, "pat@example.com", AT, r.store), "ok");
-    assert.equal(await contactThrottle("promo", "198.51.100.200", "PAT@example.com", AT, r.store), "limit");
-    const [siteKey] = contactThrottleSlots("promo", null, "x@example.com", AT);
-    assert.equal(r.counts.get(siteKey!.key), EMAIL_DAILY_LIMIT);
+    for (let i = 0; i < IP_DAILY_LIMIT; i++) {
+      assert.equal(await contactThrottle({ ...anon, ip: `2001:db8:1:2::${i + 1}`, email: `p${i}@example.com` }, AT, r.store, SECRET), "ok");
+    }
+    assert.equal(await contactThrottle({ ...anon, ip: "2001:db8:1:2:dead:beef::9", email: "new@example.com" }, AT, r.store, SECRET), "limit");
+    const [customerKey] = contactThrottleSlots(anon, AT, SECRET);
+    assert.equal(r.counts.get(customerKey!.key), IP_DAILY_LIMIT);
+    for (let i = 0; i < EMAIL_DAILY_LIMIT; i++) assert.equal(await contactThrottle({ ...anon, ip: `198.51.100.${i}` }, AT, r.store, SECRET), "ok");
+    assert.equal(await contactThrottle({ ...anon, ip: "198.51.100.200", email: "PAT@example.com" }, AT, r.store, SECRET), "limit");
+  });
+
+  it("signed-in visitors have their own allowance: anonymous use of their email doesn't lock them out", async () => {
+    const r = fakeRedis();
+    for (let i = 0; i < EMAIL_DAILY_LIMIT; i++) await contactThrottle({ ...anon, ip: `198.51.100.${i}` }, AT, r.store, SECRET);
+    assert.equal(await contactThrottle({ ...anon, ip: "198.51.100.99" }, AT, r.store, SECRET), "limit");
+    assert.equal(await contactThrottle({ ...anon, verified: true }, AT, r.store, SECRET), "ok");
+    const keys = (v: boolean) => contactThrottleSlots({ ...anon, verified: v }, AT, SECRET).map((s) => s.key);
+    assert.equal(keys(true).filter((k) => keys(false).includes(k)).length, 0);
   });
 
   it("a Redis error is 'error' and gives back what it took", async () => {
     const r = fakeRedis(1);
-    assert.equal(await contactThrottle("promo", "203.0.113.7", "pat@example.com", AT, r.store), "error");
+    assert.equal(await contactThrottle(anon, AT, r.store, SECRET), "error");
     assert.ok([...r.counts.values()].every((n) => n === 0));
   });
 
   it("release gives the slots back, never below zero", async () => {
     const r = fakeRedis();
-    assert.equal(await contactThrottle("promo", "203.0.113.7", "pat@example.com", AT, r.store), "ok");
-    await releaseContactThrottle("promo", "203.0.113.7", "pat@example.com", AT, r.store);
-    await releaseContactThrottle("promo", "203.0.113.7", "pat@example.com", AT, r.store);
+    assert.equal(await contactThrottle(anon, AT, r.store, SECRET), "ok");
+    await releaseContactThrottle(anon, AT, r.store, SECRET);
+    await releaseContactThrottle(anon, AT, r.store, SECRET);
     assert.ok([...r.counts.values()].every((n) => n === 0));
   });
 });
@@ -192,5 +226,50 @@ describe("contact messages are stored in the private users source, apart from He
     const first = all.find((m) => m.email === "sam@example.com")!;
     assert.equal(await writeContactStatus("acme", { id: first.id, site: "promo", status: "closed", at: "2027-03-04T10:00:00.000Z", by: "owner@example.com" }), "created");
     assert.equal(loadContactMessages("acme", { site: "promo" }).find((m) => m.id === first.id)!.status, "closed");
+
+    // The stored daily cap counts today's files of each site's month folder (missing folders: 0).
+    assert.equal(await countFilesWithPrefix("acme", ["config/contact/promo/2027-03", "config/contact/other/2027-03"], "20270302"), EMAIL_DAILY_LIMIT + 1);
+    assert.equal(await countFilesWithPrefix("acme", ["config/contact/promo/2027-03"], "20270303"), 0);
+    // The same email typed by a visitor doesn't use up the signed-in person's ids.
+    assert.equal((await writeContactMessage("acme", { ...base, verified: true })).result, "created");
+  });
+});
+
+describe("the stored daily cap reads a GitHub users source", () => {
+  let tmp: string;
+  const origCwd = process.cwd();
+  beforeEach(() => {
+    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "contact-gh-")));
+    process.chdir(tmp);
+    fs.mkdirSync(path.join(tmp, "config"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, "config/sources.yaml"),
+      "customers:\n  - id: acme\n    sources:\n      - repo: acme/users\n        id: users\n        enrollments:\n          tokenEnv: USERS_WRITE_TOKEN\n"
+    );
+  });
+  afterEach(() => {
+    process.chdir(origCwd);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  const deps = (routes: Record<string, number | unknown[]>) => ({
+    env: { USERS_WRITE_TOKEN: "t" },
+    fetch: (async (url: string) => {
+      const key = Object.keys(routes).find((k) => String(url).includes(k));
+      const r = key === undefined ? 404 : routes[key]!;
+      return typeof r === "number" ? new Response("{}", { status: r }) : new Response(JSON.stringify(r), { status: 200 });
+    }) as typeof fetch,
+  });
+
+  it("counts today's files, 0 for a missing folder, null when a listing fails", async () => {
+    const files = [
+      { type: "file", name: "20270302-aaaaaaaaaaaa-1.yaml" },
+      { type: "file", name: "20270302-bbbbbbbbbbbb-1.yaml" },
+      { type: "file", name: "20270301-aaaaaaaaaaaa-1.yaml" },
+    ];
+    const dirs = ["config/contact/promo/2027-03", "config/contact/other/2027-03"];
+    assert.equal(await countFilesWithPrefix("acme", dirs, "20270302", deps({ "contact/promo/2027-03": files })), 2);
+    assert.equal(await countFilesWithPrefix("acme", dirs, "20270302", deps({ "contact/promo/2027-03": files, "contact/other/2027-03": 500 })), null);
+    assert.equal(await countFilesWithPrefix("acme", dirs, "20270302", { ...deps({}), env: {} }), null);
   });
 });

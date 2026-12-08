@@ -72,6 +72,17 @@ describe("<ContactForm /> on site pages", () => {
     expect(await html("<ContactForm />", { preview: true })).toContain("[Contact form]");
   });
 
+  it("an expression offering is dropped like by the server: the form posts without one", async () => {
+    for (const src of ['<ContactForm offering={"investing-basics-next"} />', '<ContactForm {...{ offering: "investing-basics-next" }} />']) {
+      const out = await html(src);
+      expect(out).toContain('id="contact"');
+      expect(out).not.toContain('name="offering"');
+    }
+    const ok = await html('<ContactForm text="a -> b" offering="investing-basics-next" />');
+    expect(ok).toContain("a -&gt; b");
+    expect(ok).toContain('name="offering" value="investing-basics-next"');
+  });
+
   it("an offering of another customer is a content error", async () => {
     expect(await html('<ContactForm offering="theirs" />')).toContain('data-content-error="ContactForm"');
   });

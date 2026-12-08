@@ -57,7 +57,21 @@ Site pages can have a **Write to us** form (`<ContactForm />`, see [mdx-authorin
 **Who may write, and limits:**
 
 - Only from a page the visitor can read now: open (not a draft or scheduled page, even for the team), and not a private or group page they can't open. Checked on the server with the page's own visibility rules.
-- Same-origin posts only; a hidden honeypot field drops bots silently.
+- Only for a `<ContactForm>` the page really renders: the server reads the page's parsed MDX (the site's own remark/rehype plugins), so forms in code blocks or comments don't count. Only a plain `offering="…"` names a course; an expression such as `offering={"…"}` is dropped when the page renders, so that form has no course.
+- Same-origin posts only, bodies up to 16 KB; a hidden honeypot field drops bots silently.
 - Name up to 100 characters, message up to 4,000, no links.
-- With Upstash Redis: per UTC day, at most **3 messages per email**, **5 per IP address**, and **50 per site** from everyone together. Counted before any GitHub call or email; keys hold hashes, not addresses. Without Redis (or while it fails) only signed-in visitors can write; the 3-a-day per email still holds in the write-once files (ids 1–3 of the day).
+- **Redis limits** (Upstash), per UTC day, counted before the page is parsed and before any GitHub call or email. Signed-out visitors (a typed, unverified email) and signed-in ones (their verified account email) have **separate allowances**, so anonymous spam can't lock students out:
+
+  | | Signed out | Signed in |
+  |---|---|---|
+  | per email | 3 | 3 (counted apart from the same address typed by someone signed out) |
+  | per IP address (IPv4 whole, IPv6 by its /64) | 5 | — |
+  | per site | 30 | 100 |
+  | per customer, all its sites together | 50 | 200 |
+
+  Keys hold HMACs of emails and IP addresses, keyed with the server secret the referral signatures use (`REFERRAL_SECRET`, else the Clerk secret key), never the addresses. A refused or failed try is given back.
+- **Without Redis** (or without that secret) only signed-in visitors can write; signed-out ones see "Sign in to write to us". When Redis fails, signed-out visitors get "couldn't send"; signed-in ones go on to the stored cap.
+- **Stored cap, without Redis:** before writing, the platform counts today's stored messages in the users source (one listing of each site's month folder): at most **130 per site** and **250 per customer** a day, whoever sent them. That is the two Redis allowances added up, so with Redis it never binds. If the folders can't be listed, the message is refused ("couldn't send").
+- The per-email limit also holds in the files: ids 1–3 of the day, with a typed address hashed apart from a verified one.
 - Logs name only the site, page and message id, never an email, name, IP address or the message.
+- No CAPTCHA (Turnstile) yet.

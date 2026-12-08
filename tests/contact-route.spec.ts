@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdminsConfig } from "@/lib/admins";
-import { EMAIL_DAILY_LIMIT, IP_DAILY_LIMIT, SITE_DAILY_LIMIT } from "@/lib/contact";
+import { ANON_CUSTOMER_DAILY_LIMIT, ANON_SITE_DAILY_LIMIT, EMAIL_DAILY_LIMIT, IP_DAILY_LIMIT, STORED_CUSTOMER_DAILY_LIMIT, STORED_SITE_DAILY_LIMIT } from "@/lib/contact";
 import type { ThrottleStore } from "@/lib/contact-throttle";
 import { validateSiteContent } from "@/lib/sites";
 
@@ -19,6 +19,9 @@ const state = vi.hoisted(() => ({
   sendResult: "sent" as "sent" | "failed" | "disabled",
   sources: {} as Record<string, string>,
   noAdmins: false,
+  writeResult: "created" as "created" | "limit",
+  stored: { site: 0 as number | null, others: 0 as number | null },
+  countCalls: [] as string[][],
 }));
 
 const SITE = validateSiteContent({
@@ -35,15 +38,16 @@ const SITE = validateSiteContent({
 vi.mock("@/lib/site-viewer", () => ({ currentSiteViewer: async () => state.viewer }));
 vi.mock("@/lib/content-roots", async (orig) => ({
   ...(await orig<typeof import("@/lib/content-roots")>()),
-  customerOfSite: (s: string) => (s === "promo" ? "acme" : null),
+  customerOfSite: (s: string) => (s === "promo" || s === "promo2" ? "acme" : s === "elsewhere" ? "other" : null),
   customerOfOffering: (s: string) => (s === "course" ? "acme" : s === "theirs" ? "other" : null),
 }));
 vi.mock("@/lib/sites", async (orig) => ({
   ...(await orig<typeof import("@/lib/sites")>()),
   loadSite: (s: string) => {
-    if (s !== "promo") throw new Error("no site");
+    if (s !== "promo" && s !== "promo2") throw new Error("no site");
     return SITE;
   },
+  listSiteSlugs: () => ["elsewhere", "promo", "promo2"],
   loadSitePageSource: (_s: string, page: string) => {
     if (!(page in state.sources)) throw new Error("no page");
     return state.sources[page];
@@ -66,8 +70,13 @@ vi.mock("@/lib/admins", async (orig) => ({
 }));
 vi.mock("@/lib/enrollment-writer", () => ({
   enrollmentsWritable: () => state.writable,
+  countFilesWithPrefix: async (_customer: string, dirs: string[]) => {
+    state.countCalls.push(dirs);
+    return dirs.some((d) => d.startsWith("config/contact/promo/")) ? state.stored.site : state.stored.others;
+  },
   writeContactMessage: async (_customer: string, m: Record<string, unknown>) => {
     if (state.writeThrows) throw new Error("GitHub PUT failed (HTTP 500)");
+    if (state.writeResult === "limit") return { result: "limit" };
     state.writes.push(m);
     return { result: "created", message: { ...m, id: `20271201-0123456789ab-${state.writes.length}` } };
   },
@@ -130,6 +139,9 @@ beforeEach(() => {
     alerts: [],
     sendResult: "sent",
     noAdmins: false,
+    writeResult: "created",
+    stored: { site: 0, others: 0 },
+    countCalls: [],
     sources: {
       index: "# Promo\n\nОстались вопросы? [Напишите нам](#contact)\n\n<ContactForm />\n",
       course: '# Course\n\n<ContactForm offering="course" />\n',
@@ -140,7 +152,9 @@ beforeEach(() => {
     },
   });
   vi.spyOn(console, "error").mockImplementation(() => undefined);
+  vi.stubEnv("CLERK_SECRET_KEY", "sk_test_contact");
 });
+afterEach(() => vi.unstubAllEnvs());
 
 describe("POST /api/contact", () => {
   it("records the message and emails the site's owners, reply-to the visitor", async () => {
@@ -245,17 +259,103 @@ describe("POST /api/contact", () => {
     expect(await post(FIELDS)).toBe("ok");
   });
 
-  it("limits per email and per IP address a day", async () => {
+  it("anonymous: limits per email and per IP address (IPv6 by /64) a day", async () => {
     for (let i = 0; i < EMAIL_DAILY_LIMIT; i++) expect(await post(FIELDS, { ip: `198.51.100.${i}` })).toBe("ok");
     expect(await post({ ...FIELDS, email: "Visitor@Example.com" }, { ip: "198.51.100.99" })).toBe("limit");
-    for (let i = 0; i < IP_DAILY_LIMIT; i++) expect(await post({ ...FIELDS, email: `v${i}@example.com` }, { ip: "192.0.2.1" })).toBe("ok");
-    expect(await post({ ...FIELDS, email: "fresh@example.com" }, { ip: "192.0.2.1" })).toBe("limit");
-    expect(state.writes).toHaveLength(EMAIL_DAILY_LIMIT + IP_DAILY_LIMIT);
+    for (let i = 0; i < IP_DAILY_LIMIT; i++) expect(await post({ ...FIELDS, email: `v${i}@example.com` }, { ip: `2001:db8:7:7::${i + 1}` })).toBe("ok");
+    // Another address in the same /64 is the same visitor.
+    expect(await post({ ...FIELDS, email: "fresh@example.com" }, { ip: "2001:db8:7:7:abcd::1" })).toBe("limit");
+    expect(await post({ ...FIELDS, email: "fresh@example.com" }, { ip: "2001:db8:7:8::1" })).toBe("ok");
   });
 
-  it("caps a site's messages a day, from everyone together", async () => {
-    for (let i = 0; i < SITE_DAILY_LIMIT; i++) expect(await post({ ...FIELDS, email: `p${i}@example.com` }, { ip: `10.0.${i}.1` })).toBe("ok");
+  it("caps anonymous messages per site, and per customer across its sites", async () => {
+    for (let i = 0; i < ANON_SITE_DAILY_LIMIT; i++) expect(await post({ ...FIELDS, email: `p${i}@example.com` }, { ip: `10.0.${i}.1` })).toBe("ok");
     expect(await post({ ...FIELDS, email: "late@example.com" }, { ip: "10.9.9.9" })).toBe("limit");
+    // A second site of the same customer adds only up to the customer's cap, not another site's worth.
+    const second = ANON_CUSTOMER_DAILY_LIMIT - ANON_SITE_DAILY_LIMIT;
+    for (let i = 0; i < second; i++) expect(await post({ ...FIELDS, site: "promo2", email: `q${i}@example.com` }, { ip: `10.1.${i}.1` })).toBe("ok");
+    expect(await post({ ...FIELDS, site: "promo2", email: "later@example.com" }, { ip: "10.8.8.8" })).toBe("limit");
+  });
+
+  it("anonymous spam doesn't lock out signed-in visitors: they have their own allowance", async () => {
+    for (let i = 0; i < ANON_SITE_DAILY_LIMIT; i++) await post({ ...FIELDS, email: `p${i}@example.com` }, { ip: `10.0.${i}.1` });
+    // Including spam typed with the student's own address.
+    for (let i = 0; i < EMAIL_DAILY_LIMIT; i++) await post({ ...FIELDS, email: "student@example.com" }, { ip: `10.2.${i}.1` });
+    expect(await post({ ...FIELDS, email: "anon@example.com" }, { ip: "10.7.7.7" })).toBe("limit");
+    state.viewer = { email: "student@example.com", isTeam: false };
+    for (let i = 0; i < EMAIL_DAILY_LIMIT; i++) expect(await post(FIELDS, { ip: "10.7.7.7" })).toBe("ok");
+    expect(await post(FIELDS, { ip: "10.7.7.7" })).toBe("limit");
+  });
+
+  it("without a server secret to hash keys, anonymous visitors are asked to sign in", async () => {
+    vi.stubEnv("CLERK_SECRET_KEY", "");
+    vi.stubEnv("REFERRAL_SECRET", "");
+    expect(await post(FIELDS)).toBe("signin");
+    state.viewer = { email: "student@example.com", isTeam: false };
+    expect(await post(FIELDS)).toBe("ok");
+  });
+
+  it("the stored daily cap holds without Redis: per site and per customer", async () => {
+    state.store = null;
+    state.viewer = { email: "student@example.com", isTeam: false };
+    state.stored = { site: STORED_SITE_DAILY_LIMIT, others: 0 };
+    expect(await post(FIELDS)).toBe("limit");
+    state.stored = { site: 10, others: STORED_CUSTOMER_DAILY_LIMIT - 10 };
+    expect(await post(FIELDS)).toBe("limit");
+    // The customer's other sites are counted, never another customer's.
+    expect(state.countCalls.at(-1)).toEqual([`config/contact/promo2/${new Date().toISOString().slice(0, 7)}`]);
+    state.stored = { site: 10, others: STORED_CUSTOMER_DAILY_LIMIT - 11 };
+    expect(await post(FIELDS)).toBe("ok");
+    state.stored = { site: null, others: 0 };
+    expect(await post(FIELDS)).toBe("error");
+    expect(state.writes).toHaveLength(1);
+  });
+
+  it("the stored cap also holds when Redis fails for a signed-in visitor, and gives Redis slots back when it refuses", async () => {
+    state.viewer = { email: "student@example.com", isTeam: false };
+    state.store = fakeRedis({ fail: true }).store;
+    state.stored = { site: STORED_SITE_DAILY_LIMIT, others: 0 };
+    expect(await post(FIELDS)).toBe("limit");
+    const r = fakeRedis();
+    state.store = r.store;
+    expect(await post(FIELDS)).toBe("limit");
+    expect([...r.counts.values()].every((n) => n === 0)).toBe(true);
+  });
+
+  it("gives the Redis slots back when the email's ids for the day are all taken", async () => {
+    const r = fakeRedis();
+    state.store = r.store;
+    state.writeResult = "limit";
+    expect(await post(FIELDS)).toBe("limit");
+    expect([...r.counts.values()].every((n) => n === 0)).toBe(true);
+  });
+
+  it("refuses a body over 16 KB before reading it as a form", async () => {
+    const big = await POST(req({ ...FIELDS, message: "x".repeat(17 * 1024) }));
+    expect(big.status).toBe(413);
+    const lying = new NextRequest("https://site.test/api/contact", {
+      method: "POST",
+      body: "a".repeat(10),
+      headers: { origin: "https://site.test", "content-length": String(1024 * 1024), "content-type": "application/x-www-form-urlencoded" },
+    });
+    expect((await POST(lying)).status).toBe(413);
+    expect(state.writes).toHaveLength(0);
+  });
+
+  it("reads the page's forms from its parsed MDX, not a regex", async () => {
+    // Other props with ">" in them don't hide the offering.
+    state.sources.index = '<ContactForm text="a -> b" offering="course" />';
+    expect(await post({ ...FIELDS, offering: "course" })).toBe("ok");
+    // A form in a code fence or an MDX comment isn't a form.
+    state.sources.index = "```mdx\n<ContactForm />\n```\n\n{/* <ContactForm /> */}\n";
+    expect(await post(FIELDS)).toBe("unavailable");
+    // An expression prop isn't read: the form renders and posts without an offering.
+    state.sources.index = '<ContactForm offering={"course"} />';
+    expect(await post({ ...FIELDS, offering: "course" })).toBe("unavailable");
+    expect(await post(FIELDS)).toBe("ok");
+    state.sources.index = '<ContactForm {...{ offering: "course" }} />';
+    expect(await post({ ...FIELDS, offering: "course" })).toBe("unavailable");
+    expect(await post(FIELDS)).toBe("ok");
   });
 
   it("a failed record is an error and gives the day's tries back", async () => {

@@ -8,8 +8,8 @@
  *   config/contact-status/<site>/<id>/<ms>.yaml          each status change (new/answered/closed)
  *
  * Both are written once and never overwritten. The id is `<yyyymmdd>-<sha256(email)[0..12]>-<n>`
- * (the same shape as question ids), n from 1 to EMAIL_DAILY_LIMIT, so the per-email daily limit
- * holds in the files too. No email in any path or commit message.
+ * (the same shape as question ids; a typed address is hashed apart from a verified one), n from 1
+ * to EMAIL_DAILY_LIMIT, so the per-email daily limit holds in the files too. No email in any path or commit message.
  */
 import yaml from "yaml";
 import { assignmentGrantsSiteSlug, type AdminsConfig } from "@/lib/admins";
@@ -23,12 +23,28 @@ export { cleanMessage, MAX_MESSAGE };
 export const CONTACT_DIR = "config/contact";
 export const CONTACT_STATUS_DIR = "config/contact-status";
 
-/** Messages a day per email (also the number of ids a day, so the files hold it without Redis). */
+/**
+ * Daily limits (UTC day). Anonymous visitors (a typed, unverified email) and signed-in ones (their
+ * verified account email) have separate allowances, so anonymous spam can't lock students out.
+ * The Redis ones are checked first (lib/contact-throttle.ts); the stored ones hold without Redis.
+ */
+/** Messages a day per email, in each allowance (also the number of ids a day, so the files hold it). */
 export const EMAIL_DAILY_LIMIT = 3;
-/** Messages a day per IP address (Redis only). */
+/** Anonymous messages a day per IP address (IPv6: per /64). Redis. */
 export const IP_DAILY_LIMIT = 5;
-/** Messages a day per site, from everyone together (Redis only). */
-export const SITE_DAILY_LIMIT = 50;
+/** Anonymous messages a day per site, and per customer across all its sites. Redis. */
+export const ANON_SITE_DAILY_LIMIT = 30;
+export const ANON_CUSTOMER_DAILY_LIMIT = 50;
+/** Signed-in messages a day per site, and per customer across all its sites. Redis. */
+export const VERIFIED_SITE_DAILY_LIMIT = 100;
+export const VERIFIED_CUSTOMER_DAILY_LIMIT = 200;
+/**
+ * Stored messages a day (both kinds), per site and per customer, counted in the users source before
+ * writing: the cap that needs no Redis. Above the Redis caps added up, so with Redis it never binds.
+ */
+export const STORED_SITE_DAILY_LIMIT = ANON_SITE_DAILY_LIMIT + VERIFIED_SITE_DAILY_LIMIT;
+export const STORED_CUSTOMER_DAILY_LIMIT = ANON_CUSTOMER_DAILY_LIMIT + VERIFIED_CUSTOMER_DAILY_LIMIT;
+
 export { CONTACT_STATES, isContactState, MAX_EMAIL, MAX_NAME, type ContactState } from "@/lib/contact-shared";
 
 export type ContactMessage = {
@@ -69,13 +85,22 @@ export function cleanContactName(raw: unknown): { name?: string } | { error: "lo
   return { name };
 }
 
-/** The id for the n-th message of this email on this (UTC) day. */
-export function contactId(email: string, atIso: string, n: number): string {
-  return questionId(email, atIso, n);
+/**
+ * The id for the n-th message of this email on this (UTC) day. A typed (unverified) address gets
+ * other ids than the same verified one, so a stranger typing a student's email can't use up the
+ * student's ids for the day.
+ */
+export function contactId(email: string, atIso: string, n: number, verified: boolean): string {
+  return questionId(verified ? email : `unverified:${email}`, atIso, n);
+}
+
+/** The folder of one site's messages of one month (ids start with the day: yyyymmdd). */
+export function contactMonthDir(site: string, atIso: string): string {
+  return `${CONTACT_DIR}/${site}/${atIso.slice(0, 7)}`;
 }
 
 export function contactPath(m: Pick<ContactMessage, "site" | "id" | "at">): string {
-  return `${CONTACT_DIR}/${m.site}/${m.at.slice(0, 7)}/${m.id}.yaml`;
+  return `${contactMonthDir(m.site, m.at)}/${m.id}.yaml`;
 }
 
 export function contactStatusPath(e: Pick<ContactStatusEvent, "site" | "id" | "at">): string {
@@ -159,18 +184,11 @@ export function siteRecipients(admins: AdminsConfig, siteSlug: string): string[]
   return [...out].sort();
 }
 
-/**
- * The `offering` values of the `<ContactForm>` tags in a page's MDX (undefined for a form without
- * one). The server accepts a message only for a form the page really has, so a script can't pick
- * another course's team, or post for a page without a form.
- */
-export function contactFormsInSource(source: string): (string | undefined)[] {
-  const out: (string | undefined)[] = [];
-  for (const m of source.matchAll(/<ContactForm\b([^>]*)>/g)) {
-    const attr = /\boffering\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(m[1] ?? "");
-    out.push(attr ? (attr[1] ?? attr[2] ?? "").trim() || undefined : undefined);
-  }
-  return out;
+/** The page a form is on, from the submitted `site` and `page`, or null when they aren't slugs. */
+export function contactPagePath(site: unknown, page: unknown): string | null {
+  if (typeof site !== "string" || !isSafeSlug(site)) return null;
+  if (page === "index" || page === "" || page === undefined || page === null) return `/s/${site}`;
+  return typeof page === "string" && isSafeSlug(page) ? `/s/${site}/${page}` : null;
 }
 
 function escapeHtml(s: string): string {

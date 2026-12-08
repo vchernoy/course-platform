@@ -231,7 +231,7 @@ Simply put: returns earn further returns.
 <ContactForm offering="investing-basics-next" />
 ```
 
-- **`offering`** (optional): the course the questions are about. Its team gets them: the people Help sends "Something else" questions to (`help.other` in `offering.yaml`, default the owners). Without it, the site's owners get them. It must be a course of the same customer; another customer's course shows an error box (and `npm run check:content` reports it). When nobody matches, the customer's support address gets it.
+- **`offering`** (optional, a plain string: `offering={…}` is dropped like any expression prop): the course the questions are about. Its team gets them: the people Help sends "Something else" questions to (`help.other` in `offering.yaml`, default the owners). Without it, the site's owners get them. It must be a course of the same customer; another customer's course shows an error box (and `npm run check:content` reports it). When nobody matches, the customer's support address gets it.
 - **`title`**, **`text`**, **`button`** (optional): replace the form's heading, intro and button text.
 - **`lang`** (optional, `en` or `ru`): the form's own words. By default they follow the page's language (`language:` in `site.yaml`), so a Russian page gets a Russian form.
 - The form has `id="contact"`, so `[Write to us](#contact)` scrolls to it. Use it once per page.

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ContactFormClient } from "@/components/site/ContactFormClient";
 import { CONTACT_WORDS } from "@/components/site/contact-words";
 import { getCurrentUserEmail } from "@/lib/authz";
-import { contactPagePath } from "@/lib/contact-submit";
+import { contactPagePath } from "@/lib/contact";
 import { throttleStore } from "@/lib/contact-throttle";
 import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
