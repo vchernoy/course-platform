@@ -12,19 +12,42 @@ export async function POST(request: NextRequest) {
   const origin = request.headers.get("origin");
   if (origin && origin !== request.nextUrl.origin) return new NextResponse("Forbidden", { status: 403 });
   const form = await readSmallForm(request);
-  if (form === "too-large") return new NextResponse("Payload too large", { status: 413 });
+  const wantsJson = (request.headers.get("accept") ?? "").includes("application/json");
+  const back = (page: string, state: string) => NextResponse.redirect(new URL(`${page}?contact=${state}#contact`, request.nextUrl.origin), 303);
+  if (form === "too-large") {
+    // The form's script gets a plain 413. A post without JavaScript goes back to the page it came from
+    // (the same-origin Referer, when it is a site page; the body wasn't read) with "too long".
+    if (wantsJson) return new NextResponse("Payload too large", { status: 413 });
+    return back(refererPagePath(request) ?? "/", "long");
+  }
   if (!form) return new NextResponse("Bad request", { status: 400 });
 
   const state = await submitContactForm(form, { ip: clientIp(request), origin: request.nextUrl.origin });
 
-  if ((request.headers.get("accept") ?? "").includes("application/json")) return NextResponse.json({ state });
+  if (wantsJson) return NextResponse.json({ state });
   // Back to the page the form is on, built from the slugs (never a URL from the form).
-  const page = contactPagePath(form.get("site"), form.get("page")) ?? "/";
-  return NextResponse.redirect(new URL(`${page}?contact=${state}#contact`, request.nextUrl.origin), 303);
+  return back(contactPagePath(form.get("site"), form.get("page")) ?? "/", state);
 }
 
-/** Far above the form's own fields (name 100, message 4,000 characters, UTF-8 and form encoding). */
-const MAX_BODY_BYTES = 16 * 1024;
+/**
+ * Above the largest valid post. Without JavaScript the form is sent urlencoded, where each UTF-8 byte
+ * outside ASCII takes 3: a 4,000-character message is up to 36 KB (CJK, 9 bytes a character;
+ * Cyrillic 6, ~24 KB), a 100-character name under 1 KB, the other fields a few hundred bytes.
+ */
+const MAX_BODY_BYTES = 64 * 1024;
+
+/** The site page a request came from, by its same-origin Referer, rebuilt from the slugs; else null. */
+function refererPagePath(request: NextRequest): string | null {
+  let url: URL;
+  try {
+    url = new URL(request.headers.get("referer") ?? "");
+  } catch {
+    return null;
+  }
+  if (url.origin !== request.nextUrl.origin) return null;
+  const m = /^\/s\/([^/]+)(?:\/([^/]+))?\/?$/.exec(url.pathname);
+  return m ? contactPagePath(m[1], m[2] ?? "index") : null;
+}
 
 /**
  * The posted form, read only up to MAX_BODY_BYTES: a bigger Content-Length is refused before

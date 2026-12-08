@@ -58,7 +58,7 @@ Site pages can have a **Write to us** form (`<ContactForm />`, see [mdx-authorin
 
 - Only from a page the visitor can read now: open (not a draft or scheduled page, even for the team), and not a private or group page they can't open. Checked on the server with the page's own visibility rules.
 - Only for a `<ContactForm>` the page really renders: the server reads the page's parsed MDX (the site's own remark/rehype plugins), so forms in code blocks or comments don't count. Only a plain `offering="…"` names a course; an expression such as `offering={"…"}` is dropped when the page renders, so that form has no course.
-- Same-origin posts only, bodies up to 16 KB; a hidden honeypot field drops bots silently.
+- Same-origin posts only, bodies up to 64 KB (room for a 4,000-character message urlencoded in any script; a bigger post without JavaScript returns to the page with "too long"); a hidden honeypot field drops bots silently.
 - Name up to 100 characters, message up to 4,000, no links.
 - **Redis limits** (Upstash), per UTC day, counted before the page is parsed and before any GitHub call or email. Signed-out visitors (a typed, unverified email) and signed-in ones (their verified account email) have **separate allowances**, so anonymous spam can't lock students out:
 

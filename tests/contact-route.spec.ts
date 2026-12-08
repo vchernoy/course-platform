@@ -330,15 +330,60 @@ describe("POST /api/contact", () => {
     expect([...r.counts.values()].every((n) => n === 0)).toBe(true);
   });
 
-  it("refuses a body over 16 KB before reading it as a form", async () => {
-    const big = await POST(req({ ...FIELDS, message: "x".repeat(17 * 1024) }));
-    expect(big.status).toBe(413);
+  const urlencoded = (fields: Record<string, string>, headers: Record<string, string> = {}) => {
+    const body = new URLSearchParams(fields).toString();
+    return new NextRequest("https://site.test/api/contact", {
+      method: "POST",
+      body,
+      headers: { origin: "https://site.test", "content-type": "application/x-www-form-urlencoded", "content-length": String(Buffer.byteLength(body)), ...headers },
+    });
+  };
+
+  it("accepts the longest valid Russian post without JavaScript (urlencoded: 6 bytes a letter)", async () => {
+    const fields = { ...FIELDS, name: "Ж".repeat(100), message: "Ж".repeat(4000) };
+    const request = urlencoded(fields);
+    expect(Number(request.headers.get("content-length"))).toBeGreaterThan(24_000);
+    const r = await POST(request);
+    expect(r.status).toBe(303);
+    expect(r.headers.get("location")).toBe("https://site.test/s/promo?contact=ok#contact");
+    expect(state.writes[0]).toMatchObject({ name: "Ж".repeat(100), message: "Ж".repeat(4000) });
+    // Also the widest characters (CJK: 9 bytes a character urlencoded).
+    expect((await POST(urlencoded({ ...FIELDS, email: "cjk@example.com", message: "語".repeat(4000) }))).status).toBe(303);
+    expect(state.writes).toHaveLength(2);
+  });
+
+  it("refuses a body over 64 KB before reading it: 413 for the script, back to the page with \"too long\" without it", async () => {
+    const huge = { ...FIELDS, message: "Ж".repeat(11_000) }; // ~66 KB urlencoded
+    expect((await POST(urlencoded(huge, { accept: "application/json" }))).status).toBe(413);
+    const noJs = await POST(urlencoded(huge, { referer: "https://site.test/s/promo/course?x=1" }));
+    expect(noJs.status).toBe(303);
+    expect(noJs.headers.get("location")).toBe("https://site.test/s/promo/course?contact=long#contact");
+    // A foreign or odd Referer never becomes the redirect.
+    const foreign = await POST(urlencoded(huge, { referer: "https://evil.example.com/s/promo" }));
+    expect(foreign.headers.get("location")).toBe("https://site.test/?contact=long#contact");
+    const odd = await POST(urlencoded(huge, { referer: "https://site.test/s/..%2f..%2fevil/x" }));
+    expect(odd.headers.get("location")).toBe("https://site.test/?contact=long#contact");
+    // A lying Content-Length is refused without reading; a body without one stops at the cap.
     const lying = new NextRequest("https://site.test/api/contact", {
       method: "POST",
       body: "a".repeat(10),
-      headers: { origin: "https://site.test", "content-length": String(1024 * 1024), "content-type": "application/x-www-form-urlencoded" },
+      headers: { origin: "https://site.test", accept: "application/json", "content-length": String(1024 * 1024), "content-type": "application/x-www-form-urlencoded" },
     });
     expect((await POST(lying)).status).toBe(413);
+    const big = new TextEncoder().encode(new URLSearchParams(huge).toString());
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        for (let i = 0; i < big.length; i += 4096) c.enqueue(big.slice(i, i + 4096));
+        c.close();
+      },
+    });
+    const chunked = new NextRequest("https://site.test/api/contact", {
+      method: "POST",
+      body: stream,
+      headers: { origin: "https://site.test", accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
+      duplex: "half",
+    } as ConstructorParameters<typeof NextRequest>[1] & { duplex: "half" });
+    expect((await POST(chunked)).status).toBe(413);
     expect(state.writes).toHaveLength(0);
   });
 
