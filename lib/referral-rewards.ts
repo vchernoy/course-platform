@@ -4,13 +4,15 @@
  * The referrer of a paid purchase (`referredBy` on its enrollment record) earns the `rewards.referrer`
  * amount of config/referrals.yaml that applied on the day of that payment, at most what the buyer
  * paid. It is "holding" for `holdDays` (the refund window), then "due", until the owner pays it:
- * as cashback (a partial Stripe refund on a recent payment of the referrer's own) or by hand. Each
+ * as cashback (a partial Stripe refund on a recent payment of the referrer's own), as a credit for a
+ * later class (lib/credits.ts) or by hand. Each
  * payment is a write-once payout record, `config/referral-payouts/<referred checkout>.yaml`, so a
  * reward is paid once. A refunded purchase earns nothing ("void"); one refunded after its reward was
  * paid is flagged for the owner.
  */
 import type { EnrollmentRecord, RefundRecord } from "@/lib/enrollment-records";
 import type { RateStep, RewardRules } from "@/lib/referral-settings";
+import { isCreditId } from "@/lib/credits";
 import { isSafeSlug } from "@/lib/slug";
 
 export const REFERRAL_PAYOUTS_DIR = "config/referral-payouts";
@@ -35,16 +37,23 @@ export type ReferralPayout = {
   /** Minor units, in `currency`. */
   amount: number;
   currency: string;
-  /** "offset": nothing paid, the whole reward went against an earlier reward whose purchase was refunded. */
-  method: "cashback" | "manual" | "offset";
+  /**
+   * "credit": a credit for a later class (config/credits/<credit>.yaml) to the referrer's email.
+   * "offset": nothing paid, the whole reward went against an earlier reward whose purchase was refunded.
+   */
+  method: "cashback" | "manual" | "offset" | "credit";
   /** Minor units taken off this reward for earlier rewards whose purchases were refunded after payout. */
   offset?: number;
   /** ISO time it was paid (or marked paid). */
   paidAt: string;
   /** With cashback: the referrer's own checkout that was partly refunded, and the Stripe refund. */
   cashback?: { stripeSession: string; refund: string };
+  /** With credit: the id of the credit given (lib/credits.ts). */
+  credit?: string;
   source: "platform";
 };
+
+export const PAYOUT_METHODS: readonly ReferralPayout["method"][] = ["cashback", "manual", "offset", "credit"];
 
 export function referralPayoutPath(referredSession: string): string {
   if (!SESSION_RE.test(referredSession)) throw new Error(`unexpected checkout session id ${JSON.stringify(referredSession)}`);
@@ -70,7 +79,7 @@ export function validateReferralPayout(raw: unknown): ReferralPayout {
   if (!USER_ID.test(out.referrer)) throw new Error("referrer must be a user id");
   if (!Number.isInteger(out.amount) || out.amount < 0) throw new Error("amount must be a whole number of minor units");
   if (!/^[a-z]{3}$/.test(out.currency)) throw new Error("currency must be a 3-letter code");
-  if (out.method !== "cashback" && out.method !== "manual" && out.method !== "offset") throw new Error('method must be "cashback", "manual" or "offset"');
+  if (!PAYOUT_METHODS.includes(out.method)) throw new Error('method must be "cashback", "manual", "offset" or "credit"');
   if (r.offset !== undefined) {
     if (!Number.isInteger(r.offset) || (r.offset as number) < 0) throw new Error("offset must be a whole number of minor units");
     if ((r.offset as number) > 0) out.offset = r.offset as number;
@@ -87,6 +96,13 @@ export function validateReferralPayout(raw: unknown): ReferralPayout {
   } else if (r.cashback !== undefined) {
     throw new Error("cashback is only for method: cashback");
   }
+  if (out.method === "credit") {
+    if (typeof r.credit !== "string" || !isCreditId(r.credit)) throw new Error("credit needs the id of the credit given");
+    if (out.amount <= 0) throw new Error("a credit payout has an amount");
+    out.credit = r.credit;
+  } else if (r.credit !== undefined) {
+    throw new Error("credit is only for method: credit");
+  }
   return out;
 }
 
@@ -102,6 +118,7 @@ export function serializeReferralPayout(p: ReferralPayout): string {
     ...(p.offset ? [`offset: ${p.offset}`] : []),
     `paidAt: "${p.paidAt}"`,
     ...(p.cashback ? ["cashback:", `  stripeSession: ${p.cashback.stripeSession}`, `  refund: ${p.cashback.refund}`] : []),
+    ...(p.credit ? [`credit: ${p.credit}`] : []),
     "source: platform",
   ];
   return `${yaml.join("\n")}\n`;
@@ -231,6 +248,36 @@ export function rewardTotals(rows: readonly RewardRow[]): Record<Exclude<RewardS
     t[r.status][r.currency] = (t[r.status][r.currency] ?? 0) + r.amountMinor;
   }
   return t;
+}
+
+/**
+ * What the referrer sees on their Share page, per currency: paid (cashback or by hand), paid as a
+ * credit for their next class, due, and coming. Offsets (nothing paid) count as paid with amount 0.
+ */
+export function referrerRewardTotals(rows: readonly RewardRow[]): Record<"paid" | "credit" | "due" | "holding", Record<string, number>> {
+  const t = { paid: {} as Record<string, number>, credit: {} as Record<string, number>, due: {} as Record<string, number>, holding: {} as Record<string, number> };
+  for (const r of rows) {
+    if (r.status === "void") continue;
+    const k = r.status === "paid" && r.payout?.method === "credit" ? "credit" : r.status;
+    t[k][r.currency] = (t[k][r.currency] ?? 0) + r.amountMinor;
+  }
+  return t;
+}
+
+/**
+ * "$20 paid · $20 paid as credit for your next class · $40 due · $20 coming" (refunded purchases
+ * earn nothing and aren't listed), with `money` formatting one amount per currency.
+ */
+export function referrerRewardsText(rows: readonly RewardRow[], money: (byCurrency: Record<string, number>) => string): string {
+  const t = referrerRewardTotals(rows);
+  const has = (m: Record<string, number>) => Object.keys(m).length > 0;
+  const parts = [
+    has(t.paid) ? `${money(t.paid)} paid` : "",
+    has(t.credit) ? `${money(t.credit)} paid as credit for your next class` : "",
+    has(t.due) ? `${money(t.due)} due` : "",
+    has(t.holding) ? `${money(t.holding)} coming` : "",
+  ].filter(Boolean);
+  return parts.join(" · ") || "—";
 }
 
 /**

@@ -1,7 +1,11 @@
 /**
  * Referral attribution (#24), edge-safe (no Node APIs: middleware imports it).
  *
- * A click on `/p/<course>?ref=<code>` is kept per course with its first and last time. The browser
+ * A click on `/p/<course>?ref=<code>` is kept per course with its first and last time. A click on a
+ * course's sales page, `/s/<site>[/<page>]?ref=<code>&c=<course>`, is kept under the key
+ * `<site>/<page>:<course>`, signed like any click, so the course it was made for is fixed at the
+ * click. When clicks are read it counts only while that page is still exactly that course's sales
+ * page, open to anyone (lib/referral-sales-page.ts); otherwise it is dropped. The browser
  * keeps the codes in a cookie until the visitor signs in; then they move into the Clerk profile
  * (`privateMetadata.referrals`) with the referrer's verified user id instead of the code
  * (lib/referral-profile.ts). Which click counts (first or last) and for how long is a setting
@@ -20,8 +24,30 @@ const MAX_COURSES = 4;
 
 /** A click: the referral code, its time, and our signature over course, code and time. */
 export type Touch = { code: string; at: number; sig: string };
-/** One course's clicks in the cookie; `at` in seconds since the epoch. */
+/**
+ * One course's clicks in the cookie; `at` in seconds since the epoch. `offering` is the course slug,
+ * or a sales page key (salesPageKey) for clicks on a course's sales page, checked on the server.
+ */
 export type CookieEntry = { offering: string; first: Touch; last: Touch };
+
+/**
+ * The cookie key of a click on a course's sales page: `<site>/<page>:<course>` (never a course slug:
+ * those have no "/"). The course is part of the signed key: a click counts only for it.
+ */
+export function salesPageKey(site: string, page: string, offering: string): string {
+  return `${site}/${page}:${offering}`;
+}
+
+/** The site, page and course of a sales page key, or null for anything else (a course slug, a bad key). */
+export function parseSalesPageKey(key: string): { site: string; page: string; offering: string } | null {
+  const m = /^([^/:]+)\/([^/:]+):([^/:]+)$/.exec(key);
+  return m && isSafeSlug(m[1]!) && isSafeSlug(m[2]!) && isSafeSlug(m[3]!) ? { site: m[1]!, page: m[2]!, offering: m[3]! } : null;
+}
+
+/** A key clicks may be kept under: a course slug or a site page key. */
+function isClickKey(key: string): boolean {
+  return isSafeSlug(key) || parseSalesPageKey(key) !== null;
+}
 
 const SIG_RE = /^[A-Za-z0-9_-]{16}$/;
 const touchOk = (t: Touch) => REF_CODE_RE.test(t.code) && Number.isSafeInteger(t.at) && t.at > 0 && SIG_RE.test(t.sig);
@@ -65,7 +91,7 @@ export function parseRefCookie(value: string | undefined): CookieEntry[] {
   const out: CookieEntry[] = [];
   for (const part of value.split("!").slice(0, MAX_COURSES)) {
     const [offering, c1, a1, s1, c2, a2, s2] = part.split("~");
-    if (!offering || !isSafeSlug(offering) || out.some((e) => e.offering === offering)) continue;
+    if (!offering || !isClickKey(offering) || out.some((e) => e.offering === offering)) continue;
     const first = { code: c1 ?? "", at: Number(a1), sig: s1 ?? "" };
     const last = { code: c2 ?? "", at: Number(a2), sig: s2 ?? "" };
     if (touchOk(first) && touchOk(last)) out.push({ offering, first, last });
@@ -79,7 +105,7 @@ export function serializeRefCookie(entries: readonly CookieEntry[]): string {
 
 /** The cookie after a (signed) click: the first click on a course is kept, the last one replaced. */
 export function withClick(entries: readonly CookieEntry[], offering: string, touch: Touch): CookieEntry[] {
-  if (!isSafeSlug(offering) || !touchOk(touch)) return [...entries];
+  if (!isClickKey(offering) || !touchOk(touch)) return [...entries];
   const prev = entries.find((e) => e.offering === offering);
   const entry: CookieEntry = { offering, first: prev?.first ?? touch, last: touch };
   return [entry, ...entries.filter((e) => e.offering !== offering)].slice(0, MAX_COURSES);
@@ -89,6 +115,21 @@ export function withClick(entries: readonly CookieEntry[], offering: string, tou
 export function landingOffering(pathname: string): string | null {
   const m = /^\/p\/([^/]+)\/?$/.exec(pathname);
   return m && isSafeSlug(m[1]!) ? m[1]! : null;
+}
+
+/**
+ * The key a referral click on this path is kept under: the course of `/p/<course>`, or, on a site
+ * page (`/s/<site>`, its home page `index`, or `/s/<site>/<page>`) with the course it is for
+ * (`c=<course>`), the sales page key. Null for anything else, also a site page without `c`.
+ */
+export function referralLandingKey(pathname: string, course?: string | null): string | null {
+  const own = landingOffering(pathname);
+  if (own) return own;
+  const m = /^\/s\/([^/]+)(?:\/([^/]+))?\/?$/.exec(pathname);
+  if (!m || !course) return null;
+  const site = m[1]!;
+  const page = m[2] ?? "index";
+  return isSafeSlug(site) && isSafeSlug(page) && isSafeSlug(course) ? salesPageKey(site, page, course) : null;
 }
 
 /** In the profile: the referrer's user id instead of the code. */

@@ -9,10 +9,11 @@ import { requestOrigin } from "@/lib/request-origin";
 import { referralCode, referralReport, referralSecret, type ReferralRow } from "@/lib/referrals";
 import { loadReferralPayouts } from "@/lib/enrollment-records";
 import { offeringStartMs } from "@/lib/referral-payouts";
-import { rateNow, referralRewards, rewardTotals, type RewardRow } from "@/lib/referral-rewards";
+import { rateNow, referralRewards, referrerRewardsText } from "@/lib/referral-rewards";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { loadReferralSettings, mayShare } from "@/lib/referral-profile";
 import { rewardsFor, rulesFor, type ReferralSettings } from "@/lib/referral-settings";
+import { referralLinkHref } from "@/lib/referral-sales-page";
 import { coursesWithClicks, NO_STATS, readStats, statsStore, type LinkStats } from "@/lib/referral-stats";
 
 export const metadata: Metadata = { title: "Share a course", robots: { index: false, follow: false } };
@@ -20,17 +21,6 @@ export const metadata: Metadata = { title: "Share a course", robots: { index: fa
 function money(byCur: Record<string, number>): string {
   const parts = Object.entries(byCur).map(([cur, minor]) => formatMoney(minor / 100, cur));
   return parts.length ? parts.join(" + ") : "—";
-}
-
-/** "$20 paid · $40 due · $20 coming" (refunded purchases earn nothing and aren't listed). */
-function rewardsText(rows: readonly RewardRow[]): string {
-  const t = rewardTotals(rows);
-  const parts = [
-    Object.keys(t.paid).length ? `${money(t.paid)} paid` : "",
-    Object.keys(t.due).length ? `${money(t.due)} due` : "",
-    Object.keys(t.holding).length ? `${money(t.holding)} coming` : "",
-  ].filter(Boolean);
-  return parts.join(" · ") || "—";
 }
 
 /**
@@ -63,9 +53,10 @@ export default async function ReferralsPage() {
     try {
       const o = loadOffering(slug);
       // Listed publicly (not unlisted), released, and sold through platform checkout: the only flow
-      // that carries the referral to the payment.
+      // that carries the referral to the payment. A `salesPage` on a site only changes where the
+      // link points (referralLinkHref), not which courses get one.
       const listed = o.visibility === "public" && isPublicOfferingLanding(o) && offeringReleased(o);
-      return listed && o.enrollment?.status === "open" && o.enrollment.amount !== undefined ? [{ slug, title: o.title }] : [];
+      return listed && o.enrollment?.status === "open" && o.enrollment.amount !== undefined ? [{ slug, title: o.title, salesPage: o.salesPage }] : [];
     } catch {
       return [];
     }
@@ -89,13 +80,13 @@ export default async function ReferralsPage() {
   });
 
   const mine = new Map<string, ReferralRow>();
-  const myRewards = new Map<string, RewardRow[]>();
+  const myRewards = new Map<string, ReturnType<typeof referralRewards>>();
   for (const customer of listCustomerIds()) {
     const records = loadAllEnrollmentRecords(customer);
     for (const row of referralReport(records)) if (row.referrer === userId) mine.set(row.offering, row);
     const settings: ReferralSettings | null = records.some((x) => x.referredBy === userId) ? settingsFor(customer) : null;
     if (!settings) continue;
-    const rows: RewardRow[] = referralRewards(records, loadReferralPayouts(customer), (o) => rewardsFor(settings, o), undefined, offeringStartMs);
+    const rows = referralRewards(records, loadReferralPayouts(customer), (o) => rewardsFor(settings, o), undefined, offeringStartMs);
     for (const r of rows) {
       if (r.referrer === userId) myRewards.set(r.offering, [...(myRewards.get(r.offering) ?? []), r]);
     }
@@ -145,7 +136,7 @@ export default async function ReferralsPage() {
       ) : (
         <ul className="mt-6 space-y-4">
           {courses.map((c) => {
-            const link = `${origin}/p/${c.slug}?ref=${code}`;
+            const link = `${origin}${referralLinkHref(c.slug, c, code)}`;
             return (
               <li key={c.slug} className="rounded-lg border border-zinc-200 bg-white p-4">
                 <p className="font-medium text-zinc-900">{c.title}</p>
@@ -154,7 +145,7 @@ export default async function ReferralsPage() {
                   <p className="mt-1 text-xs text-zinc-600">
                     {c.friendGets > 0 ? `A new student who enrolls through your link gets ${formatMoney(c.friendGets / 100, c.currency)} off. ` : ""}
                     {c.referrerGets > 0
-                      ? `You get up to ${formatMoney(c.referrerGets / 100, c.currency)} for each, after the refund window: back onto your own payment, or paid to you.`
+                      ? `You get up to ${formatMoney(c.referrerGets / 100, c.currency)} for each, after the refund window: back onto your own payment, as credit for your next class, or paid to you.`
                       : ""}
                   </p>
                 ) : null}
@@ -195,7 +186,7 @@ export default async function ReferralsPage() {
                   <td className="py-2 pr-4">{st.signups}</td>
                   <td className="py-2 pr-4">{r?.paid ?? 0}</td>
                   <td className="py-2 pr-4">{r ? money(r.amountMinor) : "—"}</td>
-                  <td className="py-2">{rewardsText(myRewards.get(slug) ?? [])}</td>
+                  <td className="py-2">{referrerRewardsText(myRewards.get(slug) ?? [], money)}</td>
                 </tr>
               );
             })}
