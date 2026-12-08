@@ -92,6 +92,8 @@ export function StudentsTable({
   };
   // Unsubscribed from the old list on any row (e.g. their past-XL row), for the mailing CSV.
   const unsubscribed = useMemo(() => new Set(rows.filter((r) => r.unsubscribed).map((r) => r.email)), [rows]);
+  const nameByEmail = useMemo(() => new Map(rows.flatMap((r) => (r.name ? [[r.email, r.name] as const] : []))), [rows]);
+  const withName = (email: string) => (nameByEmail.get(email) ? `${nameByEmail.get(email)} · ${email}` : email);
   const rowsByEmail = useMemo(() => {
     const m = new Map<string, RosterRow[]>();
     for (const r of rows) m.set(r.email, [...(m.get(r.email) ?? []), r]);
@@ -279,13 +281,13 @@ export function StudentsTable({
                 <td className="px-3 py-2 text-xs text-zinc-700">
                   {r.householdOf ? (
                     <div>
-                      member of <span className="text-zinc-900">{r.householdOf}</span>
+                      member of <span className="text-zinc-900">{withName(r.householdOf)}</span>
                       {r.relation ? ` (${r.relation})` : ""}
                     </div>
                   ) : null}
                   {r.members.map((m) => (
                     <div key={m.email}>
-                      + {m.email} ({m.relation})
+                      + {withName(m.email)} ({m.relation})
                     </div>
                   ))}
                 </td>

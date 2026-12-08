@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { Person } from "@/components/admin/Person";
+import { loadPersonNames } from "@/lib/person-names";
 import type { Metadata } from "next";
 import { forbidden } from "next/navigation";
 import { isCustomerOwnerFromConfig, loadAdminsForCustomer } from "@/lib/admins";
@@ -30,7 +32,7 @@ export default async function AdminGroupsPage() {
       const records = loadEnrollmentRecords(customer);
       const manual = manualStudentRows(customer);
       const households = loadHouseholds(customer);
-      return { customer, groups: groups.map((g) => ({ g, members: groupMembers(g, records, manual, undefined, households) })) };
+      return { customer, names: loadPersonNames(customer), groups: groups.map((g) => ({ g, members: groupMembers(g, records, manual, undefined, households) })) };
     } catch (e) {
       return { customer, error: e instanceof Error ? e.message : String(e) };
     }
@@ -71,7 +73,7 @@ export default async function AdminGroupsPage() {
                     <tbody>
                       {[...people].map(([e, why]) => (
                         <tr key={e} className="border-t border-zinc-200">
-                          <td className="py-1.5 pr-4">{e}</td>
+                          <td className="py-1.5 pr-4"><Person email={e} names={s.names} /></td>
                           <td className="py-1.5 text-zinc-700">{why.map((m) => `${VIA[m.via]}${m.offering ? ` ${m.offering}` : ""}${m.until ? ` (until ${m.until})` : ""}`).join("; ")}</td>
                         </tr>
                       ))}
