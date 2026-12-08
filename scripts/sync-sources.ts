@@ -161,4 +161,4 @@ if (configProblems.length) {
   console.error(`[content-sources] ${configProblems.length} config file(s) have mistakes; stopping the build. Fix them in the users repo.`);
   process.exit(1);
 }
-log("config files checked: admins, students, discounts, referrals.");
+log("config files checked: admins, students, discounts, referrals, groups; offering salesPage links.");

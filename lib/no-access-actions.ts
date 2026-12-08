@@ -3,11 +3,12 @@
 import { auth } from "@clerk/nextjs/server";
 import { canViewOffering, getCurrentUserEmail } from "@/lib/authz";
 import { PLATFORM_SUPPORT_EMAIL } from "@/lib/brand";
-import { customerOfOffering } from "@/lib/content-roots";
-import { offeringNextStep, type OfferingNextStep } from "@/lib/no-access";
-import { loadOffering } from "@/lib/offerings";
+import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
+import { offeringNextStepWithSalesPage, type OfferingNextStep } from "@/lib/no-access";
+import { loadOffering, type OfferingSalesPage } from "@/lib/offerings";
 import { platformPaymentsReady } from "@/lib/payments-ready";
 import { fallbackRecipient } from "@/lib/question-email";
+import { loadSitePageForViewer, sitePageSourceOrNull } from "@/lib/site-page-load";
 import { isSafeSlug } from "@/lib/slug";
 
 export type NoAccessHelp = {
@@ -20,7 +21,7 @@ export type NoAccessHelp = {
 /**
  * For the 403 page of a course (app/forbidden.tsx, which gets no route params): the next step it
  * may offer the signed-in viewer. Says only what the course's public page (`/p/<slug>`) already
- * shows anyone; for a missing, private, draft or not-yet-open course, the same answer as for none.
+ * shows anyone, or a site page (`salesPage`) the viewer may read anyway; for a missing, private, draft or not-yet-open course, the same answer as for none.
  * Signed-in viewers who can't open the course only.
  */
 export async function offeringNoAccessHelp(offeringSlug: unknown): Promise<NoAccessHelp> {
@@ -32,7 +33,12 @@ export async function offeringNoAccessHelp(offeringSlug: unknown): Promise<NoAcc
   if (await canViewOffering(await getCurrentUserEmail(), offeringSlug)) return none;
   let nextStep: OfferingNextStep | null;
   try {
-    nextStep = offeringNextStep(offeringSlug, loadOffering(offeringSlug), platformPaymentsReady(offeringSlug));
+    nextStep = await offeringNextStepWithSalesPage(
+      offeringSlug,
+      loadOffering(offeringSlug),
+      platformPaymentsReady(offeringSlug),
+      (sp) => salesPageReadable(offeringSlug, sp)
+    );
   } catch {
     return none;
   }
@@ -45,4 +51,21 @@ export async function offeringNoAccessHelp(offeringSlug: unknown): Promise<NoAcc
     contact = PLATFORM_SUPPORT_EMAIL;
   }
   return { nextStep, contact };
+}
+
+/**
+ * Whether the viewer may read the offering's sales page now, decided by the site page route's own
+ * check (loadSitePageForViewer: draft, opensAt, visibility, sharedWith) and not locked for them by
+ * `access` (members, groups). The site must be the offering's customer's.
+ */
+async function salesPageReadable(offeringSlug: string, sp: OfferingSalesPage): Promise<boolean> {
+  try {
+    const customer = customerOfOffering(offeringSlug);
+    if (!customer || customerOfSite(sp.site) !== customer) return false;
+    const hit = await loadSitePageForViewer(sp.site, sp.page);
+    if (!hit || hit.view.locked) return false;
+    return sitePageSourceOrNull(sp.site, sp.page) !== null;
+  } catch {
+    return false;
+  }
 }

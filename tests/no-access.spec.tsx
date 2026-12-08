@@ -9,6 +9,10 @@ const state = vi.hoisted(() => ({
   customer: "acme" as string | null,
   replyTo: "help@example.com",
   canView: false,
+  sites: {} as Record<string, unknown>,
+  siteCustomer: "acme" as string | null,
+  siteTeam: false,
+  memberOf: new Set<string>(),
 }));
 
 vi.mock("@clerk/nextjs/server", () => ({ auth: async () => ({ userId: state.userId }) }));
@@ -27,7 +31,26 @@ vi.mock("@/lib/authz", () => ({
   canViewOffering: async () => state.canView,
 }));
 vi.mock("@/lib/payments-ready", () => ({ platformPaymentsReady: () => state.paymentsReady }));
-vi.mock("@/lib/content-roots", () => ({ customerOfOffering: () => state.customer }));
+vi.mock("@/lib/content-roots", () => ({ customerOfOffering: () => state.customer, customerOfSite: () => state.siteCustomer }));
+// The site page route's real check (lib/site-page-load.ts, lib/site-access.ts) runs on these sites.
+vi.mock("@/lib/sites", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/sites")>();
+  return {
+    ...real,
+    loadSite: (slug: string) => {
+      if (!(slug in state.sites)) throw new Error("Site not found");
+      return real.validateSiteContent(state.sites[slug]);
+    },
+    loadSitePageSource: () => "# Sales page\n",
+  };
+});
+vi.mock("@/lib/site-viewer", () => ({
+  currentSiteViewer: async () => (state.userId ? { email: "student@example.com", isTeam: state.siteTeam } : { isTeam: false }),
+}));
+vi.mock("@/lib/user-groups", () => ({
+  loadGroupsForCustomer: () => ({ alumni: { id: "alumni", title: "Alumni", paidFor: [], emails: [] } }),
+  emailGroups: () => state.memberOf,
+}));
 vi.mock("@/lib/question-email", () => ({ fallbackRecipient: () => state.replyTo }));
 
 import { offeringNoAccessHelp } from "@/lib/no-access-actions";
@@ -46,6 +69,19 @@ beforeEach(() => {
   state.paymentsReady = true;
   state.customer = "acme";
   state.canView = false;
+  state.siteCustomer = "acme";
+  state.siteTeam = false;
+  state.memberOf = new Set();
+  const nav = [{ title: "Home", page: "index" }];
+  state.sites = {
+    shop: { title: "Shop", visibility: "unlisted", navigation: nav, pages: { buy: { visibility: "unlisted" } } },
+    pubsite: { title: "Pub", visibility: "public", navigation: nav },
+    draftsite: { title: "Draft", visibility: "public", draft: true, navigation: nav },
+    privsite: { title: "Private", visibility: "private", sharedWith: ["someone@example.com"], navigation: nav },
+    groupsite: { title: "Group", visibility: "public", access: "group:alumni", navigation: nav },
+    draftpage: { title: "DP", visibility: "public", navigation: nav, pages: { buy: { draft: true } } },
+    soonsite: { title: "Soon", visibility: "public", opensAt: "2999-01-01", navigation: nav },
+  };
   state.offerings = {
     open: course({ visibility: "public", enrollment: PAID }),
     unlisted: course({ visibility: "unlisted", enrollment: PAID }),
@@ -57,7 +93,21 @@ beforeEach(() => {
     waitlist: course({ visibility: "public", enrollment: { status: "waitlist" } }),
     link: course({ visibility: "public", enrollment: { status: "open", paymentUrl: "https://pay.example.com/x" } }),
     noenroll: course({ visibility: "public" }),
+    // The real case: an unlisted course on a waitlist, sold through an unlisted site's home page.
+    "via-site": course({ visibility: "unlisted", enrollment: { status: "waitlist" }, salesPage: { site: "shop", page: "index" } }),
+    "via-site-open": course({ visibility: "unlisted", enrollment: PAID, salesPage: { site: "shop", page: "buy" } }),
+    "via-site-private": course({ visibility: "private", enrollment: PAID, salesPage: { site: "pubsite", page: "index" } }),
   };
+  const sold = (site: string, page = "index", extra: Partial<OfferingMeta> = {}) =>
+    course({ visibility: "private", enrollment: PAID, salesPage: { site, page }, ...extra });
+  state.offerings["via-draft-site"] = sold("draftsite");
+  state.offerings["via-priv-site"] = sold("privsite");
+  state.offerings["via-group-site"] = sold("groupsite");
+  state.offerings["via-draft-page"] = sold("draftpage", "buy");
+  state.offerings["via-soon-site"] = sold("soonsite");
+  state.offerings["via-missing-site"] = sold("nosuchsite");
+  state.offerings["via-draft-page-with-landing"] = sold("draftpage", "buy", { visibility: "public" });
+  state.offerings["draft-via-site"] = sold("pubsite", "index", { draft: true });
 });
 
 describe("no-access page: next step for a course", () => {
@@ -118,6 +168,44 @@ describe("no-access page: next step for a course", () => {
     expect(offeringSlugFromPath("/admin/offerings/spring-2027")).toBeNull();
     expect(offeringSlugFromPath("/offerings/%E0%A4%A")).toBeNull();
     expect(offeringSlugFromPath(null)).toBeNull();
+  });
+});
+
+describe("no-access page: salesPage on a site", () => {
+  it("a site page this viewer may read is linked instead of /p", async () => {
+    expect(await offeringNoAccessHelp("via-site")).toEqual({ nextStep: { href: "/s/shop", enrollmentOpen: false }, contact: "help@example.com" });
+    expect((await offeringNoAccessHelp("via-site-open")).nextStep).toEqual({ href: "/s/shop/buy", enrollmentOpen: true });
+  });
+
+  it("a private course sold through a public site: linked, but checkout is off, so not 'open for enrollment'", async () => {
+    expect((await offeringNoAccessHelp("via-site-private")).nextStep).toEqual({ href: "/s/pubsite", enrollmentOpen: false });
+  });
+
+  it("a draft, scheduled, private or group-only sales page, or a missing site: no link", async () => {
+    for (const slug of ["via-draft-site", "via-priv-site", "via-group-site", "via-draft-page", "via-soon-site", "via-missing-site"]) {
+      expect(await offeringNoAccessHelp(slug), slug).toEqual({ nextStep: null, contact: "support@activepress.app" });
+    }
+  });
+
+  it("a hidden sales page falls back to the /p rule", async () => {
+    expect((await offeringNoAccessHelp("via-draft-page-with-landing")).nextStep).toEqual({ href: "/p/via-draft-page-with-landing", enrollmentOpen: true });
+  });
+
+  it("the viewer's own rights decide: a group member, or the site's team, may read it", async () => {
+    state.memberOf = new Set(["alumni"]);
+    expect((await offeringNoAccessHelp("via-group-site")).nextStep?.href).toBe("/s/groupsite");
+    state.memberOf = new Set();
+    state.siteTeam = true;
+    expect((await offeringNoAccessHelp("via-draft-site")).nextStep?.href).toBe("/s/draftsite");
+  });
+
+  it("another customer's site, or a draft course, is never linked", async () => {
+    state.siteCustomer = "other";
+    expect((await offeringNoAccessHelp("via-site-private")).nextStep).toBeNull();
+    // An unlisted course still has its own /p page to fall back to.
+    expect((await offeringNoAccessHelp("via-site")).nextStep?.href).toBe("/p/via-site");
+    state.siteCustomer = "acme";
+    expect((await offeringNoAccessHelp("draft-via-site")).nextStep).toBeNull();
   });
 });
 

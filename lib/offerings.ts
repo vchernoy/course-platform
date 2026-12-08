@@ -100,7 +100,15 @@ export type OfferingMeta = {
   telegram?: { chatId: string };
   /** Who gets questions from the Help page, per topic (lib/questions.ts). Default: the owners. */
   help?: HelpRouting;
+  /**
+   * The course's sales page when it is a site page rather than `/p/<slug>` (`salesPage: { site,
+   * page }`, page defaults to `index`). The 403 page of the course links to it for people who may
+   * open it (lib/no-access-actions.ts). Checked at build time: lib/config-check.ts.
+   */
+  salesPage?: OfferingSalesPage;
 };
+
+export type OfferingSalesPage = { site: string; page: string };
 
 /** Alias kept so existing components can import `CourseMeta` without renaming files. */
 export type CourseMeta = OfferingMeta;
@@ -236,6 +244,15 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
     if (!t || typeof t !== "object" || Array.isArray(t) || !parseTelegramChatId(t.chatId)) {
       throw new Error(prefix('"telegram" must be { chatId: -100… } (the group id the bot posts when it is made an admin)'));
     }
+  }
+  if (o.salesPage !== undefined) {
+    const sp = o.salesPage as Record<string, unknown> | null;
+    const bad = () => new Error(prefix('"salesPage" must be { site: <site slug>, page: <page slug> } (page defaults to index)'));
+    if (!sp || typeof sp !== "object" || Array.isArray(sp)) throw bad();
+    if (Object.keys(sp).some((k) => k !== "site" && k !== "page")) throw bad();
+    const site = typeof sp.site === "string" ? sp.site.trim() : "";
+    const page = sp.page === undefined ? "index" : typeof sp.page === "string" ? sp.page.trim() : "";
+    if (!isSafeSlug(site) || (page !== "index" && !isSafeSlug(page))) throw bad();
   }
   if ("liveReminders" in o && o.liveReminders !== undefined && typeof o.liveReminders !== "boolean") {
     throw new Error(prefix('"liveReminders" must be true or false'));
@@ -399,6 +416,10 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
   if (release.draft) out.draft = true;
   if (release.opensAt) out.opensAt = release.opensAt;
   if (o.telegram !== undefined) out.telegram = { chatId: parseTelegramChatId((o.telegram as Record<string, unknown>).chatId)! };
+  if (o.salesPage !== undefined) {
+    const sp = o.salesPage as Record<string, unknown>;
+    out.salesPage = { site: String(sp.site).trim(), page: typeof sp.page === "string" ? sp.page.trim() : "index" };
+  }
   if (typeof o.visibility === "string" && VISIBILITIES.has(o.visibility.trim() as OfferingVisibility)) {
     out.visibility = o.visibility.trim() as OfferingVisibility;
   }

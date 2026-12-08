@@ -60,6 +60,27 @@ describe("build-time config check (lib/config-check.ts)", () => {
     assert.deepEqual(checkCustomerConfig("acme"), []);
   });
 
+  it("an offering's salesPage must name an existing page of a site of the same customer", () => {
+    put("config/sources.yaml", "customers:\n  - id: acme\n    sources:\n      - dir: acme-users\n  - id: other\n    sources:\n      - dir: other-content\n");
+    const offering = (salesPage: string) =>
+      `title: C\nformat: course\nmodules:\n  - slug: m1\n    title: M1\n    lessons:\n      - slug: l1\n        title: L1\n${salesPage}`;
+    put("acme-users/content/sites/shop/site.yaml", "title: Shop\nvisibility: unlisted\nnavigation:\n  - title: Home\n    page: index\n");
+    put("acme-users/content/sites/shop/pages/index.mdx", "# Shop\n");
+    put("other-content/content/sites/theirs/site.yaml", "title: Theirs\nvisibility: public\nnavigation: []\n");
+    put("other-content/content/sites/theirs/pages/index.mdx", "# Theirs\n");
+    put("acme-users/content/offerings/c/offering.yaml", offering("salesPage: { site: shop }\n"));
+    assert.deepEqual(checkCustomerConfig("acme"), []);
+
+    put("acme-users/content/offerings/c/offering.yaml", offering("salesPage: { site: nosuch }\n"));
+    assert.deepEqual(checkCustomerConfig("acme"), ["acme offering.yaml: c: salesPage: site nosuch not found"]);
+
+    put("acme-users/content/offerings/c/offering.yaml", offering("salesPage: { site: shop, page: buy }\n"));
+    assert.deepEqual(checkCustomerConfig("acme"), ["acme offering.yaml: c: salesPage: site shop has no page buy"]);
+
+    put("acme-users/content/offerings/c/offering.yaml", offering("salesPage: { site: theirs }\n"));
+    assert.deepEqual(checkCustomerConfig("acme"), ["acme offering.yaml: c: salesPage: site theirs belongs to another customer"]);
+  });
+
   it("a group member may share a course they never bought here", () => {
     put("acme-users/config/discounts.yaml", "groups:\n  alumni:\n    file: groups/alumni.yaml\ndiscounts: []\n");
     put("acme-users/config/groups/alumni.yaml", "- Alum@Example.com\n");

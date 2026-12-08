@@ -5,8 +5,12 @@
  * breaks course and checkout pages. Checked here, a mistake stops the build with a clear message,
  * and Vercel keeps serving the last good deploy.
  */
+import fs from "node:fs";
 import path from "node:path";
 import { loadAdminsForCustomer } from "@/lib/admins";
+import { customerOfSite, listCollectionSlugs } from "@/lib/content-roots";
+import { loadOffering } from "@/lib/offerings";
+import { loadSite, sitePageFilePath } from "@/lib/sites";
 import { loadDiscountsForCustomer } from "@/lib/discounts-load";
 import { loadReferralSettings } from "@/lib/referral-profile";
 import { loadManualStudentsForCustomer } from "@/lib/students";
@@ -24,7 +28,51 @@ const CHECKS: { file: string; load: (customer: string) => unknown }[] = [
   { file: "referrals.yaml", load: loadReferralSettings },
   { file: "groups.yaml", load: loadGroupsForCustomer },
   { file: "referrals.yaml", load: referralGroupsExist },
+  { file: "offering.yaml", load: salesPagesExist },
 ];
+
+/**
+ * `salesPage` of each of the customer's offerings must name an existing page of an existing site
+ * of the same customer (a typo would silently drop the link from the course's 403 page; another
+ * customer's site must never be named).
+ */
+export function salesPagesExist(customer: string): void {
+  const problems: string[] = [];
+  for (const slug of listCollectionSlugs("offerings", customer)) {
+    let salesPage;
+    try {
+      salesPage = loadOffering(slug).salesPage;
+    } catch {
+      continue; // an invalid offering.yaml is reported by the content check
+    }
+    if (!salesPage) continue;
+    const { site, page } = salesPage;
+    const where = `${slug}: salesPage`;
+    let owner: string | null;
+    try {
+      owner = customerOfSite(site);
+    } catch (e) {
+      problems.push(`${where}: ${e instanceof Error ? e.message : String(e)}`);
+      continue;
+    }
+    if (!owner) {
+      problems.push(`${where}: site ${site} not found`);
+      continue;
+    }
+    if (owner !== customer) {
+      problems.push(`${where}: site ${site} belongs to another customer`);
+      continue;
+    }
+    try {
+      loadSite(site);
+    } catch (e) {
+      problems.push(`${where}: site ${site} is invalid (${e instanceof Error ? e.message : String(e)})`);
+      continue;
+    }
+    if (!fs.existsSync(sitePageFilePath(site, page))) problems.push(`${where}: site ${site} has no page ${page}`);
+  }
+  if (problems.length) throw new Error(problems.join("; "));
+}
 
 /** shareGroups / notNewGroups of referrals.yaml must name groups of discounts.yaml (a typo would silently match nobody). */
 export function referralGroupsExist(customer: string): void {
