@@ -1,6 +1,8 @@
 import { decideHouseholdAction } from "@/lib/household-actions";
 import { RELATION_LABEL, RELATIONS } from "@/lib/household";
 import type { PaidRow } from "@/lib/enrollments-report";
+import type { PersonNames } from "@/lib/person-names";
+import { Person } from "@/components/admin/Person";
 
 function Act({ offering, session, email, kind, label, tone = "plain" }: { offering: string; session: string; email: string; kind: string; label: string; tone?: "plain" | "ok" | "warn" }) {
   const cls = tone === "ok" ? "border-emerald-300 text-emerald-900" : tone === "warn" ? "border-amber-300 text-amber-900" : "border-zinc-300 text-zinc-700";
@@ -18,7 +20,7 @@ function Act({ offering, session, email, kind, label, tone = "plain" }: { offeri
 }
 
 /** Household members of one payment (#96) on the enrollments page: approve, decline, remove, add. */
-export function AdminHousehold({ offering, row, seats }: { offering: string; row: PaidRow; seats: number }) {
+export function AdminHousehold({ offering, row, seats, names = new Map() }: { offering: string; row: PaidRow; seats: number; names?: PersonNames }) {
   const { members, pending, declined } = row.household;
   const active = row.status !== "refunded";
   const free = seats - members.length;
@@ -27,13 +29,13 @@ export function AdminHousehold({ offering, row, seats }: { offering: string; row
     <div className="mt-2 space-y-1 border-l-2 border-zinc-200 pl-3 text-xs" data-household-admin>
       {members.map((m) => (
         <div key={m.email}>
-          <span className="text-zinc-900">{m.email}</span> · {RELATION_LABEL[m.relation]} · <span className="text-emerald-700">member</span>
+          <Person email={m.email} names={names} className="text-zinc-900" /> · {RELATION_LABEL[m.relation]} · <span className="text-emerald-700">member</span>
           {active ? <Act offering={offering} session={row.stripeSession} email={m.email} kind="remove" label="Remove" tone="warn" /> : null}
         </div>
       ))}
       {pending.map((p) => (
         <div key={p.email}>
-          <span className="text-zinc-900">{p.email}</span> · {RELATION_LABEL[p.relation]} · <span className="text-amber-700">asked {p.requestedAt.slice(0, 10)}</span>
+          <Person email={p.email} names={names} className="text-zinc-900" /> · {RELATION_LABEL[p.relation]} · <span className="text-amber-700">asked {p.requestedAt.slice(0, 10)}</span>
           {active ? (
             <>
               <Act offering={offering} session={row.stripeSession} email={p.email} kind="approve" label="Approve" tone="ok" />
@@ -44,7 +46,7 @@ export function AdminHousehold({ offering, row, seats }: { offering: string; row
       ))}
       {declined.map((d) => (
         <div key={d.email} className="text-zinc-500">
-          {d.email} · {RELATION_LABEL[d.relation]} · declined {d.decidedAt?.slice(0, 10)}
+          <Person email={d.email} names={names} /> · {RELATION_LABEL[d.relation]} · declined {d.decidedAt?.slice(0, 10)}
         </div>
       ))}
       {active && free > 0 ? (
@@ -81,7 +83,7 @@ export type HostedHouseholdView = { key: string; host: string; hostAccess: strin
  * Households of students who didn't pay through the site (hand-added, credit, students.yaml), and the
  * form that adds a household member to any student by email (a payer's goes to their payment).
  */
-export function AdminHostedHouseholds({ offering, households, seats }: { offering: string; households: readonly HostedHouseholdView[]; seats: number }) {
+export function AdminHostedHouseholds({ offering, households, seats, names = new Map() }: { offering: string; households: readonly HostedHouseholdView[]; seats: number; names?: PersonNames }) {
   return (
     <div className="mt-4 text-sm" data-hosted-households>
       <h3 className="font-medium text-zinc-900">Add a household member to any student</h3>
@@ -115,11 +117,11 @@ export function AdminHostedHouseholds({ offering, households, seats }: { offerin
         <ul className="mt-3 space-y-2">
           {households.map((h) => (
             <li key={h.key} className="text-xs">
-              <span className="text-zinc-900">{h.host}</span> · <span className="text-zinc-600">{h.hostAccess}</span>
+              <Person email={h.host} names={names} className="text-zinc-900" /> · <span className="text-zinc-600">{h.hostAccess}</span>
               <div className="mt-1 space-y-1 border-l-2 border-zinc-200 pl-3">
                 {h.members.map((m) => (
                   <div key={m.email}>
-                    <span className="text-zinc-900">{m.email}</span> · {RELATION_LABEL[m.relation]} · <span className="text-emerald-700">member since {m.approvedAt.slice(0, 10)}</span>
+                    <Person email={m.email} names={names} className="text-zinc-900" /> · {RELATION_LABEL[m.relation]} · <span className="text-emerald-700">member since {m.approvedAt.slice(0, 10)}</span>
                     <Act offering={offering} session={h.key} email={m.email} kind="remove" label="Remove" tone="warn" />
                   </div>
                 ))}

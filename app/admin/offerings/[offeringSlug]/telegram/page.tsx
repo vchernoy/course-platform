@@ -5,6 +5,8 @@ import { canAdminConnectTelegramBot, canAdminSeeEnrollments } from "@/lib/admin-
 import { getCurrentUserEmail } from "@/lib/authz";
 import { PLATFORM_URL } from "@/lib/brand";
 import { customerOfOffering } from "@/lib/content-roots";
+import { Person } from "@/components/admin/Person";
+import { loadPersonNames } from "@/lib/person-names";
 import { loadOffering } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
 import { loadStudentsForCustomer, normalizeEmail, studentAllowsOffering, todayUtc } from "@/lib/students";
@@ -71,6 +73,7 @@ export default async function AdminTelegramPage({ params, searchParams }: Props)
 
   const today = todayUtc();
   const students = loadStudentsForCustomer(customer);
+  const names = loadPersonNames(customer);
   const withAccess = [...new Set(students.students.filter((s) => studentAllowsOffering(students, s.email, offeringSlug, today)).map((s) => normalizeEmail(s.email)))].sort();
   let linked: Awaited<ReturnType<typeof linkedUsers>> = [];
   let listError = false;
@@ -147,7 +150,7 @@ export default async function AdminTelegramPage({ params, searchParams }: Props)
             {inGroup.map((u) => (
               <li key={u.id} className="flex flex-wrap justify-between gap-2 px-3 py-2">
                 <span className="text-zinc-900">{u.telegram?.username ? `@${u.telegram.username}` : `id ${u.telegram?.id}`}</span>
-                <span className="text-zinc-600">{u.email ?? "no email"}</span>
+                {u.email ? <Person email={u.email} names={names} className="text-zinc-600" /> : <span className="text-zinc-600">no email</span>}
               </li>
             ))}
           </ul>
@@ -162,7 +165,7 @@ export default async function AdminTelegramPage({ params, searchParams }: Props)
           <ul className="mt-3 divide-y divide-zinc-100 rounded-xl border border-zinc-200 bg-white text-sm" data-telegram-not-joined>
             {notJoined.map((e) => (
               <li key={e} className="flex justify-between gap-2 px-3 py-2">
-                <span className="text-zinc-900">{e}</span>
+                <Person email={e} names={names} className="text-zinc-900" />
                 <span className="text-zinc-500">{linkedEmails.has(e) ? "Telegram linked, not joined" : "not linked"}</span>
               </li>
             ))}

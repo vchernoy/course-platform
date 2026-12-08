@@ -4,6 +4,7 @@ import { forbidden, notFound } from "next/navigation";
 import { canAdminMutateOffering } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
+import { loadPersonNames, nameOf } from "@/lib/person-names";
 import { MailtoLink } from "@/components/MailtoLink";
 import { ContactMessageList } from "@/components/admin/ContactMessageList";
 import { loadContactMessages, loadQuestions } from "@/lib/enrollment-records";
@@ -38,6 +39,7 @@ export default async function AdminQuestionsPage({ params, searchParams }: Props
   if (!customer) notFound();
   const sp = await searchParams;
   const all = loadQuestions(customer, offeringSlug);
+  const names = loadPersonNames(customer);
   const showAll = sp.show === "all";
   const shown = showAll ? all : all.filter((q) => q.status === "new");
   const titleOf = new Map(getOrderedLessons(offering).map((l) => [l.lessonSlug, l.title]));
@@ -101,6 +103,7 @@ export default async function AdminQuestionsPage({ params, searchParams }: Props
                 ) : null}
               </div>
               <p className="mt-2 font-medium text-zinc-900">
+                {nameOf(names, q.email) ? `${nameOf(names, q.email)} · ` : ""}
                 <MailtoLink email={q.email} className="underline-offset-2 hover:underline" />
               </p>
               <p className="mt-2 whitespace-pre-wrap text-zinc-800">{q.message}</p>

@@ -5,6 +5,9 @@ import { forbidden, notFound } from "next/navigation";
 import { canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
+import { Person } from "@/components/admin/Person";
+import { personNames } from "@/lib/person-names";
+import { loadPastStudents } from "@/lib/past-students";
 import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
 import { formatMoney, loadOffering } from "@/lib/offerings";
 import { referralReport, REFERRAL_HOLD_DAYS, type ReferralRow } from "@/lib/referrals";
@@ -85,10 +88,18 @@ export default async function AdminReferralsPage({ params, searchParams }: Props
   const referrers = [...new Set([...paidRows.keys(), ...stats.keys(), ...rewards.map((r) => r.referrer)])];
 
   const emails = new Map<string, string>();
+  const names = personNames(records, loadPastStudents(customer));
   if (referrers.length) {
     try {
       const { data } = await (await clerkClient()).users.getUserList({ userId: referrers, limit: 500 });
-      for (const u of data) if (u.primaryEmailAddress) emails.set(u.id, u.primaryEmailAddress.emailAddress);
+      for (const u of data) {
+        if (!u.primaryEmailAddress) continue;
+        const email = u.primaryEmailAddress.emailAddress;
+        emails.set(u.id, email);
+        // A name from their account when no payment gave one.
+        const name = [u.firstName, u.lastName].filter(Boolean).join(" ").trim();
+        if (name && !names.has(normalizeEmail(email))) names.set(normalizeEmail(email), name);
+      }
     } catch {
       // Clerk unreachable: show the user ids.
     }
@@ -151,7 +162,7 @@ export default async function AdminReferralsPage({ params, searchParams }: Props
               {rows.map(({ id, email, st, paid }) => (
                 <tr key={id} className="border-t border-zinc-200 align-top">
                   <td className="py-2 pr-4">
-                    {email ?? id}
+                    {email ? <Person email={email} names={names} /> : id}
                     {disabled(email) ? <span className="ml-1 text-xs text-red-700">(disabled)</span> : null}
                   </td>
                   <td className="py-2 pr-4">{st.clicks}</td>
@@ -177,6 +188,7 @@ export default async function AdminReferralsPage({ params, searchParams }: Props
         rewards={rewards}
         rewardRules={rewardRules}
         emails={emails}
+        names={names}
         writable={writable}
         notice={sp.paid ? rewardNoticeText(sp) : null}
         currency={offering.enrollment?.currency ?? "usd"}

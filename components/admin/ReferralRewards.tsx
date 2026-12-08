@@ -2,6 +2,8 @@ import { formatMoney } from "@/lib/offerings";
 import { rateNow, type RewardRow } from "@/lib/referral-rewards";
 import type { RewardRules } from "@/lib/referral-settings";
 import { payDueCashbacksAction, payDueCreditsAction, payReferralRewardAction } from "@/lib/referral-reward-actions";
+import { Person } from "@/components/admin/Person";
+import type { PersonNames } from "@/lib/person-names";
 
 /** What the ?paid= result of a payout (lib/referral-reward-actions.ts) says. */
 const PAID_MESSAGES: Record<string, string> = {
@@ -72,12 +74,14 @@ export function ReferralRewardsSection(props: {
   rewards: RewardRow[];
   rewardRules: RewardRules | null;
   emails: Map<string, string>;
+  /** Names by normalized email (lib/person-names.ts). */
+  names?: PersonNames;
   writable: boolean;
   notice: string | null;
   currency: string;
   noCashback: ReadonlySet<string>;
 }) {
-  const { offeringSlug, rewards, rewardRules, emails, writable, notice, currency, noCashback } = props;
+  const { offeringSlug, rewards, rewardRules, emails, names = new Map(), writable, notice, currency, noCashback } = props;
   const cur = (minor: number, c: string) => formatMoney(minor / 100, c);
   const referrerNow = rewardRules ? rateNow(rewardRules.referrer) : 0;
   const referredNow = rewardRules ? rateNow(rewardRules.referred) : 0;
@@ -136,7 +140,7 @@ export function ReferralRewardsSection(props: {
                   const creditFirst = noCashback.has(r.referredSession);
                   return (
                     <tr key={r.referredSession} className="border-t border-zinc-200 align-top" data-reward={r.referredSession}>
-                      <td className="py-2 pr-4">{emails.get(r.referrer) ?? r.referrer}</td>
+                      <td className="py-2 pr-4">{emails.get(r.referrer) ? <Person email={emails.get(r.referrer)!} names={names} /> : r.referrer}</td>
                       <td className="py-2 pr-4">{r.referredPaidAt.slice(0, 10)}</td>
                       <td className="py-2 pr-4">
                         {cur(r.amountMinor, r.currency)}
