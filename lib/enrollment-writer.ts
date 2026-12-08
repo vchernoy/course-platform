@@ -387,6 +387,41 @@ export async function referralPayoutRecorded(customer: string, referredSession: 
   throw new Error(`GitHub: could not check ${source.repo} (HTTP ${res.status})`);
 }
 
+/**
+ * A credit as it is in the enrollments source now (a fresh look, like referralPayoutRecorded), or
+ * null when there is no such file. Used to find a credit given for a referral reward whose payout
+ * record wasn't written, so the reward isn't paid a second time (lib/referral-payouts.ts).
+ */
+export async function creditInSource(customer: string, creditId: string, deps: WriteDeps = {}): Promise<Credit | null> {
+  const text = await enrollmentsFileText(customer, creditPath(creditId), deps);
+  return text === null ? null : validateCredit(yaml.parse(text));
+}
+
+async function enrollmentsFileText(customer: string, relative: string, deps: WriteDeps): Promise<string | null> {
+  const projectRoot = deps.projectRoot ?? process.cwd();
+  const source = enrollmentsSource(customer, projectRoot);
+  if (!source) throw new Error(`customer ${customer} has no source with "enrollments:" in sources.yaml`);
+  if (source.type === "dir") {
+    const file = path.join(/*turbopackIgnore: true*/ sourceRootDir(projectRoot, customer, source), relative);
+    try {
+      if (!fs.lstatSync(/*turbopackIgnore: true*/ file).isFile()) return null;
+    } catch {
+      return null;
+    }
+    return fs.readFileSync(/*turbopackIgnore: true*/ file, "utf8");
+  }
+  const env = deps.env ?? process.env;
+  const tokenEnv = source.enrollments?.tokenEnv;
+  const token = tokenEnv ? env[tokenEnv]?.trim() : undefined;
+  if (!token) throw new Error(`enrollments token ${tokenEnv ?? "(none)"} is not set`);
+  const repoPath = source.path ? `${source.path}/${relative}` : relative;
+  const url = `https://api.github.com/repos/${source.repo}/contents/${repoPath.split("/").map(encodeURIComponent).join("/")}${source.ref ? `?ref=${encodeURIComponent(source.ref)}` : ""}`;
+  const res = await (deps.fetch ?? fetch)(url, { headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github.raw+json", "user-agent": "course-platform" } });
+  if (res.status === 200) return res.text();
+  if (res.status === 404) return null;
+  throw new Error(`GitHub: could not read ${source.repo} (HTTP ${res.status})`);
+}
+
 async function writeNewFile(customer: string, relative: string, body: string, message: string, deps: WriteDeps): Promise<"created" | "exists"> {
   const projectRoot = deps.projectRoot ?? process.cwd();
   const source = enrollmentsSource(customer, projectRoot);
