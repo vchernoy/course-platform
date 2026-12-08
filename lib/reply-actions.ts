@@ -11,7 +11,7 @@ import { countFilesWithPrefix, enrollmentsWritable, writeContactStatus, writeQue
 import { pushLive } from "@/lib/live-store";
 import { loadOffering } from "@/lib/offerings";
 import { fallbackRecipient, sendQuestionEmail } from "@/lib/question-email";
-import { questionThrottle, releaseQuestionThrottle, throttleStore } from "@/lib/question-throttle";
+import { questionThrottleState, releaseQuestionThrottle } from "@/lib/question-throttle";
 import { cleanMessage, DAILY_LIMIT, helpRecipients, isQuestionId } from "@/lib/questions";
 import { cleanTeamReply, composeContactReplyEmail, composeReplyNotification, composeStudentReplyEmail, replyThreadDir, type Reply, type ReplyKind } from "@/lib/replies";
 import { requestOrigin } from "@/lib/request-origin";
@@ -80,7 +80,8 @@ export async function replyToQuestionAction(formData: FormData): Promise<void> {
   const at = new Date().toISOString();
   const reply = await record(customer, "question", { parent: id, scope: slug, from: "team", by: email, message: cleaned.message, at });
   if (!reply) done("error");
-  if (q.status !== "answered") await markQuestion(customer, { id, offering: slug, status: "answered", at, by: email });
+  // Always recorded: the status shown here may be a stale snapshot (no Redis), and the newest event wins.
+  await markQuestion(customer, { id, offering: slug, status: "answered", at, by: email });
   const mail = composeReplyNotification({ offering: slug, offeringTitle, questionId: id, siteOrigin: await requestOrigin() });
   const sent = await sendQuestionEmail(customer, { ...mail, to: [q.email], replyTo: welcomeSender(customer).replyTo });
   done(sent === "sent" ? "sent" : sent === "disabled" ? "nomail" : "unsent");
@@ -117,7 +118,8 @@ export async function replyToContactAction(formData: FormData): Promise<void> {
   const at = new Date().toISOString();
   const reply = await record(customer, "contact", { parent: id, scope: site, from: "team", by: email, message: cleaned.message, at });
   if (!reply) done("error");
-  if (message.status !== "answered") {
+  // Always recorded: the status shown here may be a stale snapshot (no Redis), and the newest event wins.
+  {
     const event = { id, site, status: "answered" as const, at, by: email };
     try {
       await writeContactStatus(customer, event);
@@ -164,9 +166,11 @@ export async function studentReplyAction(formData: FormData): Promise<void> {
 
   const at = new Date().toISOString();
   // Counted with the day's questions, before any GitHub call (lib/question-throttle.ts). Without
-  // Redis, a cheap cap from the files: at most DAILY_LIMIT replies a day in one conversation.
-  if ((await questionThrottle(slug, email, at)) === "limit") back("limit");
-  if (!throttleStore()) {
+  // Redis, or when Redis fails, a cheap cap from the files: at most DAILY_LIMIT replies a day in one
+  // conversation (reply ids are timestamps, so nothing else bounds them).
+  const counted = await questionThrottleState(slug, email, at);
+  if (counted === "limit") back("limit");
+  if (counted === "unavailable") {
     const today = await countFilesWithPrefix(customer, [replyThreadDir("question", slug, id)], at.slice(0, 10).replace(/-/g, ""));
     if (today !== null && today >= DAILY_LIMIT) back("limit");
   }
@@ -175,7 +179,7 @@ export async function studentReplyAction(formData: FormData): Promise<void> {
     await releaseQuestionThrottle(slug, email, at);
     back("error");
   }
-  if (q.status !== "new") await markQuestion(customer, { id, offering: slug, status: "new", at, by: "student" });
+  await markQuestion(customer, { id, offering: slug, status: "new", at, by: "student" });
 
   const to = helpRecipients(offering.help, loadAdminsForCustomer(customer), slug, q.topic);
   const mail = composeStudentReplyEmail(q, reply, { offeringTitle: offering.title, siteOrigin: await requestOrigin() });

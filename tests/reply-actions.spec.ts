@@ -13,7 +13,7 @@ const state = vi.hoisted(() => ({
   canView: true,
   writable: true,
   writeThrows: false,
-  throttle: "ok" as "ok" | "limit",
+  throttle: "ok" as "ok" | "limit" | "unavailable",
   sendResult: "sent" as "sent" | "failed" | "disabled",
   questions: [] as Record<string, unknown>[],
   contacts: [] as Record<string, unknown>[],
@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
   statuses: [] as Record<string, unknown>[],
   mails: [] as { to: readonly string[]; replyTo: string; subject: string; text: string; html: string }[],
   released: 0,
+  storedToday: 0,
 }));
 
 vi.mock("next/navigation", () => ({
@@ -40,7 +41,7 @@ vi.mock("@/lib/content-roots", () => ({
 }));
 vi.mock("@/lib/enrollment-writer", () => ({
   enrollmentsWritable: () => state.writable,
-  countFilesWithPrefix: async () => 0,
+  countFilesWithPrefix: async () => state.storedToday,
   writeReply: async (_c: string, kind: string, r: Record<string, unknown>) => {
     if (state.writeThrows) throw new Error("GitHub refused the record (HTTP 500)");
     const reply = { ...r, id: "20270303T091500123Z-1" };
@@ -64,9 +65,8 @@ vi.mock("@/lib/question-email", () => ({
   fallbackRecipient: () => "support@example.com",
 }));
 vi.mock("@/lib/question-throttle", () => ({
-  questionThrottle: async () => state.throttle,
+  questionThrottleState: async () => state.throttle,
   releaseQuestionThrottle: async () => void state.released++,
-  throttleStore: () => ({}),
 }));
 vi.mock("@/lib/alerts", () => ({ sendAlert: async () => undefined }));
 vi.mock("@/lib/request-origin", () => ({ requestOrigin: async () => "https://site.example" }));
@@ -96,6 +96,7 @@ beforeEach(() => {
     statuses: [],
     mails: [],
     released: 0,
+    storedToday: 0,
   });
 });
 
@@ -144,7 +145,8 @@ describe("team reply on a Help question", () => {
     state.questions = [{ id: QID, offering: "course", topic: "material", email: "pat@example.com", message: "Why?", at: "2027-03-02T10:00:00.000Z", status: "answered" }];
     state.sendResult = "failed";
     expect(await reply()).toContain("reply=unsent");
-    expect(state.log).toEqual(["write question", "live help:r"]); // already answered: no new status
+    // Recorded again even when the shown status is already "answered": it may be a stale snapshot.
+    expect(state.log).toEqual(["write question", "live help:r", "live help:st"]);
   });
 });
 
@@ -196,6 +198,11 @@ describe("a student's reply on the Help page", () => {
     state.questions = [{ ...state.questions[0], status: "answered" }];
     expect(await reply()).toBe(back("ok"));
     expect(state.log).toEqual(["write question", "live help:r", "live help:st"]);
+    // Shown as "new" (maybe a stale snapshot): the reopening is still recorded.
+    state.log = [];
+    state.questions = [{ ...state.questions[0], status: "new" }];
+    expect(await reply()).toBe(back("ok"));
+    expect(state.log).toEqual(["write question", "live help:r", "live help:st"]);
     expect(state.replies[0]).toEqual({ parent: QID, scope: "course", from: "student", message: "Still stuck on step 2", at: expect.any(String), id: "20270303T091500123Z-1" });
     expect(state.statuses[0]).toMatchObject({ status: "new", by: "student" });
     const mail = state.mails[0]!;
@@ -209,8 +216,15 @@ describe("a student's reply on the Help page", () => {
     expect(await reply("see https://evil.example")).toBe(back("links"));
     state.throttle = "limit";
     expect(await reply()).toBe(back("limit"));
-    state.throttle = "ok";
+    // Redis missing or failing: the stored cap of the conversation applies.
+    state.throttle = "unavailable";
+    state.storedToday = 10;
+    expect(await reply()).toBe(back("limit"));
+    state.storedToday = 9;
     state.questions = [{ ...state.questions[0], status: "closed" }];
+    expect(await reply()).toBe(back("closed"));
+    state.throttle = "ok";
+    state.storedToday = 10; // with Redis counting, the files aren't listed
     expect(await reply()).toBe(back("closed"));
     expect(state.log).toEqual([]);
     state.questions = [{ ...state.questions[0], status: "new" }];

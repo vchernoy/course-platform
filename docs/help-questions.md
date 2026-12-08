@@ -68,7 +68,8 @@ Files in the users source reach the site with the next deploy (about 15 minutes)
 
 - Only people who can open the course can ask.
 - At most **10 questions a day** per person per course. The limit holds without reading anything first: the day's ids are numbered 1–10 and each file is created only if it doesn't exist.
-- A student's replies count against the same 10 a day (with Redis). Without Redis, at most 10 files a day in one conversation (one listing of its folder).
+- A student's replies count against the same 10 a day (with Redis). Without Redis, or when Redis fails, at most 10 files a day in one conversation (one listing of its folder): reply ids are timestamps, so nothing else would bound them.
+- Every reply records its status event (answered for a team reply, new for a student reply), even when the status shown looks the same: without Redis that status can be an old snapshot, and the newest event wins.
 - No links or attachments.
 
 ## Site contact form ("Write to us")
