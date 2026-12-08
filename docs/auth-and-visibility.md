@@ -99,6 +99,7 @@ Every check runs on the server, in the page or server action itself, and is scop
 | `content.publish`: publish a draft (local) | ✓ | — | — | `canAdminPublishOffering` |
 | `enrollment.read`: enrollments, payments, household, Telegram setup | ✓ | — | — | `canAdminSeeEnrollments` |
 | Help questions inbox, self-test results | ✓ | ✓ | — | `canAdminMutateOffering` |
+| Site contact-form messages (`/admin/sites/<site>/messages`) | ✓ | ✓ | — | `canAdminMutateSite` (a course's team also sees and marks the messages about its course) |
 
 Sites work the same way with `canAdminAccessSite`, `canAdminMutateSite` and `canAdminPublishSite`. A `platform` assignment grants every offering and site of that customer, with its role.
 

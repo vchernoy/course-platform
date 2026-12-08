@@ -47,7 +47,7 @@ export default async function SiteIndexPage({ params }: Props) {
     );
   }
 
-  const content = await compileSitePageMdx({ siteSlug, source });
+  const content = await compileSitePageMdx({ siteSlug, source, pageSlug: "index", language: sitePageLanguage(hit.site, "index") });
 
   return (
     <article className="lesson-mdx" lang={sitePageLanguage(hit.site, "index")}>

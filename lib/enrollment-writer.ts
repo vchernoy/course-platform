@@ -23,6 +23,16 @@ import {
   type Question,
   type QuestionStatusEvent,
 } from "@/lib/questions";
+import {
+  contactId,
+  contactPath,
+  contactStatusPath,
+  EMAIL_DAILY_LIMIT as CONTACT_EMAIL_DAILY_LIMIT,
+  serializeContactMessage,
+  serializeContactStatus,
+  type ContactMessage,
+  type ContactStatusEvent,
+} from "@/lib/contact";
 import { creditEnrollmentPath, creditPath, serializeCredit, serializeCreditEnrollment, validateCredit, validateCreditEnrollment, type Credit, type CreditEnrollment } from "@/lib/credits";
 import { referralPayoutPath, serializeReferralPayout, validateReferralPayout, type ReferralPayout } from "@/lib/referral-rewards";
 import { enrollmentsSource, sourceRootDir, type SourceSpec } from "@/lib/sources";
@@ -239,6 +249,30 @@ async function takenGitHubFiles(customer: string, dir: string, deps: WriteDeps):
 /** Records a status change of a question (new / answered / closed). */
 export async function writeQuestionStatus(customer: string, e: QuestionStatusEvent, deps: WriteDeps = {}): Promise<"created" | "exists"> {
   return writeNewFile(customer, questionStatusPath(e), serializeQuestionStatus(e), `Question ${e.id} ${e.status}`, deps);
+}
+
+/**
+ * Writes a site contact-form message (lib/contact.ts) under the first free id of today, like
+ * writeQuestion: "limit" when all of this email's ids for today are taken.
+ */
+export async function writeContactMessage(
+  customer: string,
+  m: Omit<ContactMessage, "id">,
+  deps: WriteDeps = {}
+): Promise<{ result: "created"; message: ContactMessage } | { result: "limit" }> {
+  const taken = await takenGitHubFiles(customer, path.posix.dirname(contactPath({ ...m, id: "x" })), deps);
+  for (let n = 1; n <= CONTACT_EMAIL_DAILY_LIMIT; n++) {
+    const message: ContactMessage = { ...m, id: contactId(m.email, m.at, n) };
+    if (taken.has(`${message.id}.yaml`)) continue;
+    const body = serializeContactMessage(message);
+    if ((await writeNewFile(customer, contactPath(message), body, `Contact message on ${m.site}`, deps)) === "created") return { result: "created", message };
+  }
+  return { result: "limit" };
+}
+
+/** Records a status change of a contact-form message (new / answered / closed). */
+export async function writeContactStatus(customer: string, e: ContactStatusEvent, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  return writeNewFile(customer, contactStatusPath(e), serializeContactStatus(e), `Contact message ${e.id} ${e.status}`, deps);
 }
 
 type WriteDeps = { fetch?: Fetch; env?: Record<string, string | undefined>; projectRoot?: string };

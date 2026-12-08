@@ -62,7 +62,7 @@ export default async function SitePage({ params }: Props) {
     );
   }
 
-  const content = await compileSitePageMdx({ siteSlug, source });
+  const content = await compileSitePageMdx({ siteSlug, source, pageSlug: pageSlug, language: sitePageLanguage(hit.site, pageSlug) });
 
   return (
     <article className="lesson-mdx" lang={sitePageLanguage(hit.site, pageSlug)}>

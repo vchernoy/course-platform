@@ -39,3 +39,25 @@ New questions and status changes appear after the next deploy (about 15 minutes)
 - Only people who can open the course can ask.
 - At most **10 questions a day** per person per course. The limit holds without reading anything first: the day's ids are numbered 1–10 and each file is created only if it doesn't exist.
 - No links or attachments.
+
+## Site contact form ("Write to us")
+
+Site pages can have a **Write to us** form (`<ContactForm />`, see [mdx-authoring.md](mdx-authoring.md#contact-form-site-pages)) for visitors who are not enrolled. Its messages are a separate kind from Help questions, so the team can tell them apart:
+
+1. **Recorded** in the same private users source, in their own folders:
+   - `config/contact/<site>/<yyyy-mm>/<id>.yaml`: the message, with `site`, `page`, the form's `offering` (if any), the optional `name`, `email`, `verified` (true when the visitor was signed in, so the email is their verified account address; false when they typed it), `message` and `at`;
+   - `config/contact-status/<site>/<id>/<ms>.yaml`: each status change.
+   Written once, never overwritten; no email in paths or commit messages.
+2. **Emailed** through Resend, like Help questions, to the course team only, with **reply-to set to the visitor**. Nothing is ever sent to the address a visitor typed, so the form can't be used to email strangers. The email says whether the address was verified.
+
+**Who gets it:** with `<ContactForm offering="<slug>" />`, the people Help routes "Something else" (`other`) questions to for that offering (`help.other` in `offering.yaml`, default the owners). Without `offering`, the site's owners in `admins.yaml`. When nobody matches, the customer's reply-to address. The offering is taken from the page's MDX, not from the visitor: the server accepts a message only for a form that page has.
+
+**Inbox:** owners and editors of the site see **Messages** on the site's admin page (`/admin/sites/<site>/messages`). Messages about a course also show under **From site contact forms** on that course's Questions page, where its owners and editors can mark them too.
+
+**Who may write, and limits:**
+
+- Only from a page the visitor can read now: open (not a draft or scheduled page, even for the team), and not a private or group page they can't open. Checked on the server with the page's own visibility rules.
+- Same-origin posts only; a hidden honeypot field drops bots silently.
+- Name up to 100 characters, message up to 4,000, no links.
+- With Upstash Redis: per UTC day, at most **3 messages per email**, **5 per IP address**, and **50 per site** from everyone together. Counted before any GitHub call or email; keys hold hashes, not addresses. Without Redis (or while it fails) only signed-in visitors can write; the 3-a-day per email still holds in the write-once files (ids 1–3 of the day).
+- Logs name only the site, page and message id, never an email, name, IP address or the message.

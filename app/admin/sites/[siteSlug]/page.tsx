@@ -81,6 +81,16 @@ export default async function AdminSiteDetailPage({ params }: Props) {
 
       <h1 className="mt-4 text-2xl font-bold tracking-tight text-zinc-900">{site.title}</h1>
       <p className="mt-1 text-xs text-zinc-500">{siteSlug}</p>
+      {canMutatePages ? (
+        <p className="mt-3">
+          <Link
+            href={`/admin/sites/${siteSlug}/messages`}
+            className="inline-flex rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-50"
+          >
+            Messages
+          </Link>
+        </p>
+      ) : null}
 
       <dl className="mt-6 grid gap-3 text-sm sm:grid-cols-2">
         <div className="rounded-lg border border-zinc-200 bg-white p-4 shadow-sm">

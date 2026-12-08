@@ -98,7 +98,7 @@ Open [http://localhost:3000](http://localhost:3000). In dev, offering footers ma
 | [docs/student-emails.md](docs/student-emails.md) | Emails to students |
 | [docs/email-list.md](docs/email-list.md) | Email list (Kit): "notify me about the next class" |
 | [docs/telegram.md](docs/telegram.md) | Telegram group for a stream |
-| [docs/help-questions.md](docs/help-questions.md) | Help page and students' questions |
+| [docs/help-questions.md](docs/help-questions.md) | Help page and students' questions; the site contact form |
 | [docs/alerts.md](docs/alerts.md) | Alerts: hear about problems before students do |
 | [docs/e2e-stripe.md](docs/e2e-stripe.md) | End-to-end checkout test (Stripe sandbox) |
 

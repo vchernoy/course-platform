@@ -42,7 +42,7 @@ import { loadOfferingResources, type OfferingResourceMap } from "@/lib/offering-
 import { loadOfferingVideos, type OfferingVideoMap } from "@/lib/offering-videos";
 import { getLessonFilePath, loadLessonSource, loadOffering, type OfferingMeta } from "@/lib/offerings";
 import { parseSelfTest } from "@/lib/self-test";
-import { listSitePageSlugs, loadSite, loadSitePageSource, sitePageFilePath, type SiteMeta } from "@/lib/sites";
+import { listSitePageSlugs, loadSite, loadSitePageSource, sitePageFilePath, sitePageLanguage, type SiteMeta } from "@/lib/sites";
 import { isSafeSlug } from "@/lib/slug";
 import { loadSourcesConfig, sourceRootDir } from "@/lib/sources";
 
@@ -479,7 +479,7 @@ async function checkSite(customer: string, slug: string, nowMs: number, out: Col
     const stats: PageStats = { calculators: 0, selfTests: 0 };
     const { value: findings, logged } = await quietly(() =>
       checkPage(
-        () => compileSitePageMdx({ siteSlug: slug, source }),
+        () => compileSitePageMdx({ siteSlug: slug, source, pageSlug: page, language: sitePageLanguage(site, page) }),
         (f, s) => inspectPage(prepareSiteMdxSource(source, slug), plugins, (src) => readSiteActiveDocument(slug, src), false, f, s),
         stats
       )
