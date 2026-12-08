@@ -33,6 +33,7 @@ import { recordSignup, statsStore } from "@/lib/referral-stats";
 import { rateAt, REFERRAL_DISCOUNT_ID } from "@/lib/referral-rewards";
 import type { DiscountRule } from "@/lib/discounts";
 import { groupsForEmail, loadDiscountsForCustomer } from "@/lib/discounts-load";
+import { offeringForClickKey } from "@/lib/referral-sales-page";
 
 export function loadReferralSettings(customer: string): ReferralSettings {
   return mergeReferralSettings(customerConfigFiles(customer, "referrals.yaml").map((f) => parseReferralSettingsFile(yaml.parse(readContentFile(f)))));
@@ -77,20 +78,28 @@ export function mayShare(customer: string, offering: string, person: { email: st
 
 type ClerkUserLike = { id: string; createdAt: number; privateMetadata: unknown };
 
-/** The browser's clicks that may go into this user's profile: each signed by us, our code, not their own link. */
+/**
+ * The browser's clicks that may go into this user's profile: each signed by us, our code, not their
+ * own link. Clicks on a site page count for the course whose `salesPage` it is (merged with that
+ * course's `/p` clicks), and for nothing when it is no course's sales page.
+ */
 async function cookieClicks(userId: string, cookieValue: string | undefined): Promise<Record<string, ProfileEntry>> {
   const entries = parseRefCookie(cookieValue);
   const secret = referralSecret();
   const adds: Record<string, ProfileEntry> = Object.create(null);
   if (!entries.length || !secret) return adds;
-  const valid = async (offering: string, t: Touch): Promise<ProfileTouch | null> => {
+  const valid = async (key: string, t: Touch): Promise<ProfileTouch | null> => {
     const referrer = verifyReferralCode(secret, t.code);
-    return referrer && referrer !== userId && (await touchValid(secret, offering, t)) ? { referrer, at: t.at } : null;
+    return referrer && referrer !== userId && (await touchValid(secret, key, t)) ? { referrer, at: t.at } : null;
   };
   for (const e of entries) {
+    const offering = offeringForClickKey(e.offering);
+    if (!offering) continue;
     const first = await valid(e.offering, e.first);
     const last = e.last === e.first ? first : await valid(e.offering, e.last);
-    if (first || last) adds[e.offering] = { first: (first ?? last)!, last: (last ?? first)! };
+    if (!first && !last) continue;
+    const add = { first: (first ?? last)!, last: (last ?? first)! };
+    adds[offering] = Object.hasOwn(adds, offering) ? mergeProfileEntry(adds[offering], add) : add;
   }
   return adds;
 }

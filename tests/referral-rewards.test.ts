@@ -3,7 +3,8 @@ import { describe, it } from "node:test";
 import yaml from "yaml";
 import { quote, validateDiscountsContent } from "../lib/discounts";
 import type { EnrollmentRecord, RefundRecord } from "../lib/enrollment-records";
-import { markRewardPaidManually, payRewardAsCashback, REWARD_REFUND_KIND } from "../lib/referral-payouts";
+import { markRewardPaidManually, payRewardAsCashback, payRewardAsCredit, rewardCreditId, REWARD_REFUND_KIND } from "../lib/referral-payouts";
+import { isCreditId, validateCredit, type Credit } from "../lib/credits";
 import { referralDiscountRule } from "../lib/referral-profile";
 import {
   cashbackCandidates,
@@ -12,6 +13,7 @@ import {
   rateAt,
   referralPayoutPath,
   referralRewards,
+  referrerRewardsText,
   rewardTotals,
   serializeReferralPayout,
   validateReferralPayout,
@@ -284,6 +286,8 @@ describe("cashback", () => {
       [referred2.stripeSession]: { pi: "pi_REFERRED0002", amount: 40000, metadata: metaOf(referred2) },
     });
     const written: ReferralPayout[] = [];
+    // Credits for a later class, as the enrollments source would hold them (write-once by id).
+    const credits: Credit[] = [];
     const deps = {
       stripe: fake.stripe,
       nowMs: T0,
@@ -295,8 +299,12 @@ describe("cashback", () => {
       // A lock as Redis gives (here: always free), and an admin who sees every course.
       lock: async <T,>(_key: string, fn: () => Promise<T>): Promise<T | "busy"> => fn(),
       canSee: (_offering: string) => true,
+      readCredit: async (_c: string, id: string) => credits.find((c) => c.id === id) ?? null,
+      writeCredit: async (_c: string, c: Credit) => (credits.some((x) => x.id === c.id) ? "exists" : (credits.push(validateCredit(c)), "created")) as "created" | "exists",
+      referrerEmail: async (_userId: string) => "Referrer@Example.com",
+      creditOfferings: (_offering: string) => "all" as const,
     };
-    return { mine, referred, referred2, fake, written, deps };
+    return { mine, referred, referred2, fake, written, credits, deps };
   }
 
   it("never touches a payment that isn't this customer's own checkout of that course and user", async () => {
@@ -527,5 +535,182 @@ describe("cashback", () => {
     const d = { ...deps, records, rewards: referralRewards(records, new Map(), (o) => rewardsFor(settings, o), T0) };
     assert.deepEqual(await payRewardAsCashback("c", fresh.stripeSession, ADMIN, d), { result: "not-due" });
     assert.deepEqual(await markRewardPaidManually("c", fresh.stripeSession, d), { result: "not-due" });
+  });
+  it("pays a due reward as a credit for a later class: the credits feature's own record, for the referrer's email", async () => {
+    const { referred, fake, written, credits, deps } = setup();
+    assert.deepEqual(await payRewardAsCredit("c", referred.stripeSession, ADMIN, deps), { result: "paid", method: "credit" });
+    assert.equal(fake.calls.refunds, 0, "no money moves on Stripe");
+    assert.equal(credits.length, 1);
+    const c = credits[0]!;
+    assert.ok(isCreditId(c.id));
+    assert.equal(c.id, rewardCreditId(referred.stripeSession));
+    assert.deepEqual(
+      { email: c.email, amount: c.amount, currency: c.currency, offerings: c.offerings, fromOffering: c.fromOffering, source: c.source },
+      { email: "referrer@example.com", amount: 2000, currency: "usd", offerings: "all", fromOffering: "course-a", source: "platform" }
+    );
+    assert.equal(written.length, 1);
+    assert.deepEqual([written[0]!.method, written[0]!.amount, written[0]!.credit, written[0]!.cashback], ["credit", 2000, c.id, undefined]);
+    // The record keeps no email (the credit file, like every credit, does).
+    const text = serializeReferralPayout(written[0]!);
+    assert.doesNotMatch(text, /@/);
+    assert.deepEqual(validateReferralPayout(yaml.parse(text)), written[0]);
+  });
+  it("a credit payout is idempotent: paying again, or after the record failed, gives no second credit", async () => {
+    const { referred, written, credits, deps } = setup();
+    const failing = { ...deps, write: async () => Promise.reject(new Error("GitHub down")) };
+    await assert.rejects(payRewardAsCredit("c", referred.stripeSession, ADMIN, failing), /was given but its record could not be written/);
+    assert.equal(credits.length, 1);
+    assert.equal(written.length, 0);
+    assert.deepEqual(await payRewardAsCredit("c", referred.stripeSession, ADMIN, deps), { result: "already-paid" });
+    assert.equal(credits.length, 1);
+    assert.deepEqual([written[0]!.method, written[0]!.credit], ["credit", credits[0]!.id]);
+    assert.deepEqual(await payRewardAsCredit("c", referred.stripeSession, ADMIN, deps), { result: "already-paid" });
+    assert.equal(credits.length, 1);
+    assert.equal(written.length, 1);
+  });
+  it("a credit isn't given when the referred purchase was refunded or disputed since the deploy", async () => {
+    const { referred, fake, written, credits, deps } = setup();
+    fake.refunds.set("pi_REFERRED0001", [{ id: "re_BYOWNER00001", amount: 40000, metadata: {}, status: "succeeded", created: T0 / 1000 }]);
+    assert.deepEqual(await payRewardAsCredit("c", referred.stripeSession, ADMIN, deps), { result: "not-due" });
+    assert.equal(credits.length, 0);
+    assert.equal(written.length, 0);
+    const { referred: r2, fake: f2, credits: c2, deps: d2 } = setup();
+    const stripe = f2.stripe as unknown as { paymentIntents: { retrieve: (pi: string) => Promise<{ latest_charge: object }> } };
+    const orig = stripe.paymentIntents.retrieve;
+    stripe.paymentIntents.retrieve = async (pi: string) => {
+      const got = await orig(pi);
+      return pi === "pi_REFERRED0002" || pi === "pi_REFERRED0001" ? { ...got, latest_charge: { ...got.latest_charge, disputed: true } } : got;
+    };
+    assert.deepEqual(await payRewardAsCredit("c", r2.stripeSession, ADMIN, d2), { result: "not-due" });
+    assert.equal(c2.length, 0);
+  });
+  it("no double payout across kinds: a cashback, a credit and a mark by hand of one reward", async () => {
+    // Cashback first: a credit after it is "already paid" and gives nothing.
+    {
+      const { referred, credits, deps } = setup();
+      assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, deps), { result: "paid", method: "cashback" });
+      assert.deepEqual(await payRewardAsCredit("c", referred.stripeSession, ADMIN, deps), { result: "already-paid" });
+      assert.equal(credits.length, 0);
+    }
+    // A cashback whose record wasn't written is found on Stripe: recorded, no credit on top.
+    {
+      const { referred, written, credits, fake, deps } = setup();
+      await assert.rejects(payRewardAsCashback("c", referred.stripeSession, ADMIN, { ...deps, write: async () => Promise.reject(new Error("down")) }));
+      assert.deepEqual(await payRewardAsCredit("c", referred.stripeSession, ADMIN, deps), { result: "already-paid" });
+      assert.equal(credits.length, 0);
+      assert.equal(written[0]!.method, "cashback");
+      assert.equal(fake.calls.refunds, 1);
+    }
+    // A cashback still pending on Stripe: no credit while it might succeed.
+    {
+      const { referred, credits, fake, deps } = setup();
+      fake.calls.nextStatus = "pending";
+      assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, deps), { result: "pending" });
+      assert.deepEqual(await payRewardAsCredit("c", referred.stripeSession, ADMIN, deps), { result: "pending" });
+      assert.equal(credits.length, 0);
+    }
+    // A credit whose record wasn't written: cashback and marking by hand find it and only record it.
+    {
+      const { referred, written, credits, fake, deps } = setup();
+      await assert.rejects(payRewardAsCredit("c", referred.stripeSession, ADMIN, { ...deps, write: async () => Promise.reject(new Error("down")) }));
+      assert.deepEqual(await payRewardAsCashback("c", referred.stripeSession, ADMIN, deps), { result: "already-paid" });
+      assert.equal(fake.calls.refunds, 0);
+      assert.deepEqual([written.length, written[0]!.method, written[0]!.credit], [1, "credit", credits[0]!.id]);
+    }
+    {
+      const { referred, written, deps } = setup();
+      await assert.rejects(payRewardAsCredit("c", referred.stripeSession, ADMIN, { ...deps, write: async () => Promise.reject(new Error("down")) }));
+      assert.deepEqual(await markRewardPaidManually("c", referred.stripeSession, deps), { result: "already-paid" });
+      assert.deepEqual(written.map((w) => w.method), ["credit"]);
+    }
+    // Marked paid by hand first: no credit.
+    {
+      const { referred, credits, deps } = setup();
+      assert.deepEqual(await markRewardPaidManually("c", referred.stripeSession, deps), { result: "paid", method: "manual" });
+      assert.deepEqual(await payRewardAsCredit("c", referred.stripeSession, ADMIN, deps), { result: "already-paid" });
+      assert.equal(credits.length, 0);
+    }
+  });
+  it("a reward paid as credit and then refunded is taken off the referrer's next reward", async () => {
+    const { referred, referred2, written, credits, deps } = setup();
+    assert.deepEqual(await payRewardAsCredit("c", referred.stripeSession, ADMIN, deps), { result: "paid", method: "credit" });
+    // After the next deploy the referred purchase is refunded.
+    const refunded = { ...referred, refund: { stripeSession: referred.stripeSession, offering: "course-a", refundedAt: new Date(T0).toISOString(), source: "stripe" as const } };
+    const records = deps.records.map((r) => (r === referred ? refunded : r));
+    const payouts = new Map(written.map((w) => [w.referredSession, w]));
+    const rewards = referralRewards(records, payouts, (o) => rewardsFor(settings, o), T0);
+    const first = rewards.find((r) => r.referredSession === referred.stripeSession)!;
+    assert.deepEqual([first.status, first.refundedAfterPayout, first.payout?.method], ["paid", true, "credit"]);
+    const next = rewards.find((r) => r.referredSession === referred2.stripeSession)!;
+    assert.deepEqual([next.status, next.offsetMinor, next.amountMinor], ["due", 2000, 0]);
+    // Paying the next one records an offset: nothing given.
+    assert.deepEqual(await payRewardAsCredit("c", referred2.stripeSession, ADMIN, { ...deps, records, rewards }), { result: "paid", method: "offset" });
+    assert.equal(credits.length, 1);
+    assert.deepEqual([written[1]!.method, written[1]!.amount, written[1]!.offset], ["offset", 0, 2000]);
+  });
+  it("recovers a credit with what it was worth then, not today's offset", async () => {
+    const { referred, written, credits, deps } = setup();
+    await assert.rejects(payRewardAsCredit("c", referred.stripeSession, ADMIN, { ...deps, write: async () => Promise.reject(new Error("down")) }));
+    const refundedPaid = rec({ referredBy: REF, paidAt: new Date(T0 - 60 * DAY).toISOString(), refund: { stripeSession: "y", offering: "course-a", refundedAt: new Date(T0).toISOString(), source: "stripe" } });
+    const earlier: ReferralPayout = { referredSession: refundedPaid.stripeSession, offering: "course-a", referrer: REF, amount: 2000, currency: "usd", method: "manual", paidAt: new Date(T0 - 40 * DAY).toISOString(), source: "platform" };
+    const records = [...deps.records, refundedPaid];
+    const rewards = referralRewards(records, new Map([[earlier.referredSession, earlier]]), (o) => rewardsFor(settings, o), T0);
+    assert.deepEqual(await payRewardAsCredit("c", referred.stripeSession, ADMIN, { ...deps, records, rewards }), { result: "already-paid" });
+    assert.deepEqual([written[0]!.amount, written[0]!.offset, written[0]!.paidAt], [2000, undefined, credits[0]!.createdAt]);
+  });
+  it("a credit needs the shared lock and the referrer's email, and is for the courses the admin owns", async () => {
+    const { referred, credits, written, deps } = setup();
+    assert.deepEqual(await payRewardAsCredit("c", referred.stripeSession, ADMIN, { ...deps, lock: null }), { result: "no-lock" });
+    assert.equal((await payRewardAsCredit("c", referred.stripeSession, ADMIN, { ...deps, referrerEmail: async () => null })).result, "unavailable");
+    assert.equal((await payRewardAsCredit("c", referred.stripeSession, ADMIN, { ...deps, stripe: null })).result, "unavailable");
+    assert.equal(credits.length, 0);
+    assert.equal(written.length, 0);
+    assert.deepEqual(await payRewardAsCredit("c", referred.stripeSession, ADMIN, { ...deps, creditOfferings: () => ["course-a", "course-b"] }), { result: "paid", method: "credit" });
+    assert.deepEqual(credits[0]!.offerings, ["course-a", "course-b"]);
+  });
+  it("doesn't give a credit for a reward still in the hold", async () => {
+    const { deps, credits } = setup();
+    const fresh = rec({ referredBy: REF, paidAt: new Date(T0 - DAY).toISOString() });
+    const records = [...deps.records, fresh];
+    const d = { ...deps, records, rewards: referralRewards(records, new Map(), (o) => rewardsFor(settings, o), T0) };
+    assert.deepEqual(await payRewardAsCredit("c", fresh.stripeSession, ADMIN, d), { result: "not-due" });
+    assert.equal(credits.length, 0);
+  });
+});
+
+describe("credit payouts: records and what the referrer sees", () => {
+  const base: ReferralPayout = {
+    referredSession: "cs_live_ABCDEFGHIJKL",
+    offering: "course-a",
+    referrer: REF,
+    amount: 2000,
+    currency: "usd",
+    method: "credit",
+    paidAt: "2027-01-01T00:00:00.000Z",
+    credit: "credit-abcdefghijkl",
+    source: "platform",
+  };
+  it("round-trips, and needs the credit's id", () => {
+    assert.deepEqual(validateReferralPayout(yaml.parse(serializeReferralPayout(base))), base);
+    assert.throws(() => validateReferralPayout({ ...base, credit: undefined }), /credit/);
+    assert.throws(() => validateReferralPayout({ ...base, credit: "nope" }), /credit/);
+    assert.throws(() => validateReferralPayout({ ...base, method: "manual" }), /credit is only for method: credit/);
+    assert.throws(() => validateReferralPayout({ ...base, method: "bitcoin" }), /method/);
+  });
+  it("one credit id per reward, a valid credit id", () => {
+    assert.equal(rewardCreditId("cs_test_000000000001"), rewardCreditId("cs_test_000000000001"));
+    assert.notEqual(rewardCreditId("cs_test_000000000001"), rewardCreditId("cs_test_000000000002"));
+    assert.ok(isCreditId(rewardCreditId("cs_live_ABCDEFGHIJKL")));
+  });
+  it("the Share page shows rewards paid as credit for the next class", () => {
+    const records = [rec({ referredBy: REF, paidAt: new Date(T0 - 40 * DAY).toISOString() }), rec({ referredBy: REF, paidAt: new Date(T0 - 30 * DAY).toISOString() }), rec({ referredBy: REF, paidAt: new Date(T0 - 2 * DAY).toISOString() })];
+    const asCredit: ReferralPayout = { ...base, referredSession: records[0]!.stripeSession };
+    const rows = referralRewards(records, new Map([[asCredit.referredSession, asCredit]]), (o) => rewardsFor(settings, o), T0);
+    const money = (m: Record<string, number>) => Object.entries(m).map(([c, v]) => `${v / 100} ${c}`).join(" + ");
+    assert.equal(referrerRewardsText(rows, money), "20 usd paid as credit for your next class · 20 usd due · 20 usd coming");
+    const cash: ReferralPayout = { ...asCredit, method: "cashback", credit: undefined, cashback: { stripeSession: "cs_live_MNOPQRSTUVWX", refund: "re_ABCDEFGHIJKLMN" } };
+    const rows2 = referralRewards(records, new Map([[cash.referredSession, cash]]), (o) => rewardsFor(settings, o), T0);
+    assert.equal(referrerRewardsText(rows2, money), "20 usd paid · 20 usd due · 20 usd coming");
+    assert.equal(referrerRewardsText([], money), "—");
   });
 });

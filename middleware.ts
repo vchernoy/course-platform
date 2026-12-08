@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import {
   landingOffering,
   parseRefCookie,
+  referralLandingKey,
   REF_CODE_RE,
   referralSecret,
   signedTouch,
@@ -16,6 +17,8 @@ import { isCodeLinkOpen } from "@/lib/code-link-via";
 
 // Referral links (#24; lib/referral-attribution.ts): /p/<course>?ref=<code> adds the click to the
 // cookie (first and last per course), each click signed with its time so it can't be backdated.
+// A link to a course's sales page on a site, /s/<site>[/<page>]?ref=<code>, is kept under that
+// page's key; the server maps it to the course whose `salesPage` it is (lib/referral-sales-page.ts).
 // The code's own signature is checked when the clicks move into the profile. An anonymous browser id (for unique-visitor counts) goes to the
 // page in a request header.
 
@@ -32,16 +35,17 @@ export default clerkMiddleware(async (auth, req) => {
   }
   const ref = req.nextUrl.searchParams.get("ref");
   const offering = landingOffering(req.nextUrl.pathname);
+  const clickKey = ref ? referralLandingKey(req.nextUrl.pathname) : null;
   const secret = referralSecret();
-  if (ref && offering && secret && REF_CODE_RE.test(ref)) {
+  if (ref && clickKey && secret && REF_CODE_RE.test(ref)) {
     const vid = req.cookies.get(VISITOR_COOKIE)?.value;
     const visitor = vid && /^[0-9a-f-]{36}$/.test(vid) ? vid : crypto.randomUUID();
     const headers = new Headers(req.headers);
     headers.set("x-cp-visitor", visitor);
     const res = NextResponse.next({ request: { headers } });
     const opts = { httpOnly: true, sameSite: "lax" as const, secure: req.nextUrl.protocol === "https:", path: "/", maxAge: REF_COOKIE_MAX_AGE };
-    const touch = await signedTouch(secret, offering, ref, Math.floor(Date.now() / 1000));
-    const entries = withClick(parseRefCookie(req.cookies.get(REF_COOKIE)?.value), offering, touch);
+    const touch = await signedTouch(secret, clickKey, ref, Math.floor(Date.now() / 1000));
+    const entries = withClick(parseRefCookie(req.cookies.get(REF_COOKIE)?.value), clickKey, touch);
     res.cookies.set(REF_COOKIE, serializeRefCookie(entries), opts);
     if (visitor !== vid) res.cookies.set(VISITOR_COOKIE, visitor, opts);
     return res;

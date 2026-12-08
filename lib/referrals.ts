@@ -4,8 +4,8 @@ import { REF_CODE_RE } from "@/lib/referral-attribution";
 
 /**
  * Referral links (#24). A user who may share (config/referrals.yaml, lib/referral-settings.ts) gets
- * `/p/<course>?ref=<code>`. The code names their Clerk user, signed so it can't be made up for
- * someone else. Clicks are kept per course (lib/referral-attribution.ts), first in a cookie, then in
+ * `/p/<course>?ref=<code>` (or the course's sales page on a site, lib/referral-sales-page.ts). The
+ * code names their Clerk user, signed so it can't be made up for someone else. Clicks are kept per course (lib/referral-attribution.ts), first in a cookie, then in
  * the visitor's profile; at checkout the counting click (first or last, within the window) gives
  * the enrollment record `referredBy: <referrer's user id>`, unless the buyer referred themselves or
  * isn't a new buyer. Rewards are worked out from these records (lib/referral-rewards.ts) and paid

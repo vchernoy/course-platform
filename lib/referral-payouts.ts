@@ -8,18 +8,27 @@
  * (not the deployed copy) and the referrer's payments are searched for a refund of this reward; the
  * refund also carries an idempotency key. The webhook ignores partial refunds, and a cashback always
  * leaves part of the payment (CASHBACK_KEEP_MINOR), so the referrer keeps their access.
+ *
+ * A credit for a later class is the credits feature's own record (lib/credits.ts) for the referrer's
+ * email, with an id derived from the referred checkout (rewardCreditId): it is written first, then the
+ * payout record, so a credit whose record wasn't written is found again (by every kind of payout)
+ * and only recorded, never given twice or paid again as cashback.
  */
+import { createHash } from "node:crypto";
 import type Stripe from "stripe";
+import { clerkClient } from "@clerk/nextjs/server";
 import { loadAllEnrollmentRecords, loadReferralPayouts } from "@/lib/enrollment-records";
-import { referralPayoutRecorded, writeReferralPayout } from "@/lib/enrollment-writer";
+import { creditInSource, referralPayoutRecorded, writeCredit, writeReferralPayout } from "@/lib/enrollment-writer";
+import type { Credit } from "@/lib/credits";
 import { loadReferralSettings } from "@/lib/referral-profile";
 import { rewardsFor, type ReferralSettings } from "@/lib/referral-settings";
 import { cashbackCandidates, cashbackRoom, courseStartMs, referralRewards, REWARD_REFUND_KIND, type ReferralPayout, type RewardRow } from "@/lib/referral-rewards";
 import { paymentLock, type PaymentLock } from "@/lib/referral-stats";
 import { stripeClient } from "@/lib/stripe";
 import { platformCheckoutMetadata } from "@/lib/checkout";
-import { loadOffering } from "@/lib/offerings";
-import { canAdminSeeEnrollments } from "@/lib/admin-auth";
+import { listOfferingSlugs, loadOffering } from "@/lib/offerings";
+import { canAdminGiveCredit, canAdminSeeEnrollments } from "@/lib/admin-auth";
+import { customerOfOffering } from "@/lib/content-roots";
 
 export { REWARD_REFUND_KIND } from "@/lib/referral-rewards";
 
@@ -38,7 +47,7 @@ export function offeringStartMs(offering: string): number | null {
 }
 
 export type PayResult =
-  | { result: "paid"; method: "cashback" | "manual" | "offset" }
+  | { result: "paid"; method: "cashback" | "manual" | "offset" | "credit" }
   | { result: "already-paid" }
   /** A cashback refund Stripe hasn't finished: nothing is recorded until it succeeds; try again later. */
   | { result: "pending" }
@@ -61,7 +70,26 @@ type Deps = {
   lock?: PaymentLock | null;
   /** Whether the acting admin may see this offering's payments (payRewardAsCashback: canAdminSeeEnrollments). */
   canSee?: (offering: string) => boolean;
+  /** The credit given for a reward, as it is in the enrollments source now (creditInSource), or null. */
+  readCredit?: (customer: string, creditId: string) => Promise<Credit | null>;
+  writeCredit?: typeof writeCredit;
+  /** The referrer's email, the one a credit belongs to (their Clerk primary address). */
+  referrerEmail?: (userId: string) => Promise<string | null>;
+  /** The courses a reward credit is for: "all" or the ones the acting admin owns (payRewardAsCredit). */
+  creditOfferings?: (offering: string) => "all" | string[];
 };
+
+/**
+ * The id of the credit a reward is paid as, derived from the referred checkout: one reward, one
+ * credit, however often paying is tried.
+ */
+export function rewardCreditId(referredSession: string): string {
+  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+  const digest = createHash("sha256").update(`course-platform referral reward credit v1:${referredSession}`).digest();
+  let s = "";
+  for (let i = 0; i < 12; i++) s += chars[digest[i]! % chars.length];
+  return `credit-${s}`;
+}
 
 type Candidate = { stripeSession: string; offering: string; paymentIntent: string; room: number; recent: boolean; refunds: Stripe.Refund[] };
 
@@ -183,7 +211,44 @@ async function context(customer: string, referredSession: string, deps: Deps) {
   const settings = deps.settings ?? loadReferralSettings(customer);
   const rows = deps.rewards ?? loadReferralRewards(customer, nowMs, settings);
   const row = rows.find((r) => r.referredSession === referredSession) ?? null;
-  return { nowMs, settings, row, records: deps.records ?? loadAllEnrollmentRecords(customer), write: deps.write ?? writeReferralPayout, recorded: deps.recorded ?? referralPayoutRecorded };
+  return {
+    nowMs,
+    settings,
+    row,
+    records: deps.records ?? loadAllEnrollmentRecords(customer),
+    write: deps.write ?? writeReferralPayout,
+    recorded: deps.recorded ?? referralPayoutRecorded,
+    readCredit: deps.readCredit ?? ((c: string, id: string) => creditInSource(c, id)),
+  };
+}
+
+/** The payout of a credit already given for this reward: what it was worth then, not today's offset. */
+function creditPayout(row: RewardRow, credit: Credit): ReferralPayout {
+  const amount = credit.amount ?? row.amountMinor;
+  const offset = row.earnedMinor - amount;
+  return {
+    referredSession: row.referredSession,
+    offering: row.offering,
+    referrer: row.referrer,
+    amount,
+    currency: credit.currency ?? row.currency,
+    method: "credit",
+    ...(offset > 0 ? { offset } : {}),
+    paidAt: credit.createdAt,
+    credit: credit.id,
+    source: "platform",
+  };
+}
+
+/**
+ * A credit given for this reward whose payout record isn't there (not written, or not deployed yet):
+ * records it, so the reward counts as paid and no other kind of payout goes out for it.
+ */
+async function recoverCredit(customer: string, row: RewardRow, readCredit: NonNullable<Deps["readCredit"]>, write: typeof writeReferralPayout): Promise<PayResult | null> {
+  const credit = await readCredit(customer, rewardCreditId(row.referredSession));
+  if (!credit) return null;
+  await write(customer, creditPayout(row, credit));
+  return { result: "already-paid" };
 }
 
 /**
@@ -219,10 +284,13 @@ async function oneAtATime(referredSession: string, deps: Deps, fn: () => Promise
 }
 
 async function cashbackInner(customer: string, referredSession: string, deps: Deps): Promise<PayResult> {
-  const { nowMs, settings, row, records, write, recorded } = await context(customer, referredSession, deps);
+  const { nowMs, settings, row, records, write, recorded, readCredit } = await context(customer, referredSession, deps);
   // A refunded ("void") reward may still have a cashback sent before the refund: recover it below.
   if (!row || row.status === "holding") return { result: "not-due" };
   if (row.status === "paid" || (await recorded(customer, referredSession))) return { result: "already-paid" };
+  // Paid as a credit already (its record not written yet): record that, send nothing.
+  const asCredit = await recoverCredit(customer, row, readCredit, write);
+  if (asCredit) return asCredit;
   const stripe = deps.stripe === undefined ? stripeClient() : deps.stripe;
   if (!stripe) return { result: "unavailable", reason: "Stripe is not configured" };
   const cands = await candidatePayments(stripe, customer, records, row, rewardsFor(settings, row.offering).cashbackDays, nowMs);
@@ -294,9 +362,11 @@ export function markRewardPaidManually(customer: string, referredSession: string
 }
 
 async function manualInner(customer: string, referredSession: string, deps: Deps): Promise<PayResult> {
-  const { nowMs, settings, row, records, write, recorded } = await context(customer, referredSession, deps);
+  const { nowMs, settings, row, records, write, recorded, readCredit } = await context(customer, referredSession, deps);
   if (!row || row.status === "holding") return { result: "not-due" };
   if (row.status === "paid" || (await recorded(customer, referredSession))) return { result: "already-paid" };
+  const asCredit = await recoverCredit(customer, row, readCredit, write);
+  if (asCredit) return asCredit;
   const stripe = deps.stripe === undefined ? stripeClient() : deps.stripe;
   if (stripe) {
     const prior = existingCashback(await candidatePayments(stripe, customer, records, row, rewardsFor(settings, row.offering).cashbackDays, nowMs), referredSession);
@@ -312,4 +382,90 @@ async function manualInner(customer: string, referredSession: string, deps: Deps
   if (row.amountMinor === 0) return recordOffset(customer, row, nowMs, write);
   const written = await write(customer, payoutOf(row, nowMs, "manual"));
   return written === "created" ? { result: "paid", method: "manual" } : { result: "already-paid" };
+}
+
+/**
+ * The courses a reward credit may be used for: any course of the customer ("all") when the acting
+ * admin owns every one, else the customer's courses this admin owns (as giving a credit by hand).
+ */
+export function rewardCreditOfferings(adminEmail: string | undefined, offering: string): "all" | string[] {
+  if (canAdminGiveCredit(adminEmail, offering, "all")) return "all";
+  const customer = customerOfOffering(offering);
+  return listOfferingSlugs().filter((o) => customerOfOffering(o) === customer && canAdminSeeEnrollments(adminEmail, o));
+}
+
+/** The referrer's primary email in Clerk, or null (deleted account, Clerk unreachable). */
+async function clerkPrimaryEmail(userId: string): Promise<string | null> {
+  try {
+    const user = await (await clerkClient()).users.getUser(userId);
+    return user.primaryEmailAddress?.emailAddress ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pays one due reward as a credit for a later class: the credits feature's own credit
+ * (config/credits/<id>.yaml) for the referrer's email, worth the reward, for the customer's courses
+ * (all of them when `adminEmail` owns every course, else the ones they own). It comes off the
+ * referrer's price at their next checkout, as any credit does. The natural payout for referrers with
+ * no recent platform payment (past students of another platform, promoters), where cashback can't go.
+ *
+ * The same checks as cashback: Stripe first (a cashback already made for it is recorded instead; the
+ * referred purchase must still be paid, not refunded or disputed); one credit per reward (its id comes
+ * from the referred checkout); giving one needs the shared lock (Upstash Redis), as sending a
+ * cashback does, so it can't race another payout of the same reward.
+ */
+export function payRewardAsCredit(customer: string, referredSession: string, adminEmail: string | undefined, deps: Deps = {}): Promise<PayResult> {
+  const lock = deps.lock === undefined ? paymentLock() : deps.lock;
+  const d: Deps = { ...deps, lock, creditOfferings: deps.creditOfferings ?? ((offering) => rewardCreditOfferings(adminEmail, offering)) };
+  return oneAtATime(referredSession, d, () => creditInner(customer, referredSession, d));
+}
+
+async function creditInner(customer: string, referredSession: string, deps: Deps): Promise<PayResult> {
+  const { nowMs, settings, row, records, write, recorded, readCredit } = await context(customer, referredSession, deps);
+  if (!row || row.status === "holding") return { result: "not-due" };
+  if (row.status === "paid" || (await recorded(customer, referredSession))) return { result: "already-paid" };
+  // Given before, but its payout record wasn't written (or isn't deployed yet): record it now.
+  const asCredit = await recoverCredit(customer, row, readCredit, write);
+  if (asCredit) return asCredit;
+  const stripe = deps.stripe === undefined ? stripeClient() : deps.stripe;
+  if (!stripe) return { result: "unavailable", reason: "Stripe is not configured" };
+  // A cashback of this reward already made (or on its way) is the payout: never a credit on top.
+  const prior = existingCashback(await candidatePayments(stripe, customer, records, row, rewardsFor(settings, row.offering).cashbackDays, nowMs), referredSession);
+  if (prior.succeeded) {
+    await write(customer, recoveredPayout(row, prior.succeeded, nowMs));
+    return { result: "already-paid" };
+  }
+  if (prior.pending) return { result: "pending" };
+  if (row.status === "void" || !(await referredStillPaid(stripe, customer, row))) return { result: "not-due" };
+  if (row.amountMinor === 0) return recordOffset(customer, row, nowMs, write);
+  if (!deps.lock) return { result: "no-lock" };
+  const email = await (deps.referrerEmail ?? clerkPrimaryEmail)(row.referrer);
+  if (!email) return { result: "unavailable", reason: "the referrer has no email address" };
+  const offerings = (deps.creditOfferings ?? (() => [row.offering]))(row.offering);
+  if (offerings !== "all" && !offerings.length) return { result: "unavailable", reason: "you own no course this credit could be for" };
+  const credit: Credit = {
+    id: rewardCreditId(referredSession),
+    email: email.trim().toLowerCase(),
+    amount: row.amountMinor,
+    currency: row.currency,
+    offerings,
+    fromOffering: row.offering,
+    createdAt: new Date(nowMs).toISOString(),
+    source: "platform",
+  };
+  const given = await (deps.writeCredit ?? writeCredit)(customer, credit);
+  // Written meanwhile by another attempt (the lock makes this rare): record that one as it is.
+  const recordAs = given === "created" ? credit : ((await readCredit(customer, credit.id)) ?? credit);
+  let written: "created" | "exists";
+  try {
+    written = await write(customer, creditPayout(row, recordAs));
+  } catch (e) {
+    // The credit is given; trying again finds it and only writes the record.
+    throw new Error(`credit ${credit.id} was given but its record could not be written (${e instanceof Error ? e.message : String(e)}); try again to record it`);
+  }
+  // Another payout was recorded in between (only possible without the lock): say so, loudly.
+  if (written === "exists" && given === "created") throw new Error(`credit ${credit.id} was given but this reward was already recorded as paid; check config/referral-payouts and delete the credit if it is extra`);
+  return given === "created" ? { result: "paid", method: "credit" } : { result: "already-paid" };
 }

@@ -10,9 +10,11 @@ import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
 import { EnNotesToggle } from "@/components/theme/EnNotesToggle";
 import { hasEnNotes, hasRuNotes } from "@/lib/ru-notes";
 import { sitePageLanguage } from "@/lib/sites";
+import { trackSalesPageReferralVisit } from "@/lib/referral-visit";
 
 type Props = {
   params: Promise<{ siteSlug: string; pageSlug: string }>;
+  searchParams: Promise<{ ref?: string | string[] }>;
 };
 
 
@@ -34,7 +36,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   };
 }
 
-export default async function SitePage({ params }: Props) {
+export default async function SitePage({ params, searchParams }: Props) {
   const { siteSlug, pageSlug } = await params;
 
   if (!isSafeSlug(siteSlug) || !isSafeSlug(pageSlug)) {
@@ -61,6 +63,9 @@ export default async function SitePage({ params }: Props) {
       />
     );
   }
+
+  // Referral links to a course's sales page (#24): counted like on /p/<course>, for that course only.
+  if (hit.view.release.state === "open") await trackSalesPageReferralVisit(siteSlug, pageSlug, (await searchParams).ref);
 
   const content = await compileSitePageMdx({ siteSlug, source });
 

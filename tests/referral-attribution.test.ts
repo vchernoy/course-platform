@@ -8,6 +8,9 @@ import {
   isBot,
   landingOffering,
   mergeProfileEntry,
+  parseSalesPageKey,
+  referralLandingKey,
+  salesPageKey,
   parseRefCookie,
   profileReferrals,
   serializeRefCookie,
@@ -68,6 +71,37 @@ describe("referral clicks in the cookie", () => {
     assert.equal(landingOffering(`/p/${long}`), long, "the full slug length (lib/slug.ts)");
     assert.equal(landingOffering(`/p/${long}a`), null);
     assert.equal(landingOffering("/p/bad--slug"), null);
+  });
+});
+
+describe("referral clicks on a course's sales page (a site page)", () => {
+  it("a site page takes a click under its own key; /p still takes the course", () => {
+    assert.equal(referralLandingKey("/p/spring"), "spring");
+    assert.equal(referralLandingKey("/s/shop"), "shop/index");
+    assert.equal(referralLandingKey("/s/shop/"), "shop/index");
+    assert.equal(referralLandingKey("/s/shop/buy"), "shop/buy");
+    assert.equal(referralLandingKey("/s/shop/buy/"), "shop/buy");
+    assert.equal(referralLandingKey("/s/shop/buy/more"), null);
+    assert.equal(referralLandingKey("/s/bad--site"), null);
+    assert.equal(referralLandingKey("/s/shop/Bad"), null);
+    assert.equal(referralLandingKey("/dashboard"), null);
+    assert.equal(landingOffering("/s/shop"), null, "discount-code links stay /p only");
+  });
+  it("its key is never a course slug, and round-trips through the cookie", async () => {
+    assert.equal(salesPageKey("shop", "buy"), "shop/buy");
+    assert.deepEqual(parseSalesPageKey("shop/buy"), { site: "shop", page: "buy" });
+    assert.equal(parseSalesPageKey("spring"), null);
+    assert.equal(parseSalesPageKey("shop/../x"), null);
+    assert.equal(parseSalesPageKey("../buy"), null);
+    const secret = "own:test";
+    const touch = await signedTouch(secret, "shop/buy", codeA, 1000);
+    const c = withClick(withClick([], "spring", t(codeB, 900)), "shop/buy", touch);
+    assert.deepEqual(parseRefCookie(serializeRefCookie(c)), c);
+    // Signed for the page: not valid for a course (or another page), and the other way round.
+    assert.equal(await touchValid(secret, "shop/buy", touch), true);
+    assert.equal(await touchValid(secret, "spring", touch), false);
+    assert.equal(await touchValid(secret, "shop/index", touch), false);
+    assert.deepEqual(withClick([], "shop/../x", touch), []);
   });
 });
 
