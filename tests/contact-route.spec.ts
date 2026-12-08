@@ -213,6 +213,33 @@ describe("POST /api/contact", () => {
     expect(state.writes).toHaveLength(0);
   });
 
+  it("rejects addresses that could add recipients, headers or a subject (bcc, cc, subject injection)", async () => {
+    for (const email of [
+      "visitor@example.com?bcc=attacker%40evil.example.com",
+      "visitor@example.com?cc=attacker@evil.example.com",
+      "visitor@example.com?subject=Hi&body=x",
+      "visitor@example.com&bcc=attacker@evil.example.com",
+      "visitor%40example.com",
+      "visitor@example.com#frag",
+      "visitor@example.com/x",
+      "visitor\\@example.com",
+      "a@b@example.com",
+      '"visitor"@example.com',
+      "visitor @example.com",
+      "visitor@example.com\r\nBcc: attacker@evil.example.com",
+    ]) {
+      expect(await post({ ...FIELDS, email }), email).toBe("invalid");
+    }
+    expect(state.writes).toHaveLength(0);
+    expect(state.mails).toHaveLength(0);
+  });
+
+  it("a signed-in account whose address isn't strict can't write either (it would become the reply-to)", async () => {
+    state.viewer = { email: "odd?bcc=x@example.com", isTeam: false };
+    expect(await post(FIELDS)).toBe("invalid");
+    expect(state.writes).toHaveLength(0);
+  });
+
   it("refuses another origin (403)", async () => {
     expect((await POST(req(FIELDS, { origin: "https://evil.example.com" }))).status).toBe(403);
     expect(state.writes).toHaveLength(0);

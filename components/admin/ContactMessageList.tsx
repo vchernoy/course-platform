@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { MailtoLink } from "@/components/MailtoLink";
 import type { ContactWithStatus } from "@/lib/contact";
 import { setContactStatusAction } from "@/lib/contact-actions";
 import { QUESTION_STATUSES, type QuestionStatus } from "@/lib/questions";
@@ -34,9 +35,7 @@ export function ContactMessageList({ messages, offering }: { messages: readonly 
           </div>
           <p className="mt-2 font-medium text-zinc-900">
             {m.name ? `${m.name} · ` : ""}
-            <a href={`mailto:${m.email}`} className="underline-offset-2 hover:underline">
-              {m.email}
-            </a>{" "}
+            <MailtoLink email={m.email} className="underline-offset-2 hover:underline" />{" "}
             <span className="text-xs font-normal text-zinc-500">{m.verified ? "(signed in)" : "(not verified)"}</span>
           </p>
           <p className="mt-2 whitespace-pre-wrap text-zinc-800">{m.message}</p>

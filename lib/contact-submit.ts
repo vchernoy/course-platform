@@ -23,6 +23,7 @@ import { sitePageViewFor, sitePageSourceOrNull } from "@/lib/site-page-load";
 import { sitePageTitle } from "@/lib/site-page-meta";
 import { currentSiteViewer } from "@/lib/site-viewer";
 import { listSiteSlugs, loadSite, type SiteMeta } from "@/lib/sites";
+import { isStrictEmail } from "@/lib/email-address";
 import { isSafeSlug } from "@/lib/slug";
 import { HONEYPOT_FIELD } from "@/lib/subscribe";
 
@@ -73,7 +74,8 @@ export async function submitContactForm(form: FormData, ctx: { ip: string | null
   // Signed in: the verified account email (the form only shows it). Otherwise what they typed.
   const verified = Boolean(viewer.email);
   const email = viewer.email ?? cleanContactEmail(form.get("email"));
-  if (!email) return "invalid";
+  // Even an account's address must be a strict single address: it becomes the reply-to and a link.
+  if (!email || !isStrictEmail(email)) return "invalid";
   const name = cleanContactName(form.get("name"));
   if ("error" in name) return "long";
   const cleaned = cleanMessage(form.get("message"));

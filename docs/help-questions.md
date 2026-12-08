@@ -60,6 +60,7 @@ Site pages can have a **Write to us** form (`<ContactForm />`, see [mdx-authorin
 - Only for a `<ContactForm>` the page really renders: the server reads the page's parsed MDX (the site's own remark/rehype plugins), so forms in code blocks or comments don't count. Only a plain `offering="…"` names a course; an expression such as `offering={"…"}` is dropped when the page renders, so that form has no course.
 - Same-origin posts only, bodies up to 64 KB (room for a 4,000-character message urlencoded in any script; a bigger post without JavaScript returns to the page with "too long"); a hidden honeypot field drops bots silently.
 - Name up to 100 characters, message up to 4,000, no links.
+- The email must be a plain single address (letters, digits and `. _ + -` before the `@`, a normal domain after it): nothing like `a@example.com?bcc=…` that a reply or a `mailto:` link could read as more recipients or headers. Stored messages are checked the same way when read (others are skipped), and admin `mailto:` links, here and for Help questions, are built encoded; an address that isn't plain shows as text without a link.
 - **Redis limits** (Upstash), per UTC day, counted before the page is parsed and before any GitHub call or email. Signed-out visitors (a typed, unverified email) and signed-in ones (their verified account email) have **separate allowances**, so anonymous spam can't lock students out:
 
   | | Signed out | Signed in |

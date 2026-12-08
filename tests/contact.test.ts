@@ -20,6 +20,7 @@ import {
   type ContactMessage,
 } from "../lib/contact";
 import { MAX_CONTACT_MESSAGE } from "../lib/contact-shared";
+import { isStrictEmail, mailtoHref } from "../lib/email-address";
 import { contactHashSecret, contactThrottle, contactThrottleSlots, ipBucket, releaseContactThrottle, type ThrottleStore } from "../lib/contact-throttle";
 import { loadContactMessages } from "../lib/enrollment-records";
 import { countFilesWithPrefix, writeContactMessage, writeContactStatus } from "../lib/enrollment-writer";
@@ -84,6 +85,38 @@ describe("site contact messages (lib/contact.ts)", () => {
     assert.equal(cleanContactEmail(" a@example.com "), "a@example.com");
     assert.equal(cleanContactEmail("a@example.com, b@example.com"), null);
     assert.equal(cleanContactEmail("a@example.com\nBcc: b@example.com"), null);
+  });
+
+  it("only a strict single address passes, and mailto links are built encoded", () => {
+    for (const ok of ["pat@example.com", "Pat.Lee+course@mail.example.co.uk", "a_b-c@example-1.com"]) assert.ok(isStrictEmail(ok), ok);
+    for (const bad of [
+      "pat@example.com?bcc=x%40evil.example.com",
+      "pat@example.com?cc=x@evil.example.com",
+      "pat@example.com?subject=hi",
+      "pat@example.com&x",
+      "pat%40example.com",
+      "pat@example.com#x",
+      "pat/x@example.com",
+      "pat\\x@example.com",
+      "pat@@example.com",
+      "a@b@example.com",
+      "pat'x@example.com",
+      '"pat"@example.com',
+      "pat x@example.com",
+      "pat@example.com\nBcc: x@evil.example.com",
+      ".pat@example.com",
+      "pat..x@example.com",
+      "pat@-example.com",
+      "pat@example",
+      `${"a".repeat(65)}@example.com`,
+    ]) {
+      assert.equal(isStrictEmail(bad), false, bad);
+      assert.equal(cleanContactEmail(bad), null, bad);
+    }
+    assert.equal(mailtoHref("pat+x@example.com"), "mailto:pat%2Bx@example.com");
+    assert.equal(mailtoHref("pat@example.com", { subject: "Re: a&b?c=d", body: "x y" }), "mailto:pat@example.com?subject=Re%3A%20a%26b%3Fc%3Dd&body=x%20y");
+    assert.equal(mailtoHref("pat@example.com?bcc=x@evil.example.com"), null);
+    assert.throws(() => validateContactMessage({ ...MSG, email: "pat@example.com?bcc=x@evil.example.com" }));
   });
 
   it("a typed address gets other ids than the same verified one", () => {
@@ -230,6 +263,18 @@ describe("contact messages are stored in the private users source, apart from He
     // The stored daily cap counts today's files of each site's month folder (missing folders: 0).
     assert.equal(await countFilesWithPrefix("acme", ["config/contact/promo/2027-03", "config/contact/other/2027-03"], "20270302"), EMAIL_DAILY_LIMIT + 1);
     assert.equal(await countFilesWithPrefix("acme", ["config/contact/promo/2027-03"], "20270303"), 0);
+    // A stored file with a loose address (hand-edited, or older) is skipped, not shown.
+    fs.writeFileSync(
+      path.join(tmp, "acme-users/config/contact/promo/2027-03/20270302-ffffffffffff-1.yaml"),
+      yaml.stringify({ ...base, id: "20270302-ffffffffffff-1", email: "pat@example.com?bcc=x@evil.example.com" })
+    );
+    const silenced = console.error;
+    console.error = () => undefined;
+    try {
+      assert.ok(loadContactMessages("acme", { site: "promo" }).every((m) => isStrictEmail(m.email)));
+    } finally {
+      console.error = silenced;
+    }
     // The same email typed by a visitor doesn't use up the signed-in person's ids.
     assert.equal((await writeContactMessage("acme", { ...base, verified: true })).result, "created");
   });

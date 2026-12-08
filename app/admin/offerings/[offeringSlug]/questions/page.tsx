@@ -4,6 +4,7 @@ import { forbidden, notFound } from "next/navigation";
 import { canAdminMutateOffering } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
+import { MailtoLink } from "@/components/MailtoLink";
 import { ContactMessageList } from "@/components/admin/ContactMessageList";
 import { loadContactMessages, loadQuestions } from "@/lib/enrollment-records";
 import { setQuestionStatusAction } from "@/lib/help-actions";
@@ -100,9 +101,7 @@ export default async function AdminQuestionsPage({ params, searchParams }: Props
                 ) : null}
               </div>
               <p className="mt-2 font-medium text-zinc-900">
-                <a href={`mailto:${q.email}`} className="underline-offset-2 hover:underline">
-                  {q.email}
-                </a>
+                <MailtoLink email={q.email} className="underline-offset-2 hover:underline" />
               </p>
               <p className="mt-2 whitespace-pre-wrap text-zinc-800">{q.message}</p>
               {q.statusBy ? <p className="mt-2 text-xs text-zinc-500">Marked {LABEL[q.status].toLowerCase()} by {q.statusBy}</p> : null}

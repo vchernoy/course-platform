@@ -15,6 +15,7 @@ import yaml from "yaml";
 import { assignmentGrantsSiteSlug, type AdminsConfig } from "@/lib/admins";
 import { cleanMessage, isQuestionId, isQuestionStatus, MAX_MESSAGE, questionId, type QuestionStatus } from "@/lib/questions";
 import { MAX_EMAIL, MAX_NAME } from "@/lib/contact-shared";
+import { isStrictEmail } from "@/lib/email-address";
 import { isSafeSlug } from "@/lib/slug";
 import { normalizeEmail } from "@/lib/students";
 
@@ -67,13 +68,15 @@ export type ContactMessage = {
 export type ContactStatusEvent = { id: string; site: string; status: QuestionStatus; at: string; by: string };
 export type ContactWithStatus = ContactMessage & { status: QuestionStatus; statusAt?: string; statusBy?: string };
 
-const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]{2,}$/;
-
-/** The visitor's typed email, or null when it isn't a plausible single address. */
+/**
+ * The visitor's typed email, or null unless it is a strict single address (lib/email-address.ts):
+ * it becomes the reply-to of the team's email and a `mailto:` link in the admin, so nothing like
+ * `a@example.com?bcc=…` may pass.
+ */
 export function cleanContactEmail(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const e = raw.trim();
-  return e.length <= MAX_EMAIL && EMAIL_RE.test(e) ? e : null;
+  return e.length <= MAX_EMAIL && isStrictEmail(e) ? e : null;
 }
 
 /** The optional name: one line, control characters removed. */
@@ -117,7 +120,8 @@ export function validateContactMessage(raw: unknown): ContactMessage {
   if (!isPageSlug(o.page)) throw new Error("bad page");
   if (o.offering !== undefined && (typeof o.offering !== "string" || !isSafeSlug(o.offering))) throw new Error("bad offering");
   if (o.name !== undefined && (typeof o.name !== "string" || !o.name.trim() || o.name.length > MAX_NAME || /[\u0000-\u001f\u007f]/.test(o.name))) throw new Error("bad name");
-  if (typeof o.email !== "string" || o.email.length > MAX_EMAIL || !EMAIL_RE.test(o.email)) throw new Error("bad email");
+  // Read back from storage too: a hand-edited or old file with a loose address is skipped.
+  if (typeof o.email !== "string" || o.email.length > MAX_EMAIL || !isStrictEmail(o.email)) throw new Error("bad email");
   if (typeof o.verified !== "boolean") throw new Error("bad verified");
   if (typeof o.message !== "string" || !o.message.trim() || o.message.length > MAX_MESSAGE) throw new Error("bad message");
   if (typeof o.at !== "string" || Number.isNaN(Date.parse(o.at))) throw new Error("bad time");

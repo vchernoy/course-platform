@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { MailtoLink } from "@/components/MailtoLink";
 import type { NoAccessHelp } from "@/lib/no-access-actions";
 
 /**
@@ -26,9 +27,7 @@ export function NoAccessNextSteps({ help }: { help: NoAccessHelp }) {
       ) : null}
       <p className="mt-6 text-sm text-zinc-600" data-no-access-contact>
         Still stuck? Write to{" "}
-        <a href={`mailto:${contact}`} className="font-medium text-zinc-900 underline underline-offset-2">
-          {contact}
-        </a>{" "}
+        <MailtoLink email={contact} className="font-medium text-zinc-900 underline underline-offset-2" />{" "}
         and we&apos;ll help you get in.
       </p>
     </>
