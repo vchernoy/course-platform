@@ -70,11 +70,11 @@ No database sync: edit YAML and reload.
 
 - Middleware requires signed-in user.
 - `/dashboard` needs only a signed-in user; it lists the offerings that user may open.
-- The offering layout ([`app/offerings/[offeringSlug]/layout.tsx`](../app/offerings/%5BofferingSlug%5D/layout.tsx)) calls [`requireOfferingAccess`](../lib/authz.ts), which uses `canViewOffering`: enrolled (`canAccessOffering`, or the short post-payment grant) once the offering is open, or an owner/editor of it. Otherwise **403** ([`app/forbidden.tsx`](../app/forbidden.tsx)); an editor in "view as visitor" mode goes to `/p/<slug>`. Each page under it (lesson, help, search) calls `requireOfferingAccess` too, because Next.js can render a page without re-running its layout.
+- The offering layout ([`app/offerings/[offeringSlug]/layout.tsx`](../app/offerings/%5BofferingSlug%5D/layout.tsx)) calls [`requireOfferingAccess`](../lib/authz.ts), which uses `canViewOffering`: enrolled (`canAccessOffering`, or the short post-payment grant) once the offering is open, or an owner/editor of it. Otherwise **403** ([`app/forbidden.tsx`](../app/forbidden.tsx)); an editor in "view as visitor" mode goes to `/p/<slug>`. The 403 page shows which email the viewer is signed in as, with "Bought this course with a different email? Sign out and sign in with that email." and a Sign out button. On a course page it also offers the course's sales page `/p/<slug>`, only when everyone may open it (`isPublicOfferingLanding`: public or unlisted, not a draft, open; never for private, draft or scheduled courses): "This course is open for enrollment · Go to the course page" when buying is possible now (the sales page's own rule: platform checkout with payments set up, or a payment link), otherwise "See the course page". The contact line names the course's support address (`EMAIL_REPLY_TO_<CUSTOMER>`, default `support@activepress.app`) when its sales page is open, else the platform's ([`lib/no-access.ts`](../lib/no-access.ts), [`lib/no-access-actions.ts`](../lib/no-access-actions.ts)). Each page under it (lesson, help, search) calls `requireOfferingAccess` too, because Next.js can render a page without re-running its layout.
 
 ### Dashboard
 
-[`app/dashboard/page.tsx`](../app/dashboard/page.tsx) lists offerings the email may access, grouped by format. Cards link to `/offerings/[slug]` overview.
+[`app/dashboard/page.tsx`](../app/dashboard/page.tsx) lists offerings the email may access, grouped by format. Cards link to `/offerings/[slug]` overview. With none, it says so, shows the signed-in email with "Bought a course with a different email? Sign out and sign in with that email.", and, when some courses or sites are listed for everyone (public and open; not unlisted, draft or private ones an editor sees marked), a **Browse courses** link to the list below.
 
 ### Admin routes
 
@@ -194,7 +194,7 @@ Each offering and each site has one shared `assets/` folder, so both asset route
 - A lesson that doesn't parse (its page shows an error) is scanned as text for the same forms, so its files still count as used by it.
 
 - **404:** [`app/not-found.tsx`](../app/not-found.tsx); loaders call `notFound()` for bad slugs or missing files.
-- **403:** offering layout when email lacks slug.
+- **403:** offering layout when email lacks slug ([`app/forbidden.tsx`](../app/forbidden.tsx); see above for what it offers).
 - **Headers:** [`next.config.ts`](../next.config.ts) sets baseline security headers.
 - **Logging:** [`lib/logger.ts`](../lib/logger.ts); offering-assets avoids PII, coarse codes in production.
 

@@ -13,7 +13,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { PLATFORM_DOMAIN, PLATFORM_NAME } from "@/lib/brand";
+import { PLATFORM_DOMAIN, PLATFORM_NAME, PLATFORM_SUPPORT_EMAIL } from "@/lib/brand";
 import { containedFileRealPath, offeringDir } from "@/lib/content-roots";
 import type { EnrollmentRecord } from "@/lib/enrollment-records";
 import { nextSession, SESSION_ZONES, sessionDate, sessionTimeRange, type LiveSession } from "@/lib/live-sessions";
@@ -42,7 +42,7 @@ function envKey(prefix: string, customer: string): string {
 export function welcomeSender(customer: string, env: Env = process.env): { from: string; replyTo: string } {
   return {
     from: env[envKey("EMAIL_FROM", customer)]?.trim() || `${PLATFORM_NAME} <hello@${PLATFORM_DOMAIN}>`,
-    replyTo: env[envKey("EMAIL_REPLY_TO", customer)]?.trim() || `support@${PLATFORM_DOMAIN}`,
+    replyTo: env[envKey("EMAIL_REPLY_TO", customer)]?.trim() || PLATFORM_SUPPORT_EMAIL,
   };
 }
 
