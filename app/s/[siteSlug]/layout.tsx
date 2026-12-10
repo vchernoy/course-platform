@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
-import { loadSite } from "@/lib/sites";
+import { Suspense } from "react";
+import { SiteAccountLink } from "@/components/site/SiteAccountLink";
+import { loadSite, sitePageLanguage } from "@/lib/sites";
 import { canEnterSite, siteNowMs, sitePageOwnLabel, sitePageView } from "@/lib/site-access";
 import { currentSiteViewer } from "@/lib/site-viewer";
 import { isSafeSlug } from "@/lib/slug";
@@ -37,6 +39,9 @@ export default async function SiteLayout({ children, params }: Props) {
     if (!view?.listed) return [];
     return [{ ...item, label: viewer.isTeam ? sitePageOwnLabel(site, view, now) : null }];
   });
+  // The header's account link speaks the language of the page it's on.
+  const pageSlugs = new Set(["index", ...Object.keys(site.pages ?? {}), ...site.navigation.map((i) => i.page)]);
+  const languages = Object.fromEntries([...pageSlugs].map((p) => [p, sitePageLanguage(site, p)]));
 
   return (
     <div className="min-h-screen bg-zinc-50">
@@ -45,24 +50,29 @@ export default async function SiteLayout({ children, params }: Props) {
           <Link href={`/s/${siteSlug}`} className="text-lg font-semibold text-zinc-900 hover:underline">
             {site.title}
           </Link>
-          {navigation.length > 0 ? (
-            <nav className="flex flex-wrap gap-x-4 gap-y-2 text-sm text-zinc-600">
-              {navigation.map((item) => {
-                const href =
-                  item.page === "index" ? `/s/${siteSlug}` : `/s/${siteSlug}/${item.page}`;
-                return (
-                  <Link key={`${item.page}:${item.title}`} href={href} className="hover:text-zinc-900">
-                    {item.title}
-                    {item.label ? (
-                      <span className="ml-1.5 whitespace-nowrap align-[0.1em] text-[0.625rem] font-semibold uppercase leading-none tracking-wider text-amber-700" data-site-state-badge>
-                        {item.label}
-                      </span>
-                    ) : null}
-                  </Link>
-                );
-              })}
-            </nav>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            {navigation.length > 0 ? (
+              <nav className="flex flex-wrap gap-x-4 gap-y-2 text-sm text-zinc-600">
+                {navigation.map((item) => {
+                  const href =
+                    item.page === "index" ? `/s/${siteSlug}` : `/s/${siteSlug}/${item.page}`;
+                  return (
+                    <Link key={`${item.page}:${item.title}`} href={href} className="hover:text-zinc-900">
+                      {item.title}
+                      {item.label ? (
+                        <span className="ml-1.5 whitespace-nowrap align-[0.1em] text-[0.625rem] font-semibold uppercase leading-none tracking-wider text-amber-700" data-site-state-badge>
+                          {item.label}
+                        </span>
+                      ) : null}
+                    </Link>
+                  );
+                })}
+              </nav>
+            ) : null}
+            <Suspense fallback={null}>
+              <SiteAccountLink siteSlug={siteSlug} signedIn={Boolean(viewer.email)} languages={languages} fallback={sitePageLanguage(site, "index")} />
+            </Suspense>
+          </div>
         </div>
       </header>
       <div className="mx-auto max-w-3xl px-6 py-10">{children}</div>

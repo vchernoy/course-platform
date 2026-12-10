@@ -276,6 +276,7 @@ Rules:
 - A draft or not-yet-open site hides all its pages. A page opens at the later of its own and its site's `opensAt`; `draft` always wins.
 - A site's `sharedWith` people see all its private pages; a page's `sharedWith` adds people for that page only.
 - The menu (`navigation`) lists only pages the viewer may open. The team sees every page, with a label (Draft, Opens …, Private, Unlisted) and a note at the top of the page.
+- The header also shows an account link after the menu: **Sign in** (Russian pages: **Войти**) for a signed-out visitor, back to the same page (query included) after signing in, where Clerk also offers **Sign up**; **My courses** (**Мои курсы**), the dashboard, once signed in.
 - Keys under `pages:` must name existing page files; unknown settings are errors.
 - This is about visibility. The admin editor's **draft** (save / discard / publish) is about unpublished edits to a file.
 
