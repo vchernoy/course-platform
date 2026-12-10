@@ -70,7 +70,7 @@ export default async function SiteLayout({ children, params }: Props) {
               </nav>
             ) : null}
             <Suspense fallback={null}>
-              <SiteAccountLink siteSlug={siteSlug} signedIn={Boolean(viewer.email)} languages={languages} fallback={sitePageLanguage(site, "index")} />
+              <SiteAccountLink siteSlug={siteSlug} signedIn={Boolean(viewer.email)} languages={languages} fallback={site.language ?? "en"} />
             </Suspense>
           </div>
         </div>
