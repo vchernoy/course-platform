@@ -17,6 +17,11 @@
     @apply mt-6 mb-2 text-lg font-semibold text-zinc-900;
   }
 
+  /* Boxes on a page (notify-me, contact form, ...) start with their heading: no page-heading gap on top. */
+  .lesson-mdx .not-prose :is(h2, h3) {
+    @apply mt-0;
+  }
+
   /* Body prose links (scoped to lesson article only) */
   .lesson-mdx a {
     color: #2563eb;
