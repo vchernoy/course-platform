@@ -255,6 +255,18 @@ describe("quoted history and signatures", () => {
     assert.equal(htmlToText(outlook), "My answer");
   });
 
+  it("HTML only: links keep their destination", () => {
+    assert.equal(
+      htmlToText('<div>Please use <a href="https://example.com/materials?a=1&amp;b=2">the course materials</a>.</div>'),
+      "Please use the course materials (https://example.com/materials?a=1&b=2).",
+    );
+    assert.equal(htmlToText('<a href="https://example.com/x">https://example.com/x</a>'), "https://example.com/x");
+    assert.equal(htmlToText("<a href='mailto:team@example.com'>team@example.com</a>"), "team@example.com");
+    assert.equal(htmlToText('<a href="https://example.com/y"></a>'), "https://example.com/y");
+    assert.equal(htmlToText('<a href="javascript:alert(1)">click</a>'), "click");
+    assert.equal(htmlToText('<a href="#top">top</a>'), "top");
+  });
+
   it("prefers the text part", () => {
     assert.deepEqual(replyBody({ text: "Plain\n\nOn Mon, Mar 1, 2027 X wrote:\n> q", html: "<p>Html</p>" }), { full: "Plain\n\nOn Mon, Mar 1, 2027 X wrote:\n> q", reply: "Plain" });
     assert.equal(replyBody({ text: null, html: "<p>Html</p>" }).reply, "Html");

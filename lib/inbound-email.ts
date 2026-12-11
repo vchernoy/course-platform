@@ -321,7 +321,8 @@ function decodeEntities(s: string): string {
 /**
  * A simple text version of an HTML email: blocks and `<br>` become line breaks, quoted parts
  * (`<blockquote>`, Gmail's `gmail_quote`, Outlook's divRplyFwdMsg and what follows it) are dropped,
- * other tags removed, entities decoded.
+ * other tags removed, entities decoded. A link keeps its destination: `<a href="URL">label</a>`
+ * becomes `label (URL)` (only http(s) and mailto; just `URL` when the label is the address).
  */
 export function htmlToText(html: string): string {
   let s = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<(head|style|script|title)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "");
@@ -332,6 +333,8 @@ export function htmlToText(html: string): string {
   const re = /<\/?([a-z][a-z0-9]*)\b[^>]*>|[^<]+|</gi;
   let m: RegExpExecArray | null;
   const quoteStack: boolean[] = [];
+  // Open links: their destination and where their label starts in `out`.
+  const links: { href: string | null; start: number }[] = [];
   while ((m = re.exec(s))) {
     const tok = m[0];
     const tag = m[1]?.toLowerCase();
@@ -353,6 +356,22 @@ export function htmlToText(html: string): string {
       } else if (quoteStack.pop()) depth = Math.max(0, depth - 1);
     }
     if (depth > 0) continue;
+    if (tag === "a") {
+      if (!closing) {
+        const href = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tok);
+        const url = href ? decodeEntities(href[1] ?? href[2] ?? href[3] ?? "").trim() : "";
+        links.push({ href: /^(?:https?:\/\/|mailto:)\S+$/i.test(url) ? url : null, start: out.length });
+      } else {
+        const link = links.pop();
+        if (link?.href) {
+          const label = decodeEntities(out.slice(link.start)).trim();
+          const bare = link.href.replace(/^mailto:/i, "");
+          if (!label) out += link.href;
+          else if (label !== link.href && label !== bare) out += ` (${link.href})`;
+        }
+      }
+      continue;
+    }
     if (tag === "br") out += "\n";
     else if (/^(p|div|li|tr|h[1-6]|table|ul|ol|pre|hr)$/.test(tag)) out += "\n";
   }
