@@ -22,7 +22,7 @@ import { canAdminMutateOffering } from "@/lib/admin-auth";
 import { canAccessOffering, canEditOffering, offeringOpenNow } from "@/lib/authz";
 import { canAdminActOnContact } from "@/lib/contact-access";
 import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
-import { enrollmentsWritable } from "@/lib/enrollment-writer";
+import { contactMessageInSource, enrollmentsWritable, questionInSource } from "@/lib/enrollment-writer";
 import {
   addressDomain,
   autoReplyReason,
@@ -50,7 +50,7 @@ type Env = Record<string, string | undefined>;
 type Fetch = typeof fetch;
 
 /** The minimum of the Redis API used here (a fake in tests). */
-export type InboundStore = Pick<Redis, "set" | "del" | "incr" | "expire">;
+export type InboundStore = Pick<Redis, "set" | "del" | "incr" | "decr" | "expire">;
 
 export const SEEN_TTL_SECONDS = 7 * 24 * 3600;
 export const FORWARD_DAILY_LIMIT = 30;
@@ -175,6 +175,22 @@ async function mayForward(store: InboundStore | null, customer: string, day: str
   return n <= FORWARD_DAILY_LIMIT;
 }
 
+/** Gives back the allowance mayForward took, when the forward wasn't sent (it will be tried again). */
+async function releaseForward(store: InboundStore | null, customer: string, day: string): Promise<void> {
+  const key = `ap:inbound:fwd:${customer}:${day}`;
+  if (store) {
+    try {
+      // A DECR on a key that expired meanwhile would go negative: undo it.
+      if ((await store.decr(key)) < 0) await store.incr(key);
+      return;
+    } catch {
+      // As without Redis.
+    }
+  }
+  const n = forwardsHere.get(key);
+  if (n) forwardsHere.set(key, n - 1);
+}
+
 const REASON_TEXT = {
   sender: "it came from an unexpected sender (only the person who wrote the message, or the course team, can answer this way)",
   unverified: "the sender's address could not be verified (the email passed neither DKIM nor DMARC)",
@@ -282,6 +298,11 @@ async function processEmail(id: string, deps: HandleDeps, env: Env): Promise<Inb
     if (!(await mayForward(deps.store, ref.customer, day))) return { status: 200, result: `dropped: ${reason}, forward limit` };
     const mail = composeForward({ from, subject: email.subject }, full, reason);
     const sent = await sendQuestionEmail(ref.customer, { ...mail, to: [fallbackRecipient(ref.customer, env)], replyTo: from }, { env, fetch: deps.fetch });
+    if (sent === "failed") {
+      // Not lost: Resend sends the webhook again, and this try doesn't count against the day's forwards.
+      await releaseForward(deps.store, ref.customer, day);
+      return { status: 502, result: `forward failed: ${reason}` };
+    }
     return { status: 200, result: `forwarded: ${reason} (${sent})` };
   };
 
@@ -297,9 +318,28 @@ async function processEmail(id: string, deps: HandleDeps, env: Env): Promise<Inb
   return forward(result);
 }
 
+/**
+ * A conversation not in the deployed copy or Redis, read from the users source; "error" when the
+ * source can't be read (then the webhook is tried again rather than the reply forwarded).
+ */
+async function inSource<T>(read: () => Promise<T | null>): Promise<T | null | "error"> {
+  try {
+    return await read();
+  } catch (e) {
+    console.error(`[inbound] users source not read: ${e instanceof Error ? e.message.slice(0, 200) : "error"}`);
+    return "error";
+  }
+}
+
 async function onQuestion(ref: ThreadRef, from: string, raw: string, deps: HandleDeps): Promise<"added" | "retry" | ForwardReason> {
-  const q = (await questionsNow(ref.customer, ref.scope)).find((x) => x.id === ref.id);
-  if (!q) return "missing";
+  let q: Awaited<ReturnType<typeof questionsNow>>[number] | undefined = (await questionsNow(ref.customer, ref.scope)).find((x) => x.id === ref.id);
+  if (!q) {
+    // Maybe asked after the last deploy, with no Redis copy: look in the users source itself.
+    const found = await inSource(() => questionInSource(ref.customer, ref.scope, ref.id));
+    if (found === "error") return "retry";
+    if (!found) return "missing";
+    q = { ...found, status: "new" };
+  }
   let offering;
   try {
     offering = loadOffering(ref.scope);
@@ -324,8 +364,13 @@ async function onQuestion(ref: ThreadRef, from: string, raw: string, deps: Handl
 }
 
 async function onContact(ref: ThreadRef, from: string, raw: string, deps: HandleDeps): Promise<"added" | "retry" | ForwardReason> {
-  const m = (await contactMessagesNow(ref.customer, { site: ref.scope })).find((x) => x.id === ref.id);
-  if (!m) return "missing";
+  let m: Awaited<ReturnType<typeof contactMessagesNow>>[number] | undefined = (await contactMessagesNow(ref.customer, { site: ref.scope })).find((x) => x.id === ref.id);
+  if (!m) {
+    const found = await inSource(() => contactMessageInSource(ref.customer, ref.scope, ref.id));
+    if (found === "error") return "retry";
+    if (!found) return "missing";
+    m = { ...found, status: "new" };
+  }
   let title: string;
   let help;
   try {

@@ -25,6 +25,9 @@ const state = vi.hoisted(() => ({
   sent: [] as Record<string, unknown>[],
   received: {} as Record<string, Record<string, unknown>>,
   fetchFails: false,
+  sendFails: false,
+  inSource: { question: null as Record<string, unknown> | null | "throw", contact: null as Record<string, unknown> | null | "throw" },
+  sourceReads: [] as string[],
 }));
 
 vi.mock("@upstash/redis", () => ({
@@ -39,6 +42,11 @@ vi.mock("@upstash/redis", () => ({
     }
     async incr(k: string) {
       const n = Number(state.redis.get(k) ?? 0) + 1;
+      state.redis.set(k, n);
+      return n;
+    }
+    async decr(k: string) {
+      const n = Number(state.redis.get(k) ?? 0) - 1;
       state.redis.set(k, n);
       return n;
     }
@@ -69,6 +77,16 @@ vi.mock("@/lib/enrollment-writer", () => ({
     state.log.push(`write ${kind}`);
     state.replies.push(reply);
     return reply;
+  },
+  questionInSource: async (_c: string, offering: string, id: string) => {
+    state.sourceReads.push(`question ${offering}/${id}`);
+    if (state.inSource.question === "throw") throw new Error("GitHub: could not read (HTTP 502)");
+    return state.inSource.question;
+  },
+  contactMessageInSource: async (_c: string, site: string, id: string) => {
+    state.sourceReads.push(`contact ${site}/${id}`);
+    if (state.inSource.contact === "throw") throw new Error("GitHub: could not read (HTTP 502)");
+    return state.inSource.contact;
   },
   writeQuestionStatus: async (_c: string, e: Record<string, unknown>) => void state.statuses.push(e),
   writeContactStatus: async (_c: string, e: Record<string, unknown>) => void state.statuses.push(e),
@@ -177,6 +195,9 @@ beforeEach(() => {
     sent: [],
     received: {},
     fetchFails: false,
+    sendFails: false,
+    inSource: { question: null, contact: null },
+    sourceReads: [],
   });
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     if (url.startsWith("https://api.resend.com/emails/receiving/")) {
@@ -186,6 +207,7 @@ beforeEach(() => {
       return got ? Response.json(got) : new Response("not found", { status: 404 });
     }
     if (url === "https://api.resend.com/emails" && init.method === "POST") {
+      if (state.sendFails) return new Response("timeout", { status: 500 });
       state.sent.push(JSON.parse(String(init.body)));
       return Response.json({ id: "sent-1" });
     }
@@ -389,5 +411,55 @@ describe("forwards are limited", () => {
     for (let i = 0; i < 30; i++) expect((await post(webhook(email({ from: "stranger@example.com", headers: {} })))).result).toMatch(/^forwarded/);
     expect((await post(webhook(email({ from: "stranger@example.com", headers: {} })))).result).toBe("dropped: sender, forward limit");
     expect(state.sent).toHaveLength(30);
+  });
+});
+
+describe("a conversation not deployed yet (no Redis copy)", () => {
+  const Q = () => ({ id: QID, offering: "course", topic: "material", email: "pat@example.com", message: "Why?", at: "2027-03-02T10:00:00.000Z" });
+  const C = () => ({ id: CID, site: "promo", page: "index", email: "visitor@example.com", verified: false, message: "Is it online?", at: "2027-03-02T10:00:00.000Z" });
+
+  it("is read from the users source and the reply is added", async () => {
+    state.questions = [];
+    state.inSource.question = Q();
+    const id = email({ from: "course-owner@example.com", to: [TEAM_Q()], text: "Answer", headers: {} });
+    expect(await post(webhook(id))).toEqual({ status: 200, result: "added" });
+    expect(state.sourceReads).toEqual([`question course/${QID}`]);
+    expect(state.replies[0]).toMatchObject({ parent: QID, from: "team", via: "email" });
+    state.contacts = [];
+    state.inSource.contact = C();
+    expect((await post(webhook(email({ from: "visitor@example.com", to: [STUDENT_C()], text: "Thanks", headers: {} }))))).toEqual({ status: 200, result: "added" });
+    expect(state.sourceReads).toContain(`contact promo/${CID}`);
+  });
+
+  it("the source unreadable: a retry, not a forward; truly absent: forwarded as missing", async () => {
+    state.questions = [];
+    state.inSource.question = "throw";
+    const id = email({});
+    expect((await post(webhook(id))).status).toBe(500);
+    expect(state.sent).toEqual([]);
+    expect(state.log).toEqual([]);
+    // The retry isn't taken for a duplicate.
+    state.inSource.question = Q();
+    expect((await post(webhook(id))).result).toBe("added");
+    state.inSource.question = null;
+    state.sent = [];
+    expect((await post(webhook(email({}))))).toMatchObject({ status: 200, result: expect.stringMatching(/^forwarded: missing/) });
+    state.contacts = [];
+    state.inSource.contact = "throw";
+    expect((await post(webhook(email({ from: "visitor@example.com", to: [STUDENT_C()] })))).status).toBe(500);
+  });
+});
+
+describe("a forward that fails to send", () => {
+  it("is retried, and the failed try doesn't use up the day's forwards", async () => {
+    const id = email({ from: "stranger@example.com", headers: {} });
+    state.sendFails = true;
+    expect(await post(webhook(id))).toEqual({ status: 502, result: "forward failed: sender" });
+    const day = new Date().toISOString().slice(0, 10);
+    expect(state.redis.get(`ap:inbound:fwd:acme:${day}`)).toBe(0);
+    state.sendFails = false;
+    expect((await post(webhook(id))).result).toMatch(/^forwarded: sender/);
+    expect(state.redis.get(`ap:inbound:fwd:acme:${day}`)).toBe(1);
+    expect(await post(webhook(id))).toEqual({ status: 200, result: "duplicate" });
   });
 });
