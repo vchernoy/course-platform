@@ -221,14 +221,29 @@ export function mergePatch(target: unknown, patch: unknown): unknown {
 /**
  * Merges `incoming` into `existing` without overwriting anything: keys `existing` lacks are added
  * (recursively); where both have a value, `existing` wins, except that with `unionArrays` two lists
- * are joined (payment sessions: a paid or refunded checkout is never dropped).
+ * are joined (payment sessions: a paid or refunded checkout is never dropped) and the later of two
+ * `refundedAt` / `closedAt` times is kept (an imported recent refund or closure keeps its effect).
  */
+const LATEST_WINS = new Set(["refundedAt", "closedAt"]);
+
+function later(a: string, b: string): string {
+  const ta = Date.parse(a);
+  const tb = Date.parse(b);
+  if (Number.isNaN(tb)) return a;
+  if (Number.isNaN(ta)) return b;
+  return tb > ta ? b : a;
+}
+
 export function mergeConservative(existing: unknown, incoming: unknown, unionArrays = false): unknown {
   if (existing === undefined || existing === null) return incoming;
   if (isPlainObject(existing) && isPlainObject(incoming)) {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(existing)) setOwn(out, k, v);
-    for (const [k, v] of Object.entries(incoming)) setOwn(out, k, Object.hasOwn(out, k) ? mergeConservative(out[k], v, unionArrays) : v);
+    for (const [k, v] of Object.entries(incoming)) {
+      if (!Object.hasOwn(out, k)) setOwn(out, k, v);
+      else if (unionArrays && LATEST_WINS.has(k) && typeof out[k] === "string" && typeof v === "string") setOwn(out, k, later(out[k] as string, v));
+      else setOwn(out, k, mergeConservative(out[k], v, unionArrays));
+    }
     return out;
   }
   if (unionArrays && Array.isArray(existing) && Array.isArray(incoming)) {

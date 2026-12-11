@@ -94,6 +94,14 @@ const B = "user_bbbbbbbbbbbb";
 const EMAIL = "student@example.com";
 
 describe("merging", () => {
+  it("payment merges keep the later refund and closure times", () => {
+    const old = { c: { paid: ["s1"], refunded: ["s0"], refundedAt: "2026-01-01T00:00:00.000Z", closedAt: "2026-03-01T00:00:00.000Z" } };
+    const fresh = { c: { paid: [], refunded: ["s1"], refundedAt: "2026-06-01T00:00:00.000Z", closedAt: "2026-02-01T00:00:00.000Z" } };
+    assert.deepEqual(mergeConservative(old, fresh, true), {
+      c: { paid: ["s1"], refunded: ["s0", "s1"], refundedAt: "2026-06-01T00:00:00.000Z", closedAt: "2026-03-01T00:00:00.000Z" },
+    });
+  });
+
   it("mergePatch works like Clerk metadata: objects merge, null removes, arrays replace", () => {
     const cur = { a: { x: 1, y: 2 }, list: [1, 2], keep: true };
     assert.deepEqual(mergePatch(cur, { a: { y: null, z: 3 }, list: [3] }), { a: { x: 1, z: 3 }, list: [3], keep: true });
