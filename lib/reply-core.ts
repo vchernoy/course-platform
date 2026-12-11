@@ -65,7 +65,8 @@ async function markContact(customer: string, e: { id: string; site: string; stat
   }
 }
 
-const mailResult = (sent: "sent" | "disabled" | "failed"): TeamReplyResult => (sent === "sent" ? "sent" : sent === "disabled" ? "nomail" : "unsent");
+/** A send skipped for the daily email budget (lib/email-budget.ts) shows as not emailed. */
+const mailResult = (sent: "sent" | "disabled" | "failed" | "skipped-budget"): TeamReplyResult => (sent === "sent" ? "sent" : sent === "disabled" ? "nomail" : "unsent");
 
 /**
  * Counted with the day's questions, before any GitHub call (lib/question-throttle.ts). Without
@@ -100,7 +101,8 @@ export async function teamReplyOnQuestion(input: {
   await markQuestion(customer, { id: q.id, offering: offering.slug, status: "answered", at, by });
   const mail = composeReplyNotification({ offering: offering.slug, offeringTitle: offering.title, questionId: q.id, siteOrigin: input.siteOrigin });
   const replyTo = threadReplyTo({ customer, kind: "question", scope: offering.slug, id: q.id, audience: "student" }, welcomeSender(customer).replyTo);
-  return mailResult(await sendQuestionEmail(customer, { ...mail, to: [q.email], replyTo }));
+  // To the student: essential in the daily email budget.
+  return mailResult(await sendQuestionEmail(customer, { ...mail, to: [q.email], replyTo }, { priority: "essential" }));
 }
 
 /**
@@ -123,7 +125,8 @@ export async function teamReplyOnContact(input: {
   await markContact(customer, { id: m.id, site, status: "answered", at, by });
   const mail = composeContactReplyEmail(m, reply, { title: input.title });
   const replyTo = threadReplyTo({ customer, kind: "contact", scope: site, id: m.id, audience: "student" }, welcomeSender(customer).replyTo);
-  return mailResult(await sendQuestionEmail(customer, { ...mail, to: [m.email], replyTo }));
+  // To the visitor: essential in the daily email budget.
+  return mailResult(await sendQuestionEmail(customer, { ...mail, to: [m.email], replyTo }, { priority: "essential" }));
 }
 
 /**

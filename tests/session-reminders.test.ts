@@ -83,7 +83,7 @@ describe("session reminders", () => {
     }) as unknown as typeof fetch;
     const sender = { from: "A <a@activepress.app>", replyTo: "s@activepress.app" };
     const opts = { apiKey: "re_x", siteOrigin: "https://x", fetch: f, pauseMs: 0 };
-    assert.deepEqual(await sendReminder(r!, ["b@mail.net", "c@mail.net"], sender, opts), { sent: 2, failed: 0, skipped: 0 });
+    assert.deepEqual(await sendReminder(r!, ["b@mail.net", "c@mail.net"], sender, opts), { sent: 2, failed: 0, skipped: 0, budget: 0 });
     assert.ok(calls.every((c) => c.url === "https://api.resend.com/emails" && c.to.length === 1));
     assert.notEqual(calls[0]!.key, calls[1]!.key);
     assert.doesNotMatch(calls.map((c) => c.key).join(" "), /@/);
@@ -94,7 +94,7 @@ describe("session reminders", () => {
     assert.equal(key("c@mail.net", 2), calls[1]!.key);
     assert.ok(![calls[0]!.key, calls[1]!.key].includes(key("a@mail.net", 2)));
     const bad = (async () => new Response("x", { status: 500 })) as unknown as typeof fetch;
-    assert.deepEqual(await sendReminder(r!, ["a@mail.net", "b@mail.net", "c@mail.net"], sender, { ...opts, fetch: bad }), { sent: 0, failed: 3, skipped: 0 });
+    assert.deepEqual(await sendReminder(r!, ["a@mail.net", "b@mail.net", "c@mail.net"], sender, { ...opts, fetch: bad }), { sent: 0, failed: 3, skipped: 0, budget: 0 });
   });
 
   it("stops at the deadline and reports the rest", async () => {
@@ -106,13 +106,13 @@ describe("session reminders", () => {
     }) as unknown as typeof fetch;
     const people = ["a@mail.net", "b@mail.net", "c@mail.net", "d@mail.net"];
     const res = await sendReminder(r!, people, { from: "a", replyTo: "b" }, { apiKey: "k", siteOrigin: "https://x", fetch: f, pauseMs: 0, deadlineMs: 2500, now: () => t });
-    assert.deepEqual(res, { sent: 3, failed: 0, skipped: 1 });
+    assert.deepEqual(res, { sent: 3, failed: 0, skipped: 1, budget: 0 });
     // A request that hangs is aborted by the deadline, not left running past it.
     const hang = ((_u: string, init: RequestInit) =>
       new Promise((_, reject) => init.signal!.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))))) as unknown as typeof fetch;
     const start = Date.now();
     const stalled = await sendReminder(r!, ["a@mail.net"], { from: "a", replyTo: "b" }, { apiKey: "k", siteOrigin: "https://x", fetch: hang, pauseMs: 0, deadlineMs: start + 50 });
-    assert.deepEqual(stalled, { sent: 0, failed: 1, skipped: 0 });
+    assert.deepEqual(stalled, { sent: 0, failed: 1, skipped: 0, budget: 0 });
     assert.ok(Date.now() - start < 2000);
   });
 

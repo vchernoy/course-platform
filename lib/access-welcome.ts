@@ -31,7 +31,7 @@ export async function welcomeAccessGrant(input: AccessWelcomeInput, deps: Deps =
   const { customer, email, offering, until, siteOrigin, opensSoon = true } = input;
   try {
     const o = deps.loadOffering(offering);
-    return await deps.sendWelcomeEmail(customer, {
+    const sent = await deps.sendWelcomeEmail(customer, {
       record: { email, offering, ...(until ? { until } : {}) },
       offeringTitle: o.title,
       siteOrigin,
@@ -39,6 +39,8 @@ export async function welcomeAccessGrant(input: AccessWelcomeInput, deps: Deps =
       intro: deps.loadWelcomeIntro(offering),
       ...(opensSoon ? { opensSoon: true } : {}),
     });
+    // Over the day's Resend budget (lib/email-budget.ts): shown to the admin as not sent.
+    return sent === "skipped-budget" ? "failed" : sent;
   } catch (e) {
     console.error(`[access] ${offering}: welcome email not sent: ${e instanceof Error ? e.message : "error"}`);
     return "failed";

@@ -45,6 +45,19 @@ vi.mock("@upstash/redis", () => ({
       state.redis.set(k, n);
       return n;
     }
+    async get(k: string) {
+      return state.redis.get(k) ?? null;
+    }
+    async incrby(k: string, by: number) {
+      const n = Number(state.redis.get(k) ?? 0) + by;
+      state.redis.set(k, n);
+      return n;
+    }
+    async decrby(k: string, by: number) {
+      const n = Number(state.redis.get(k) ?? 0) - by;
+      state.redis.set(k, n);
+      return n;
+    }
     async decr(k: string) {
       const n = Number(state.redis.get(k) ?? 0) - 1;
       state.redis.set(k, n);
@@ -118,6 +131,7 @@ vi.mock("@/lib/alerts", () => ({ sendAlert: async () => undefined }));
 
 import { POST } from "@/app/api/inbound-email/route";
 import { threadAddress, inboundConfig, type ThreadRef } from "@/lib/inbound-email";
+import { resetEmailBudgetMemory } from "@/lib/email-budget";
 import { clearInboundMemory } from "@/lib/inbound-handle";
 
 const ENV = {
@@ -180,6 +194,7 @@ async function post(req: Request): Promise<{ status: number; result: string }> {
 beforeEach(() => {
   for (const [k, v] of Object.entries(ENV)) vi.stubEnv(k, v);
   clearInboundMemory();
+  resetEmailBudgetMemory();
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   Object.assign(state, {
@@ -461,5 +476,47 @@ describe("a forward that fails to send", () => {
     expect((await post(webhook(id))).result).toMatch(/^forwarded: sender/);
     expect(state.redis.get(`ap:inbound:fwd:acme:${day}`)).toBe(1);
     expect(await post(webhook(id))).toEqual({ status: 200, result: "duplicate" });
+  });
+});
+
+describe("the daily email budget (lib/email-budget.ts)", () => {
+  const day = () => new Date().toISOString().slice(0, 10).replace(/-/g, "");
+  const used = () => Number(state.redis.get(`ap:mail:${day()}`) ?? 0);
+
+  it("each received email counts once: not again on a duplicate or on a retry", async () => {
+    const id = email({});
+    state.writeThrows = true;
+    expect((await post(webhook(id))).status).toBe(500);
+    expect(used()).toBe(1); // the received email; nothing sent
+    state.writeThrows = false;
+    expect((await post(webhook(id))).result).toBe("added");
+    expect(used()).toBe(2); // + the team's email, not the received one again
+    expect((await post(webhook(id))).result).toBe("duplicate");
+    expect(used()).toBe(2);
+    // An unsigned request counts nothing.
+    expect((await post(webhook(email({}), { unsigned: true }))).status).toBe(401);
+    expect(used()).toBe(2);
+  });
+
+  it("near the limit: replies to students still go (essential), team emails are skipped, forwards retried later", async () => {
+    vi.stubEnv("RESEND_DAILY_LIMIT", "10");
+    vi.stubEnv("RESEND_WARN_AT", "1");
+    state.redis.set(`ap:mail:${day()}`, 5);
+    // A team reply by email: recorded, and the student's notification goes (essential).
+    expect((await post(webhook(email({ from: "course-owner@example.com", to: [TEAM_Q()], text: "Answer", headers: {} }))))).toEqual({ status: 200, result: "added" });
+    expect(state.sent.map((m) => m.to)).toEqual([["Pat@Example.com"]]);
+    // A student's reply: recorded; the team's email (low) is skipped for the budget.
+    expect((await post(webhook(email({}))))).toEqual({ status: 200, result: "added" });
+    expect(state.replies).toHaveLength(2);
+    expect(state.sent).toHaveLength(1);
+    // A forward (normal) over its cap: 503 so Resend retries; it holds no forward allowance.
+    const id = email({ from: "stranger@example.com", headers: {} });
+    expect(await post(webhook(id))).toEqual({ status: 503, result: "forward skipped for the email budget: sender" });
+    expect(state.redis.get(`ap:inbound:fwd:acme:${new Date().toISOString().slice(0, 10)}`)).toBe(0);
+    expect(state.sent).toHaveLength(1);
+    // Next day's budget (here: no limit): the retry forwards it.
+    vi.stubEnv("RESEND_DAILY_LIMIT", "none");
+    expect((await post(webhook(id))).result).toMatch(/^forwarded: sender/);
+    expect(state.sent.at(-1)!.to).toEqual(["support@example.com"]);
   });
 });

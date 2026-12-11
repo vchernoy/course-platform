@@ -8,6 +8,9 @@ import { throttleStore } from "@/lib/contact-throttle";
 import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { isSafeSlug } from "@/lib/slug";
+import { MessengerLink } from "@/components/MessengerLink";
+import { loadOffering } from "@/lib/offerings";
+import { loadSite } from "@/lib/sites";
 
 /**
  * "Write to us" on a site page (`<ContactForm />`, lib/contact-submit.ts): a visitor who is not
@@ -47,6 +50,13 @@ export async function ContactForm({
   const { userId } = await auth();
   const email = userId ? await getCurrentUserEmail() : undefined;
   const here = contactPagePath(siteSlug, pageSlug) ?? `/s/${siteSlug}`;
+  // The course's Messenger link, else the site's: another way to reach the team besides email.
+  let messenger: string | undefined;
+  try {
+    messenger = (offering ? loadOffering(offering).messenger : undefined) ?? loadSite(siteSlug).messenger;
+  } catch {
+    messenger = undefined;
+  }
 
   return (
     <section id="contact" aria-labelledby="contact-title" className="not-prose my-8 scroll-mt-20 rounded-xl border border-zinc-200 bg-white p-5" data-contact-form>
@@ -66,6 +76,7 @@ export async function ContactForm({
       ) : (
         <ContactFormClient site={siteSlug} page={pageSlug} offering={offering} lang={lang} email={email} button={button} />
       )}
+      <MessengerLink href={messenger} lang={lang} />
     </section>
   );
 }

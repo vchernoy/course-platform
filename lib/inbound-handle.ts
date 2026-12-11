@@ -14,14 +14,18 @@
  * 5. recorded like a reply on the site (lib/reply-core.ts), marked `via: email`.
  *
  * Whatever fails 3 or 4 is never added: it is forwarded to the customer's reply-to mailbox with a
- * line saying why (at most FORWARD_DAILY_LIMIT a day per customer). Logs hold slugs, ids and reasons
- * only, never an address or the text.
+ * line saying why (at most FORWARD_DAILY_LIMIT a day per customer), priority "normal" in the daily
+ * email budget (lib/email-budget.ts). A forward skipped for the budget answers 503, so Resend sends
+ * the event again later (it retries for a while) rather than the email being lost. Each received
+ * email is counted once in that budget (Resend counts received emails toward the quota). Logs hold
+ * slugs, ids and reasons only, never an address or the text.
  */
 import { Redis } from "@upstash/redis";
 import { canAdminMutateOffering } from "@/lib/admin-auth";
 import { canAccessOffering, canEditOffering, offeringOpenNow } from "@/lib/authz";
 import { canAdminActOnContact } from "@/lib/contact-access";
 import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
+import { recordEmailUsage } from "@/lib/email-budget";
 import { contactMessageInSource, enrollmentsWritable, questionInSource } from "@/lib/enrollment-writer";
 import {
   addressDomain,
@@ -67,7 +71,7 @@ export function inboundStore(env: Env = process.env): InboundStore | null {
 }
 
 /** What happened to one event; `status` is the HTTP answer (500 asks Resend to send it again). */
-export type InboundOutcome = { status: 200 | 500 | 502; result: string };
+export type InboundOutcome = { status: 200 | 500 | 502 | 503; result: string };
 
 export type ReceivedEmail = {
   id: string;
@@ -128,11 +132,13 @@ export async function fetchReceivedEmail(id: string, apiKey: string, fetchImpl: 
 
 // In-process fallbacks without Redis: only this server's memory, a best effort.
 const seenHere = new Set<string>();
+const countedHere = new Set<string>();
 const forwardsHere = new Map<string, number>();
 
 /** For tests. */
 export function clearInboundMemory(): void {
   seenHere.clear();
+  countedHere.clear();
   forwardsHere.clear();
 }
 
@@ -150,6 +156,27 @@ async function claim(store: InboundStore | null, id: string): Promise<"new" | "s
   if (seenHere.size > 10_000) seenHere.clear();
   seenHere.add(id);
   return "new";
+}
+
+/**
+ * Counts a received email in the day's email budget once per email id, also when its event is
+ * handled again after a retry (its own marker, kept like the seen one). Best effort.
+ */
+async function countReceived(store: InboundStore | null, id: string, env: Env): Promise<void> {
+  let first: boolean | null = null;
+  if (store) {
+    try {
+      first = (await store.set(`ap:inbound:counted:${id}`, "1", { nx: true, ex: SEEN_TTL_SECONDS })) !== null;
+    } catch {
+      first = null;
+    }
+  }
+  if (first === null) {
+    first = !countedHere.has(id);
+    if (countedHere.size > 10_000) countedHere.clear();
+    countedHere.add(id);
+  }
+  if (first) await recordEmailUsage(1, { env }).catch(() => undefined);
 }
 
 async function unclaim(store: InboundStore | null, id: string): Promise<void> {
@@ -263,6 +290,7 @@ export async function handleInboundEvent(event: unknown, deps: HandleDeps): Prom
   const id = ev.data?.email_id;
   if (typeof id !== "string" || !EMAIL_ID_RE.test(id)) return { status: 200, result: "ignored" };
   if ((await claim(deps.store, id)) === "seen") return { status: 200, result: "duplicate" };
+  await countReceived(deps.store, id, env);
   let outcome: InboundOutcome;
   try {
     outcome = await processEmail(id, deps, env);
@@ -297,7 +325,12 @@ async function processEmail(id: string, deps: HandleDeps, env: Env): Promise<Inb
     const day = new Date().toISOString().slice(0, 10);
     if (!(await mayForward(deps.store, ref.customer, day))) return { status: 200, result: `dropped: ${reason}, forward limit` };
     const mail = composeForward({ from, subject: email.subject }, full, reason);
-    const sent = await sendQuestionEmail(ref.customer, { ...mail, to: [fallbackRecipient(ref.customer, env)], replyTo: from }, { env, fetch: deps.fetch });
+    const sent = await sendQuestionEmail(ref.customer, { ...mail, to: [fallbackRecipient(ref.customer, env)], replyTo: from }, { env, fetch: deps.fetch, priority: "normal" });
+    if (sent === "skipped-budget") {
+      // Over today's email budget: Resend retries the event later; this try isn't counted.
+      await releaseForward(deps.store, ref.customer, day);
+      return { status: 503, result: `forward skipped for the email budget: ${reason}` };
+    }
     if (sent === "failed") {
       // Not lost: Resend sends the webhook again, and this try doesn't count against the day's forwards.
       await releaseForward(deps.store, ref.customer, day);

@@ -1,4 +1,5 @@
 import fs from "fs";
+import { MESSENGER_ERROR, parseMessengerLink } from "@/lib/messenger";
 import { parseTelegramChatId } from "@/lib/telegram";
 import path from "path";
 import yaml from "yaml";
@@ -106,6 +107,8 @@ export type OfferingMeta = {
    * open it (lib/no-access-actions.ts). Checked at build time: lib/config-check.ts.
    */
   salesPage?: OfferingSalesPage;
+  /** A Messenger link (https://m.me/…) shown on the Help page and the course's contact forms (lib/messenger.ts). */
+  messenger?: string;
 };
 
 export type OfferingSalesPage = { site: string; page: string };
@@ -254,6 +257,7 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
     const page = sp.page === undefined ? "index" : typeof sp.page === "string" ? sp.page.trim() : "";
     if (!isSafeSlug(site) || (page !== "index" && !isSafeSlug(page))) throw bad();
   }
+  if (o.messenger !== undefined && !parseMessengerLink(o.messenger)) throw new Error(prefix(MESSENGER_ERROR));
   if ("liveReminders" in o && o.liveReminders !== undefined && typeof o.liveReminders !== "boolean") {
     throw new Error(prefix('"liveReminders" must be true or false'));
   }
@@ -420,6 +424,7 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
     const sp = o.salesPage as Record<string, unknown>;
     out.salesPage = { site: String(sp.site).trim(), page: typeof sp.page === "string" ? sp.page.trim() : "index" };
   }
+  if (o.messenger !== undefined) out.messenger = parseMessengerLink(o.messenger)!;
   if (typeof o.visibility === "string" && VISIBILITIES.has(o.visibility.trim() as OfferingVisibility)) {
     out.visibility = o.visibility.trim() as OfferingVisibility;
   }

@@ -14,7 +14,9 @@ const state = vi.hoisted(() => ({
   writable: true,
   writeThrows: false,
   throttle: "ok" as "ok" | "limit" | "unavailable",
-  sendResult: "sent" as "sent" | "failed" | "disabled",
+  sendResult: "sent" as "sent" | "failed" | "disabled" | "skipped-budget",
+  /** The priority each email was sent with (lib/email-budget.ts); undefined = the default, "low". */
+  priorities: [] as (string | undefined)[],
   questions: [] as Record<string, unknown>[],
   contacts: [] as Record<string, unknown>[],
   log: [] as string[],
@@ -61,7 +63,9 @@ vi.mock("@/lib/admins", async (orig) => ({
   loadAdminsForCustomer: () => ({ admins: [{ email: "course-owner@example.com", assignments: [{ role: "owner", scope: { type: "offering", slug: "course" } }] }] }),
 }));
 vi.mock("@/lib/question-email", () => ({
-  sendQuestionEmail: async (_c: string, mail: (typeof state.mails)[number]) => (state.mails.push(mail), state.sendResult),
+  sendQuestionEmail: async (_c: string, mail: (typeof state.mails)[number], opts?: { priority?: string }) => (
+    state.mails.push(mail), state.priorities.push(opts?.priority), state.sendResult
+  ),
   fallbackRecipient: () => "support@example.com",
 }));
 vi.mock("@/lib/question-throttle", () => ({
@@ -95,6 +99,7 @@ beforeEach(() => {
     replies: [],
     statuses: [],
     mails: [],
+    priorities: [],
     released: 0,
     storedToday: 0,
   });
@@ -123,6 +128,8 @@ describe("team reply on a Help question", () => {
     expect(mail.replyTo).toBe("Support <support@example.com>");
     expect(mail.subject).toBe("Reply to your question about Investing Basics");
     expect(mail.text).toContain(`https://site.example/offerings/course/help#q-${QID}`);
+    // An email to the student: essential in the daily email budget.
+    expect(state.priorities).toEqual(["essential"]);
     expect(mail.text + mail.html).not.toContain("lesson-2");
   });
 
@@ -175,6 +182,13 @@ describe("team reply on a contact message", () => {
     expect(mail.text).toContain("Yes, it's <b>online</b>");
     expect(mail.html).toContain("Yes, it&#39;s &lt;b&gt;online&lt;/b&gt;");
     expect(mail.html).not.toContain("<b>online");
+    expect(state.priorities).toEqual(["essential"]);
+  });
+
+  it("an email skipped for the daily email budget shows as not emailed", async () => {
+    state.email = "course-owner@example.com";
+    state.sendResult = "skipped-budget";
+    expect(await reply({ offering: "course" })).toBe(`REDIRECT /admin/offerings/course/questions?reply=unsent&to=${CID}#c-${CID}`);
   });
 });
 
@@ -209,6 +223,8 @@ describe("a student's reply on the Help page", () => {
     expect(mail.to).toEqual(["course-owner@example.com"]);
     expect(mail.replyTo).toBe("pat@example.com");
     expect(mail.text).toContain(`/admin/offerings/course/questions?show=all#q-${QID}`);
+    // A team notification: the default priority ("low").
+    expect(state.priorities.every((p) => p === undefined)).toBe(true);
   });
 
   it("question rules: no links, the day's limit, not on a closed question; a failed write is given back", async () => {
