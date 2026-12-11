@@ -272,7 +272,8 @@ async function updateField(
 
 /**
  * Copies this Clerk user's metadata into Redis once (see the file comment). `migratedRaw`: the
- * hash's `migrated` field as just read. True when something was copied.
+ * hash's `migrated` field as just read. True when the caller's snapshot is stale and must be
+ * re-read (this request copied the metadata, or another request did after that read).
  */
 async function ensureMigrated(store: UserStateRedis, key: string, person: Person, migratedRaw: string | null): Promise<boolean> {
   if (person.metadata === undefined || !person.clerkId) return false;
@@ -289,7 +290,8 @@ async function ensureMigrated(store: UserStateRedis, key: string, person: Person
     const raw = await store.hmget(key, [...fields, "migrated"]);
     const migRaw = raw[fields.length] ?? null;
     const done = parseMigrated(migRaw);
-    if (Object.hasOwn(done, clerkId)) return false;
+    // Another request migrated meanwhile: the caller's snapshot predates it, so it must re-read.
+    if (Object.hasOwn(done, clerkId)) return true;
     const changes: CasChange[] = [];
     let merged = 0;
     fields.forEach((field, i) => {

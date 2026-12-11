@@ -160,6 +160,14 @@ describe("user state", () => {
     assert.equal(store.casCalls, calls, "a second read migrates nothing");
   });
 
+  it("a read that lost the migration race still returns the migrated state", async () => {
+    const user = clerkUser(A, EMAIL, { progress: { course: { lesson: 1 } } });
+    store.beforeCas = async () => {
+      await readState(user, ["progress"], { store });
+    };
+    assert.deepEqual(await readState(user, ["progress"], { store }), { progress: { course: { lesson: 1 } } });
+  });
+
   it("a migration that lost the race never replays stale Clerk metadata over a later change", async () => {
     const meta = { progress: { course: { lesson: 1 } } };
     const user = clerkUser(A, EMAIL, meta);
