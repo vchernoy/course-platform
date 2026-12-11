@@ -1,0 +1,108 @@
+# Student state (Redis, keyed by email)
+
+What each student does on the site, kept per person:
+
+| Field | What | Written by |
+|---|---|---|
+| `progress` | Pages marked done, per offering | "Mark as done" ([`lib/progress-store.ts`](../lib/progress-store.ts)) |
+| `selftests` | Last score per self-test, per offering | Self-tests on lesson pages ([`lib/self-test-store.ts`](../lib/self-test-store.ts)) |
+| `telegram` | Linked Telegram account and the groups the bot let them into | The Telegram bot and its daily cleanup ([telegram.md](telegram.md)) |
+| `zoomPayments` | Live payment state per offering (paid, refunded, an owner's closure) | The Stripe webhook, credit checkouts, the admin's access changes ([`lib/zoom-join.ts`](../lib/zoom-join.ts)) |
+| `referrals` | Referral clicks per course (first and last) | Sign-in, course pages, checkout ([discounts.md](discounts.md)) |
+
+## Where it is stored
+
+With Upstash Redis configured (the same variables as the other Redis features: `KV_REST_API_URL` /
+`KV_REST_API_TOKEN` from the Vercel Marketplace, or `UPSTASH_REDIS_REST_URL` /
+`UPSTASH_REDIS_REST_TOKEN`), the state is in Redis ([`lib/user-state.ts`](../lib/user-state.ts)):
+
+- one hash per person, `ap:user:<sha256 of the normalized email>` (no email in any key), with the
+  fields above as JSON, plus `email`, `migrated` (which Clerk user ids were copied in, and when),
+  `clerkId` (the Clerk user that wrote last) and `updatedAt`;
+- a set `ap:users` of every person's key (the admin's self-test report, the Telegram group list and
+  cleanup, the backup).
+
+Clerk is only the login. The key is the account's **verified** email (the primary address when
+verified, else the first verified one; the same email that decides access), so state follows the
+person across Clerk applications (one per custom domain later) and survives a new Clerk user id.
+Changing the primary email to a different address starts a new, empty state for the new address.
+
+Without Redis (local development, unit tests, e2e) everything stays in the Clerk user's
+`privateMetadata`, exactly as before. Accounts without any verified email also stay on Clerk
+metadata (they can't open courses anyway).
+
+## Moving from Clerk metadata
+
+Nothing to run. The first time a person's state is read or written, their Clerk `privateMetadata`
+fields are copied into Redis (never overwriting what Redis already has), and the Clerk user id is
+recorded in `migrated`. A daily sweep (the backup job below, and the pages that list everyone) does
+the same for everyone who hasn't come back yet. The Clerk metadata is **not deleted**: to roll back,
+remove the Redis variables and redeploy; the site then reads Clerk again, as it was at the switch
+(anything saved after the switch is only in Redis and in the backup).
+
+A second Clerk account with the same email (another Clerk application, later) is merged without
+overwriting anything: keys Redis lacks are added; for payments, paid and refunded checkouts of both
+are kept. The log line says how many fields were merged, never the email.
+
+## When Redis fails
+
+- **Reading** (course pages, dashboard, reports): the page falls back to the Clerk copy (possibly
+  out of date) and the owner gets an alert. Zoom join links and the Telegram bot don't fall back:
+  without the live payment state, no personal Zoom link is shown ("try again"), and the bot asks
+  the student to try again.
+- **Saving** progress, a self-test score, the Telegram link or referral clicks: the save fails the
+  way it always could (the student sees the usual error and can retry); the owner gets an alert.
+- **Payments**: the Stripe webhook fails (non-2xx), so Stripe retries it; nothing is lost silently.
+  A refund's Zoom cancellation still happens (fail closed).
+
+Alerts ([alerts.md](alerts.md)) carry the error, never an email, at most once an hour per kind on
+a server.
+
+Concurrent saves don't overwrite each other: every write is a compare-and-set (a small Lua script)
+of the field it changes, retried when another write came in between. A payment is recorded once
+even when Stripe delivers the same event twice at the same moment.
+
+## Daily backup
+
+`/api/cron/user-state-backup` runs every day at 03:45 UTC ([`vercel.json`](../vercel.json); needs
+`CRON_SECRET`, like the other schedules). It first migrates anyone not yet in Redis, then writes one
+file per customer, `user-state/backup.json`, into that customer's **private** users repository (the
+source with `enrollments:` in [`config/sources.yaml`](../config/sources.yaml), with the same token as
+enrollment records). Before writing, it checks on GitHub that the repository is private and refuses
+otherwise. When the file is already the same, nothing is committed.
+
+Each customer's file holds only that customer's part ([`lib/user-state-backup.ts`](../lib/user-state-backup.ts)):
+
+- `progress`, `selftests`, `zoomPayments`, `referrals`: only the customer's offerings;
+- `telegram`: only for people in a group of one of the customer's offerings, with only those groups;
+- people with nothing for the customer are left out.
+
+```json
+{
+  "version": 1,
+  "customer": "acme",
+  "people": [
+    { "email": "student@example.com", "progress": { "acme-course": { "lesson-01": 1 } } }
+  ]
+}
+```
+
+The job's response and logs have counts only. A failed customer (no token, GitHub error, a public
+repository) is alerted and retried the next day.
+
+## Restoring
+
+To put a backup back into Redis (a new Redis database, or data lost):
+
+1. Download `user-state/backup.json` from the customer's users repository (any past version from
+   its git history works too).
+2. With the Redis variables of the target database in your shell (never commit them):
+
+   ```sh
+   npx tsx scripts/restore-user-state.ts backup.json --dry-run
+   npx tsx scripts/restore-user-state.ts backup.json
+   ```
+
+Restoring never overwrites what Redis has (same merge as the migration), so it can be run twice or
+for each customer's file in turn. It prints counts only. In code: `restoreUserState` in
+[`lib/user-state-backup.ts`](../lib/user-state-backup.ts).

@@ -1,31 +1,23 @@
-import { clerkClient, currentUser } from "@clerk/nextjs/server";
+import { clerkClient } from "@clerk/nextjs/server";
 import { cache } from "react";
+import { currentLearningState } from "@/lib/progress-store";
 import { parseSelfTestResults, withResult, type SelfTestResult, type SelfTestResults } from "@/lib/self-test-results";
+import { everyonesState, patchState } from "@/lib/user-state";
 
 /** The signed-in person's saved self-test results; {} when signed out. */
-export const currentSelfTestResults = cache(async (): Promise<SelfTestResults> => {
-  const user = await currentUser();
-  return parseSelfTestResults((user?.privateMetadata as Record<string, unknown> | undefined)?.selftests);
-});
+export const currentSelfTestResults = cache(async (): Promise<SelfTestResults> => parseSelfTestResults((await currentLearningState()).selftests));
 
 export async function saveSelfTestResult(userId: string, offering: string, id: string, result: SelfTestResult): Promise<void> {
-  const clerk = await clerkClient();
-  const user = await clerk.users.getUser(userId);
-  const stored = (user.privateMetadata as Record<string, unknown> | undefined)?.selftests;
-  await clerk.users.updateUserMetadata(userId, { privateMetadata: { selftests: withResult(stored, offering, id, result) } });
+  const user = await (await clerkClient()).users.getUser(userId);
+  await patchState(user, "selftests", (stored) => withResult(stored, offering, id, result));
 }
 
-/** Every user's saved results (for the owners' report); at most `max` users, newest first. */
+/** Every person's saved results (for the owners' report); at most `max` people. */
 export async function allSelfTestResults(max = 5000): Promise<SelfTestResults[]> {
-  const clerk = await clerkClient();
   const out: SelfTestResults[] = [];
-  for (let offset = 0; offset < max; offset += 500) {
-    const page = await clerk.users.getUserList({ limit: 500, offset, orderBy: "-created_at" });
-    for (const u of page.data) {
-      const r = parseSelfTestResults((u.privateMetadata as Record<string, unknown> | undefined)?.selftests);
-      if (Object.keys(r).length) out.push(r);
-    }
-    if (page.data.length < 500) break;
+  for (const p of await everyonesState(["selftests"], { max })) {
+    const r = parseSelfTestResults(p.values.selftests);
+    if (Object.keys(r).length) out.push(r);
   }
   return out;
 }

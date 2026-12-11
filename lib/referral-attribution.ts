@@ -6,8 +6,9 @@
  * `<site>/<page>:<course>`, signed like any click, so the course it was made for is fixed at the
  * click. When clicks are read it counts only while that page is still exactly that course's sales
  * page, open to anyone (lib/referral-sales-page.ts); otherwise it is dropped. The browser
- * keeps the codes in a cookie until the visitor signs in; then they move into the Clerk profile
- * (`privateMetadata.referrals`) with the referrer's verified user id instead of the code
+ * keeps the codes in a cookie until the visitor signs in; then they move into the person's stored
+ * `referrals` (lib/user-state.ts: Upstash Redis, or Clerk privateMetadata without it) with the
+ * referrer's verified user id instead of the code
  * (lib/referral-profile.ts). Which click counts (first or last) and for how long is a setting
  * (config/referrals.yaml); that choice is made at checkout, so both are kept.
  */
@@ -138,7 +139,7 @@ export type ProfileEntry = { first: ProfileTouch; last: ProfileTouch };
 
 const USER_ID = /^user_[A-Za-z0-9]{10,64}$/;
 
-/** `privateMetadata.referrals`, validated (prototype-safe). */
+/** The stored `referrals` of a state or metadata object (`{ referrals }`), validated (prototype-safe). */
 export function profileReferrals(meta: unknown): Record<string, ProfileEntry> {
   const out: Record<string, ProfileEntry> = Object.create(null);
   const raw = meta && typeof meta === "object" ? (meta as Record<string, unknown>).referrals : undefined;

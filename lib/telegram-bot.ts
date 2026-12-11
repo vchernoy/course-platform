@@ -24,7 +24,7 @@ export function sharedChats(groups: readonly GroupOffering[]): Set<string> {
 export type BotDeps = {
   call: (method: string, body: Record<string, unknown>) => Promise<unknown>;
   getUser: (userId: string) => Promise<BotUser | null>;
-  /** Deep-merges into privateMetadata.telegram (null removes a key, as in Clerk). */
+  /** Deep-merges into the person's stored `telegram` (null removes a key, as in Clerk metadata; lib/user-state.ts). */
   saveTelegram: (userId: string, patch: Record<string, unknown>) => Promise<void>;
   hasAccess: (email: string, offering: string) => boolean;
   /** Whether new students may join now (a draft or not-yet-open offering: no, #73). Default yes. Members already in stay. */

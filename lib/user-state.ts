@@ -1,0 +1,484 @@
+/**
+ * Per-person state (progress, self-test results, Telegram link, live Zoom payment state, referral
+ * clicks) in Upstash Redis, keyed by the person's verified, normalized email. Clerk is only the
+ * login: Clerk user ids differ between Clerk applications (one per custom domain), the email does
+ * not. See docs/user-state.md.
+ *
+ * - One hash per person, `ap:user:<sha256 of the email>` (no email in any key), fields `email`,
+ *   `progress`, `selftests`, `telegram`, `zoomPayments`, `referrals` (JSON), `migrated` (JSON:
+ *   Clerk user id → ISO time its metadata was copied), `clerkId` (the Clerk user that wrote last)
+ *   and `updatedAt`. The set `ap:users` lists every person's key (reports, the daily backup).
+ * - Writes keep Clerk's metadata semantics: the callers' patches deep-merge (null removes a key),
+ *   applied with a compare-and-set script, so concurrent writes never lose each other's changes
+ *   (Upstash's REST API has no WATCH).
+ * - Migration is lazy: the first read or write for a Clerk user copies that user's Clerk
+ *   privateMetadata in, never overwriting what Redis already has, and records the Clerk user id in
+ *   `migrated`. Clerk metadata is never deleted (rollback safety). A daily sweep
+ *   (sweepClerkUsers) migrates everyone else.
+ * - Without Redis (local development, tests) or for an account without a verified email, the
+ *   state stays in Clerk privateMetadata exactly as before.
+ * - Failures: a read error falls back to the Clerk metadata (unless `strict`), a write error
+ *   throws; both alert the owner (at most once an hour per kind on a server).
+ */
+import { createHash } from "node:crypto";
+import { clerkClient } from "@clerk/nextjs/server";
+import type { Redis } from "@upstash/redis";
+import { sendAlert } from "@/lib/alerts";
+import { redisFromEnv } from "@/lib/redis-env";
+import { normalizeEmail } from "@/lib/students";
+import { verifiedAccountEmail } from "@/lib/verified-email";
+
+export const STATE_FIELDS = ["progress", "selftests", "telegram", "zoomPayments", "referrals"] as const;
+export type StateField = (typeof STATE_FIELDS)[number];
+/** Field → stored value (like the matching keys of Clerk privateMetadata); absent when nothing is stored. */
+export type StateValues = Partial<Record<StateField, unknown>>;
+
+export const PEOPLE_SET = "ap:users";
+
+export function personKey(email: string): string {
+  return `ap:user:${createHash("sha256").update(normalizeEmail(email)).digest("hex")}`;
+}
+
+/** What this module needs from Redis (strings exactly as stored; a fake in tests). */
+export interface UserStateRedis {
+  hmget(key: string, fields: readonly string[]): Promise<(string | null)[]>;
+  hmgetMany(keys: readonly string[], fields: readonly string[]): Promise<(string | null)[][]>;
+  /**
+   * Sets `field` to `next` only while it still holds `expected` (null: absent). In the same step:
+   * `updatedAt`, `email` if absent, `clerkId` if given, and the key joins PEOPLE_SET. True when set.
+   */
+  cas(key: string, field: string, expected: string | null, next: string, meta: { email: string; clerkId?: string; updatedAt: string }): Promise<boolean>;
+  smembers(set: string): Promise<string[]>;
+}
+
+export const CAS_SCRIPT = `
+local cur = redis.call('HGET', KEYS[1], ARGV[1])
+if ARGV[2] == '1' then
+  if cur then return 0 end
+elseif cur ~= ARGV[3] then
+  return 0
+end
+redis.call('HSET', KEYS[1], ARGV[1], ARGV[4], 'updatedAt', ARGV[5])
+redis.call('HSETNX', KEYS[1], 'email', ARGV[6])
+if ARGV[7] ~= '' then redis.call('HSET', KEYS[1], 'clerkId', ARGV[7]) end
+redis.call('SADD', KEYS[2], KEYS[1])
+return 1
+`;
+
+type UpstashLike = Pick<Redis, "hmget" | "eval" | "smembers" | "pipeline">;
+
+/** A reply of HMGET as a list of raw strings (the client is created with automaticDeserialization off). */
+function hmgetList(raw: unknown, fields: readonly string[]): (string | null)[] {
+  if (Array.isArray(raw)) return fields.map((_, i) => (raw[i] == null ? null : typeof raw[i] === "string" ? raw[i] : JSON.stringify(raw[i])));
+  if (raw && typeof raw === "object") {
+    const o = raw as Record<string, unknown>;
+    return fields.map((f) => (o[f] == null ? null : typeof o[f] === "string" ? (o[f] as string) : JSON.stringify(o[f])));
+  }
+  return fields.map(() => null);
+}
+
+export function upstashUserState(redis: UpstashLike): UserStateRedis {
+  return {
+    hmget: async (key, fields) => hmgetList(await redis.hmget(key, ...fields), fields),
+    hmgetMany: async (keys, fields) => {
+      const out: (string | null)[][] = [];
+      for (let i = 0; i < keys.length; i += 200) {
+        const p = redis.pipeline();
+        for (const k of keys.slice(i, i + 200)) p.hmget(k, ...fields);
+        for (const r of await p.exec()) out.push(hmgetList(r, fields));
+      }
+      return out;
+    },
+    cas: async (key, field, expected, next, meta) =>
+      Number(await redis.eval(CAS_SCRIPT, [key, PEOPLE_SET], [field, expected === null ? "1" : "0", expected ?? "", next, meta.updatedAt, meta.email, meta.clerkId ?? ""])) === 1,
+    smembers: async (set) => (await redis.smembers(set)).map(String),
+  };
+}
+
+let override: { store: UserStateRedis | null } | null = null;
+const adapters = new WeakMap<object, UserStateRedis>();
+
+/** The Redis store, or null without Redis env (then Clerk metadata stays the store). */
+export function userStateStore(env: Record<string, string | undefined> = process.env): UserStateRedis | null {
+  if (override) return override.store;
+  const redis = redisFromEnv(env, { raw: true });
+  if (!redis) return null;
+  let a = adapters.get(redis);
+  if (!a) adapters.set(redis, (a = upstashUserState(redis)));
+  return a;
+}
+
+/** For tests: a fake store (or null for "no Redis"); undefined goes back to the env. */
+export function setUserStateStoreForTests(store: UserStateRedis | null | undefined): void {
+  override = store === undefined ? null : { store };
+}
+
+// ---- people ----
+
+type ClerkEmails = Parameters<typeof verifiedAccountEmail>[0];
+/** The parts of a Clerk user used here (a full Clerk user fits). */
+export type ClerkLike = ClerkEmails & { id: string; privateMetadata?: unknown };
+/**
+ * A person in Redis. `metadata`: their Clerk privateMetadata to migrate, or undefined for a person
+ * read back from Redis (already there; nothing to copy).
+ */
+export type Person = { email: string; clerkId: string; metadata?: unknown };
+type Owner = ClerkLike | Person;
+
+const isPerson = (o: Owner): o is Person => "clerkId" in o;
+
+/** The Redis person of a Clerk user, or null without a verified email (they stay on Clerk metadata). */
+export function personOf(user: ClerkLike): Person | null {
+  const email = verifiedAccountEmail(user);
+  return email ? { email, clerkId: user.id, metadata: user.privateMetadata ?? {} } : null;
+}
+
+function asPerson(o: Owner): Person | null {
+  return isPerson(o) ? o : personOf(o);
+}
+
+/** "redis" when this owner's state is in Redis now, else "clerk". */
+export function stateBackend(o: Owner, store: UserStateRedis | null = userStateStore()): "redis" | "clerk" {
+  return store && asPerson(o) ? "redis" : "clerk";
+}
+
+/** One field of a metadata object (own keys only), or undefined. */
+export function metaField(meta: unknown, field: string): unknown {
+  return meta && typeof meta === "object" && !Array.isArray(meta) && Object.hasOwn(meta, field) ? (meta as Record<string, unknown>)[field] : undefined;
+}
+
+function fromMeta(meta: unknown, fields: readonly StateField[]): StateValues {
+  const out: StateValues = {};
+  for (const f of fields) {
+    const v = metaField(meta, f);
+    if (v !== undefined && v !== null) out[f] = v;
+  }
+  return out;
+}
+
+function parseJson(raw: string | null): unknown {
+  if (raw === null) return undefined;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+function parseMigrated(raw: string | null): Record<string, string> {
+  const v = parseJson(raw);
+  const out: Record<string, string> = Object.create(null);
+  if (v && typeof v === "object" && !Array.isArray(v)) for (const [k, t] of Object.entries(v)) if (typeof t === "string") out[k] = t;
+  return out;
+}
+
+// ---- merging ----
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+
+function setOwn(o: Record<string, unknown>, k: string, v: unknown): void {
+  Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
+}
+
+/**
+ * Clerk's metadata merge: objects merge key by key, `null` removes a key, anything else (arrays
+ * too) replaces. Returns undefined when the patch removes the value itself.
+ */
+export function mergePatch(target: unknown, patch: unknown): unknown {
+  if (patch === null) return undefined;
+  if (!isPlainObject(patch)) return patch;
+  const out: Record<string, unknown> = {};
+  if (isPlainObject(target)) for (const [k, v] of Object.entries(target)) setOwn(out, k, v);
+  for (const [k, v] of Object.entries(patch)) {
+    const merged = v === null ? undefined : mergePatch(Object.hasOwn(out, k) ? out[k] : undefined, v);
+    if (merged === undefined) delete out[k];
+    else setOwn(out, k, merged);
+  }
+  return out;
+}
+
+/**
+ * Merges `incoming` into `existing` without overwriting anything: keys `existing` lacks are added
+ * (recursively); where both have a value, `existing` wins, except that with `unionArrays` two lists
+ * are joined (payment sessions: a paid or refunded checkout is never dropped).
+ */
+export function mergeConservative(existing: unknown, incoming: unknown, unionArrays = false): unknown {
+  if (existing === undefined || existing === null) return incoming;
+  if (isPlainObject(existing) && isPlainObject(incoming)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(existing)) setOwn(out, k, v);
+    for (const [k, v] of Object.entries(incoming)) setOwn(out, k, Object.hasOwn(out, k) ? mergeConservative(out[k], v, unionArrays) : v);
+    return out;
+  }
+  if (unionArrays && Array.isArray(existing) && Array.isArray(incoming)) {
+    const seen = new Set(existing.map((x) => JSON.stringify(x)));
+    return [...existing, ...incoming.filter((x) => !seen.has(JSON.stringify(x)))];
+  }
+  return existing;
+}
+
+// ---- core (store passed in) ----
+
+const UNCHANGED = Symbol("unchanged");
+const CAS_TRIES = 8;
+
+/**
+ * Read-modify-write of one field under compare-and-set: `update` sees the current value and
+ * returns the new one (or UNCHANGED); retried when another write got in between.
+ */
+async function updateField(
+  store: UserStateRedis,
+  key: string,
+  person: Person,
+  field: StateField | "migrated",
+  update: (current: unknown, raw: string | null) => unknown,
+  firstRaw?: string | null
+): Promise<{ before: unknown; after: unknown; changed: boolean }> {
+  let raw = firstRaw === undefined ? ((await store.hmget(key, [field]))[0] ?? null) : firstRaw;
+  for (let attempt = 0; attempt < CAS_TRIES; attempt++) {
+    const before = parseJson(raw);
+    const next = update(before, raw);
+    if (next === UNCHANGED) return { before, after: before, changed: false };
+    const nextRaw = JSON.stringify(next === undefined ? null : next);
+    if (nextRaw === raw) return { before, after: before, changed: false };
+    const meta = { email: person.email, updatedAt: new Date().toISOString(), ...(person.clerkId ? { clerkId: person.clerkId } : {}) };
+    if (await store.cas(key, field, raw, nextRaw, meta)) return { before, after: next === undefined ? null : next, changed: true };
+    if (attempt > 1) await new Promise((r) => setTimeout(r, 20 + Math.random() * 80 * attempt));
+    raw = (await store.hmget(key, [field]))[0] ?? null;
+  }
+  throw new Error(`user state ${field} could not be saved (concurrent updates)`);
+}
+
+/**
+ * Copies this Clerk user's metadata into Redis once (see the file comment). `migratedRaw`: the
+ * hash's `migrated` field as just read. True when something was copied.
+ */
+async function ensureMigrated(store: UserStateRedis, key: string, person: Person, migratedRaw: string | null): Promise<boolean> {
+  if (person.metadata === undefined || !person.clerkId) return false;
+  const done = parseMigrated(migratedRaw);
+  if (Object.hasOwn(done, person.clerkId)) return false;
+  const values = fromMeta(person.metadata, STATE_FIELDS);
+  // Nothing in Clerk: nothing to copy (and nothing to remember: the check is free on the next read).
+  if (!Object.keys(values).length) return false;
+  const other = Object.keys(done).length > 0;
+  let merged = 0;
+  for (const [field, value] of Object.entries(values) as [StateField, unknown][]) {
+    const r = await updateField(store, key, person, field, (cur) => mergeConservative(cur, value, field === "zoomPayments"));
+    if (r.changed) merged++;
+  }
+  // Another Clerk account with the same email migrated before (shouldn't happen within one Clerk
+  // application; another application's account is expected). Logged without the email.
+  if (other && merged) console.warn(`[user-state] merged ${merged} field(s) of a second Clerk account into an existing person (nothing overwritten)`);
+  await updateField(store, key, person, "migrated", (_cur, raw) => {
+    const m = parseMigrated(raw);
+    if (Object.hasOwn(m, person.clerkId)) return UNCHANGED;
+    const entries = Object.entries(m).sort((a, b) => a[1].localeCompare(b[1])).slice(-19);
+    return Object.fromEntries([...entries, [person.clerkId, new Date().toISOString()]]);
+  });
+  return true;
+}
+
+/** The fields of one person from Redis, migrating their Clerk metadata first when needed. */
+export async function readPersonState(store: UserStateRedis, person: Person, fields: readonly StateField[]): Promise<StateValues> {
+  const key = personKey(person.email);
+  let raw = await store.hmget(key, [...fields, "migrated"]);
+  if (await ensureMigrated(store, key, person, raw[fields.length] ?? null)) raw = await store.hmget(key, [...fields, "migrated"]);
+  const out: StateValues = {};
+  fields.forEach((f, i) => {
+    const v = parseJson(raw[i] ?? null);
+    if (v !== undefined && v !== null) out[f] = v;
+  });
+  return out;
+}
+
+/**
+ * Applies a Clerk-style patch to one field of a person (migrating first). `makePatch` gets the
+ * stored value and returns the patch (null: nothing to change); it may run more than once.
+ */
+export async function patchPersonState(
+  store: UserStateRedis,
+  person: Person,
+  field: StateField,
+  makePatch: (stored: unknown) => unknown
+): Promise<{ before: unknown; after: unknown }> {
+  const key = personKey(person.email);
+  const first = await store.hmget(key, [field, "migrated"]);
+  let raw = first[0] ?? null;
+  if (await ensureMigrated(store, key, person, first[1] ?? null)) raw = (await store.hmget(key, [field]))[0] ?? null;
+  const r = await updateField(
+    store,
+    key,
+    person,
+    field,
+    (cur) => {
+      const patch = makePatch(cur);
+      return patch === null || patch === undefined ? UNCHANGED : mergePatch(cur, patch);
+    },
+    raw
+  );
+  return { before: r.before, after: r.after };
+}
+
+export type ListedPerson = { key: string; email: string; clerkId: string | null; values: StateValues };
+
+/** Everyone in PEOPLE_SET with the given fields (people without an email field are skipped). */
+export async function listPeople(store: UserStateRedis, fields: readonly StateField[] = STATE_FIELDS): Promise<ListedPerson[]> {
+  const keys = (await store.smembers(PEOPLE_SET)).filter((k) => k.startsWith("ap:user:")).sort();
+  const rows = await store.hmgetMany(keys, ["email", "clerkId", "migrated", ...fields]);
+  const out: ListedPerson[] = [];
+  keys.forEach((key, i) => {
+    const [email, clerkId, migrated, ...vals] = rows[i]!;
+    if (!email) return;
+    const latest = Object.entries(parseMigrated(migrated ?? null)).sort((a, b) => a[1].localeCompare(b[1])).pop()?.[0] ?? null;
+    const values: StateValues = {};
+    fields.forEach((f, j) => {
+      const v = parseJson(vals[j] ?? null);
+      if (v !== undefined && v !== null) values[f] = v;
+    });
+    out.push({ key, email, clerkId: clerkId || latest, values });
+  });
+  return out;
+}
+
+/**
+ * Migrates every Clerk user with state who isn't migrated yet (the daily backup and the reports
+ * that list everyone run this first, so nobody who hasn't visited since the switch is missed).
+ * Returns how many were migrated and the users without a verified email (still on Clerk metadata).
+ */
+export async function sweepClerkUsers(store: UserStateRedis, users: readonly ClerkLike[]): Promise<{ migrated: number; failed: number; clerkOnly: ClerkLike[] }> {
+  const clerkOnly: ClerkLike[] = [];
+  const todo: Person[] = [];
+  for (const u of users) {
+    if (!Object.keys(fromMeta(u.privateMetadata, STATE_FIELDS)).length) continue;
+    const p = personOf(u);
+    if (p) todo.push(p);
+    else clerkOnly.push(u);
+  }
+  const keys = todo.map((p) => personKey(p.email));
+  const rows = keys.length ? await store.hmgetMany(keys, ["migrated"]) : [];
+  let migrated = 0;
+  let failed = 0;
+  for (let i = 0; i < todo.length; i++) {
+    if (Object.hasOwn(parseMigrated(rows[i]![0] ?? null), todo[i]!.clerkId)) continue;
+    try {
+      if (await ensureMigrated(store, keys[i]!, todo[i]!, rows[i]![0] ?? null)) migrated++;
+    } catch {
+      failed++;
+    }
+  }
+  return { migrated, failed, clerkOnly };
+}
+
+// ---- with Clerk (what the rest of the app calls) ----
+
+const lastAlert = new Map<string, number>();
+
+/** Alerts the owner about a Redis problem, at most once an hour per kind on this server. Never throws. */
+export function alertUserState(kind: "read" | "write" | "payment" | "backup", error: unknown, nowMs: number = Date.now()): void {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(`[user-state] ${kind} failed: ${message}`);
+  const last = lastAlert.get(kind);
+  if (last !== undefined && nowMs - last < 3_600_000) return;
+  lastAlert.set(kind, nowMs);
+  const what = {
+    read: "Pages fell back to the copy in Clerk (it may be out of date).",
+    write: "A student's save (progress, self-test, Telegram or referral) failed; they saw an error and can try again.",
+    payment: "A payment or refund could not be recorded in the live Zoom state; Stripe retries the webhook.",
+    backup: "The daily backup of student state to the users repositories did not complete.",
+  }[kind];
+  void sendAlert({ title: `Student state (Redis): ${kind} failed`, details: { "What happened": what, Error: message.slice(0, 300) } }).catch(() => undefined);
+}
+
+/** For tests. */
+export function resetUserStateAlerts(): void {
+  lastAlert.clear();
+}
+
+export type StateDeps = {
+  store?: UserStateRedis | null;
+  /** The Clerk metadata update (default: the Clerk backend API). */
+  updateClerk?: (userId: string, privateMetadata: Record<string, unknown>) => Promise<void>;
+};
+
+const defaultUpdateClerk = async (userId: string, privateMetadata: Record<string, unknown>) => {
+  await (await clerkClient()).users.updateUserMetadata(userId, { privateMetadata });
+};
+
+/**
+ * The fields of this user's state. In Redis when configured and the user has a verified email;
+ * otherwise (or when Redis fails, unless `strict`) from the Clerk user's privateMetadata.
+ */
+export async function readState(owner: Owner, fields: readonly StateField[], opts: { strict?: boolean } & StateDeps = {}): Promise<StateValues> {
+  const store = opts.store === undefined ? userStateStore() : opts.store;
+  const person = asPerson(owner);
+  if (!store || !person) return isPerson(owner) ? {} : fromMeta(owner.privateMetadata, fields);
+  try {
+    return await readPersonState(store, person, fields);
+  } catch (e) {
+    alertUserState("read", e);
+    if (opts.strict) throw e;
+    return isPerson(owner) ? {} : fromMeta(owner.privateMetadata, fields);
+  }
+}
+
+/**
+ * Applies a Clerk-style patch (deep merge; null removes a key) to one field. `makePatch` gets the
+ * stored value; null means nothing to change. Returns the value before and after. Throws when it
+ * can't be saved (after alerting, in Redis).
+ */
+export async function patchState(
+  owner: Owner,
+  field: StateField,
+  makePatch: (stored: unknown) => unknown,
+  opts: { alert?: "write" | "payment" } & StateDeps = {}
+): Promise<{ before: unknown; after: unknown }> {
+  const store = opts.store === undefined ? userStateStore() : opts.store;
+  const person = asPerson(owner);
+  if (!store || !person) {
+    if (isPerson(owner)) throw new Error("user state: no Redis for a person without a Clerk user");
+    const before = metaField(owner.privateMetadata, field);
+    const patch = makePatch(before);
+    if (patch === null || patch === undefined) return { before, after: before };
+    await (opts.updateClerk ?? defaultUpdateClerk)(owner.id, { [field]: patch });
+    return { before, after: mergePatch(before, patch) ?? null };
+  }
+  try {
+    return await patchPersonState(store, person, field, makePatch);
+  } catch (e) {
+    alertUserState(opts.alert ?? "write", e);
+    throw e;
+  }
+}
+
+/** Every Clerk user (pages of 500, newest first), up to `max`. */
+export async function allClerkUsers(max = 5000): Promise<ClerkLike[]> {
+  const clerk = await clerkClient();
+  const out: ClerkLike[] = [];
+  for (let offset = 0; offset < max; offset += 500) {
+    const page = await clerk.users.getUserList({ limit: 500, offset, orderBy: "-created_at" });
+    out.push(...page.data);
+    if (page.data.length < 500) break;
+  }
+  return out;
+}
+
+/**
+ * Everyone's state for a report: the Redis people (after migrating every Clerk user not yet in) plus
+ * Clerk-only users (no verified email). Without Redis: every Clerk user's metadata, as before.
+ * `clerkId` is null for a person Redis has no Clerk user id for.
+ */
+export async function everyonesState(
+  fields: readonly StateField[],
+  opts: { max?: number; store?: UserStateRedis | null; users?: () => Promise<ClerkLike[]> } = {}
+): Promise<{ clerkId: string | null; key: string | null; email: string | null; values: StateValues }[]> {
+  const store = opts.store === undefined ? userStateStore() : opts.store;
+  const users = await (opts.users ?? (() => allClerkUsers(opts.max)))();
+  if (!store) return users.map((u) => ({ clerkId: u.id, key: null, email: verifiedAccountEmail(u) ?? null, values: fromMeta(u.privateMetadata, fields) }));
+  const swept = await sweepClerkUsers(store, users);
+  if (swept.failed) alertUserState("write", new Error(`${swept.failed} account(s) could not be migrated`));
+  const people = await listPeople(store, fields);
+  return [
+    ...people.map((p) => ({ clerkId: p.clerkId, key: p.key, email: p.email, values: p.values })),
+    ...swept.clerkOnly.map((u) => ({ clerkId: u.id, key: null, email: null, values: fromMeta(u.privateMetadata, fields) })),
+  ].slice(0, opts.max ?? 5000);
+}
