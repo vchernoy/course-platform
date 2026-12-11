@@ -1,0 +1,360 @@
+/**
+ * POST /api/inbound-email (#203): Resend's `email.received` event, already checked as signed
+ * (app/api/inbound-email/route.ts). The event holds metadata only, so the email's text and headers
+ * are fetched with the Received emails API (GET /emails/receiving/<id>, RESEND_API_KEY). Then:
+ *
+ * 1. once per email id (Redis SET NX, 7 days; given back when the email is to be tried again);
+ * 2. dropped without a trace in any thread: auto-replies and bounces, emails from our own domains
+ *    (loops), emails to no reply address of ours or with a token that doesn't verify;
+ * 3. the conversation is loaded, and the sender checked: the From address must pass DKIM or DMARC,
+ *    and be the asker (Help question) or the visitor (contact message) for an email that went to
+ *    them, or an admin who may answer that question or message for an email that went to the team;
+ * 4. the text (the plain part, else the HTML made plain) without quoted history and signature, with
+ *    the site's rules: 4,000 characters, no links from students, the day's limits;
+ * 5. recorded like a reply on the site (lib/reply-core.ts), marked `via: email`.
+ *
+ * Whatever fails 3 or 4 is never added: it is forwarded to the customer's reply-to mailbox with a
+ * line saying why (at most FORWARD_DAILY_LIMIT a day per customer). Logs hold slugs, ids and reasons
+ * only, never an address or the text.
+ */
+import { Redis } from "@upstash/redis";
+import { canAdminMutateOffering } from "@/lib/admin-auth";
+import { canAccessOffering, canEditOffering, offeringOpenNow } from "@/lib/authz";
+import { canAdminActOnContact } from "@/lib/contact-access";
+import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
+import { enrollmentsWritable } from "@/lib/enrollment-writer";
+import {
+  addressDomain,
+  autoReplyReason,
+  isOwnDomain,
+  normalizeHeaders,
+  parseAddress,
+  replyBody,
+  tokenFromAddress,
+  verifyThreadToken,
+  type InboundConfig,
+  type InboundKind,
+  type ThreadRef,
+} from "@/lib/inbound-email";
+import { listOfferingSlugs, loadOffering } from "@/lib/offerings";
+import { fallbackRecipient, sendQuestionEmail } from "@/lib/question-email";
+import { cleanMessage } from "@/lib/questions";
+import { cleanTeamReply } from "@/lib/replies";
+import { studentReplyOnQuestion, teamReplyOnContact, teamReplyOnQuestion, visitorReplyOnContact } from "@/lib/reply-core";
+import { listSiteSlugs, loadSite } from "@/lib/sites";
+import { normalizeEmail } from "@/lib/students";
+import { contactMessagesNow, questionsNow } from "@/lib/threads";
+import { welcomeSender } from "@/lib/welcome-email";
+
+type Env = Record<string, string | undefined>;
+type Fetch = typeof fetch;
+
+/** The minimum of the Redis API used here (a fake in tests). */
+export type InboundStore = Pick<Redis, "set" | "del" | "incr" | "expire">;
+
+export const SEEN_TTL_SECONDS = 7 * 24 * 3600;
+export const FORWARD_DAILY_LIMIT = 30;
+export const ATTACHMENTS_NOTE = "(attachments not saved)";
+
+let cached: { key: string; store: InboundStore } | null = null;
+
+export function inboundStore(env: Env = process.env): InboundStore | null {
+  const url = (env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL)?.trim();
+  const token = (env.KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN)?.trim();
+  if (!url || !token) return null;
+  if (cached?.key !== url) cached = { key: url, store: new Redis({ url, token }) };
+  return cached.store;
+}
+
+/** What happened to one event; `status` is the HTTP answer (500 asks Resend to send it again). */
+export type InboundOutcome = { status: 200 | 500 | 502; result: string };
+
+export type ReceivedEmail = {
+  id: string;
+  from: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  received_for: string[];
+  subject: string;
+  text?: string | null;
+  html?: string | null;
+  headers?: unknown;
+  attachments?: { content_disposition?: string | null }[];
+  authentication?: { spf?: string; dkim?: string; dmarc?: string } | null;
+};
+
+const EMAIL_ID_RE = /^[A-Za-z0-9_-]{1,100}$/;
+
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : typeof v === "string" ? [v] : []);
+
+/** The received email from Resend; null when it isn't there (404); "error" when Resend failed. */
+export async function fetchReceivedEmail(id: string, apiKey: string, fetchImpl: Fetch = fetch): Promise<ReceivedEmail | null | "error"> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const res = await fetchImpl(`https://api.resend.com/emails/receiving/${encodeURIComponent(id)}`, {
+      method: "GET",
+      signal: ctrl.signal,
+      headers: { authorization: `Bearer ${apiKey}` },
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      console.error(`[inbound] Resend answered HTTP ${res.status} for ${id}`);
+      return "error";
+    }
+    const o = (await res.json()) as Record<string, unknown>;
+    return {
+      id,
+      from: typeof o.from === "string" ? o.from : "",
+      to: strings(o.to),
+      cc: strings(o.cc),
+      bcc: strings(o.bcc),
+      received_for: strings(o.received_for),
+      subject: typeof o.subject === "string" ? o.subject : "",
+      text: typeof o.text === "string" ? o.text : null,
+      html: typeof o.html === "string" ? o.html : null,
+      headers: o.headers,
+      attachments: Array.isArray(o.attachments) ? (o.attachments as ReceivedEmail["attachments"]) : [],
+      authentication: o.authentication && typeof o.authentication === "object" ? (o.authentication as ReceivedEmail["authentication"]) : null,
+    };
+  } catch (e) {
+    console.error(`[inbound] ${e instanceof Error ? e.name : "error"} reading ${id}`);
+    return "error";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// In-process fallbacks without Redis: only this server's memory, a best effort.
+const seenHere = new Set<string>();
+const forwardsHere = new Map<string, number>();
+
+/** For tests. */
+export function clearInboundMemory(): void {
+  seenHere.clear();
+  forwardsHere.clear();
+}
+
+/** "new" the first time an email id is seen (claimed), "seen" after. Without Redis, this server's memory. */
+async function claim(store: InboundStore | null, id: string): Promise<"new" | "seen"> {
+  if (store) {
+    try {
+      const ok = await store.set(`ap:inbound:seen:${id}`, "1", { nx: true, ex: SEEN_TTL_SECONDS });
+      return ok ? "new" : "seen";
+    } catch (e) {
+      console.error(`[inbound] idempotency store unavailable: ${e instanceof Error ? e.message : "error"}`);
+    }
+  }
+  if (seenHere.has(id)) return "seen";
+  if (seenHere.size > 10_000) seenHere.clear();
+  seenHere.add(id);
+  return "new";
+}
+
+async function unclaim(store: InboundStore | null, id: string): Promise<void> {
+  seenHere.delete(id);
+  if (store) await store.del(`ap:inbound:seen:${id}`).catch(() => undefined);
+}
+
+/** True while the customer's forwards of today are under FORWARD_DAILY_LIMIT (counted when true). */
+async function mayForward(store: InboundStore | null, customer: string, day: string): Promise<boolean> {
+  const key = `ap:inbound:fwd:${customer}:${day}`;
+  if (store) {
+    try {
+      const n = await store.incr(key);
+      await store.expire(key, 2 * 24 * 3600);
+      return n <= FORWARD_DAILY_LIMIT;
+    } catch {
+      // As without Redis.
+    }
+  }
+  if (forwardsHere.size > 1000) forwardsHere.clear();
+  const n = (forwardsHere.get(key) ?? 0) + 1;
+  forwardsHere.set(key, n);
+  return n <= FORWARD_DAILY_LIMIT;
+}
+
+const REASON_TEXT = {
+  sender: "it came from an unexpected sender (only the person who wrote the message, or the course team, can answer this way)",
+  unverified: "the sender's address could not be verified (the email passed neither DKIM nor DMARC)",
+  missing: "the conversation was not found",
+  closed: "the conversation is closed",
+  access: "the sender no longer has access to the course",
+  links: "it contains links, which replies from students and visitors may not have",
+  long: "it is longer than 4,000 characters",
+  empty: "nothing was left after removing the quoted text",
+  limit: "the sender reached today's limit of replies",
+  unavailable: "replies can't be recorded on this site right now",
+} as const;
+export type ForwardReason = keyof typeof REASON_TEXT;
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/** The note and the email, as forwarded to the customer's reply-to mailbox. */
+export function composeForward(email: Pick<ReceivedEmail, "from" | "subject">, full: string, reason: ForwardReason): { subject: string; text: string; html: string } {
+  const why = `This reply was not added to the conversation on the site: ${REASON_TEXT[reason]}.`;
+  const subject = `[Not added] ${email.subject || "(no subject)"}`.slice(0, 200);
+  const body = full.length > 20_000 ? `${full.slice(0, 20_000)}\n[…]` : full;
+  const head = `From: ${email.from}\nSubject: ${email.subject}`;
+  const text = `${why}\n\n${head}\n\n${body}\n`;
+  const html =
+    `<p style="color:#b45309;font-size:13px">${escapeHtml(why)}</p>` +
+    `<p style="color:#52525b;font-size:13px;white-space:pre-wrap">${escapeHtml(head)}</p>` +
+    `<div style="white-space:pre-wrap;font-size:15px">${escapeHtml(body)}</div>`;
+  return { subject, text, html };
+}
+
+function candidates(kind: InboundKind): { scope: string; customer: string }[] {
+  const slugs = kind === "question" ? listOfferingSlugs() : listSiteSlugs();
+  const customerOf = kind === "question" ? customerOfOffering : customerOfSite;
+  return slugs.flatMap((scope) => {
+    const customer = customerOf(scope);
+    return customer ? [{ scope, customer }] : [];
+  });
+}
+
+/** The conversation one of the email's recipients stands for, or null. */
+export function findThread(email: Pick<ReceivedEmail, "to" | "cc" | "bcc" | "received_for">, config: Pick<InboundConfig, "domain" | "tokenSecret">): ThreadRef | null {
+  for (const addr of [...email.to, ...email.cc, ...email.bcc, ...email.received_for]) {
+    const token = tokenFromAddress(addr, config.domain);
+    if (!token) continue;
+    const ref = verifyThreadToken(config.tokenSecret, token, candidates);
+    if (ref) return ref;
+  }
+  return null;
+}
+
+/** Our own domains: the customer's sending address's and the inbound one. */
+function ownDomains(customer: string | null, config: InboundConfig, env: Env): string[] {
+  const out = [config.domain];
+  for (const c of customer ? [customer] : []) {
+    const d = addressDomain(welcomeSender(c, env).from);
+    if (d) out.push(d);
+  }
+  return out;
+}
+
+export type HandleDeps = { config: InboundConfig; store: InboundStore | null; fetch?: Fetch; siteOrigin: string; env?: Env };
+
+/** One verified webhook event (parsed JSON). */
+export async function handleInboundEvent(event: unknown, deps: HandleDeps): Promise<InboundOutcome> {
+  const env = deps.env ?? process.env;
+  const ev = event as { type?: unknown; data?: { email_id?: unknown } } | null;
+  if (!ev || ev.type !== "email.received") return { status: 200, result: "ignored" };
+  const id = ev.data?.email_id;
+  if (typeof id !== "string" || !EMAIL_ID_RE.test(id)) return { status: 200, result: "ignored" };
+  if ((await claim(deps.store, id)) === "seen") return { status: 200, result: "duplicate" };
+  let outcome: InboundOutcome;
+  try {
+    outcome = await processEmail(id, deps, env);
+  } catch (e) {
+    console.error(`[inbound] ${id}: ${e instanceof Error ? e.message.slice(0, 200) : "error"}`);
+    outcome = { status: 500, result: "error" };
+  }
+  // To be tried again (Resend retries a failed webhook): forget the id, so the retry isn't a duplicate.
+  if (outcome.status !== 200) await unclaim(deps.store, id);
+  if (outcome.result !== "added") console.log(`[inbound] ${id}: ${outcome.result}`);
+  return outcome;
+}
+
+async function processEmail(id: string, deps: HandleDeps, env: Env): Promise<InboundOutcome> {
+  const { config } = deps;
+  const email = await fetchReceivedEmail(id, config.apiKey, deps.fetch);
+  if (email === "error") return { status: 502, result: "fetch failed" };
+  // Not there (yet): asked again later; Resend stops retrying after a while.
+  if (!email) return { status: 502, result: "email not found" };
+  const headers = normalizeHeaders(email.headers);
+  const from = parseAddress(email.from) ?? parseAddress(headers.from?.[0]);
+  if (!from) return { status: 200, result: "dropped: no sender" };
+  const auto = autoReplyReason(headers, email.subject, from);
+  if (auto) return { status: 200, result: `dropped: auto (${auto})` };
+
+  const ref = findThread(email, config);
+  if (isOwnDomain(from, ownDomains(ref?.customer ?? null, config, env))) return { status: 200, result: "dropped: own domain" };
+  if (!ref) return { status: 200, result: "dropped: no thread" };
+
+  const { full, reply } = replyBody(email);
+  const forward = async (reason: ForwardReason): Promise<InboundOutcome> => {
+    const day = new Date().toISOString().slice(0, 10);
+    if (!(await mayForward(deps.store, ref.customer, day))) return { status: 200, result: `dropped: ${reason}, forward limit` };
+    const mail = composeForward({ from, subject: email.subject }, full, reason);
+    const sent = await sendQuestionEmail(ref.customer, { ...mail, to: [fallbackRecipient(ref.customer, env)], replyTo: from }, { env, fetch: deps.fetch });
+    return { status: 200, result: `forwarded: ${reason} (${sent})` };
+  };
+
+  const auth = email.authentication;
+  if (!auth || (auth.dkim !== "pass" && auth.dmarc !== "pass")) return forward("unverified");
+  if (!enrollmentsWritable(ref.customer)) return forward("unavailable");
+
+  const attachments = (email.attachments ?? []).filter((a) => a?.content_disposition !== "inline").length;
+  const raw = attachments && reply ? `${reply}\n\n${ATTACHMENTS_NOTE}` : reply;
+  const result = ref.kind === "question" ? await onQuestion(ref, from, raw, deps) : await onContact(ref, from, raw, deps);
+  if (result === "added") return { status: 200, result: "added" };
+  if (result === "retry") return { status: 500, result: "not recorded" };
+  return forward(result);
+}
+
+async function onQuestion(ref: ThreadRef, from: string, raw: string, deps: HandleDeps): Promise<"added" | "retry" | ForwardReason> {
+  const q = (await questionsNow(ref.customer, ref.scope)).find((x) => x.id === ref.id);
+  if (!q) return "missing";
+  let offering;
+  try {
+    offering = loadOffering(ref.scope);
+  } catch {
+    return "missing";
+  }
+  if (ref.audience === "team") {
+    if (!canAdminMutateOffering(from, ref.scope)) return "sender";
+    const cleaned = cleanTeamReply(raw);
+    if ("error" in cleaned) return cleaned.error;
+    const r = await teamReplyOnQuestion({ customer: ref.customer, offering: { slug: ref.scope, title: offering.title }, question: q, by: from, message: cleaned.message, siteOrigin: deps.siteOrigin, via: "email" });
+    return r === "error" ? "retry" : "added";
+  }
+  if (normalizeEmail(q.email) !== from) return "sender";
+  // Like the Help page: only while they may open the course (its team always may).
+  if (!canEditOffering(from, ref.scope) && !(offeringOpenNow(ref.scope) && canAccessOffering(from, ref.scope))) return "access";
+  if (q.status === "closed") return "closed";
+  const cleaned = cleanMessage(raw);
+  if ("error" in cleaned) return cleaned.error;
+  const r = await studentReplyOnQuestion({ customer: ref.customer, offering: { slug: ref.scope, title: offering.title, help: offering.help }, question: q, email: from, message: cleaned.message, siteOrigin: deps.siteOrigin, via: "email" });
+  return r === "ok" ? "added" : r === "limit" ? "limit" : "retry";
+}
+
+async function onContact(ref: ThreadRef, from: string, raw: string, deps: HandleDeps): Promise<"added" | "retry" | ForwardReason> {
+  const m = (await contactMessagesNow(ref.customer, { site: ref.scope })).find((x) => x.id === ref.id);
+  if (!m) return "missing";
+  let title: string;
+  let help;
+  try {
+    const offering = m.offering ? loadOffering(m.offering) : undefined;
+    help = offering?.help;
+    title = offering ? offering.title : loadSite(ref.scope).title;
+  } catch {
+    return "missing";
+  }
+  if (ref.audience === "team") {
+    if (!canAdminActOnContact(from, ref.scope, m.offering, m)) return "sender";
+    const cleaned = cleanTeamReply(raw);
+    if ("error" in cleaned) return cleaned.error;
+    const r = await teamReplyOnContact({ customer: ref.customer, site: ref.scope, message: m, title, by: from, text: cleaned.message, via: "email" });
+    return r === "error" ? "retry" : "added";
+  }
+  if (normalizeEmail(m.email) !== from) return "sender";
+  if (m.status === "closed") return "closed";
+  const cleaned = cleanMessage(raw);
+  if ("error" in cleaned) return cleaned.error;
+  const r = await visitorReplyOnContact({
+    customer: ref.customer,
+    site: ref.scope,
+    message: m,
+    ...(m.offering ? { offering: { slug: m.offering, help } } : {}),
+    title,
+    text: cleaned.message,
+    siteOrigin: deps.siteOrigin,
+    via: "email",
+  });
+  return r === "ok" ? "added" : r === "limit" ? "limit" : "retry";
+}

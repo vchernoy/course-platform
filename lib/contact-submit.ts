@@ -16,6 +16,7 @@ import { contactFormsInPage } from "@/lib/contact-forms";
 import { contactHashSecret, contactThrottle, releaseContactThrottle, throttleStore } from "@/lib/contact-throttle";
 import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
 import { countFilesWithPrefix, enrollmentsWritable, writeContactMessage } from "@/lib/enrollment-writer";
+import { threadReplyTo } from "@/lib/inbound-email";
 import { pushLive } from "@/lib/live-store";
 import { loadOffering, type OfferingMeta } from "@/lib/offerings";
 import { fallbackRecipient, sendQuestionEmail } from "@/lib/question-email";
@@ -163,7 +164,9 @@ export async function submitContactForm(form: FormData, ctx: { ip: string | null
     pageTitle: sitePageTitle(site, pageSlug, source),
     siteOrigin: ctx.origin,
   });
-  const sent = await sendQuestionEmail(customer, { ...mail, to: team.length ? team : [fallbackRecipient(customer)], replyTo: email });
+  // Reply-to the conversation when replies by email are set up (lib/inbound-email.ts), else the visitor.
+  const replyTo = threadReplyTo({ customer, kind: "contact", scope: siteSlug, id: m.id, audience: "team" }, email);
+  const sent = await sendQuestionEmail(customer, { ...mail, to: team.length ? team : [fallbackRecipient(customer)], replyTo });
   // Recorded either way (the admin inbox has it); tell the operator when the email didn't go out.
   if (sent === "failed") {
     await sendAlert({ title: "Contact message not emailed", details: { Site: siteSlug, Message: m.id, Where: "the admin inbox has it" } }).catch(() => undefined);

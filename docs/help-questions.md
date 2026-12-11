@@ -39,7 +39,7 @@ Under each question is its conversation and a **Reply** box (owners and editors,
 - shows it to the student at once on the Help page (with Redis, below), in **Your questions**, as a chat: the student's messages on the right, **Course team** on the left;
 - emails the student a **short notification only**: "Reply to your question about (course title)", with a link to `/offerings/<slug>/help#q-<id>`. The reply itself is never in the email: it is read signed in.
 
-Team replies are plain text up to 4,000 characters; links are fine (they become links on the Help page). The page then says whether the reply was sent, saved without an email (no `RESEND_API_KEY`, or sending failed), or not saved (try again). You can still answer by replying to the question's email; such answers don't appear in the conversation.
+Team replies are plain text up to 4,000 characters; links are fine (they become links on the Help page). The page then says whether the reply was sent, saved without an email (no `RESEND_API_KEY`, or sending failed), or not saved (try again). You can also answer by replying to the question's email: with [replies by email](#replies-by-email) set up, that answer lands in the conversation like one sent here; without it, it goes straight to the student and doesn't appear in the conversation.
 
 **The student answers back** under their question (not under a closed one): the same rules as a question (plain text, no links, up to 4,000 characters, counted in the day's 10 questions), only on their own question (checked on the server against their signed-in email). It reopens the question (**new**) and is emailed to the same people as the question (`help:` routing below), reply-to the student, with a link to the conversation in the admin.
 
@@ -53,6 +53,7 @@ from: team                       # or student
 by: owner@example.com            # team replies only
 message: …
 at: 2027-03-03T09:15:00.123Z
+via: email                       # only for a reply sent by email (below)
 ```
 
 ### Instant display (Redis)
@@ -112,3 +113,44 @@ Site pages can have a **Write to us** form (`<ContactForm />`, see [mdx-authorin
 - The per-email limit also holds in the files: ids 1–3 of the day, with a typed address hashed apart from a verified one.
 - Logs name only the site, page and message id, never an email, name, IP address or the message.
 - No CAPTCHA (Turnstile) yet.
+
+## Replies by email
+
+With this set up, replying to a platform email puts the reply in that conversation on the site, with the same effect as replying there. Without it (the default), every email's reply-to is as described above and nothing changes.
+
+**Which emails.** Each email about one conversation gets its own reply-to address, `reply+<token>@<INBOUND_EMAIL_DOMAIN>`. The visible sender (`EMAIL_FROM_<CUSTOMER>`) stays the same.
+
+| Email | Goes to | Its reply lands as |
+|---|---|---|
+| A team reply's notification ("Reply to your question about …") | the student | the student's reply |
+| A team reply to a contact message | the visitor | the visitor's reply |
+| A new Help question, a student's follow-up | the team | the team's reply |
+| A new contact message, a visitor's follow-up by email | the team | the team's reply |
+
+**What happens to a reply** (`POST /api/inbound-email`, `lib/inbound-handle.ts`):
+
+1. The webhook must be signed with `RESEND_WEBHOOK_SECRET` (Svix headers, at most 5 minutes old); anything else gets 401 and is never read. Each email is handled once (by Resend's email id; with Redis, `ap:inbound:seen:<id>` for 7 days).
+2. The email's text and headers are read from Resend's Received emails API (the webhook carries only metadata).
+3. **Dropped**, without a reply or a forward: auto-replies and bounces (`Auto-Submitted` other than `no`, `Precedence: bulk/junk/list/auto_reply`, `X-Autoreply`, `List-Id`, out-of-office subjects, `mailer-daemon`/`no-reply` senders), emails from our own domains (the sending domain of `EMAIL_FROM_<CUSTOMER>` and the inbound domain, subdomains included: loop protection), and emails to no valid `reply+` address of ours.
+4. **The sender is checked.** The From address must pass DKIM or DMARC (Resend's check on receipt), and be:
+   - for an email that went to the student or visitor: the address that asked the question or sent the contact message (and a student must still be able to open the course);
+   - for an email that went to the team: an owner or editor of that course (questions), or someone who may answer that contact message in the admin (the site's owners and editors, or the course's for a message about the course).
+5. **The text**: the plain-text part (else the HTML made plain), without the quoted history (Gmail and Apple Mail "On … wrote:", Outlook's "From: … Sent: …" block and "-----Original Message-----", `>` lines) and without the signature (after a `-- ` line; a trailing "Sent from my iPhone"). Then the site's rules: up to 4,000 characters; no links from students and visitors (links in a signature below `-- ` are removed with it); a student's or visitor's replies count in the day's 10 (with Redis; else at most 10 files a day in the conversation); not on a closed question or message. Attachments aren't saved: the reply says "(attachments not saved)" (inline images, as in signatures, are ignored).
+6. **Recorded** like a reply on the site, with `via: email` (shown as **by email** in the admin and on the Help page): a student's or visitor's reply reopens the conversation (**new**) and emails the team; a team reply marks it **answered** and sends the student the usual notification, or the visitor the reply itself. The admin's own address is never in an email to a student or visitor (they see the customer's sender and the conversation's reply address).
+
+Anything that fails 4 or 5, or whose conversation is gone, is **not added**: it is forwarded to the customer's reply-to mailbox (`EMAIL_REPLY_TO_<CUSTOMER>`), with a line saying why ("from an unexpected sender", "contains links", …) and reply-to the original sender, at most 30 forwards a day per customer (Redis `ap:inbound:fwd:<customer>:<day>`; without Redis, per server). If recording fails (GitHub, Resend unreachable), the webhook answers 5xx and Resend sends it again later.
+
+**The token** is 36 lowercase letters and digits: the conversation (question or contact, its id, a short hash of the offering or site) and who it went to (student or team), signed with an HMAC keyed by the server secret the referral signatures use (`REFERRAL_SECRET`, else the Clerk secret key). It holds no email and can't be made up or changed; changing that secret makes earlier reply addresses invalid (their replies are dropped). Tokens don't expire.
+
+### Setup
+
+1. **Receiving in Resend** (every plan includes it; each received email counts toward the monthly quota). Either:
+   - use the account's `<id>.resend.app` address (Resend, **Emails → Receiving**, the three dots, **Receiving address**): no DNS needed; or
+   - receive on a subdomain of your domain, e.g. `in.activepress.app`: in **Domains**, add (or open) the domain, turn on **Receiving**, and add the **MX** record it shows to your DNS. Use a subdomain when the root domain already has MX records (a real mailbox), so they don't conflict.
+2. **Webhook**: Resend, **Webhooks → Add Webhook**, endpoint `https://<your site>/api/inbound-email`, event `email.received`. Copy its signing secret (`whsec_…`).
+3. **Vercel env** (Production): `INBOUND_EMAIL_DOMAIN` (the receiving domain, e.g. `in.activepress.app` or `<id>.resend.app`) and `RESEND_WEBHOOK_SECRET` (the `whsec_…` secret). `RESEND_API_KEY` and `REFERRAL_SECRET` (or the Clerk key) must be set too. Redeploy.
+4. Test: ask a question on a course's Help page, reply to the team's email, and check that it appears under the question within seconds (with Redis; else after the next deploy).
+
+All four variables are needed; with any one missing, reply-to addresses stay as before and `/api/inbound-email` answers 404. The route isn't behind sign-in (`middleware.ts` protects pages only); the signature is its only key. Without Redis, a webhook Resend sends twice to two servers could be recorded twice (each server remembers the ids it saw).
+
+Not in v1: a "show full email" view of the original in the admin (the full email stays in Resend's dashboard, under **Receiving**), saving attachments, and a notice to senders whose email wasn't added.

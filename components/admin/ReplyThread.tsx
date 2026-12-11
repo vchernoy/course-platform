@@ -68,6 +68,11 @@ export function ReplyThread({
                 <p className="text-xs text-zinc-500">
                   <span className="font-medium text-zinc-700">{r.from === "team" ? `Team (${r.by})` : kind === "question" ? "Student" : "Visitor"}</span> ·{" "}
                   <time dateTime={r.at}>{when(r.at)}</time>
+                  {r.via === "email" ? (
+                    <span className="ml-1 rounded bg-zinc-100 px-1 text-[10px] uppercase tracking-wide text-zinc-500" data-via="email">
+                      by email
+                    </span>
+                  ) : null}
                 </p>
                 <p className="mt-1 whitespace-pre-wrap break-words">{r.from === "team" ? <Linkified text={r.message} /> : r.message}</p>
               </div>

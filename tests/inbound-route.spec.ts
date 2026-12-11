@@ -1,0 +1,393 @@
+/**
+ * POST /api/inbound-email (#203) end to end: the signed Resend webhook, the email fetched from the
+ * Received emails API (a mocked fetch), who may answer which conversation, and that the effect is
+ * the same as a reply on the site. Anything refused is forwarded to the customer's mailbox, never
+ * written to a thread.
+ */
+import { createHmac } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { questionId } from "@/lib/questions";
+
+const QID = questionId("pat@example.com", "2027-03-02T10:00:00.000Z", 1);
+const CID = questionId("unverified:visitor@example.com", "2027-03-02T10:00:00.000Z", 1);
+const WEBHOOK_KEY = Buffer.from("webhook-secret-bytes");
+
+const state = vi.hoisted(() => ({
+  writable: true,
+  writeThrows: false,
+  throttle: "ok" as "ok" | "limit" | "unavailable",
+  questions: [] as Record<string, unknown>[],
+  contacts: [] as Record<string, unknown>[],
+  log: [] as string[],
+  replies: [] as Record<string, unknown>[],
+  statuses: [] as Record<string, unknown>[],
+  redis: new Map<string, string | number>(),
+  sent: [] as Record<string, unknown>[],
+  received: {} as Record<string, Record<string, unknown>>,
+  fetchFails: false,
+}));
+
+vi.mock("@upstash/redis", () => ({
+  Redis: class {
+    async set(k: string, v: string, o?: { nx?: boolean }) {
+      if (o?.nx && state.redis.has(k)) return null;
+      state.redis.set(k, v);
+      return "OK";
+    }
+    async del(k: string) {
+      return state.redis.delete(k) ? 1 : 0;
+    }
+    async incr(k: string) {
+      const n = Number(state.redis.get(k) ?? 0) + 1;
+      state.redis.set(k, n);
+      return n;
+    }
+    async expire() {
+      return 1;
+    }
+  },
+}));
+vi.mock("@/lib/authz", () => ({
+  canAccessOffering: (e: string, slug: string) => e === "pat@example.com" && slug === "course",
+  canEditOffering: (e: string, slug: string) => e === "course-owner@example.com" && slug === "course",
+  offeringOpenNow: () => true,
+}));
+vi.mock("@/lib/admin-auth", () => ({
+  canAdminMutateOffering: (e: string | undefined, slug: string) => e === "course-owner@example.com" && slug === "course",
+  canAdminMutateSite: (e: string | undefined, site: string) => e === "site-editor@example.com" && site === "promo",
+}));
+vi.mock("@/lib/content-roots", () => ({
+  customerOfOffering: (s: string) => (s === "course" ? "acme" : null),
+  customerOfSite: (s: string) => (s === "promo" ? "acme" : null),
+}));
+vi.mock("@/lib/enrollment-writer", () => ({
+  enrollmentsWritable: () => state.writable,
+  countFilesWithPrefix: async () => 0,
+  writeReply: async (_c: string, kind: string, r: Record<string, unknown>) => {
+    if (state.writeThrows) throw new Error("GitHub refused the record (HTTP 500)");
+    const reply = { ...r, id: "20270303T091500123Z-1" };
+    state.log.push(`write ${kind}`);
+    state.replies.push(reply);
+    return reply;
+  },
+  writeQuestionStatus: async (_c: string, e: Record<string, unknown>) => void state.statuses.push(e),
+  writeContactStatus: async (_c: string, e: Record<string, unknown>) => void state.statuses.push(e),
+}));
+vi.mock("@/lib/live-store", () => ({ pushLive: async (list: string) => (state.log.push(`live ${list}`), true), liveStore: () => null }));
+vi.mock("@/lib/threads", () => ({ questionsNow: async () => state.questions, contactMessagesNow: async () => state.contacts }));
+vi.mock("@/lib/offerings", () => ({
+  listOfferingSlugs: () => ["course"],
+  loadOffering: (s: string) => {
+    if (s !== "course") throw new Error("no offering");
+    return { slug: s, title: "Investing Basics", help: undefined };
+  },
+}));
+vi.mock("@/lib/sites", () => ({ listSiteSlugs: () => ["promo"], loadSite: () => ({ title: "Promo site" }) }));
+vi.mock("@/lib/admins", async (orig) => ({
+  ...(await orig<typeof import("@/lib/admins")>()),
+  loadAdminsForCustomer: () => ({
+    admins: [
+      { email: "course-owner@example.com", assignments: [{ role: "owner", scope: { type: "offering", slug: "course" } }] },
+      { email: "site-owner@example.com", assignments: [{ role: "owner", scope: { type: "site", slug: "promo" } }] },
+    ],
+  }),
+}));
+vi.mock("@/lib/question-throttle", () => ({
+  questionThrottleState: async () => state.throttle,
+  releaseQuestionThrottle: async () => undefined,
+}));
+vi.mock("@/lib/alerts", () => ({ sendAlert: async () => undefined }));
+
+import { POST } from "@/app/api/inbound-email/route";
+import { threadAddress, inboundConfig, type ThreadRef } from "@/lib/inbound-email";
+import { clearInboundMemory } from "@/lib/inbound-handle";
+
+const ENV = {
+  INBOUND_EMAIL_DOMAIN: "in.example.com",
+  RESEND_WEBHOOK_SECRET: "whsec_" + WEBHOOK_KEY.toString("base64"),
+  RESEND_API_KEY: "re_test",
+  REFERRAL_SECRET: "test-secret",
+  KV_REST_API_URL: "https://redis.example.com",
+  KV_REST_API_TOKEN: "token",
+  EMAIL_FROM_ACME: "Acme <hello@send.example.com>",
+  EMAIL_REPLY_TO_ACME: "Acme support <support@example.com>",
+};
+
+const address = (ref: Omit<ThreadRef, "customer">) => threadAddress(inboundConfig()!, { customer: "acme", ...ref });
+const STUDENT_Q = () => address({ kind: "question", scope: "course", id: QID, audience: "student" });
+const TEAM_Q = () => address({ kind: "question", scope: "course", id: QID, audience: "team" });
+const STUDENT_C = () => address({ kind: "contact", scope: "promo", id: CID, audience: "student" });
+const TEAM_C = () => address({ kind: "contact", scope: "promo", id: CID, audience: "team" });
+
+let n = 0;
+/** A received email in the Resend API (by id) and the signed webhook that announces it. */
+function email(over: Record<string, unknown>): string {
+  const id = `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`;
+  state.received[id] = {
+    object: "email",
+    id,
+    from: "pat@example.com",
+    to: [STUDENT_Q()],
+    cc: [],
+    bcc: [],
+    received_for: [],
+    subject: "Re: Reply to your question about Investing Basics",
+    text: "Thanks! What about step 3?\n\nOn Tue, Mar 2, 2027 at 10:15 AM Acme <reply+x@in.example.com> wrote:\n> The course team replied.",
+    html: null,
+    headers: { from: "Pat <pat@example.com>", "mime-version": "1.0" },
+    authentication: { spf: "pass", dkim: "pass", dmarc: "pass" },
+    attachments: [],
+    ...over,
+  };
+  return id;
+}
+
+function webhook(emailId: string, opts: { at?: number; secret?: Buffer; unsigned?: boolean; type?: string } = {}): Request {
+  const body = JSON.stringify({ type: opts.type ?? "email.received", created_at: "2027-03-03T09:15:00.000Z", data: { email_id: emailId, from: "pat@example.com", to: [], subject: "x" } });
+  const ts = String(opts.at ?? Math.floor(Date.now() / 1000));
+  const sig = createHmac("sha256", opts.secret ?? WEBHOOK_KEY)
+    .update(`msg_${emailId}.${ts}.${body}`)
+    .digest("base64");
+  const headers: Record<string, string> = { "content-type": "application/json", host: "site.example", "x-forwarded-proto": "https" };
+  if (!opts.unsigned) Object.assign(headers, { "svix-id": `msg_${emailId}`, "svix-timestamp": ts, "svix-signature": `v1,${sig}` });
+  return new Request("https://site.example/api/inbound-email", { method: "POST", headers, body });
+}
+
+async function post(req: Request): Promise<{ status: number; result: string }> {
+  const res = await POST(req);
+  const json = res.headers.get("content-type")?.includes("json") ? ((await res.json()) as { result: string }) : { result: await res.text() };
+  return { status: res.status, result: json.result };
+}
+
+beforeEach(() => {
+  for (const [k, v] of Object.entries(ENV)) vi.stubEnv(k, v);
+  clearInboundMemory();
+  vi.spyOn(console, "log").mockImplementation(() => undefined);
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  Object.assign(state, {
+    writable: true,
+    writeThrows: false,
+    throttle: "ok",
+    questions: [{ id: QID, offering: "course", topic: "material", email: "Pat@Example.com", message: "Why?", at: "2027-03-02T10:00:00.000Z", status: "answered" }],
+    contacts: [{ id: CID, site: "promo", page: "index", name: "Sam", email: "visitor@example.com", verified: false, message: "Is it online?", at: "2027-03-02T10:00:00.000Z", status: "answered" }],
+    log: [],
+    replies: [],
+    statuses: [],
+    redis: new Map(),
+    sent: [],
+    received: {},
+    fetchFails: false,
+  });
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.startsWith("https://api.resend.com/emails/receiving/")) {
+      expect((init.headers as Record<string, string>).authorization).toBe("Bearer re_test");
+      if (state.fetchFails) return new Response("down", { status: 503 });
+      const got = state.received[decodeURIComponent(url.split("/").pop()!)];
+      return got ? Response.json(got) : new Response("not found", { status: 404 });
+    }
+    if (url === "https://api.resend.com/emails" && init.method === "POST") {
+      state.sent.push(JSON.parse(String(init.body)));
+      return Response.json({ id: "sent-1" });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("the webhook itself", () => {
+  it("404 until replies by email are set up", async () => {
+    const req = webhook(email({}));
+    vi.stubEnv("INBOUND_EMAIL_DOMAIN", "");
+    expect((await post(req)).status).toBe(404);
+    expect(state.log).toEqual([]);
+  });
+
+  it("401 when unsigned, signed with another secret, or signed too long ago; nothing read or written", async () => {
+    const id = email({});
+    expect((await post(webhook(id, { unsigned: true }))).status).toBe(401);
+    expect((await post(webhook(id, { secret: Buffer.from("other") }))).status).toBe(401);
+    expect((await post(webhook(id, { at: Math.floor(Date.now() / 1000) - 600 }))).status).toBe(401);
+    expect(state.log).toEqual([]);
+    expect(state.sent).toEqual([]);
+    expect(state.redis.size).toBe(0);
+  });
+
+  it("other events are ignored", async () => {
+    expect(await post(webhook(email({}), { type: "email.delivered" }))).toEqual({ status: 200, result: "ignored" });
+  });
+});
+
+describe("a student's reply to the notification", () => {
+  it("lands in the conversation like a reply on the Help page: stripped, via email, reopened, the team emailed", async () => {
+    expect(await post(webhook(email({})))).toEqual({ status: 200, result: "added" });
+    expect(state.log).toEqual(["write question", "live help:r", "live help:st"]);
+    expect(state.replies[0]).toMatchObject({ parent: QID, scope: "course", from: "student", message: "Thanks! What about step 3?", via: "email" });
+    expect(state.statuses[0]).toMatchObject({ id: QID, status: "new", by: "student" });
+    const mail = state.sent[0]!;
+    expect(mail.to).toEqual(["course-owner@example.com"]);
+    expect(mail.from).toBe("Acme <hello@send.example.com>");
+    // The team answers by replying: into the conversation, not to the student directly.
+    expect(mail.reply_to).toBe(TEAM_Q());
+  });
+
+  it("is idempotent on the email id", async () => {
+    const id = email({});
+    expect((await post(webhook(id))).result).toBe("added");
+    expect(await post(webhook(id))).toEqual({ status: 200, result: "duplicate" });
+    expect(state.replies).toHaveLength(1);
+    expect(state.sent).toHaveLength(1);
+  });
+
+  it("a failed write or an unreachable Resend asks for a retry, which then goes through once", async () => {
+    const id = email({});
+    state.writeThrows = true;
+    expect((await post(webhook(id))).status).toBe(500);
+    state.writeThrows = false;
+    state.fetchFails = true;
+    expect((await post(webhook(id))).status).toBe(502);
+    state.fetchFails = false;
+    expect((await post(webhook(id))).result).toBe("added");
+    expect((await post(webhook(id))).result).toBe("duplicate");
+    expect(state.replies).toHaveLength(1);
+  });
+
+  it("the HTML part when there's no text; attachments noted, not saved", async () => {
+    const id = email({
+      text: null,
+      html: '<div>Here is my chart.</div><div class="gmail_quote">On Tue X wrote:<blockquote>old</blockquote></div>',
+      attachments: [
+        { id: "a1", filename: "chart.png", content_type: "image/png", content_disposition: "attachment" },
+        { id: "a2", filename: "logo.png", content_type: "image/png", content_disposition: "inline" },
+      ],
+    });
+    expect((await post(webhook(id))).result).toBe("added");
+    expect(state.replies[0]!.message).toBe("Here is my chart.\n\n(attachments not saved)");
+  });
+
+  const forwarded = () => {
+    expect(state.log).toEqual([]);
+    expect(state.sent).toHaveLength(1);
+    const mail = state.sent[0]!;
+    expect(mail.to).toEqual(["support@example.com"]);
+    return mail as { subject: string; text: string; reply_to: string };
+  };
+
+  it("from anyone else: forwarded to the customer's mailbox, flagged, never written", async () => {
+    const r = await post(webhook(email({ from: "stranger@example.com", headers: {} })));
+    expect(r.result).toMatch(/^forwarded: sender/);
+    const mail = forwarded();
+    expect(mail.text).toContain("unexpected sender");
+    expect(mail.text).toContain("stranger@example.com");
+    expect(mail.reply_to).toBe("stranger@example.com");
+    expect(mail.subject).toMatch(/^\[Not added\]/);
+  });
+
+  it("the student's rules: links, too long, empty after the quote, closed, the day's limit", async () => {
+    for (const [over, reason] of [
+      [{ text: "See https://evil.example/x" }, "links"],
+      [{ text: "x".repeat(4001) }, "long"],
+      [{ text: "> only the quote" }, "empty"],
+    ] as const) {
+      state.sent = [];
+      expect((await post(webhook(email(over)))).result).toMatch(new RegExp(`^forwarded: ${reason}`));
+      forwarded();
+    }
+    state.sent = [];
+    state.questions = [{ ...state.questions[0], status: "closed" }];
+    expect((await post(webhook(email({}))))).toMatchObject({ result: expect.stringMatching(/^forwarded: closed/) });
+    state.questions = [{ ...state.questions[0], status: "new" }];
+    state.throttle = "limit";
+    state.sent = [];
+    expect((await post(webhook(email({}))))).toMatchObject({ result: expect.stringMatching(/^forwarded: limit/) });
+    forwarded();
+  });
+
+  it("an unverified sender (no DKIM or DMARC pass) is forwarded, not trusted", async () => {
+    expect((await post(webhook(email({ authentication: { spf: "pass", dkim: "fail", dmarc: "fail" } })))).result).toMatch(/^forwarded: unverified/);
+    forwarded();
+    state.sent = [];
+    expect((await post(webhook(email({ authentication: null })))).result).toMatch(/^forwarded: unverified/);
+  });
+
+  it("auto-replies, our own domain, and emails to no thread of ours are dropped without a forward", async () => {
+    expect((await post(webhook(email({ headers: { "auto-submitted": "auto-replied" } })))).result).toBe("dropped: auto (auto-submitted)");
+    expect((await post(webhook(email({ subject: "Out of office: back Monday" })))).result).toBe("dropped: auto (subject)");
+    expect((await post(webhook(email({ from: "hello@send.example.com" })))).result).toBe("dropped: own domain");
+    expect((await post(webhook(email({ to: ["hello@in.example.com"] })))).result).toBe("dropped: no thread");
+    const forged = STUDENT_Q().replace(/\+(.)/, (_m, c: string) => `+${c === "a" ? "b" : "a"}`);
+    expect((await post(webhook(email({ to: [forged] })))).result).toBe("dropped: no thread");
+    expect(state.log).toEqual([]);
+    expect(state.sent).toEqual([]);
+  });
+
+  it("the student's address on the team's thread is refused (the token says who may answer)", async () => {
+    expect((await post(webhook(email({ to: [TEAM_Q()] })))).result).toMatch(/^forwarded: sender/);
+    forwarded();
+  });
+
+  it("the address may be in Cc, in any case", async () => {
+    expect((await post(webhook(email({ to: ["someone@example.com"], cc: [`Acme <${STUDENT_Q().toUpperCase()}>`] })))).result).toBe("added");
+  });
+});
+
+describe("the team's reply to a question email", () => {
+  it("an admin of the course: recorded as theirs, answered, the student notified without the admin's address", async () => {
+    const id = email({ from: "Course-Owner@Example.com", to: [TEAM_Q()], text: "See https://example.com/lesson-2\n\n-- \nCourse Owner", headers: {} });
+    expect(await post(webhook(id))).toEqual({ status: 200, result: "added" });
+    expect(state.log).toEqual(["write question", "live help:r", "live help:st"]);
+    expect(state.replies[0]).toMatchObject({ from: "team", by: "course-owner@example.com", message: "See https://example.com/lesson-2", via: "email" });
+    expect(state.statuses[0]).toMatchObject({ status: "answered", by: "course-owner@example.com" });
+    const mail = state.sent[0]!;
+    expect(mail.to).toEqual(["Pat@Example.com"]);
+    expect(mail.reply_to).toBe(STUDENT_Q());
+    expect(JSON.stringify(mail)).not.toContain("course-owner");
+  });
+
+  it("an admin of another course or site is refused", async () => {
+    expect((await post(webhook(email({ from: "site-editor@example.com", to: [TEAM_Q()], headers: {} })))).result).toMatch(/^forwarded: sender/);
+    expect(state.log).toEqual([]);
+  });
+});
+
+describe("contact messages", () => {
+  it("the visitor's reply: recorded via email, reopened, the site's owners emailed with reply-to the thread", async () => {
+    const id = email({ from: "visitor@example.com", to: [STUDENT_C()], text: "Great, and the price?\n\n> Yes, it's online.", headers: {} });
+    expect(await post(webhook(id))).toEqual({ status: 200, result: "added" });
+    expect(state.log).toEqual(["write contact", "live contact:r", "live contact:st"]);
+    expect(state.replies[0]).toMatchObject({ parent: CID, scope: "promo", from: "student", message: "Great, and the price?", via: "email" });
+    expect(state.statuses[0]).toMatchObject({ id: CID, site: "promo", status: "new" });
+    const mail = state.sent[0]!;
+    expect(mail.to).toEqual(["site-owner@example.com"]);
+    expect(mail.reply_to).toBe(TEAM_C());
+    expect(String(mail.text)).toContain(`/admin/sites/promo/messages#c-${CID}`);
+  });
+
+  it("the site's team answers by email: the visitor gets the reply itself, reply-to the thread", async () => {
+    const id = email({ from: "site-editor@example.com", to: [TEAM_C()], text: "Yes, from $100.", headers: {} });
+    expect(await post(webhook(id))).toEqual({ status: 200, result: "added" });
+    expect(state.replies[0]).toMatchObject({ from: "team", by: "site-editor@example.com", via: "email" });
+    const mail = state.sent[0]!;
+    expect(mail.to).toEqual(["visitor@example.com"]);
+    expect(mail.reply_to).toBe(STUDENT_C());
+    expect(String(mail.text)).toContain("Yes, from $100.");
+    expect(JSON.stringify(mail)).not.toContain("site-editor");
+  });
+
+  it("someone else on the visitor's thread is forwarded", async () => {
+    expect((await post(webhook(email({ from: "pat@example.com", to: [STUDENT_C()] })))).result).toMatch(/^forwarded: sender/);
+    expect(state.log).toEqual([]);
+  });
+});
+
+describe("forwards are limited", () => {
+  it("at most 30 a day per customer, then dropped", async () => {
+    for (let i = 0; i < 30; i++) expect((await post(webhook(email({ from: "stranger@example.com", headers: {} })))).result).toMatch(/^forwarded/);
+    expect((await post(webhook(email({ from: "stranger@example.com", headers: {} })))).result).toBe("dropped: sender, forward limit");
+    expect(state.sent).toHaveLength(30);
+  });
+});

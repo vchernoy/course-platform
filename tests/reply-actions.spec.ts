@@ -2,7 +2,7 @@
  * Replies (lib/reply-actions.ts): who may answer what, that a reply is in the users source before it
  * is copied to Redis (never only in Redis), and what each email holds.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { questionId } from "@/lib/questions";
 
 const QID = questionId("pat@example.com", "2027-03-02T10:00:00.000Z", 1);
@@ -233,5 +233,37 @@ describe("a student's reply on the Help page", () => {
     expect(state.released).toBe(1);
     expect(state.log).toEqual([]);
     expect(state.mails).toEqual([]);
+  });
+});
+
+describe("with replies by email set up (lib/inbound-email.ts)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const on = () => {
+    vi.stubEnv("INBOUND_EMAIL_DOMAIN", "in.example.com");
+    vi.stubEnv("RESEND_WEBHOOK_SECRET", "whsec_dGVzdA==");
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    vi.stubEnv("REFERRAL_SECRET", "test-secret");
+  };
+  const THREAD = /^reply\+[a-z2-7]{36}@in\.example\.com$/;
+
+  it("each email replies to its conversation instead of a person's mailbox; the From stays", async () => {
+    on();
+    state.email = "course-owner@example.com";
+    await run(replyToQuestionAction(form({ offering: "course", id: QID, message: "Hi" })));
+    await run(replyToContactAction(form({ site: "promo", id: CID, message: "Hi", offering: "course" })));
+    state.email = "pat@example.com";
+    await run(studentReplyAction(form({ offering: "course", id: QID, message: "Thanks" })));
+    expect(state.mails).toHaveLength(3);
+    for (const mail of state.mails) expect(mail.replyTo).toMatch(THREAD);
+    // The student's notification and the team's follow-up have different addresses (who may answer).
+    expect(state.mails[0]!.replyTo).not.toBe(state.mails[2]!.replyTo);
+  });
+
+  it("without the full setup, Reply-To is as before", async () => {
+    on();
+    vi.stubEnv("RESEND_WEBHOOK_SECRET", "");
+    state.email = "pat@example.com";
+    await run(studentReplyAction(form({ offering: "course", id: QID, message: "Thanks" })));
+    expect(state.mails[0]!.replyTo).toBe("pat@example.com");
   });
 });

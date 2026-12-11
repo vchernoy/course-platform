@@ -39,6 +39,8 @@ export type Reply = {
   message: string;
   /** ISO time it was written. */
   at: string;
+  /** "email": sent by replying to a platform email (lib/inbound-email.ts), not on the site. */
+  via?: "email";
 };
 
 const REPLY_ID_RE = /^\d{8}T\d{9}Z-[1-9]$/;
@@ -103,12 +105,23 @@ export function validateReply(raw: unknown): Reply {
   if (typeof o.message !== "string" || !o.message.trim() || o.message.length > MAX_MESSAGE) throw new Error("bad message");
   if (typeof o.at !== "string" || Number.isNaN(Date.parse(o.at))) throw new Error("bad time");
   if (!o.id.startsWith(`${compactTime(o.at)}-`)) throw new Error("reply id doesn't match its time");
-  return { id: o.id, parent: o.parent, scope: o.scope, from: o.from, ...(o.from === "team" ? { by: o.by as string } : {}), message: o.message, at: o.at };
+  if (o.via !== undefined && o.via !== "email") throw new Error("bad via");
+  return {
+    id: o.id,
+    parent: o.parent,
+    scope: o.scope,
+    from: o.from,
+    ...(o.from === "team" ? { by: o.by as string } : {}),
+    message: o.message,
+    at: o.at,
+    ...(o.via ? { via: o.via } : {}),
+  };
 }
 
 export function serializeReply(r: Reply): string {
   validateReply(r);
-  const head = r.from === "team" ? "# The course team's reply. Written once by the platform.\n" : "# A student's reply on the Help page. Written once by the platform.\n";
+  const where = r.via === "email" ? " (by email)" : "";
+  const head = r.from === "team" ? `# The course team's reply${where}. Written once by the platform.\n` : `# A student's or visitor's reply${where || " on the site"}. Written once by the platform.\n`;
   return head + yaml.stringify(r, { lineWidth: 0 });
 }
 
@@ -199,5 +212,30 @@ export function composeStudentReplyEmail(
     `<p style="color:#52525b;font-size:13px">${head.map(escapeHtml).join("<br>")}</p>` +
     `<div style="white-space:pre-wrap;font-size:15px">${escapeHtml(reply.message)}</div>` +
     `<p style="color:#71717a;font-size:12px"><a href="${escapeHtml(thread)}">The whole conversation</a>, and a reply the student sees in the course.</p>`;
+  return { subject, text, html };
+}
+
+/**
+ * To the team, when a visitor answered a site contact message by email (lib/inbound-email.ts):
+ * their reply, with a link to the conversation in the admin.
+ */
+export function composeContactFollowUpEmail(
+  m: Pick<ContactMessage, "id" | "site" | "email" | "name" | "verified">,
+  reply: Pick<Reply, "message">,
+  ctx: { title: string; siteOrigin: string }
+): { subject: string; text: string; html: string } {
+  const firstLine = reply.message.split("\n")[0]!.slice(0, 60);
+  const subject = `[${ctx.title}] Contact follow-up: ${firstLine}${reply.message.length > firstLine.length ? "…" : ""}`;
+  const thread = `${ctx.siteOrigin}/admin/sites/${m.site}/messages#c-${m.id}`;
+  const head = [
+    `From: ${m.name ? `${m.name} <${m.email}>` : m.email}`,
+    m.verified ? "Email: verified (signed in)" : "Email: typed by the visitor, not verified",
+    "A follow-up on an earlier contact message, sent by email.",
+  ];
+  const text = `${head.join("\n")}\n\n${reply.message}\n\n—\nThe whole conversation: ${thread}\n`;
+  const html =
+    `<p style="color:#52525b;font-size:13px">${head.map(escapeHtml).join("<br>")}</p>` +
+    `<div style="white-space:pre-wrap;font-size:15px">${escapeHtml(reply.message)}</div>` +
+    `<p style="color:#71717a;font-size:12px"><a href="${escapeHtml(thread)}">The whole conversation</a></p>`;
   return { subject, text, html };
 }

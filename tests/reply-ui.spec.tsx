@@ -128,3 +128,16 @@ describe("the admin's reply box", () => {
     expect(html("contact", "error")).toContain("it wasn&#x27;t saved");
   });
 });
+
+describe("replies by email", () => {
+  it("are marked 'by email' on both sides; site replies aren't", () => {
+    const viaEmail: Reply = { ...student, id: "20270303T111500000Z-1", message: "Thanks", via: "email" };
+    const help = renderToStaticMarkup(<QuestionThread question={question()} replies={[team, viaEmail]} action={action} />);
+    expect(help.match(/data-via="email"/g)).toHaveLength(1);
+    expect(help).toContain("by email");
+    const admin = renderToStaticMarkup(<ReplyThread kind="question" replies={[team, viaEmail]} action={action} hidden={{ offering: "course", id: QID }} note="" />);
+    expect(admin.match(/data-via="email"/g)).toHaveLength(1);
+    const none = renderToStaticMarkup(<ReplyThread kind="question" replies={[team, student]} action={action} hidden={{ offering: "course", id: QID }} note="" />);
+    expect(none).not.toContain("data-via");
+  });
+});
