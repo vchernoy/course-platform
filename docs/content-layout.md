@@ -244,7 +244,7 @@ Two separate questions ([#73](https://github.com/vchernoy/course-platform/issues
 
 - **Is it finished?** `draft: true` or `opensAt` (same format as for lessons) on the whole site or one page. Until it opens, only the site's **team** (owners, editors and viewers with a `sites` scope in [`config/admins.yaml`](../config/admins.yaml)) can open it, whatever its visibility. A scheduled page opens on its own, no deploy needed.
 - **Who sees it once it is?** `visibility`:
-  - `public`: everyone; listed on the home page; indexed by search engines;
+  - `public`: everyone; listed on the home page; indexed by search engines. The home page and the dashboard link to the site's home page, or, while that page is narrowed to `unlisted` (say, a course's sales page before launch), to the first menu page anyone may find; a public site with no such page is not listed ([`lib/site-access.ts`](../lib/site-access.ts) `siteEntryPage`);
   - `unlisted`: anyone with the link; not listed, not indexed (`noindex, nofollow`);
   - `private` (the default): the team, plus the people in **`sharedWith`**, signed in with that email. Everyone else gets **404**.
 

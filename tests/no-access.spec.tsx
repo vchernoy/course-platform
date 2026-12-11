@@ -237,8 +237,8 @@ describe("empty dashboard", () => {
   const listedOffering: ListedOffering = { slug: "pub", offering, unlisted: false };
   const unlistedOffering: ListedOffering = { slug: "unl", offering, unlisted: true };
   const draftOffering: ListedOffering = { slug: "drf", offering, unlisted: true, label: "Draft" };
-  const listedSite: ListedSite = { slug: "site", title: "Site", unlisted: false };
-  const privateSite: ListedSite = { slug: "ps", title: "Private", unlisted: false, label: "Private" };
+  const listedSite: ListedSite = { slug: "site", title: "Site", href: "/s/site", unlisted: false };
+  const privateSite: ListedSite = { slug: "ps", title: "Private", href: "/s/ps", unlisted: false, label: "Private" };
 
   it("counts only what everyone sees listed", () => {
     expect(publiclyListedCount([listedOffering, unlistedOffering], [])).toBe(1);
