@@ -172,7 +172,7 @@ function AvailableSection({ offerings, sites }: { offerings: ListedOffering[]; s
         <ul className="mt-6 space-y-2">
           {sites.map((site) => (
             <li key={site.slug} className="flex items-center gap-2 text-sm">
-              <Link href={`/s/${site.slug}`} className="text-zinc-800 underline-offset-2 hover:underline">
+              <Link href={site.href} className="text-zinc-800 underline-offset-2 hover:underline">
                 {site.title}
               </Link>
               {site.label ? <UnlistedBadge label={site.label} /> : site.unlisted ? <UnlistedBadge /> : null}

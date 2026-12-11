@@ -2,7 +2,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import yaml from "yaml";
 import { validateSiteContent } from "../lib/sites";
-import { canEnterSite, siteAssetAccess, siteListedPublicly, sitePageOwnLabel, sitePageView, siteStateLabel } from "../lib/site-access";
+import { canEnterSite, siteAssetAccess, siteEntryHref, siteEntryPage, siteListedPublicly, sitePageOwnLabel, sitePageView, siteStateLabel } from "../lib/site-access";
 
 const NOW = Date.parse("2027-01-05T12:00:00Z");
 const site = (src: string) => validateSiteContent(yaml.parse(src));
@@ -73,6 +73,31 @@ describe("site page access (#73)", () => {
     assert.equal(siteAssetAccess(s, null, NOW), "denied");
     assert.equal(siteAssetAccess(s, team, NOW), "allowed");
     assert.equal(siteListedPublicly(s, NOW), false);
+  });
+
+  test("public listings link to the home page, or to the first findable menu page while it is link-only", () => {
+    const open = site(`title: S\nvisibility: public\nnavigation: [{ title: Home, page: index }]\n`);
+    assert.equal(siteEntryPage(open, NOW), "index");
+    assert.equal(siteEntryHref("s", open, NOW), "/s/s");
+    const blog = site(`
+title: S
+visibility: public
+navigation:
+  - { title: About, page: index }
+  - { title: Drafts, page: drafts }
+  - { title: Members, page: members }
+  - { title: Articles, page: articles }
+pages:
+  index: { visibility: unlisted }
+  drafts: { draft: true }
+  members: { access: members }
+`);
+    assert.equal(siteEntryPage(blog, NOW), "articles");
+    assert.equal(siteEntryHref("s", blog, NOW), "/s/s/articles");
+    assert.equal(siteListedPublicly(blog, NOW), true);
+    const hidden = site(`title: S\nvisibility: public\nnavigation: [{ title: About, page: index }]\npages:\n  index: { visibility: unlisted }\n`);
+    assert.equal(siteEntryPage(hidden, NOW), null);
+    assert.equal(siteListedPublicly(hidden, NOW), false);
   });
 
   test("a page opens at the later of its own and its site's opensAt", () => {

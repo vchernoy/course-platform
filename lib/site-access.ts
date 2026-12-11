@@ -123,9 +123,34 @@ export function siteAssetAccess(site: SiteMeta, viewer: SiteViewer | null, nowMs
   return canEnterSite(site, viewer, nowMs) ? "allowed" : "denied";
 }
 
-/** Whether a site belongs on public listings (home page, dashboard for students): public and open. */
+/**
+ * The page a public listing links to: the home page (`index`) when anyone may find it, else the
+ * first menu page that is public, open and readable without sign-in (a site whose home page is
+ * still link-only, e.g. a course's sales page before launch, listed by its articles). Null when
+ * there is none.
+ */
+export function siteEntryPage(site: SiteMeta, nowMs: number): string | null {
+  const findable = (page: string) => {
+    const view = sitePageView(site, page, { isTeam: false }, nowMs);
+    return Boolean(view && view.listed && view.indexable);
+  };
+  if (findable("index")) return "index";
+  for (const item of site.navigation) if (item.page !== "index" && findable(item.page)) return item.page;
+  return null;
+}
+
+/** The link to a site on public listings (lib/site-access.ts siteEntryPage). */
+export function siteEntryHref(slug: string, site: SiteMeta, nowMs: number): string {
+  const page = siteEntryPage(site, nowMs);
+  return !page || page === "index" ? `/s/${slug}` : `/s/${slug}/${page}`;
+}
+
+/**
+ * Whether a site belongs on public listings (home page, dashboard for students): public and open,
+ * with a page anyone may find (siteEntryPage).
+ */
 export function siteListedPublicly(site: SiteMeta, nowMs: number): boolean {
-  return effectiveSiteVisibility(site) === "public" && siteRelease(site, nowMs).state === "open";
+  return effectiveSiteVisibility(site) === "public" && siteRelease(site, nowMs).state === "open" && siteEntryPage(site, nowMs) !== null;
 }
 
 /** A short label for the team: Draft, Opens …, Private, Unlisted — or null for a public, open page. */

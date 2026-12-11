@@ -9,12 +9,12 @@ import {
   type OfferingMeta,
 } from "@/lib/offerings";
 import { effectiveSiteVisibility, listSiteSlugs, loadSite } from "@/lib/sites";
-import { siteListedPublicly, siteRelease, siteStateLabel } from "@/lib/site-access";
+import { siteEntryHref, siteListedPublicly, siteRelease, siteStateLabel } from "@/lib/site-access";
 
 /** `label` (Draft, Opens …) is set only for offerings listed because the viewer edits them (#73). */
 export type ListedOffering = { slug: string; offering: OfferingMeta; unlisted: boolean; label?: string };
 /** `label` (Draft, Opens …, Private, Unlisted) is set only for sites listed because the viewer edits them. */
-export type ListedSite = { slug: string; title: string; unlisted: boolean; label?: string };
+export type ListedSite = { slug: string; title: string; href: string; unlisted: boolean; label?: string };
 
 /**
  * Which listings a viewer sees. Public items are listed for everyone. Unlisted ones work like
@@ -65,11 +65,11 @@ export async function listedSites(email: string | undefined): Promise<ListedSite
       const visibility = effectiveSiteVisibility(site);
       const editor = !previewing && canAdminMutateSite(email, slug);
       if (siteListedPublicly(site, now)) {
-        out.push({ slug, title: site.title, unlisted: false });
+        out.push({ slug, title: site.title, href: siteEntryHref(slug, site, now), unlisted: false });
       } else if (editor) {
         // Unlisted, private, draft and scheduled sites: listed for their editors only, marked (#73).
         const label = siteStateLabel({ visibility, release: siteRelease(site, now) });
-        out.push({ slug, title: site.title, unlisted: visibility === "unlisted", ...(label ? { label } : {}) });
+        out.push({ slug, title: site.title, href: `/s/${slug}`, unlisted: visibility === "unlisted", ...(label ? { label } : {}) });
       }
     } catch {
       continue;

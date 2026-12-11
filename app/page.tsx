@@ -4,7 +4,7 @@ import { PLATFORM_NAME, PLATFORM_TAGLINE } from "@/lib/brand";
 import { redirect } from "next/navigation";
 import { isPublicOfferingLanding, listOfferingSlugs, loadOffering, effectiveOfferingVisibility } from "@/lib/offerings";
 import { listSiteSlugs, loadSite } from "@/lib/sites";
-import { siteListedPublicly } from "@/lib/site-access";
+import { siteEntryHref, siteListedPublicly } from "@/lib/site-access";
 
 function signUpLinkEnabled(): boolean {
   const v = process.env.NEXT_PUBLIC_SHOW_SIGN_UP_LINK;
@@ -15,7 +15,7 @@ function signUpLinkEnabled(): boolean {
 /** Public (not unlisted) course pages and sites, for the signed-out home page. */
 function publicListings() {
   const offerings: { slug: string; title: string; description?: string }[] = [];
-  const sites: { slug: string; title: string }[] = [];
+  const sites: { slug: string; title: string; href: string }[] = [];
   try {
     for (const slug of listOfferingSlugs()) {
       try {
@@ -30,7 +30,8 @@ function publicListings() {
     for (const slug of listSiteSlugs()) {
       try {
         const s = loadSite(slug);
-        if (siteListedPublicly(s, Date.now())) sites.push({ slug, title: s.title });
+        const now = Date.now();
+        if (siteListedPublicly(s, now)) sites.push({ slug, title: s.title, href: siteEntryHref(slug, s, now) });
       } catch {
         /* skip invalid sites */
       }
@@ -92,7 +93,7 @@ export default async function HomePage() {
           <ul className="list-disc space-y-1 pl-5">
             {sites.map((s) => (
               <li key={s.slug}>
-                <Link href={`/s/${s.slug}`} className="text-zinc-800 underline-offset-2 hover:underline">
+                <Link href={s.href} className="text-zinc-800 underline-offset-2 hover:underline">
                   {s.title}
                 </Link>
               </li>
