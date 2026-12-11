@@ -1,12 +1,13 @@
 /**
- * Student progress (#63): which pages of an offering a person marked as done. Kept in the person's
- * Clerk account (privateMetadata.progress, server-only), so the platform needs no database. Each
- * page is its own key, so a save can send just that key: Clerk deep-merges metadata objects, and two
- * saves from two tabs never overwrite each other.
+ * Student progress (#63): which pages of an offering a person marked as done. Stored per person
+ * (field `progress`) in Upstash Redis, keyed by their verified email, or in their Clerk
+ * privateMetadata without Redis (lib/user-state.ts). Each page is its own key, so a save can send
+ * just that key: the patch deep-merges (in Redis under compare-and-set, in Clerk by its own merge),
+ * and two saves from two tabs never overwrite each other.
  *
  *   { "investing-basics-next": { "lesson-01-intro": 1, "lesson-01-etfs": 1 }, … }
  *
- * Clerk allows 8 KB of metadata per user. Progress is kept under PROGRESS_BUDGET_BYTES (serialized),
+ * Clerk allows 8 KB of metadata per user (the budget is kept in Redis too). Progress is kept under PROGRESS_BUDGET_BYTES (serialized),
  * leaving room for other metadata: when a save would go over, other offerings are dropped first
  * (oldest first), then the latest pages of this one.
  */
@@ -30,7 +31,7 @@ export function toStored(p: Progress): StoredProgress {
   return Object.fromEntries(Object.entries(p).map(([o, pages]) => [o, Object.fromEntries(pages.map((pg) => [pg, 1 as const]))]));
 }
 
-/** Serialized size as stored in Clerk. */
+/** Serialized size as stored. */
 export function storedBytes(p: Progress): number {
   return Buffer.byteLength(JSON.stringify(toStored(p)), "utf8");
 }

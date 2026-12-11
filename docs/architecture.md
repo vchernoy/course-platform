@@ -153,7 +153,7 @@ Full semantics: [Auth and visibility](./auth-and-visibility.md).
 
 ## Git-native architecture
 
-- **Source of truth:** repository files (`content/`, `config/students.yaml`, enrollment records), not a database. Each customer lists its sources (this repo, GitHub repos, local folders) in [`config/sources.yaml`](../config/sources.yaml); [`lib/sources.ts`](../lib/sources.ts) and [`scripts/sync-sources.ts`](../scripts/sync-sources.ts) fetch and combine them at build time ([content sources](./content-sources.md)).
+- **Source of truth:** repository files (`content/`, `config/students.yaml`, enrollment records), not a database. Per-student state (progress, self-tests, Telegram, live payment state, referral clicks) is the exception: Upstash Redis keyed by verified email, backed up daily into each customer's users repository ([student state](./user-state.md)). Each customer lists its sources (this repo, GitHub repos, local folders) in [`config/sources.yaml`](../config/sources.yaml); [`lib/sources.ts`](../lib/sources.ts) and [`scripts/sync-sources.ts`](../scripts/sync-sources.ts) fetch and combine them at build time ([content sources](./content-sources.md)).
 - **Deployment assumption:** content ships with the app build; changes in a source repository (a publish from the admin, a paid enrollment record, a commit by hand) go live with the next build, which the scheduled redeploy workflow starts when a source changed.
 - **Operational tradeoff:** simple auditing and review via Git; scaling authoring concurrency is manual.
 

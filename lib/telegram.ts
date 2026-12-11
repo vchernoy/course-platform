@@ -99,7 +99,7 @@ export function startLink(config: TelegramConfig, token: string): string {
   return `https://t.me/${config.username}?start=${token}`;
 }
 
-// ---- what is stored on the Clerk user (privateMetadata.telegram) ----
+// ---- what is stored per person (`telegram` in lib/user-state.ts: Redis, or Clerk privateMetadata) ----
 
 export type TelegramLink = {
   id: number;

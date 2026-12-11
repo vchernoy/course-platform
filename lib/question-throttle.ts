@@ -16,23 +16,18 @@
  * a hash of it.
  */
 import { createHash } from "node:crypto";
-import { Redis } from "@upstash/redis";
+import type { Redis } from "@upstash/redis";
 import { DAILY_LIMIT } from "@/lib/questions";
 import { normalizeEmail } from "@/lib/students";
+import { redisFromEnv } from "@/lib/redis-env";
 
 type Env = Record<string, string | undefined>;
 
 /** The minimum of the Redis API used here (a fake in tests). */
 export type ThrottleStore = Pick<Redis, "incr" | "decr" | "expire">;
 
-let cached: { key: string; store: ThrottleStore } | null = null;
-
 export function throttleStore(env: Env = process.env): ThrottleStore | null {
-  const url = (env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL)?.trim();
-  const token = (env.KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN)?.trim();
-  if (!url || !token) return null;
-  if (cached?.key !== url) cached = { key: url, store: new Redis({ url, token }) };
-  return cached.store;
+  return redisFromEnv(env);
 }
 
 const MAX_NOTES = 10_000;

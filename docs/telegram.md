@@ -43,4 +43,4 @@ The admin page `/admin/offerings/<slug>/telegram` shows the setup status, who is
 
 - The Bot API can't list a group's members. The bot knows only people who joined through it. With a new group per stream, that's everyone.
 - One Telegram account per student. Linking another account replaces the old one, and the old one is removed from the groups.
-- What is stored: the Telegram id, the username and the groups joined, in the student's private Clerk metadata. Nothing goes to the repositories.
+- What is stored: the Telegram id, the username and the groups joined, in the student's state ([user-state.md](user-state.md): Upstash Redis keyed by their email, or private Clerk metadata without Redis). The daily backup copies the link to the users repository of a customer only for people in one of that customer's groups.

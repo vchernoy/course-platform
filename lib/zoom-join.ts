@@ -3,6 +3,7 @@ import { customerOfOffering } from "@/lib/content-roots";
 import { hasHouseholdAccess, loadAllEnrollmentRecords, loadHouseholds } from "@/lib/enrollment-records";
 import { hasHostedHouseholdAccess, loadManualStudentsForCustomer, loadStudentsForCustomer, normalizeEmail, studentAllowsOffering, todayUtc } from "@/lib/students";
 import { formatMeetingId, type LiveSession } from "@/lib/live-sessions";
+import { metaField, patchState, personKey, personOf, readState, stateBackend, userStateStore } from "@/lib/user-state";
 import { cancelRegistration, personalJoin, ZoomClient, withPayment, zoomBlocked, zoomClosed, zoomCredentials, zoomPayments, type ZoomPayments } from "@/lib/zoom";
 
 const clients = new Map<string, ZoomClient>();
@@ -42,7 +43,8 @@ export async function liveForViewer(
     const user = await currentUser().catch(() => null);
     // A refunded buyer may still open the lesson for a while (deploy lag, the post-payment grant):
     // registering them would undo the cancellation the refund made.
-    const payments = zoomPayments(user?.privateMetadata, offeringSlug);
+    // Strict: when the live state can't be read, no link (a stale copy could miss a refund).
+    const payments = zoomPayments(user ? await readState(user, ["zoomPayments"], { strict: true }) : undefined, offeringSlug);
     // So may someone whose access an owner just closed (lib/access-actions.ts).
     if (zoomClosed(payments) || refundBlocks(customer!, offeringSlug, viewer.email, payments)) {
       return { live: rest, joinNote: "unavailable" };
@@ -55,7 +57,9 @@ export async function liveForViewer(
     // A refund may have landed (and cancelled) while this request was registering: look again and
     // undo the approval if access ended. The webhook records the refund before it cancels.
     if (approved && user) {
-      const now = zoomPayments((await (await clerkClient()).users.getUser(user.id)).privateMetadata, offeringSlug);
+      // A fresh read: Redis, or (without it) the Clerk user loaded again.
+      const fresh = stateBackend(user) === "redis" ? user : await (await clerkClient()).users.getUser(user.id);
+      const now = zoomPayments(await readState(fresh, ["zoomPayments"], { strict: true }), offeringSlug);
       if (zoomClosed(now) || refundBlocks(customer!, offeringSlug, viewer.email, now)) {
         await cancelRegistration(api, reg.meetingId, viewer.email);
         return { live: rest, joinNote: "unavailable" };
@@ -97,16 +101,25 @@ export async function cancelZoomForRefund(customer: string, offering: { modules:
 }
 
 /**
- * Records a paid or refunded checkout in the buyer's live payment state (idempotent). Clerk has no
- * compare-and-set, so after writing it reads back and retries while its own event is missing (a
- * concurrent webhook for the same buyer may have overwritten it); still missing after the retries,
- * it throws, so Stripe retries the webhook. Returns the saved state.
+ * Records a paid or refunded checkout in the buyer's live payment state (idempotent: a session
+ * already recorded changes nothing). In Redis (lib/user-state.ts) the check and the write are one
+ * compare-and-set, so a concurrent webhook for the same buyer can't drop it. In Clerk metadata
+ * (no Redis) there is no compare-and-set, so after writing it reads back and retries while its own
+ * event is missing. Either way, when it can't be saved it throws, so Stripe retries the webhook.
+ * Returns the saved state.
  */
 export async function recordZoomPayment(userId: string, offeringSlug: string, kind: "paid" | "refunded", session: string): Promise<ZoomPayments> {
   const clerk = await clerkClient();
   const has = (p: ZoomPayments) => (kind === "paid" ? p.paid : p.refunded).includes(session);
+  const user = await clerk.users.getUser(userId);
+  if (stateBackend(user) === "redis") {
+    const { after } = await patchState(user, "zoomPayments", (stored) => paymentPatch(stored, offeringSlug, kind, session, new Date().toISOString()), { alert: "payment" });
+    const saved = zoomPayments({ zoomPayments: after }, offeringSlug);
+    if (!has(saved)) throw new Error(`zoom payment state for ${offeringSlug} was not saved`);
+    return saved;
+  }
   for (let attempt = 0; attempt < 4; attempt++) {
-    const before = zoomPayments((await clerk.users.getUser(userId)).privateMetadata, offeringSlug);
+    const before = zoomPayments((attempt === 0 ? user : await clerk.users.getUser(userId)).privateMetadata, offeringSlug);
     if (has(before)) {
       if (attempt === 0) return before;
       // Written; check once more after a moment that no concurrent write dropped it.
@@ -122,20 +135,52 @@ export async function recordZoomPayment(userId: string, offeringSlug: string, ki
 }
 
 /**
+ * The patch that records one paid or refunded checkout in the stored live state, or null when it is
+ * already there (a webhook retry). Run inside the compare-and-set, so the check and the write are one.
+ */
+export function paymentPatch(stored: unknown, offeringSlug: string, kind: "paid" | "refunded", session: string, atIso: string): Record<string, ZoomPayments> | null {
+  const before = zoomPayments({ zoomPayments: stored }, offeringSlug);
+  if ((kind === "paid" ? before.paid : before.refunded).includes(session)) return null;
+  return { [offeringSlug]: withPayment(before, { kind, session, at: atIso }) };
+}
+
+/** The closure patch for one offering's live state, or null when nothing changes. */
+export function closurePatch(stored: unknown, offeringSlug: string, closed: boolean, nowIso: string): Record<string, unknown> | null {
+  const before = zoomPayments({ zoomPayments: stored }, offeringSlug);
+  if (!closed && !before.closedAt) return null;
+  const { closedAt: _old, ...rest } = before;
+  // `wasClosed` stays: once closed, a cached link may be a cancelled one, so look Zoom up afresh.
+  // `closedAt: null` removes the mark (the patch deep-merges, in Redis as in Clerk).
+  return { [offeringSlug]: closed ? { ...rest, closedAt: nowIso, wasClosed: true as const } : { ...rest, closedAt: null, wasClosed: true as const } };
+}
+
+/**
  * An owner closed (or gave back) this email's access in the admin: mark it on every account with
  * that email, so a lesson opened before the closure deploys doesn't register them again. Giving
- * access back clears the mark. No account yet: nothing to mark (they can't have a registration).
+ * access back clears the mark. No account yet: nothing to mark (they can't have a registration),
+ * unless Redis already holds state for the email (an account in another Clerk application).
  */
 export async function recordZoomClosure(email: string, offeringSlug: string, closed: boolean): Promise<void> {
   const clerk = await clerkClient();
   const { data } = await clerk.users.getUserList({ emailAddress: [email], limit: 10 });
+  const store = userStateStore();
+  const now = new Date().toISOString();
+  if (store) {
+    const people = data.filter((u) => personOf(u)?.email === normalizeEmail(email));
+    // Each account's Clerk metadata is migrated first (a read does that); then one write for the email.
+    for (const u of people) await readState(u, ["zoomPayments"], { strict: true });
+    const owner = people[0] ?? ((await store.hmget(personKey(email), ["email"]))[0] ? { email: normalizeEmail(email), clerkId: "" } : null);
+    if (owner) await patchState(owner, "zoomPayments", (stored) => closurePatch(stored, offeringSlug, closed, now));
+    // Accounts whose verified email differs (an unverified address matched): their Clerk metadata, as before.
+    for (const u of data.filter((x) => !people.includes(x))) {
+      const patch = closurePatch(metaField(u.privateMetadata, "zoomPayments"), offeringSlug, closed, now);
+      if (patch) await clerk.users.updateUserMetadata(u.id, { privateMetadata: { zoomPayments: patch } });
+    }
+    return;
+  }
   for (const u of data) {
-    const before = zoomPayments(u.privateMetadata, offeringSlug);
-    if (!closed && !before.closedAt) continue;
-    const { closedAt: _old, ...rest } = before;
-    // `wasClosed` stays: once closed, a cached link may be a cancelled one, so look Zoom up afresh.
-    const after = closed ? { ...rest, closedAt: new Date().toISOString(), wasClosed: true as const } : { ...rest, closedAt: null, wasClosed: true as const };
-    await clerk.users.updateUserMetadata(u.id, { privateMetadata: { zoomPayments: { [offeringSlug]: after } } });
+    const patch = closurePatch(metaField(u.privateMetadata, "zoomPayments"), offeringSlug, closed, now);
+    if (patch) await clerk.users.updateUserMetadata(u.id, { privateMetadata: { zoomPayments: patch } });
   }
 }
 

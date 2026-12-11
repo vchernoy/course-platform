@@ -1,14 +1,15 @@
 /**
- * Saved self-test results (#18): each student's last score per self-test, in Clerk privateMetadata
- * under `selftests`, so they see "Last time: 4 of 5" and owners see a report. Answers themselves
+ * Saved self-test results (#18): each student's last score per self-test, under `selftests` in the
+ * person's state (Upstash Redis, or Clerk privateMetadata without it: lib/user-state.ts), so they
+ * see "Last time: 4 of 5" and owners see a report. Answers themselves
  * aren't stored, only the score.
  *
  *   selftests: { <offering>: { <self-test id>: [score, total, day] } }
  *
  * The id is a hash of the self-test's validated content: editing the questions starts a new one
- * (old scores no longer match). `day` counts days since 1970-01-01 UTC. Metadata is small (Clerk
- * keeps all of it under 8 KB, and progress uses most of that), so the oldest results go first once
- * the budget is reached.
+ * (old scores no longer match). `day` counts days since 1970-01-01 UTC. The budget dates from Clerk
+ * metadata (8 KB in all, most of it progress) and is kept in Redis too: the oldest results go first
+ * once it is reached.
  */
 import { createHash } from "node:crypto";
 
@@ -64,8 +65,8 @@ function toStored(r: SelfTestResults): Stored {
 
 /**
  * The metadata patch to write after a new result. Oldest results are dropped until everything fits
- * the budget; the new one always stays. Clerk deep-merges metadata, so dropped entries are named
- * with null (a whole offering, or one id inside a kept offering).
+ * the budget; the new one always stays. The patch deep-merges (lib/user-state.ts mergePatch, as Clerk
+ * metadata does), so dropped entries are named with null (a whole offering, or one id inside a kept offering).
  */
 export function withResult(
   stored: unknown,

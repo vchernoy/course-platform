@@ -341,7 +341,7 @@ export async function writeReply(customer: string, kind: ReplyKind, r: Omit<Repl
   throw new Error("no free reply id");
 }
 
-type WriteDeps = { fetch?: Fetch; env?: Record<string, string | undefined>; projectRoot?: string };
+export type WriteDeps = { fetch?: Fetch; env?: Record<string, string | undefined>; projectRoot?: string };
 
 /** Records a credit the owner gave (no email in the commit message). */
 export async function writeCredit(customer: string, credit: Credit, deps: WriteDeps = {}): Promise<"created" | "exists"> {
@@ -472,13 +472,8 @@ async function writeNewFile(customer: string, relative: string, body: string, me
   return writeToGitHub(source, relative, body, message, deps.fetch ?? fetch, deps.env ?? process.env);
 }
 
-/**
- * Writes under the source's own folder only. Every directory between the source root and the file is
- * created or checked one at a time and must be a real directory (no symlinks), so a symlinked
- * `config/enrollments` can't send one customer's buyer data into another source. The file itself is
- * opened with O_EXCL | O_NOFOLLOW.
- */
-function writeToFolder(projectRoot: string, customer: string, source: SourceSpec, relative: string, body: string): "created" | "exists" {
+/** The checked directory (see writeToFolder) a file under the source's own folder goes into. */
+function safeFolderFor(projectRoot: string, customer: string, source: SourceSpec, relative: string): { dir: string; fileName: string } {
   const root = fs.realpathSync(/*turbopackIgnore: true*/ sourceRootDir(projectRoot, customer, source));
   const parts = relative.split("/");
   const fileName = parts.pop()!;
@@ -507,6 +502,17 @@ function writeToFolder(projectRoot: string, customer: string, source: SourceSpec
   if (path.relative(root, fs.realpathSync(/*turbopackIgnore: true*/ dir)).startsWith("..")) {
     throw new Error("refusing to write enrollments outside the source");
   }
+  return { dir, fileName };
+}
+
+/**
+ * Writes under the source's own folder only. Every directory between the source root and the file is
+ * created or checked one at a time and must be a real directory (no symlinks), so a symlinked
+ * `config/enrollments` can't send one customer's buyer data into another source. The file itself is
+ * opened with O_EXCL | O_NOFOLLOW.
+ */
+function writeToFolder(projectRoot: string, customer: string, source: SourceSpec, relative: string, body: string): "created" | "exists" {
+  const { dir, fileName } = safeFolderFor(projectRoot, customer, source, relative);
   const file = path.join(/*turbopackIgnore: true*/ dir, fileName);
   let fd: number;
   try {
@@ -561,4 +567,74 @@ async function writeToGitHub(
     if (exists.status === 200) return "exists";
   }
   throw new Error(`GitHub refused the record for ${source.repo} (HTTP ${res.status})`);
+}
+
+/**
+ * Creates or replaces one file in the customer's enrollments source (the private users repository
+ * or folder), unless it already holds exactly `body` ("unchanged": no commit). Unlike the records
+ * above, this file is rewritten (the daily state backup, lib/user-state-backup.ts). A GitHub
+ * repository must be private: anything else is refused before writing, so student data can never
+ * land in a public repository.
+ */
+export async function putEnrollmentsFile(customer: string, relative: string, body: string, message: string, deps: WriteDeps = {}): Promise<"created" | "updated" | "unchanged"> {
+  const projectRoot = deps.projectRoot ?? process.cwd();
+  const source = enrollmentsSource(customer, projectRoot);
+  if (!source) throw new Error(`customer ${customer} has no source with "enrollments:" in sources.yaml`);
+  if (source.type === "dir") {
+    const { dir, fileName } = safeFolderFor(projectRoot, customer, source, relative);
+    const file = path.join(/*turbopackIgnore: true*/ dir, fileName);
+    let current: string | null = null;
+    try {
+      if (fs.lstatSync(/*turbopackIgnore: true*/ file).isFile()) current = fs.readFileSync(/*turbopackIgnore: true*/ file, "utf8");
+      else throw new Error(`refusing to replace ${relative}: not a plain file`);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    }
+    if (current === body) return "unchanged";
+    const tmp = path.join(/*turbopackIgnore: true*/ dir, `.${fileName}.${process.pid}.${Date.now()}.tmp`);
+    const fd = fs.openSync(/*turbopackIgnore: true*/ tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+    try {
+      fs.writeFileSync(fd, body);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(/*turbopackIgnore: true*/ tmp, file);
+    return current === null ? "created" : "updated";
+  }
+  const env = deps.env ?? process.env;
+  const fetchImpl = deps.fetch ?? fetch;
+  const tokenEnv = source.enrollments?.tokenEnv;
+  const token = tokenEnv ? env[tokenEnv]?.trim() : undefined;
+  if (!token) throw new Error(`enrollments token ${tokenEnv ?? "(none)"} is not set`);
+  const headers = { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "course-platform" };
+  const repo = await fetchImpl(`https://api.github.com/repos/${source.repo}`, { headers, cache: "no-store" });
+  if (!repo.ok) throw new Error(`GitHub: could not read ${source.repo} (HTTP ${repo.status})`);
+  if ((await repo.json() as { private?: unknown }).private !== true) throw new Error(`refusing to write to ${source.repo}: the repository is not private`);
+  const repoPath = source.path ? `${source.path}/${relative}` : relative;
+  const url = `https://api.github.com/repos/${source.repo}/contents/${repoPath.split("/").map(encodeURIComponent).join("/")}`;
+  const ref = source.ref ? `?ref=${encodeURIComponent(source.ref)}` : "";
+  const existing = await fetchImpl(`${url}${ref}`, { headers, cache: "no-store" });
+  let sha: string | undefined;
+  if (existing.status === 200) {
+    const file = (await existing.json()) as { sha?: string; content?: string; encoding?: string };
+    sha = file.sha;
+    // Files over 1 MB come without content: compared by their git blob sha instead.
+    const same = file.content && file.encoding === "base64" ? Buffer.from(file.content, "base64").toString("utf8") === body : sha === gitBlobSha(body);
+    if (same) return "unchanged";
+  } else if (existing.status !== 404) {
+    throw new Error(`GitHub: could not read ${relative} in ${source.repo} (HTTP ${existing.status})`);
+  }
+  const res = await fetchImpl(url, {
+    method: "PUT",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ message, content: Buffer.from(body, "utf8").toString("base64"), ...(sha ? { sha } : {}), ...(source.ref ? { branch: source.ref } : {}) }),
+  });
+  if (res.status === 200 || res.status === 201) return sha ? "updated" : "created";
+  throw new Error(`GitHub refused ${relative} for ${source.repo} (HTTP ${res.status})`);
+}
+
+/** Git's blob id of a file's content. */
+export function gitBlobSha(body: string): string {
+  const buf = Buffer.from(body, "utf8");
+  return createHash("sha1").update(`blob ${buf.length}\0`).update(buf).digest("hex");
 }

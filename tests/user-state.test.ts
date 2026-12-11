@@ -1,0 +1,487 @@
+/** Per-person state in Redis keyed by email, with Clerk metadata as fallback (lib/user-state.ts) and the daily backup (lib/user-state-backup.ts). */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import {
+  everyonesState,
+  listPeople,
+  mergeConservative,
+  mergeStateField,
+  mergePatch,
+  patchState,
+  PEOPLE_SET,
+  personKey,
+  readState,
+  resetUserStateAlerts,
+  sweepClerkUsers,
+  upstashUserState,
+  userStateStore,
+  CAS_SCRIPT,
+  type CasChange,
+  type CasMeta,
+  type ClerkLike,
+  type UserStateRedis,
+} from "../lib/user-state";
+import { redisFromEnv } from "../lib/redis-env";
+import { backupForCustomer, backupUserState, BACKUP_PATH, parseBackup, restoreUserState, serializeBackup } from "../lib/user-state-backup";
+import { gitBlobSha, putEnrollmentsFile } from "../lib/enrollment-writer";
+import { closurePatch, paymentPatch } from "../lib/zoom-join";
+import { linkedUsers } from "../lib/telegram-deps";
+import { zoomPayments } from "../lib/zoom";
+import { progressPatch, parseProgress } from "../lib/progress";
+
+/** An in-memory Redis with the same semantics as the real adapter, plus failure switches. */
+class FakeRedis implements UserStateRedis {
+  hashes = new Map<string, Map<string, string>>();
+  sets = new Map<string, Set<string>>();
+  casCalls = 0;
+  failReads = false;
+  failWrites = false;
+  /** Runs between a read and the compare-and-set (to simulate a concurrent writer). */
+  beforeCas: (() => Promise<void>) | null = null;
+
+  private h(key: string) {
+    let m = this.hashes.get(key);
+    if (!m) this.hashes.set(key, (m = new Map()));
+    return m;
+  }
+  async hmget(key: string, fields: readonly string[]) {
+    if (this.failReads) throw new Error("redis down");
+    await Promise.resolve();
+    const m = this.hashes.get(key);
+    return fields.map((f) => m?.get(f) ?? null);
+  }
+  async hmgetMany(keys: readonly string[], fields: readonly string[]) {
+    return Promise.all(keys.map((k) => this.hmget(k, fields)));
+  }
+  async cas(key: string, changes: readonly CasChange[], meta: CasMeta) {
+    if (this.failWrites) throw new Error("redis write refused");
+    const hook = this.beforeCas;
+    if (hook) {
+      this.beforeCas = null;
+      await hook();
+    }
+    this.casCalls++;
+    const m = this.h(key);
+    if (changes.some((c) => (m.get(c.field) ?? null) !== c.expected)) return false;
+    for (const c of changes) if (c.next !== null) m.set(c.field, c.next);
+    m.set("updatedAt", meta.updatedAt);
+    if (!m.has("email")) m.set("email", meta.email);
+    if (meta.clerkId) m.set("clerkId", meta.clerkId);
+    let s = this.sets.get(PEOPLE_SET);
+    if (!s) this.sets.set(PEOPLE_SET, (s = new Set()));
+    s.add(key);
+    return true;
+  }
+  async smembers(set: string) {
+    if (this.failReads) throw new Error("redis down");
+    return [...(this.sets.get(set) ?? [])];
+  }
+  field(email: string, field: string): unknown {
+    const raw = this.hashes.get(personKey(email))?.get(field);
+    return raw === undefined ? undefined : JSON.parse(raw);
+  }
+}
+
+const verified = (email: string) => ({ emailAddress: email, verification: { status: "verified" } });
+function clerkUser(id: string, email: string | null, privateMetadata: Record<string, unknown> = {}): ClerkLike {
+  const addr = email ? verified(email) : null;
+  return { id, privateMetadata, primaryEmailAddress: addr, emailAddresses: addr ? [addr] : [] };
+}
+
+const A = "user_aaaaaaaaaaaa";
+const B = "user_bbbbbbbbbbbb";
+const EMAIL = "student@example.com";
+
+describe("merging", () => {
+  it("never moves Telegram memberships onto another Telegram account", () => {
+    const a = { id: 111, chats: { "-1": "course-a" } };
+    const b = { id: 222, chats: { "-2": "course-b" } };
+    assert.deepEqual(mergeStateField("telegram", a, b), a);
+    assert.deepEqual(mergeStateField("telegram", a, { id: 111, chats: { "-2": "course-b" } }), { id: 111, chats: { "-1": "course-a", "-2": "course-b" } });
+  });
+
+  it("payment merges keep the later refund and closure times", () => {
+    const old = { c: { paid: ["s1"], refunded: ["s0"], refundedAt: "2026-01-01T00:00:00.000Z", closedAt: "2026-03-01T00:00:00.000Z" } };
+    const fresh = { c: { paid: [], refunded: ["s1"], refundedAt: "2026-06-01T00:00:00.000Z", closedAt: "2026-02-01T00:00:00.000Z" } };
+    assert.deepEqual(mergeConservative(old, fresh, true), {
+      c: { paid: ["s1"], refunded: ["s0", "s1"], refundedAt: "2026-06-01T00:00:00.000Z", closedAt: "2026-03-01T00:00:00.000Z" },
+    });
+  });
+
+  it("mergePatch works like Clerk metadata: objects merge, null removes, arrays replace", () => {
+    const cur = { a: { x: 1, y: 2 }, list: [1, 2], keep: true };
+    assert.deepEqual(mergePatch(cur, { a: { y: null, z: 3 }, list: [3] }), { a: { x: 1, z: 3 }, list: [3], keep: true });
+    assert.deepEqual(mergePatch(cur, { a: null }), { list: [1, 2], keep: true });
+    assert.equal(mergePatch(cur, null), undefined);
+    assert.deepEqual(mergePatch(undefined, { a: { b: null } }), { a: {} });
+    // A "__proto__" key stays a plain key.
+    const evil = mergePatch({}, JSON.parse('{"__proto__": {"polluted": 1}}')) as Record<string, unknown>;
+    assert.equal(({} as Record<string, unknown>).polluted, undefined);
+    assert.ok(Object.hasOwn(evil, "__proto__"));
+  });
+
+  it("mergeConservative fills gaps and never overwrites; payment lists are joined", () => {
+    assert.deepEqual(mergeConservative({ a: 1, n: { x: 1 } }, { a: 2, b: 3, n: { x: 2, y: 4 } }), { a: 1, b: 3, n: { x: 1, y: 4 } });
+    assert.deepEqual(mergeConservative(undefined, { a: 1 }), { a: 1 });
+    assert.deepEqual(mergeConservative({ c: { paid: ["s1"] } }, { c: { paid: ["s2", "s1"] } }), { c: { paid: ["s1"] } });
+    assert.deepEqual(mergeConservative({ c: { paid: ["s1"] } }, { c: { paid: ["s2", "s1"] } }, true), { c: { paid: ["s1", "s2"] } });
+  });
+});
+
+describe("user state", () => {
+  let store: FakeRedis;
+  beforeEach(() => {
+    store = new FakeRedis();
+    resetUserStateAlerts();
+  });
+
+  it("without Redis: reads and writes the Clerk metadata as before", async () => {
+    const user = clerkUser(A, EMAIL, { progress: { c1: { p1: 1 } }, other: 1 });
+    assert.deepEqual(await readState(user, ["progress", "selftests"], { store: null }), { progress: { c1: { p1: 1 } } });
+    const writes: unknown[] = [];
+    const r = await patchState(user, "progress", (stored) => progressPatch(stored, "c1", "p2", true, ["p1", "p2"]), {
+      store: null,
+      updateClerk: async (id, meta) => void writes.push([id, meta]),
+    });
+    assert.deepEqual(writes, [[A, { progress: { c1: { p2: 1 } } }]]);
+    assert.deepEqual(parseProgress(r.after), { c1: ["p1", "p2"] });
+  });
+
+  it("a user without a verified email stays on Clerk metadata even with Redis", async () => {
+    const user = clerkUser(A, null, { telegram: { id: 5, linkedAt: "2026-01-01T00:00:00.000Z" } });
+    const writes: unknown[] = [];
+    assert.deepEqual(await readState(user, ["telegram"], { store }), { telegram: { id: 5, linkedAt: "2026-01-01T00:00:00.000Z" } });
+    await patchState(user, "telegram", () => ({ username: "x" }), { store, updateClerk: async (id, meta) => void writes.push([id, meta]) });
+    assert.equal(writes.length, 1);
+    assert.equal(store.hashes.size, 0);
+  });
+
+  it("migrates the Clerk metadata on first read, once, without touching Clerk", async () => {
+    const meta = { progress: { c1: { p1: 1 } }, telegram: { id: 7, linkedAt: "2026-01-01T00:00:00.000Z" }, unrelated: "x" };
+    const user = clerkUser(A, " Student@Example.com ", meta);
+    const state = await readState(user, ["progress", "telegram", "selftests"], { store });
+    assert.deepEqual(state, { progress: { c1: { p1: 1 } }, telegram: { id: 7, linkedAt: "2026-01-01T00:00:00.000Z" } });
+    const key = personKey(EMAIL);
+    assert.match(key, /^ap:user:[0-9a-f]{64}$/);
+    assert.ok(!key.includes("example"));
+    assert.equal(store.hashes.get(key)!.get("email"), EMAIL);
+    assert.deepEqual(Object.keys(store.field(EMAIL, "migrated") as object), [A]);
+    assert.deepEqual(store.field(EMAIL, "unrelated"), undefined);
+    assert.ok(store.sets.get(PEOPLE_SET)!.has(key));
+    assert.deepEqual(user.privateMetadata, meta); // Clerk copy left as it was
+    const calls = store.casCalls;
+    await readState(user, ["progress"], { store });
+    assert.equal(store.casCalls, calls, "a second read migrates nothing");
+  });
+
+  it("a read that lost the migration race still returns the migrated state", async () => {
+    const user = clerkUser(A, EMAIL, { progress: { course: { lesson: 1 } } });
+    store.beforeCas = async () => {
+      await readState(user, ["progress"], { store });
+    };
+    assert.deepEqual(await readState(user, ["progress"], { store }), { progress: { course: { lesson: 1 } } });
+  });
+
+  it("lists Redis people for the Telegram cleanup by their unique key, even when two share a Clerk id", async () => {
+    for (const email of ["old@example.com", "new@example.com"]) {
+      await patchState({ email, clerkId: A }, "telegram", () => ({ id: email.length, linkedAt: "2026-01-01T00:00:00.000Z", chats: { "-1": "c" } }), { store });
+    }
+    const users = await linkedUsers(10, { store, users: async () => [] });
+    assert.equal(users.length, 2);
+    assert.deepEqual(users.map((u) => u.id).sort(), [personKey("new@example.com"), personKey("old@example.com")].sort());
+  });
+
+  it("a migration that lost the race never replays stale Clerk metadata over a later change", async () => {
+    const meta = { progress: { course: { lesson: 1 } } };
+    const user = clerkUser(A, EMAIL, meta);
+    // Request 2 has read the unmigrated hash; before its write, request 1 migrates and the person unmarks the lesson.
+    store.beforeCas = async () => {
+      await readState(user, ["progress"], { store });
+      await patchState(user, "progress", () => ({ course: { lesson: null } }), { store });
+    };
+    await readState(user, ["progress"], { store });
+    assert.deepEqual(store.field(EMAIL, "progress"), { course: {} });
+  });
+
+  it("migration never overwrites what Redis already has; a second account with the same email is merged conservatively", async () => {
+    // Redis already has newer progress (written after an earlier migration).
+    await patchState(clerkUser(A, EMAIL), "progress", () => ({ c1: { p9: 1 } }), { store });
+    const userB = clerkUser(B, EMAIL, {
+      progress: { c1: { p1: 1 }, c2: { q1: 1 } },
+      zoomPayments: { c1: { paid: ["cs_old"], refunded: [] } },
+    });
+    await patchState(clerkUser(A, EMAIL, { zoomPayments: { c1: { paid: ["cs_new"], refunded: ["cs_new"] } } }), "selftests", () => null, { store });
+    const state = await readState(userB, ["progress", "zoomPayments"], { store });
+    assert.deepEqual(state.progress, { c1: { p9: 1, p1: 1 }, c2: { q1: 1 } });
+    // Payment sessions from both accounts are kept.
+    assert.deepEqual(zoomPayments(state, "c1").paid.sort(), ["cs_new", "cs_old"]);
+    assert.deepEqual(zoomPayments(state, "c1").refunded, ["cs_new"]);
+    assert.deepEqual(Object.keys(store.field(EMAIL, "migrated") as object).sort(), [A, B]);
+  });
+
+  it("a Redis read error falls back to the Clerk metadata (or throws when strict)", async () => {
+    store.failReads = true;
+    const user = clerkUser(A, EMAIL, { selftests: { c1: { abcdef0123: [1, 2, 3] } } });
+    assert.deepEqual(await readState(user, ["selftests"], { store }), { selftests: { c1: { abcdef0123: [1, 2, 3] } } });
+    await assert.rejects(readState(user, ["zoomPayments"], { store, strict: true }), /redis down/);
+  });
+
+  it("a Redis write error fails the save (the caller's error path)", async () => {
+    store.failWrites = true;
+    const user = clerkUser(A, EMAIL);
+    await assert.rejects(patchState(user, "progress", () => ({ c1: { p1: 1 } }), { store }), /refused/);
+  });
+
+  it("telegram: patches deep-merge and null removes a key", async () => {
+    const user = clerkUser(A, EMAIL);
+    await patchState(user, "telegram", () => ({ id: 1, username: "a", linkedAt: "2026-01-01T00:00:00.000Z" }), { store });
+    await patchState(user, "telegram", () => ({ chats: { "-1001": "c1", "-1002": "c2" } }), { store });
+    await patchState(user, "telegram", () => ({ chats: { "-1001": null } }), { store });
+    assert.deepEqual(store.field(EMAIL, "telegram"), { id: 1, username: "a", linkedAt: "2026-01-01T00:00:00.000Z", chats: { "-1002": "c2" } });
+    // Relinking another Telegram account drops the chats.
+    await patchState(user, "telegram", () => ({ id: 2, username: null, chats: null }), { store });
+    assert.deepEqual(store.field(EMAIL, "telegram"), { id: 2, linkedAt: "2026-01-01T00:00:00.000Z" });
+    assert.equal(store.hashes.get(personKey(EMAIL))!.get("clerkId"), A);
+  });
+
+  it("zoom payments: concurrent webhooks both land, and a retry is a no-op", async () => {
+    const user = clerkUser(A, EMAIL);
+    const at = "2026-12-01T00:00:00.000Z";
+    // Another webhook records cs_2 between this one's read and its write.
+    store.beforeCas = async () => {
+      await patchState(user, "zoomPayments", (s) => paymentPatch(s, "c1", "paid", "cs_2", at), { store });
+    };
+    await patchState(user, "zoomPayments", (s) => paymentPatch(s, "c1", "paid", "cs_1", at), { store });
+    const state = zoomPayments({ zoomPayments: store.field(EMAIL, "zoomPayments") }, "c1");
+    assert.deepEqual(state.paid.sort(), ["cs_1", "cs_2"]);
+    const calls = store.casCalls;
+    const again = await patchState(user, "zoomPayments", (s) => paymentPatch(s, "c1", "paid", "cs_1", at), { store });
+    assert.equal(store.casCalls, calls, "already recorded: nothing written");
+    assert.deepEqual(zoomPayments({ zoomPayments: again.after }, "c1").paid.sort(), ["cs_1", "cs_2"]);
+    // A refund and an owner's closure, then access given back (closedAt removed, wasClosed kept).
+    await patchState(user, "zoomPayments", (s) => paymentPatch(s, "c1", "refunded", "cs_1", at), { store });
+    await patchState(user, "zoomPayments", (s) => closurePatch(s, "c1", true, at), { store });
+    await patchState(user, "zoomPayments", (s) => closurePatch(s, "c1", false, at), { store });
+    const z = zoomPayments({ zoomPayments: store.field(EMAIL, "zoomPayments") }, "c1");
+    assert.deepEqual(z.refunded, ["cs_1"]);
+    assert.equal(z.closedAt, undefined);
+    assert.equal(z.wasClosed, true);
+  });
+
+  it("gives up (throws) when writes keep colliding", async () => {
+    const user = clerkUser(A, EMAIL);
+    let n = 0;
+    const collide = async () => {
+      await store.cas(personKey(EMAIL), [{ field: "progress", expected: (await store.hmget(personKey(EMAIL), ["progress"]))[0] ?? null, next: JSON.stringify({ n: n++ }) }], { email: EMAIL, updatedAt: "t" });
+      store.beforeCas = collide;
+    };
+    store.beforeCas = collide;
+    await assert.rejects(patchState(user, "progress", () => ({ c1: { p1: 1 } }), { store }), /concurrent updates/);
+    store.beforeCas = null;
+  });
+
+  it("the sweep migrates everyone not yet in Redis; reports list Redis people and Clerk-only users", async () => {
+    const users = [
+      clerkUser(A, "one@example.com", { selftests: { c1: { abcdef0123: [1, 2, 3] } } }),
+      clerkUser(B, "two@example.com", {}),
+      clerkUser("user_cccccccccccc", null, { selftests: { c1: { abcdef0123: [2, 2, 3] } } }),
+    ];
+    const swept = await sweepClerkUsers(store, users);
+    assert.equal(swept.migrated, 1);
+    assert.equal(swept.clerkOnly.length, 1);
+    assert.equal((await sweepClerkUsers(store, users)).migrated, 0);
+    const all = await everyonesState(["selftests"], { store, users: async () => users });
+    assert.equal(all.length, 2);
+    assert.deepEqual(all.map((p) => p.email), ["one@example.com", null]);
+    const listed = await listPeople(store, ["selftests"]);
+    assert.equal(listed[0]!.clerkId, A);
+  });
+});
+
+describe("Upstash adapter", () => {
+  it("is off without the Redis env", () => {
+    assert.equal(redisFromEnv({}), null);
+    assert.equal(userStateStore({}), null);
+  });
+
+  it("passes raw strings to HMGET, EVAL and pipelines", async () => {
+    const evals: unknown[] = [];
+    const fake = {
+      hmget: async (_key: string, ...fields: string[]) => fields.map((f) => (f === "progress" ? '{"c":{"p":1}}' : null)),
+      eval: async (script: string, keys: string[], args: string[]) => {
+        evals.push({ script, keys, args });
+        return 1;
+      },
+      smembers: async () => ["ap:user:x"],
+      pipeline: () => {
+        const q: string[][] = [];
+        const p = { hmget: (_k: string, ...f: string[]) => (q.push(f), p), exec: async () => q.map((f) => f.map(() => null)) };
+        return p;
+      },
+    };
+    const a = upstashUserState(fake as unknown as Parameters<typeof upstashUserState>[0]);
+    assert.deepEqual(await a.hmget("k", ["progress", "migrated"]), ['{"c":{"p":1}}', null]);
+    assert.deepEqual(await a.hmgetMany(["k1", "k2"], ["email"]), [[null], [null]]);
+    assert.equal(await a.cas("k", [{ field: "progress", expected: null, next: "{}" }, { field: "migrated", expected: "{}", next: null }], { email: EMAIL, updatedAt: "t" }), true);
+    assert.deepEqual(evals, [{ script: CAS_SCRIPT, keys: ["k", PEOPLE_SET], args: ["2", "progress", "1", "", "{}", "migrated", "0", "{}", "", "t", EMAIL, ""] }]);
+    assert.deepEqual(await a.smembers(PEOPLE_SET), ["ap:user:x"]);
+  });
+});
+
+describe("user state backup", () => {
+  const people = [
+    {
+      email: "one@example.com",
+      values: {
+        progress: { "acme-course": { p1: 1 }, "other-course": { q1: 1 } },
+        selftests: { "other-course": { abcdef0123: [1, 2, 3] } },
+        telegram: { id: 1, linkedAt: "2026-01-01T00:00:00.000Z", chats: { "-1001234567891": "acme-course", "-1001234567892": "other-course" } },
+        zoomPayments: { "acme-course": { paid: ["cs_1"], refunded: [] } },
+        referrals: { "other-course": { first: { referrer: "user_rrrrrrrrrrrr", at: 1 }, last: { referrer: "user_rrrrrrrrrrrr", at: 1 } } },
+      },
+    },
+    { email: "two@example.com", values: { progress: { "other-course": { q1: 1 } }, telegram: { id: 2, linkedAt: "2026-01-01T00:00:00.000Z" } } },
+  ];
+
+  it("keeps only the customer's offerings, and people with something for it", () => {
+    const acme = backupForCustomer("acme", new Set(["acme-course"]), people);
+    assert.deepEqual(acme.people, [
+      {
+        email: "one@example.com",
+        progress: { "acme-course": { p1: 1 } },
+        zoomPayments: { "acme-course": { paid: ["cs_1"], refunded: [] } },
+        telegram: { id: 1, linkedAt: "2026-01-01T00:00:00.000Z", chats: { "-1001234567891": "acme-course" } },
+      },
+    ]);
+    const other = backupForCustomer("other", new Set(["other-course"]), people);
+    assert.deepEqual(
+      other.people.map((p) => p.email),
+      ["one@example.com", "two@example.com"]
+    );
+    // A Telegram link without a group of this customer's is left out.
+    assert.equal(other.people[1]!.telegram, undefined);
+    assert.equal(backupForCustomer("none", new Set(["nope"]), people).people.length, 0);
+  });
+
+  it("writes each customer's file and skips unchanged ones", async () => {
+    const store = new FakeRedis();
+    for (const p of people) {
+      for (const [f, v] of Object.entries(p.values)) await patchState({ email: p.email, clerkId: "" }, f as "progress", () => v, { store });
+    }
+    const files = new Map<string, string>();
+    const put = (async (customer: string, rel: string, body: string) => {
+      const k = `${customer}/${rel}`;
+      if (files.get(k) === body) return "unchanged";
+      const had = files.has(k);
+      files.set(k, body);
+      return had ? "updated" : "created";
+    }) as typeof putEnrollmentsFile;
+    const customers = () => [
+      { id: "acme", offerings: ["acme-course"] },
+      { id: "other", offerings: ["other-course"] },
+    ];
+    const first = await backupUserState(store, { customers, put });
+    assert.deepEqual(first.map((r) => [r.customer, r.people, r.result]), [["acme", 1, "created"], ["other", 2, "created"]]);
+    const again = await backupUserState(store, { customers, put });
+    assert.deepEqual(again.map((r) => r.result), ["unchanged", "unchanged"]);
+    assert.ok(!files.get(`acme/${BACKUP_PATH}`)!.includes("two@example.com"));
+
+    // Restore into an empty Redis: everything back; a second run changes nothing.
+    const fresh = new FakeRedis();
+    const backup = parseBackup(files.get(`other/${BACKUP_PATH}`)!);
+    const r1 = await restoreUserState(fresh, backup);
+    assert.equal(r1.people, 2);
+    assert.ok(r1.fieldsChanged >= 3);
+    assert.deepEqual(fresh.field("two@example.com", "progress"), { "other-course": { q1: 1 } });
+    assert.equal((await restoreUserState(fresh, backup)).fieldsChanged, 0);
+    assert.throws(() => parseBackup('{"version":2}'), /not a user state backup/);
+  });
+
+  it("a restore never lets already-migrated Clerk metadata come back over the restored state", async () => {
+    const store = new FakeRedis();
+    const user = clerkUser("user_1", "three@example.com", { progress: { "acme-course": { lesson: 1 } } });
+    await readState(user, ["progress"], { store }); // migrated from Clerk
+    await patchState(user, "progress", () => ({ "acme-course": { lesson: null } }), { store }); // unmarked in Redis
+    let file = "";
+    const put = (async (_c: string, _r: string, body: string) => ((file = body), "created")) as typeof putEnrollmentsFile;
+    await backupUserState(store, { customers: () => [{ id: "acme", offerings: ["acme-course"] }], put });
+    const backup = parseBackup(file);
+    assert.deepEqual(backup.people[0]!.migratedClerkIds, ["user_1"]);
+
+    const fresh = new FakeRedis();
+    await restoreUserState(fresh, backup);
+    assert.deepEqual(await readState(user, ["progress"], { store: fresh }), { progress: { "acme-course": {} } });
+    assert.throws(() => parseBackup('{"version":1,"customer":"c","people":[{"email":"a@example.com","migratedClerkIds":[1]}]}'), /migratedClerkIds/);
+  });
+});
+
+describe("putEnrollmentsFile", () => {
+  let tmp: string;
+  const env = { GITHUB_TOKEN_ENROLLMENTS_ACME: "test-token" };
+  beforeEach(() => {
+    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "user-state-")));
+    fs.mkdirSync(path.join(tmp, "config"));
+  });
+  afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  function githubSource() {
+    fs.writeFileSync(
+      path.join(tmp, "config/sources.yaml"),
+      "customers:\n  - id: acme\n    sources:\n      - repo: acme/users\n        ref: main\n        enrollments:\n          tokenEnv: GITHUB_TOKEN_ENROLLMENTS_ACME\n"
+    );
+  }
+
+  function github(opts: { private: boolean; file?: string }) {
+    const calls: { method: string; url: string; body?: Record<string, unknown> }[] = [];
+    const f = (async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push({ method, url, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+      if (url === "https://api.github.com/repos/acme/users") return Response.json({ private: opts.private });
+      if (method === "GET") {
+        if (opts.file === undefined) return new Response("{}", { status: 404 });
+        return Response.json({ sha: gitBlobSha(opts.file), encoding: "base64", content: Buffer.from(opts.file).toString("base64") });
+      }
+      return new Response("{}", { status: opts.file === undefined ? 201 : 200 });
+    }) as unknown as typeof fetch;
+    return { calls, f };
+  }
+
+  it("GitHub: creates, updates with the sha, and makes no commit when unchanged", async () => {
+    githubSource();
+    const created = github({ private: true });
+    assert.equal(await putEnrollmentsFile("acme", BACKUP_PATH, "{}\n", "m", { fetch: created.f, env, projectRoot: tmp }), "created");
+    const put = created.calls.find((c) => c.method === "PUT")!;
+    assert.equal(put.url, "https://api.github.com/repos/acme/users/contents/user-state/backup.json");
+    assert.equal(put.body!.branch, "main");
+    assert.equal(put.body!.sha, undefined);
+
+    const same = github({ private: true, file: "{}\n" });
+    assert.equal(await putEnrollmentsFile("acme", BACKUP_PATH, "{}\n", "m", { fetch: same.f, env, projectRoot: tmp }), "unchanged");
+    assert.ok(!same.calls.some((c) => c.method === "PUT"));
+
+    const changed = github({ private: true, file: "{}\n" });
+    assert.equal(await putEnrollmentsFile("acme", BACKUP_PATH, '{"a":1}\n', "m", { fetch: changed.f, env, projectRoot: tmp }), "updated");
+    assert.equal(changed.calls.find((c) => c.method === "PUT")!.body!.sha, gitBlobSha("{}\n"));
+  });
+
+  it("GitHub: refuses a repository that is not private", async () => {
+    githubSource();
+    const pub = github({ private: false });
+    await assert.rejects(putEnrollmentsFile("acme", BACKUP_PATH, "{}\n", "m", { fetch: pub.f, env, projectRoot: tmp }), /not private/);
+    assert.ok(!pub.calls.some((c) => c.method === "PUT"));
+  });
+
+  it("folder source: created, unchanged, updated", async () => {
+    fs.mkdirSync(path.join(tmp, "users"));
+    fs.writeFileSync(path.join(tmp, "config/sources.yaml"), "customers:\n  - id: acme\n    sources:\n      - dir: users\n        enrollments: true\n");
+    const body = serializeBackup({ version: 1, customer: "acme", people: [] });
+    assert.equal(await putEnrollmentsFile("acme", BACKUP_PATH, body, "m", { projectRoot: tmp }), "created");
+    assert.equal(await putEnrollmentsFile("acme", BACKUP_PATH, body, "m", { projectRoot: tmp }), "unchanged");
+    assert.equal(await putEnrollmentsFile("acme", BACKUP_PATH, body + " ", "m", { projectRoot: tmp }), "updated");
+    assert.equal(fs.readFileSync(path.join(tmp, "users", BACKUP_PATH), "utf8"), body + " ");
+    assert.deepEqual(fs.readdirSync(path.join(tmp, "users/user-state")), ["backup.json"]);
+  });
+});

@@ -125,9 +125,10 @@ lessons:
 
 Every lesson page ends with **Mark as done**. Done pages get a ✓ in the course menu; the course page
 shows "5 of 44 pages done" and a **Continue** button to the first page not done yet; the dashboard card
-shows the same count. Nothing to configure: progress is kept in each person's Clerk account (private
-metadata, never sent to the browser), not in the content repositories. Renaming a page's slug drops
-its ✓.
+shows the same count. Nothing to configure: progress is kept per person (server-side, never sent to
+the browser as a whole) in Upstash Redis keyed by their email, or in their Clerk account without Redis
+([student state](user-state.md)); the daily backup copies it to the customer's users repository.
+Renaming a page's slug drops its ✓.
 
 ### Announcements
 

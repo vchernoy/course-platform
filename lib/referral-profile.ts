@@ -9,6 +9,7 @@ import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
 import { loadManualStudentsForCustomer, normalizeEmail } from "@/lib/students";
 import { referralCredit, verifyReferralCode } from "@/lib/referrals";
 import { accountEmails } from "@/lib/verified-email";
+import { patchState, readState, stateBackend, type ClerkLike } from "@/lib/user-state";
 import {
   countingTouch,
   mergeProfileEntry,
@@ -76,7 +77,8 @@ export function mayShare(customer: string, offering: string, person: { email: st
   });
 }
 
-type ClerkUserLike = { id: string; createdAt: number; privateMetadata: unknown };
+/** A Clerk user (its verified email keys the profile in Redis, lib/user-state.ts). */
+type ClerkUserLike = ClerkLike & { createdAt: number };
 
 /**
  * The browser's clicks that may go into this user's profile: each signed by us, our code, not their
@@ -107,7 +109,7 @@ async function cookieClicks(userId: string, cookieValue: string | undefined): Pr
 /** The profile's clicks with the browser's merged in, without writing anything (for showing a price). */
 export async function referralsWithCookie(user: ClerkUserLike, cookieValue: string | undefined): Promise<Record<string, ProfileEntry>> {
   const out: Record<string, ProfileEntry> = Object.create(null);
-  const current = profileReferrals(user.privateMetadata);
+  const current = profileReferrals(await readState(user, ["referrals"]));
   for (const [o, e] of Object.entries(current)) out[o] = e;
   for (const [o, add] of Object.entries(await cookieClicks(user.id, cookieValue))) out[o] = mergeProfileEntry(Object.hasOwn(out, o) ? out[o] : undefined, add);
   return out;
@@ -125,8 +127,9 @@ export async function syncReferralProfile(
   /** Pass one made before `after()`: request APIs aren't available there. */
   client?: Awaited<ReturnType<typeof clerkClient>>
 ): Promise<Record<string, ProfileEntry>> {
-  const current = profileReferrals(user.privateMetadata);
   const adds = await cookieClicks(user.id, cookieValue);
+  // Never throws: a Redis read error falls back to the Clerk copy.
+  const current = profileReferrals(await readState(user, ["referrals"]));
   // What our clicks change, against a given copy of the profile.
   const needed = (have: Record<string, ProfileEntry>) => {
     const out: Record<string, ProfileEntry> = {};
@@ -139,20 +142,17 @@ export async function syncReferralProfile(
   };
   if (!Object.keys(needed(current)).length) return current;
   try {
-    const clerk = client ?? (await clerkClient());
-    // The copy the page has may be stale (another tab may have just synced): merge against a fresh
-    // read, write, and read back until the stored entries hold our clicks. Clerk has no
-    // compare-and-set; merging only moves "first" earlier and "last" later, so this converges.
-    let stored = profileReferrals((await clerk.users.getUser(user.id)).privateMetadata);
-    const before = stored;
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const pending = needed(stored);
-      if (!Object.keys(pending).length) break;
-      if (attempt > 0) await new Promise((r) => setTimeout(r, 200 + Math.random() * 300));
-      // privateMetadata deep-merges: only the courses that change are sent.
-      await clerk.users.updateUserMetadata(user.id, { privateMetadata: { referrals: pending } });
-      stored = profileReferrals((await clerk.users.getUser(user.id)).privateMetadata);
-    }
+    let before: Record<string, ProfileEntry>;
+    let stored: Record<string, ProfileEntry>;
+    if (stateBackend(user) === "redis") {
+      // One compare-and-set merge against what is stored (lib/user-state.ts).
+      const r = await patchState(user, "referrals", (have) => {
+        const pending = needed(profileReferrals({ referrals: have }));
+        return Object.keys(pending).length ? pending : null;
+      });
+      before = profileReferrals({ referrals: r.before });
+      stored = profileReferrals({ referrals: r.after });
+    } else ({ before, stored } = await syncInClerk(user.id, needed, client));
     // A sign-up from a link: the first click reaching an account created after it.
     const store = statsStore();
     if (store) {
@@ -167,6 +167,29 @@ export async function syncReferralProfile(
     console.error(`[referrals] profile update failed: ${e instanceof Error ? e.message : String(e)}`);
     return current;
   }
+}
+
+/** Without Redis: the clicks into Clerk privateMetadata.referrals (read back until they hold). */
+async function syncInClerk(
+  userId: string,
+  needed: (have: Record<string, ProfileEntry>) => Record<string, ProfileEntry>,
+  client: Awaited<ReturnType<typeof clerkClient>> | undefined
+): Promise<{ before: Record<string, ProfileEntry>; stored: Record<string, ProfileEntry> }> {
+  const clerk = client ?? (await clerkClient());
+  // The copy the page has may be stale (another tab may have just synced): merge against a fresh
+  // read, write, and read back until the stored entries hold our clicks. Clerk has no
+  // compare-and-set; merging only moves "first" earlier and "last" later, so this converges.
+  let stored = profileReferrals((await clerk.users.getUser(userId)).privateMetadata);
+  const before = stored;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const pending = needed(stored);
+    if (!Object.keys(pending).length) break;
+    if (attempt > 0) await new Promise((r) => setTimeout(r, 200 + Math.random() * 300));
+    // privateMetadata deep-merges: only the courses that change are sent.
+    await clerk.users.updateUserMetadata(userId, { privateMetadata: { referrals: pending } });
+    stored = profileReferrals((await clerk.users.getUser(userId)).privateMetadata);
+  }
+  return { before, stored };
 }
 
 /**

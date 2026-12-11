@@ -192,7 +192,8 @@ export async function cancelRegistration(api: ZoomClient, meetingId: string, ema
 }
 
 /**
- * Live payment state per offering in Clerk privateMetadata.zoomPayments (#68), written by the Stripe
+ * Live payment state per offering in the person's `zoomPayments` (#68; Upstash Redis, or Clerk
+ * privateMetadata without it: lib/user-state.ts), written by the Stripe
  * webhook the moment it happens, because the deployed enrollment records lag by a deploy:
  * `paid` (recent checkouts) and `refunded` (refunded checkouts, with when the last refund came).
  */

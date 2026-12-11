@@ -4,15 +4,27 @@ import { listOfferingSlugs, loadOffering, offeringReleased } from "@/lib/offerin
 import { emailHasOfferingAccess } from "@/lib/students";
 import { parseTelegramLink, TelegramApi, type TelegramConfig } from "@/lib/telegram";
 import { sharedChats, type BotDeps, type BotUser, type GroupOffering } from "@/lib/telegram-bot";
+import { everyonesState, metaField, patchState, readState, userStateStore, type Person, type StateValues } from "@/lib/user-state";
 import { verifiedAccountEmail } from "@/lib/verified-email";
 
 type ClerkUser = Awaited<ReturnType<Awaited<ReturnType<typeof clerkClient>>["users"]["getUser"]>>;
 
-export function toBotUser(user: ClerkUser): BotUser {
+/**
+ * The bot's view of a Clerk user. `state`: their stored state (lib/user-state.ts readState);
+ * without it, the Clerk metadata.
+ */
+export function toBotUser(user: ClerkUser, state: StateValues = { telegram: metaField(user.privateMetadata, "telegram") }): BotUser {
   // Same choice as getCurrentUserEmail: only a verified address counts (#91).
   const email = verifiedAccountEmail(user);
-  return { id: user.id, ...(email ? { email } : {}), telegram: parseTelegramLink((user.privateMetadata as Record<string, unknown> | undefined)?.telegram) };
+  return { id: user.id, ...(email ? { email } : {}), telegram: parseTelegramLink(state.telegram) };
 }
+
+/**
+ * People listed from Redis by linkedUsers, by their Redis person key (the id they are listed under), so the daily
+ * cleanup can save their link without a Clerk call (and for a person whose Clerk user is in another
+ * Clerk application).
+ */
+const listedPeople = new Map<string, Person>();
 
 /** Offerings with a Telegram group in offering.yaml. A broken offering never stops the others. */
 export function telegramGroups(): GroupOffering[] {
@@ -39,14 +51,21 @@ export async function botDeps(config: TelegramConfig): Promise<BotDeps> {
   return {
     call: (method, body) => api.call(method, body),
     getUser: async (userId) => {
+      let user: ClerkUser;
       try {
-        return toBotUser(await clerk.users.getUser(userId));
+        user = await clerk.users.getUser(userId);
       } catch {
         return null;
       }
+      // A Redis failure here throws (no stale Clerk copy): the update is answered "try again".
+      return toBotUser(user, await readState(user, ["telegram"], { strict: true }));
     },
+    // Deep-merges into the stored link (null removes a key), as Clerk metadata did.
     saveTelegram: async (userId, patch) => {
-      await clerk.users.updateUserMetadata(userId, { privateMetadata: { telegram: patch } });
+      const listed = userStateStore() ? listedPeople.get(userId) : undefined;
+      if (!listed && userId.startsWith("ap:user:")) throw new Error("listed person is no longer known; run the cleanup again");
+      const owner = listed ?? (await clerk.users.getUser(userId));
+      await patchState(owner, "telegram", () => patch);
     },
     hasAccess: (email, offering) => emailHasOfferingAccess(email, offering),
     joinOpen: (offering) => {
@@ -70,17 +89,18 @@ export async function botDeps(config: TelegramConfig): Promise<BotDeps> {
   };
 }
 
-/** Every Clerk user with a linked Telegram account (pages of 100; enough for a course platform's size). */
-export async function linkedUsers(max = 5000): Promise<BotUser[]> {
-  const clerk = await clerkClient();
+/** Everyone with a linked Telegram account (lib/user-state.ts everyonesState; enough for a course platform's size). */
+export async function linkedUsers(max = 5000, opts: Omit<Parameters<typeof everyonesState>[1], "max"> = {}): Promise<BotUser[]> {
   const out: BotUser[] = [];
-  for (let offset = 0; offset < max; offset += 100) {
-    const page = await clerk.users.getUserList({ limit: 100, offset });
-    for (const u of page.data) {
-      const b = toBotUser(u);
-      if (b.telegram) out.push(b);
-    }
-    if (page.data.length < 100) break;
+  for (const p of await everyonesState(["telegram"], { ...opts, max })) {
+    const telegram = parseTelegramLink(p.values.telegram);
+    if (!telegram) continue;
+    // A Redis person is listed by their unique Redis key (one Clerk id can sit on two people after an
+    // email change); only Clerk-backed users are listed by their Clerk id.
+    const id = p.key ?? p.clerkId;
+    if (!id) continue;
+    if (p.email && p.key) listedPeople.set(id, { email: p.email, clerkId: p.clerkId ?? "" });
+    out.push({ id, ...(p.email ? { email: p.email } : {}), telegram });
   }
   return out;
 }
