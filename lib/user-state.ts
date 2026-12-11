@@ -355,7 +355,29 @@ export async function patchPersonState(
   return { before: r.before, after: r.after };
 }
 
-export type ListedPerson = { key: string; email: string; clerkId: string | null; values: StateValues };
+/** `migratedClerkIds`: the Clerk accounts whose metadata is already in Redis (never copied again). */
+export type ListedPerson = { key: string; email: string; clerkId: string | null; migratedClerkIds: string[]; values: StateValues };
+
+/**
+ * Records Clerk accounts as already migrated for a person (restore from a backup: their Clerk
+ * metadata is older than the backup and must not be copied over it). Keeps existing entries.
+ */
+export async function markMigrated(store: UserStateRedis, email: string, clerkIds: readonly string[]): Promise<boolean> {
+  const ids = clerkIds.filter((id) => typeof id === "string" && id.length > 0);
+  if (!ids.length) return false;
+  const person = { email: normalizeEmail(email) };
+  const key = personKey(person.email);
+  for (let attempt = 0; attempt < CAS_TRIES; attempt++) {
+    const raw = (await store.hmget(key, ["migrated"]))[0] ?? null;
+    const m = parseMigrated(raw);
+    const missing = ids.filter((id) => !Object.hasOwn(m, id));
+    if (!missing.length) return false;
+    const at = new Date().toISOString();
+    const next = Object.fromEntries([...Object.entries(m).sort((a, b) => a[1].localeCompare(b[1])).slice(-(20 - Math.min(missing.length, 20))), ...missing.slice(-20).map((id) => [id, at])]);
+    if (await store.cas(key, [{ field: "migrated", expected: raw, next: JSON.stringify(next) }], { email: person.email, updatedAt: at })) return true;
+  }
+  throw new Error("user state migration marker could not be saved (concurrent updates)");
+}
 
 /** Everyone in PEOPLE_SET with the given fields (people without an email field are skipped). */
 export async function listPeople(store: UserStateRedis, fields: readonly StateField[] = STATE_FIELDS): Promise<ListedPerson[]> {
@@ -365,13 +387,14 @@ export async function listPeople(store: UserStateRedis, fields: readonly StateFi
   keys.forEach((key, i) => {
     const [email, clerkId, migrated, ...vals] = rows[i]!;
     if (!email) return;
-    const latest = Object.entries(parseMigrated(migrated ?? null)).sort((a, b) => a[1].localeCompare(b[1])).pop()?.[0] ?? null;
+    const migratedMap = parseMigrated(migrated ?? null);
+    const latest = Object.entries(migratedMap).sort((a, b) => a[1].localeCompare(b[1])).pop()?.[0] ?? null;
     const values: StateValues = {};
     fields.forEach((f, j) => {
       const v = parseJson(vals[j] ?? null);
       if (v !== undefined && v !== null) values[f] = v;
     });
-    out.push({ key, email, clerkId: clerkId || latest, values });
+    out.push({ key, email, clerkId: clerkId || latest, migratedClerkIds: Object.keys(migratedMap).sort(), values });
   });
   return out;
 }

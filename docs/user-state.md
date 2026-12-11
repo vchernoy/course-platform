@@ -104,5 +104,7 @@ To put a backup back into Redis (a new Redis database, or data lost):
    ```
 
 Restoring never overwrites what Redis has (same merge as the migration), so it can be run twice or
-for each customer's file in turn. It prints counts only. In code: `restoreUserState` in
+for each customer's file in turn. Each entry also lists `migratedClerkIds`, the Clerk accounts
+already copied into Redis; the restore marks them first, so their older Clerk metadata is never
+copied over the restored state. It prints counts only. In code: `restoreUserState` in
 [`lib/user-state-backup.ts`](../lib/user-state-backup.ts).

@@ -17,12 +17,13 @@ import { putEnrollmentsFile, type WriteDeps } from "@/lib/enrollment-writer";
 import { loadSourcesConfig } from "@/lib/sources";
 import { normalizeEmail } from "@/lib/students";
 import { parseTelegramLink } from "@/lib/telegram";
-import { listPeople, mergeConservative, patchPersonState, STATE_FIELDS, type StateField, type StateValues, type UserStateRedis } from "@/lib/user-state";
+import { listPeople, markMigrated, mergeConservative, patchPersonState, STATE_FIELDS, type StateField, type StateValues, type UserStateRedis } from "@/lib/user-state";
 
 export const BACKUP_PATH = "user-state/backup.json";
 export const BACKUP_VERSION = 1;
 
-export type BackupPerson = { email: string } & StateValues;
+/** `migratedClerkIds`: Clerk accounts already copied into Redis (restore marks them, see restoreUserState). */
+export type BackupPerson = { email: string; migratedClerkIds?: string[] } & StateValues;
 export type UserStateBackup = { version: number; customer: string; people: BackupPerson[] };
 
 const OFFERING_KEYED: readonly StateField[] = ["progress", "selftests", "zoomPayments", "referrals"];
@@ -37,7 +38,7 @@ function onlyOfferings(value: unknown, offerings: ReadonlySet<string>): Record<s
 }
 
 /** One person's entry for a customer, or null when nothing of theirs belongs to it. */
-export function personForCustomer(email: string, values: StateValues, offerings: ReadonlySet<string>): BackupPerson | null {
+export function personForCustomer(email: string, values: StateValues, offerings: ReadonlySet<string>, migratedClerkIds: readonly string[] = []): BackupPerson | null {
   const out: BackupPerson = { email: normalizeEmail(email) };
   let any = false;
   for (const f of OFFERING_KEYED) {
@@ -53,11 +54,12 @@ export function personForCustomer(email: string, values: StateValues, offerings:
     out.telegram = { ...tg, chats: Object.fromEntries(chats.sort(([a], [b]) => a.localeCompare(b))) };
     any = true;
   }
+  if (any && migratedClerkIds.length) out.migratedClerkIds = [...migratedClerkIds].sort();
   return any ? out : null;
 }
 
-export function backupForCustomer(customer: string, offerings: ReadonlySet<string>, people: readonly { email: string; values: StateValues }[]): UserStateBackup {
-  const out = people.flatMap((p) => personForCustomer(p.email, p.values, offerings) ?? []).sort((a, b) => a.email.localeCompare(b.email));
+export function backupForCustomer(customer: string, offerings: ReadonlySet<string>, people: readonly { email: string; values: StateValues; migratedClerkIds?: readonly string[] }[]): UserStateBackup {
+  const out = people.flatMap((p) => personForCustomer(p.email, p.values, offerings, p.migratedClerkIds) ?? []).sort((a, b) => a.email.localeCompare(b.email));
   return { version: BACKUP_VERSION, customer, people: out };
 }
 
@@ -101,19 +103,25 @@ export async function backupUserState(store: UserStateRedis, deps: BackupDeps = 
 export function parseBackup(text: string): UserStateBackup {
   const raw = JSON.parse(text) as Partial<UserStateBackup>;
   if (!raw || raw.version !== BACKUP_VERSION || typeof raw.customer !== "string" || !Array.isArray(raw.people)) throw new Error("not a user state backup (version 1)");
-  for (const p of raw.people) if (!p || typeof p.email !== "string" || !p.email.includes("@")) throw new Error("a backup entry has no email");
+  for (const p of raw.people) {
+    if (!p || typeof p.email !== "string" || !p.email.includes("@")) throw new Error("a backup entry has no email");
+    if (p.migratedClerkIds !== undefined && (!Array.isArray(p.migratedClerkIds) || p.migratedClerkIds.some((id) => typeof id !== "string"))) throw new Error("a backup entry has invalid migratedClerkIds");
+  }
   return raw as UserStateBackup;
 }
 
 /**
  * Puts a backup back into Redis without overwriting anything (the same conservative merge as the
  * migration: what Redis already has wins; payment session lists are joined). Safe to run twice, and
- * for several customers' backups one after another. Returns counts only.
+ * for several customers' backups one after another. The Clerk accounts the backup lists as migrated
+ * are marked first, so their (older) Clerk metadata is never copied over the restored state.
+ * Returns counts only.
  */
 export async function restoreUserState(store: UserStateRedis, backup: UserStateBackup, opts: { dryRun?: boolean } = {}): Promise<{ people: number; fieldsChanged: number }> {
   let fieldsChanged = 0;
   for (const p of backup.people) {
     const person = { email: normalizeEmail(p.email), clerkId: "" };
+    if (!opts.dryRun && p.migratedClerkIds?.length) await markMigrated(store, person.email, p.migratedClerkIds);
     for (const f of STATE_FIELDS) {
       const v = p[f];
       if (v === undefined || v === null) continue;

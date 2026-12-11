@@ -373,6 +373,23 @@ describe("user state backup", () => {
     assert.equal((await restoreUserState(fresh, backup)).fieldsChanged, 0);
     assert.throws(() => parseBackup('{"version":2}'), /not a user state backup/);
   });
+
+  it("a restore never lets already-migrated Clerk metadata come back over the restored state", async () => {
+    const store = new FakeRedis();
+    const user = clerkUser("user_1", "three@example.com", { progress: { "acme-course": { lesson: 1 } } });
+    await readState(user, ["progress"], { store }); // migrated from Clerk
+    await patchState(user, "progress", () => ({ "acme-course": { lesson: null } }), { store }); // unmarked in Redis
+    let file = "";
+    const put = (async (_c: string, _r: string, body: string) => ((file = body), "created")) as typeof putEnrollmentsFile;
+    await backupUserState(store, { customers: () => [{ id: "acme", offerings: ["acme-course"] }], put });
+    const backup = parseBackup(file);
+    assert.deepEqual(backup.people[0]!.migratedClerkIds, ["user_1"]);
+
+    const fresh = new FakeRedis();
+    await restoreUserState(fresh, backup);
+    assert.deepEqual(await readState(user, ["progress"], { store: fresh }), { progress: { "acme-course": {} } });
+    assert.throws(() => parseBackup('{"version":1,"customer":"c","people":[{"email":"a@example.com","migratedClerkIds":[1]}]}'), /migratedClerkIds/);
+  });
 });
 
 describe("putEnrollmentsFile", () => {
