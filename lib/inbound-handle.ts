@@ -43,7 +43,7 @@ import {
 import { listOfferingSlugs, loadOffering } from "@/lib/offerings";
 import { fallbackRecipient, sendQuestionEmail } from "@/lib/question-email";
 import { cleanMessage } from "@/lib/questions";
-import { cleanTeamReply } from "@/lib/replies";
+import { cleanTeamReply, validateReply, type Reply } from "@/lib/replies";
 import { studentReplyOnQuestion, teamReplyOnContact, teamReplyOnQuestion, visitorReplyOnContact } from "@/lib/reply-core";
 import { listSiteSlugs, loadSite } from "@/lib/sites";
 import { normalizeEmail } from "@/lib/students";
@@ -196,23 +196,34 @@ async function finish(store: InboundStore | null, id: string, done: boolean): Pr
 }
 
 /**
- * What was already done with an email (its reply recorded, or it was forwarded): marked right after
- * the write or the forward, so a delivery retried after a crash doesn't record or forward it twice.
+ * What was already done with an email: its reply recorded (kept whole, so a retry after a crash
+ * finishes the steps after the write without writing it again), or it was forwarded. Marked right
+ * after the write or the forward.
  */
-export type Handled = "recorded" | "forwarded";
+export type Handled = { what: "forwarded" } | { what: "recorded"; reply: Reply };
 
-async function markHandled(store: InboundStore | null, id: string, what: Handled): Promise<void> {
+async function markHandled(store: InboundStore | null, id: string, h: Handled): Promise<void> {
   if (handledHere.size > 10_000) handledHere.clear();
-  handledHere.set(id, what);
-  if (store) await store.set(handledKey(id), what, { ex: SEEN_TTL_SECONDS }).catch(() => undefined);
+  handledHere.set(id, h);
+  if (store) await store.set(handledKey(id), JSON.stringify(h), { ex: SEEN_TTL_SECONDS }).catch(() => undefined);
+}
+
+function parseHandled(v: unknown): Handled | null {
+  try {
+    const o = (typeof v === "string" ? JSON.parse(v) : v) as { what?: unknown; reply?: unknown } | null;
+    if (o?.what === "forwarded") return { what: "forwarded" };
+    if (o?.what === "recorded") return { what: "recorded", reply: validateReply(o.reply) };
+  } catch {
+    // Not one of ours.
+  }
+  return null;
 }
 
 async function handledBefore(store: InboundStore | null, id: string): Promise<Handled | null> {
   if (store) {
     try {
       const v = await store.get(handledKey(id));
-      if (v === "recorded" || v === "forwarded") return v;
-      if (v !== null) return null;
+      if (v !== null) return parseHandled(v);
     } catch {
       // As without Redis.
     }
@@ -356,9 +367,11 @@ export async function handleInboundEvent(event: unknown, deps: HandleDeps): Prom
   let outcome: InboundOutcome;
   try {
     const before = await handledBefore(deps.store, id);
-    outcome = before
-      ? { status: 200, result: `${before === "recorded" ? "added" : "forwarded"} (already, before a retry)` }
-      : await processEmail(id, deps, env, (what) => markHandled(deps.store, id, what));
+    // Forwarded already: done. Recorded already: the steps after the write run again (each safe to repeat).
+    outcome =
+      before?.what === "forwarded"
+        ? { status: 200, result: "forwarded (already, before a retry)" }
+        : await processEmail(id, deps, env, (h) => markHandled(deps.store, id, h), before?.reply);
   } catch (e) {
     console.error(`[inbound] ${id}: ${e instanceof Error ? e.message.slice(0, 200) : "error"}`);
     outcome = { status: 500, result: "error" };
@@ -369,7 +382,7 @@ export async function handleInboundEvent(event: unknown, deps: HandleDeps): Prom
   return outcome;
 }
 
-async function processEmail(id: string, deps: HandleDeps, env: Env, mark: (what: Handled) => Promise<void>): Promise<InboundOutcome> {
+async function processEmail(id: string, deps: HandleDeps, env: Env, mark: (h: Handled) => Promise<void>, existing?: Reply): Promise<InboundOutcome> {
   const { config } = deps;
   const email = await fetchReceivedEmail(id, config.apiKey, deps.fetch);
   if (email === "error") return { status: 502, result: "fetch failed" };
@@ -391,7 +404,7 @@ async function processEmail(id: string, deps: HandleDeps, env: Env, mark: (what:
     const day = new Date().toISOString().slice(0, 10);
     if (!(await mayForward(deps.store, ref.customer, day))) return { status: 200, result: `dropped: ${reason}, forward limit` };
     const mail = composeForward({ from, subject: email.subject }, full, reason);
-    const sent = await sendQuestionEmail(ref.customer, { ...mail, to: [fallbackRecipient(ref.customer, env)], replyTo: from }, { env, fetch: deps.fetch, priority: "normal" });
+    const sent = await sendQuestionEmail(ref.customer, { ...mail, to: [fallbackRecipient(ref.customer, env)], replyTo: from }, { env, fetch: deps.fetch, priority: "normal", idempotencyKey: `inbound-forward:${id}` });
     if (sent === "skipped-budget") {
       // Over today's email budget: Resend retries the event later; this try isn't counted.
       await releaseForward(deps.store, ref.customer, day);
@@ -402,7 +415,7 @@ async function processEmail(id: string, deps: HandleDeps, env: Env, mark: (what:
       await releaseForward(deps.store, ref.customer, day);
       return { status: 502, result: `forward failed: ${reason}` };
     }
-    await mark("forwarded");
+    await mark({ what: "forwarded" });
     return { status: 200, result: `forwarded: ${reason} (${sent})` };
   };
 
@@ -412,9 +425,11 @@ async function processEmail(id: string, deps: HandleDeps, env: Env, mark: (what:
 
   const attachments = (email.attachments ?? []).filter((a) => a?.content_disposition !== "inline").length;
   const raw = attachments && reply ? `${reply}\n\n${ATTACHMENTS_NOTE}` : reply;
-  const recorded = async () => mark("recorded");
-  const result = ref.kind === "question" ? await onQuestion(ref, from, raw, deps, recorded) : await onContact(ref, from, raw, deps, env, recorded);
-  if (result === "added") return { status: 200, result: "added" };
+  const after: AfterWrite = { onRecorded: (r) => mark({ what: "recorded", reply: r }), ...(existing ? { existing } : {}) };
+  const result = ref.kind === "question" ? await onQuestion(ref, from, raw, deps, after) : await onContact(ref, from, raw, deps, env, after, { emailId: id });
+  if (result === "added") return { status: 200, result: existing ? "added (finished after a retry)" : "added" };
+  // Recorded by an earlier try: never forwarded now, whatever changed since.
+  if (existing) return result === "retry" ? { status: 500, result: "not finished" } : { status: 200, result: `added (earlier try; now ${result})` };
   if (result === "retry") return { status: 500, result: "not recorded" };
   return forward(result);
 }
@@ -432,7 +447,11 @@ async function inSource<T>(read: () => Promise<T | null>): Promise<T | null | "e
   }
 }
 
-async function onQuestion(ref: ThreadRef, from: string, raw: string, deps: HandleDeps, onRecorded: () => Promise<void>): Promise<"added" | "retry" | ForwardReason> {
+/** For the reply-core calls: mark the email handled right after the write; an earlier try's reply. */
+type AfterWrite = { onRecorded: (reply: Reply) => Promise<void>; existing?: Reply };
+type Ctx = { emailId: string };
+
+async function onQuestion(ref: ThreadRef, from: string, raw: string, deps: HandleDeps, after: AfterWrite): Promise<"added" | "retry" | ForwardReason> {
   let q: Awaited<ReturnType<typeof questionsNow>>[number] | undefined = (await questionsNow(ref.customer, ref.scope)).find((x) => x.id === ref.id);
   if (!q) {
     // Maybe asked after the last deploy, with no Redis copy: look in the users source itself.
@@ -451,7 +470,7 @@ async function onQuestion(ref: ThreadRef, from: string, raw: string, deps: Handl
     if (!canAdminMutateOffering(from, ref.scope)) return "sender";
     const cleaned = cleanTeamReply(raw);
     if ("error" in cleaned) return cleaned.error;
-    const r = await teamReplyOnQuestion({ customer: ref.customer, offering: { slug: ref.scope, title: offering.title }, question: q, by: from, message: cleaned.message, siteOrigin: deps.siteOrigin, via: "email", onRecorded });
+    const r = await teamReplyOnQuestion({ customer: ref.customer, offering: { slug: ref.scope, title: offering.title }, question: q, by: from, message: cleaned.message, siteOrigin: deps.siteOrigin, via: "email", ...after });
     return r === "error" ? "retry" : "added";
   }
   if (normalizeEmail(q.email) !== from) return "sender";
@@ -460,11 +479,11 @@ async function onQuestion(ref: ThreadRef, from: string, raw: string, deps: Handl
   if (q.status === "closed") return "closed";
   const cleaned = cleanMessage(raw);
   if ("error" in cleaned) return cleaned.error;
-  const r = await studentReplyOnQuestion({ customer: ref.customer, offering: { slug: ref.scope, title: offering.title, help: offering.help }, question: q, email: from, message: cleaned.message, siteOrigin: deps.siteOrigin, via: "email", onRecorded });
+  const r = await studentReplyOnQuestion({ customer: ref.customer, offering: { slug: ref.scope, title: offering.title, help: offering.help }, question: q, email: from, message: cleaned.message, siteOrigin: deps.siteOrigin, via: "email", ...after });
   return r === "ok" ? "added" : r === "limit" ? "limit" : "retry";
 }
 
-async function onContact(ref: ThreadRef, from: string, raw: string, deps: HandleDeps, env: Env, onRecorded: () => Promise<void>): Promise<"added" | "retry" | ForwardReason> {
+async function onContact(ref: ThreadRef, from: string, raw: string, deps: HandleDeps, env: Env, after: AfterWrite, ctx: Ctx): Promise<"added" | "retry" | ForwardReason> {
   let m: Awaited<ReturnType<typeof contactMessagesNow>>[number] | undefined = (await contactMessagesNow(ref.customer, { site: ref.scope })).find((x) => x.id === ref.id);
   if (!m) {
     const found = await inSource(() => contactMessageInSource(ref.customer, ref.scope, ref.id));
@@ -485,13 +504,13 @@ async function onContact(ref: ThreadRef, from: string, raw: string, deps: Handle
     if (!canAdminActOnContact(from, ref.scope, m.offering, m)) return "sender";
     const cleaned = cleanTeamReply(raw);
     if ("error" in cleaned) return cleaned.error;
-    const r = await teamReplyOnContact({ customer: ref.customer, site: ref.scope, message: m, title, by: from, text: cleaned.message, via: "email", onRecorded });
+    const r = await teamReplyOnContact({ customer: ref.customer, site: ref.scope, message: m, title, by: from, text: cleaned.message, via: "email", ...after });
     if (r === "error") return "retry";
     // Recorded, but the visitor's email didn't go (Resend failed, or the day's budget): retrying would
     // record it twice, so the admin who wrote it is told, and "Email it again" in the admin sends it.
     if (r === "unsent") {
       const notice = composeUndeliveredNotice(m, title, contactAdminUrl(deps.siteOrigin, m));
-      const told = await sendQuestionEmail(ref.customer, { ...notice, to: [from], replyTo: welcomeSender(ref.customer, env).replyTo }, { env, fetch: deps.fetch, priority: "normal" });
+      const told = await sendQuestionEmail(ref.customer, { ...notice, to: [from], replyTo: welcomeSender(ref.customer, env).replyTo }, { env, fetch: deps.fetch, priority: "normal", idempotencyKey: `inbound-undelivered:${ctx.emailId}` });
       console.error(`[inbound] ${ref.scope}: reply on ${m.id} recorded, the visitor's email not sent; the replier told (${told})`);
     }
     return "added";
@@ -509,7 +528,7 @@ async function onContact(ref: ThreadRef, from: string, raw: string, deps: Handle
     text: cleaned.message,
     siteOrigin: deps.siteOrigin,
     via: "email",
-    onRecorded,
+    ...after,
   });
   return r === "ok" ? "added" : r === "limit" ? "limit" : "retry";
 }

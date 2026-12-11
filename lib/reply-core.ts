@@ -35,7 +35,32 @@ type Via = {
    * email mark their email handled here, so a retry after a crash doesn't record it twice).
    */
   onRecorded?: (reply: Reply) => Promise<void>;
+  /**
+   * A reply already written by an earlier try (replies by email retried after a crash): not written
+   * again, not counted again; the steps after the write (status, Redis copy, emails) run again, and
+   * are safe to repeat: the status event has the reply's time (its file is create-only) and each
+   * email carries an idempotency key from the reply's id, so Resend sends it once.
+   */
+  existing?: Reply;
 };
+
+/** Resend's Idempotency-Key for one email about one reply (lib/email-budget.ts replays it without counting). */
+export function replyEmailKey(purpose: string, kind: ReplyKind, reply: Pick<Reply, "scope" | "parent" | "id">): string {
+  return `${purpose}:${kind}:${reply.scope}:${reply.parent}:${reply.id}`;
+}
+
+/** The earlier try's reply when it is the one this call would write (same thread and side), else null. */
+function reuse(existing: Reply | undefined, r: Omit<Reply, "id">): Reply | null {
+  return existing && existing.parent === r.parent && existing.scope === r.scope && existing.from === r.from ? existing : null;
+}
+
+/** Writes the reply (once), or takes the earlier try's; copies it to Redis (repeats are merged by id). */
+async function recordOnce(customer: string, kind: ReplyKind, r: Omit<Reply, "id">, input: Via): Promise<Reply | null> {
+  const earlier = reuse(input.existing, r);
+  if (!earlier) return record(customer, kind, r, input.onRecorded);
+  await pushLive(kind === "question" ? "help:r" : "contact:r", r.scope, earlier);
+  return earlier;
+}
 
 /** sent: recorded and emailed; nomail: recorded, email not configured; unsent: recorded, the email failed; error: not recorded. */
 export type TeamReplyResult = "sent" | "nomail" | "unsent" | "error";
@@ -102,15 +127,15 @@ export async function teamReplyOnQuestion(input: {
   siteOrigin: string;
 } & Via): Promise<TeamReplyResult> {
   const { customer, offering, question: q, by } = input;
-  const at = new Date().toISOString();
-  const reply = await record(customer, "question", { parent: q.id, scope: offering.slug, from: "team", by, message: input.message, at, ...(input.via ? { via: input.via } : {}) }, input.onRecorded);
+  const reply = await recordOnce(customer, "question", { parent: q.id, scope: offering.slug, from: "team", by, message: input.message, at: new Date().toISOString(), ...(input.via ? { via: input.via } : {}) }, input);
   if (!reply) return "error";
+  const at = reply.at;
   // Always recorded: the status shown may be a stale snapshot (no Redis), and the newest event wins.
   await markQuestion(customer, { id: q.id, offering: offering.slug, status: "answered", at, by });
   const mail = composeReplyNotification({ offering: offering.slug, offeringTitle: offering.title, questionId: q.id, siteOrigin: input.siteOrigin });
   const replyTo = threadReplyTo({ customer, kind: "question", scope: offering.slug, id: q.id, audience: "student" }, welcomeSender(customer).replyTo);
   // To the student: essential in the daily email budget.
-  return mailResult(await sendQuestionEmail(customer, { ...mail, to: [q.email], replyTo }, { priority: "essential" }));
+  return mailResult(await sendQuestionEmail(customer, { ...mail, to: [q.email], replyTo }, { priority: "essential", idempotencyKey: replyEmailKey("reply-notify", "question", reply) }));
 }
 
 /**
@@ -127,22 +152,29 @@ export async function teamReplyOnContact(input: {
   text: string;
 } & Via): Promise<TeamReplyResult> {
   const { customer, site, message: m, by } = input;
-  const at = new Date().toISOString();
-  const reply = await record(customer, "contact", { parent: m.id, scope: site, from: "team", by, message: input.text, at, ...(input.via ? { via: input.via } : {}) }, input.onRecorded);
+  const reply = await recordOnce(customer, "contact", { parent: m.id, scope: site, from: "team", by, message: input.text, at: new Date().toISOString(), ...(input.via ? { via: input.via } : {}) }, input);
   if (!reply) return "error";
-  await markContact(customer, { id: m.id, site, status: "answered", at, by });
-  return deliverContactReply(customer, site, m, reply, input.title);
+  await markContact(customer, { id: m.id, site, status: "answered", at: reply.at, by });
+  return deliverContactReply(customer, site, m, reply, input.title, replyEmailKey("contact-reply", "contact", reply));
 }
 
 /**
  * Emails a team reply on a contact message to the visitor (the reply itself, their message quoted),
  * reply-to the conversation (else the customer's support address). Also "Email it again" in the admin.
  */
-export async function deliverContactReply(customer: string, site: string, m: ContactMessage, reply: Pick<Reply, "message">, title: string): Promise<TeamReplyResult> {
+export async function deliverContactReply(
+  customer: string,
+  site: string,
+  m: ContactMessage,
+  reply: Pick<Reply, "message">,
+  title: string,
+  /** Set for the email right after the reply (a retry sends it once); none for "Email it again" (a new email on purpose). */
+  idempotencyKey?: string
+): Promise<TeamReplyResult> {
   const mail = composeContactReplyEmail(m, reply, { title });
   const replyTo = threadReplyTo({ customer, kind: "contact", scope: site, id: m.id, audience: "student" }, welcomeSender(customer).replyTo);
   // To the visitor: essential in the daily email budget.
-  return mailResult(await sendQuestionEmail(customer, { ...mail, to: [m.email], replyTo }, { priority: "essential" }));
+  return mailResult(await sendQuestionEmail(customer, { ...mail, to: [m.email], replyTo }, { priority: "essential", ...(idempotencyKey ? { idempotencyKey } : {}) }));
 }
 
 /**
@@ -160,19 +192,21 @@ export async function studentReplyOnQuestion(input: {
 } & Via): Promise<StudentReplyResult> {
   const { customer, offering, question: q, email } = input;
   const slug = offering.slug;
-  const at = new Date().toISOString();
-  if ((await replyThrottle(customer, "question", slug, q.id, slug, email, at)) === "limit") return "limit";
-  const reply = await record(customer, "question", { parent: q.id, scope: slug, from: "student", message: input.message, at, ...(input.via ? { via: input.via } : {}) }, input.onRecorded);
+  const draft = { parent: q.id, scope: slug, from: "student" as const, message: input.message, at: new Date().toISOString(), ...(input.via ? { via: input.via } : {}) };
+  // An earlier try's reply was counted then.
+  const counted = !reuse(input.existing, draft);
+  if (counted && (await replyThrottle(customer, "question", slug, q.id, slug, email, draft.at)) === "limit") return "limit";
+  const reply = await recordOnce(customer, "question", draft, input);
   if (!reply) {
-    await releaseQuestionThrottle(slug, email, at);
+    if (counted) await releaseQuestionThrottle(slug, email, draft.at);
     return "error";
   }
-  await markQuestion(customer, { id: q.id, offering: slug, status: "new", at, by: "student" });
+  await markQuestion(customer, { id: q.id, offering: slug, status: "new", at: reply.at, by: "student" });
 
   const to = helpRecipients(offering.help, loadAdminsForCustomer(customer), slug, q.topic);
   const mail = composeStudentReplyEmail(q, reply, { offeringTitle: offering.title, siteOrigin: input.siteOrigin });
   const replyTo = threadReplyTo({ customer, kind: "question", scope: slug, id: q.id, audience: "team" }, email);
-  const sent = await sendQuestionEmail(customer, { ...mail, to: to.length ? to : [fallbackRecipient(customer)], replyTo });
+  const sent = await sendQuestionEmail(customer, { ...mail, to: to.length ? to : [fallbackRecipient(customer)], replyTo }, { idempotencyKey: replyEmailKey("team-followup", "question", reply) });
   if (sent === "failed") {
     await sendAlert({ title: "Help follow-up not emailed", details: { Offering: slug, Question: q.id, Where: "the admin inbox has it" } }).catch(() => undefined);
   }
@@ -194,21 +228,22 @@ export async function visitorReplyOnContact(input: {
   siteOrigin: string;
 } & Via): Promise<StudentReplyResult> {
   const { customer, site, message: m } = input;
-  const at = new Date().toISOString();
   const bucket = `site:${site}`;
-  if ((await replyThrottle(customer, "contact", site, m.id, bucket, m.email, at)) === "limit") return "limit";
-  const reply = await record(customer, "contact", { parent: m.id, scope: site, from: "student", message: input.text, at, ...(input.via ? { via: input.via } : {}) }, input.onRecorded);
+  const draft = { parent: m.id, scope: site, from: "student" as const, message: input.text, at: new Date().toISOString(), ...(input.via ? { via: input.via } : {}) };
+  const counted = !reuse(input.existing, draft);
+  if (counted && (await replyThrottle(customer, "contact", site, m.id, bucket, m.email, draft.at)) === "limit") return "limit";
+  const reply = await recordOnce(customer, "contact", draft, input);
   if (!reply) {
-    await releaseQuestionThrottle(bucket, m.email, at);
+    if (counted) await releaseQuestionThrottle(bucket, m.email, draft.at);
     return "error";
   }
-  await markContact(customer, { id: m.id, site, status: "new", at, by: "visitor" });
+  await markContact(customer, { id: m.id, site, status: "new", at: reply.at, by: "visitor" });
 
   const admins = loadAdminsForCustomer(customer);
   const to = input.offering ? helpRecipients(input.offering.help, admins, input.offering.slug, "other") : siteRecipients(admins, site);
   const mail = composeContactFollowUpEmail(m, reply, { title: input.title, siteOrigin: input.siteOrigin });
   const replyTo = threadReplyTo({ customer, kind: "contact", scope: site, id: m.id, audience: "team" }, m.email);
-  const sent = await sendQuestionEmail(customer, { ...mail, to: to.length ? to : [fallbackRecipient(customer)], replyTo });
+  const sent = await sendQuestionEmail(customer, { ...mail, to: to.length ? to : [fallbackRecipient(customer)], replyTo }, { idempotencyKey: replyEmailKey("team-followup", "contact", reply) });
   if (sent === "failed") {
     await sendAlert({ title: "Contact follow-up not emailed", details: { Site: site, Message: m.id, Where: "the admin inbox has it" } }).catch(() => undefined);
   }

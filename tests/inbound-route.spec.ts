@@ -26,6 +26,8 @@ const state = vi.hoisted(() => ({
   received: {} as Record<string, Record<string, unknown>>,
   fetchFails: false,
   sendFails: false,
+  /** Idempotency keys Resend accepted: a repeat sends nothing new. */
+  idemKeys: new Set<string>(),
   /** Resend refuses emails to this address. */
   failTo: null as string | null,
   /** pushLive never returns (the function killed midway). */
@@ -85,12 +87,12 @@ vi.mock("@/lib/content-roots", () => ({
   customerOfOffering: (s: string) => (s === "course" ? "acme" : null),
   customerOfSite: (s: string) => (s === "promo" ? "acme" : null),
 }));
-vi.mock("@/lib/enrollment-writer", () => ({
+vi.mock("@/lib/enrollment-writer", async () => ({
   enrollmentsWritable: () => state.writable,
   countFilesWithPrefix: async () => 0,
   writeReply: async (_c: string, kind: string, r: Record<string, unknown>) => {
     if (state.writeThrows) throw new Error("GitHub refused the record (HTTP 500)");
-    const reply = { ...r, id: "20270303T091500123Z-1" };
+    const reply = { ...r, id: (await import("@/lib/replies")).replyId(String(r.at), 1) };
     state.log.push(`write ${kind}`);
     state.replies.push(reply);
     return reply;
@@ -105,8 +107,9 @@ vi.mock("@/lib/enrollment-writer", () => ({
     if (state.inSource.contact === "throw") throw new Error("GitHub: could not read (HTTP 502)");
     return state.inSource.contact;
   },
-  writeQuestionStatus: async (_c: string, e: Record<string, unknown>) => void state.statuses.push(e),
-  writeContactStatus: async (_c: string, e: Record<string, unknown>) => void state.statuses.push(e),
+  // Create-only by path (the id and the time), like the real writer: a repeat is "exists".
+  writeQuestionStatus: async (_c: string, e: Record<string, unknown>) => statusOnce(e),
+  writeContactStatus: async (_c: string, e: Record<string, unknown>) => statusOnce(e),
 }));
 vi.mock("@/lib/live-store", () => ({
   pushLive: async (list: string) => {
@@ -139,6 +142,12 @@ vi.mock("@/lib/question-throttle", () => ({
   releaseQuestionThrottle: async () => undefined,
 }));
 vi.mock("@/lib/alerts", () => ({ sendAlert: async () => undefined }));
+
+function statusOnce(e: Record<string, unknown>): "created" | "exists" {
+  if (state.statuses.some((x) => x.id === e.id && x.at === e.at)) return "exists";
+  state.statuses.push(e);
+  return "created";
+}
 
 import { POST } from "@/app/api/inbound-email/route";
 import { threadAddress, inboundConfig, type ThreadRef } from "@/lib/inbound-email";
@@ -224,6 +233,7 @@ beforeEach(() => {
     sendFails: false,
     failTo: null,
     hangLive: false,
+    idemKeys: new Set(),
     inSource: { question: null, contact: null },
     sourceReads: [],
   });
@@ -237,7 +247,10 @@ beforeEach(() => {
     if (url === "https://api.resend.com/emails" && init.method === "POST") {
       if (state.sendFails) return new Response("timeout", { status: 500 });
       if (state.failTo && (JSON.parse(String(init.body)) as { to: string[] }).to.includes(state.failTo)) return new Response("error", { status: 500 });
-      state.sent.push(JSON.parse(String(init.body)));
+      const key = (init.headers as Record<string, string>)["Idempotency-Key"];
+      if (key && state.idemKeys.has(key)) return Response.json({ id: "sent-1" });
+      if (key) state.idemKeys.add(key);
+      state.sent.push({ ...JSON.parse(String(init.body)), ...(key ? { idempotencyKey: key } : {}) });
       return Response.json({ id: "sent-1" });
     }
     throw new Error(`unexpected fetch ${url}`);
@@ -554,20 +567,27 @@ describe("a delivery that dies midway (a lease, not a permanent seen marker)", (
     state.hangLive = true;
     void POST(webhook(id)); // never finishes: the function killed after writing the reply
     await vi.waitFor(() => expect(state.replies).toHaveLength(1));
-    expect(state.redis.get(`ap:inbound:handled:${id}`)).toBe("recorded");
+    expect(JSON.parse(String(state.redis.get(`ap:inbound:handled:${id}`)))).toMatchObject({ what: "recorded", reply: { id: state.replies[0]!.id } });
     expect(state.redis.has(`ap:inbound:seen:${id}`)).toBe(false);
+    // Killed before the status and the team's email.
+    expect(state.statuses).toEqual([]);
+    expect(state.sent).toEqual([]);
     state.hangLive = false;
     expect(await post(webhook(id))).toEqual({ status: 503, result: "in progress" });
     state.redis.delete(`ap:inbound:lease:${id}`); // LEASE_SECONDS later
-    expect(await post(webhook(id))).toEqual({ status: 200, result: "added (already, before a retry)" });
+    expect(await post(webhook(id))).toEqual({ status: 200, result: "added (finished after a retry)" });
+    // The rest done once, with the first try's reply: no second reply.
     expect(state.replies).toHaveLength(1);
+    expect(state.statuses).toEqual([expect.objectContaining({ id: QID, status: "new", at: state.replies[0]!.at })]);
+    expect(state.sent).toHaveLength(1);
+    expect(state.sent[0]!.to).toEqual(["course-owner@example.com"]);
     expect(await post(webhook(id))).toEqual({ status: 200, result: "duplicate" });
     expect(state.redis.has(`ap:inbound:lease:${id}`)).toBe(false);
   });
 
   it("a forward already sent isn't sent again on a retry", async () => {
     const id = email({ from: "stranger@example.com", headers: {} });
-    state.redis.set(`ap:inbound:handled:${id}`, "forwarded");
+    state.redis.set(`ap:inbound:handled:${id}`, JSON.stringify({ what: "forwarded" }));
     expect(await post(webhook(id))).toEqual({ status: 200, result: "forwarded (already, before a retry)" });
     expect(state.sent).toEqual([]);
   });
@@ -610,5 +630,43 @@ describe("a customer sending from its own domain", () => {
     expect(state.replies[0]).toMatchObject({ from: "team", by: "course-owner@example.com" });
     // And a student on that domain too.
     expect((await post(webhook(email({}))))).toEqual({ status: 200, result: "added" });
+  });
+});
+
+describe("a team answer to a contact message, killed after the write", () => {
+  it("the retry sends the visitor's email (or the undelivered notice) exactly once", async () => {
+    const id = email({ from: "site-editor@example.com", to: [TEAM_C()], text: "Yes, from $100.", headers: {} });
+    state.hangLive = true;
+    void POST(webhook(id));
+    await vi.waitFor(() => expect(state.replies).toHaveLength(1));
+    state.hangLive = false;
+    state.redis.delete(`ap:inbound:lease:${id}`);
+    expect(await post(webhook(id))).toEqual({ status: 200, result: "added (finished after a retry)" });
+    expect(state.replies).toHaveLength(1);
+    expect(state.statuses).toEqual([expect.objectContaining({ id: CID, status: "answered" })]);
+    expect(state.sent.map((m) => m.to)).toEqual([["visitor@example.com"]]);
+    expect(state.sent[0]!.idempotencyKey).toBe(`contact-reply:contact:promo:${CID}:${state.replies[0]!.id}`);
+  });
+
+  it("killed after the emails went out but before it was marked done: nothing is sent or written twice", async () => {
+    const id = email({ from: "site-editor@example.com", to: [TEAM_C()], text: "Yes, from $100.", headers: {} });
+    state.failTo = "visitor@example.com";
+    expect((await post(webhook(id))).result).toBe("added");
+    expect(state.sent.map((m) => m.to)).toEqual([["site-editor@example.com"]]); // the undelivered notice
+    state.redis.delete(`ap:inbound:seen:${id}`); // as if the run died before finishing
+    expect((await post(webhook(id))).result).toBe("added (finished after a retry)");
+    expect(state.replies).toHaveLength(1);
+    expect(state.statuses).toHaveLength(1);
+    expect(state.sent).toHaveLength(1); // the notice's idempotency key: Resend sends it once
+  });
+
+  it("a forward killed before it was marked done is sent once (idempotency key from the email id)", async () => {
+    const id = email({ from: "stranger@example.com", headers: {} });
+    expect((await post(webhook(id))).result).toMatch(/^forwarded/);
+    state.redis.delete(`ap:inbound:seen:${id}`);
+    state.redis.delete(`ap:inbound:handled:${id}`); // died between the send and the marker
+    expect((await post(webhook(id))).result).toMatch(/^forwarded/);
+    expect(state.sent).toHaveLength(1);
+    expect(state.sent[0]!.idempotencyKey).toBe(`inbound-forward:${id}`);
   });
 });
