@@ -39,28 +39,41 @@ export function personKey(email: string): string {
   return `ap:user:${createHash("sha256").update(normalizeEmail(email)).digest("hex")}`;
 }
 
+export type CasChange = { field: string; expected: string | null; next: string | null };
+export type CasMeta = { email: string; clerkId?: string; updatedAt: string };
+
 /** What this module needs from Redis (strings exactly as stored; a fake in tests). */
 export interface UserStateRedis {
   hmget(key: string, fields: readonly string[]): Promise<(string | null)[]>;
   hmgetMany(keys: readonly string[], fields: readonly string[]): Promise<(string | null)[][]>;
   /**
-   * Sets `field` to `next` only while it still holds `expected` (null: absent). In the same step:
-   * `updatedAt`, `email` if absent, `clerkId` if given, and the key joins PEOPLE_SET. True when set.
+   * Atomically: only while every listed field still holds its `expected` (null: absent), sets each
+   * to its `next` (null: only checked, left as is). In the same step: `updatedAt`, `email` if
+   * absent, `clerkId` if given, and the key joins PEOPLE_SET. True when set.
    */
-  cas(key: string, field: string, expected: string | null, next: string, meta: { email: string; clerkId?: string; updatedAt: string }): Promise<boolean>;
+  cas(key: string, changes: readonly CasChange[], meta: CasMeta): Promise<boolean>;
   smembers(set: string): Promise<string[]>;
 }
 
 export const CAS_SCRIPT = `
-local cur = redis.call('HGET', KEYS[1], ARGV[1])
-if ARGV[2] == '1' then
-  if cur then return 0 end
-elseif cur ~= ARGV[3] then
-  return 0
+local n = tonumber(ARGV[1])
+for i = 0, n - 1 do
+  local b = 2 + i * 4
+  local cur = redis.call('HGET', KEYS[1], ARGV[b])
+  if ARGV[b + 1] == '1' then
+    if cur then return 0 end
+  elseif cur ~= ARGV[b + 2] then
+    return 0
+  end
 end
-redis.call('HSET', KEYS[1], ARGV[1], ARGV[4], 'updatedAt', ARGV[5])
-redis.call('HSETNX', KEYS[1], 'email', ARGV[6])
-if ARGV[7] ~= '' then redis.call('HSET', KEYS[1], 'clerkId', ARGV[7]) end
+for i = 0, n - 1 do
+  local b = 2 + i * 4
+  if ARGV[b + 3] ~= '' then redis.call('HSET', KEYS[1], ARGV[b], ARGV[b + 3]) end
+end
+local m = 2 + n * 4
+redis.call('HSET', KEYS[1], 'updatedAt', ARGV[m])
+redis.call('HSETNX', KEYS[1], 'email', ARGV[m + 1])
+if ARGV[m + 2] ~= '' then redis.call('HSET', KEYS[1], 'clerkId', ARGV[m + 2]) end
 redis.call('SADD', KEYS[2], KEYS[1])
 return 1
 `;
@@ -89,8 +102,16 @@ export function upstashUserState(redis: UpstashLike): UserStateRedis {
       }
       return out;
     },
-    cas: async (key, field, expected, next, meta) =>
-      Number(await redis.eval(CAS_SCRIPT, [key, PEOPLE_SET], [field, expected === null ? "1" : "0", expected ?? "", next, meta.updatedAt, meta.email, meta.clerkId ?? ""])) === 1,
+    cas: async (key, changes, meta) =>
+      Number(
+        await redis.eval(CAS_SCRIPT, [key, PEOPLE_SET], [
+          String(changes.length),
+          ...changes.flatMap((c) => [c.field, c.expected === null ? "1" : "0", c.expected ?? "", c.next ?? ""]),
+          meta.updatedAt,
+          meta.email,
+          meta.clerkId ?? "",
+        ])
+      ) === 1,
     smembers: async (set) => (await redis.smembers(set)).map(String),
   };
 }
@@ -230,7 +251,7 @@ async function updateField(
   store: UserStateRedis,
   key: string,
   person: Person,
-  field: StateField | "migrated",
+  field: StateField,
   update: (current: unknown, raw: string | null) => unknown,
   firstRaw?: string | null
 ): Promise<{ before: unknown; after: unknown; changed: boolean }> {
@@ -242,7 +263,7 @@ async function updateField(
     const nextRaw = JSON.stringify(next === undefined ? null : next);
     if (nextRaw === raw) return { before, after: before, changed: false };
     const meta = { email: person.email, updatedAt: new Date().toISOString(), ...(person.clerkId ? { clerkId: person.clerkId } : {}) };
-    if (await store.cas(key, field, raw, nextRaw, meta)) return { before, after: next === undefined ? null : next, changed: true };
+    if (await store.cas(key, [{ field, expected: raw, next: nextRaw }], meta)) return { before, after: next === undefined ? null : next, changed: true };
     if (attempt > 1) await new Promise((r) => setTimeout(r, 20 + Math.random() * 80 * attempt));
     raw = (await store.hmget(key, [field]))[0] ?? null;
   }
@@ -255,27 +276,40 @@ async function updateField(
  */
 async function ensureMigrated(store: UserStateRedis, key: string, person: Person, migratedRaw: string | null): Promise<boolean> {
   if (person.metadata === undefined || !person.clerkId) return false;
-  const done = parseMigrated(migratedRaw);
-  if (Object.hasOwn(done, person.clerkId)) return false;
+  const clerkId = person.clerkId;
+  if (Object.hasOwn(parseMigrated(migratedRaw), clerkId)) return false;
   const values = fromMeta(person.metadata, STATE_FIELDS);
   // Nothing in Clerk: nothing to copy (and nothing to remember: the check is free on the next read).
   if (!Object.keys(values).length) return false;
-  const other = Object.keys(done).length > 0;
-  let merged = 0;
-  for (const [field, value] of Object.entries(values) as [StateField, unknown][]) {
-    const r = await updateField(store, key, person, field, (cur) => mergeConservative(cur, value, field === "zoomPayments"));
-    if (r.changed) merged++;
+  const fields = Object.keys(values) as StateField[];
+  // One compare-and-set over the copied fields AND `migrated`: a migration that lost a race (another
+  // request migrated, then the person changed something) sees `migrated` changed, re-reads, and
+  // stops, so stale Clerk metadata is never replayed over newer state.
+  for (let attempt = 0; attempt < CAS_TRIES; attempt++) {
+    const raw = await store.hmget(key, [...fields, "migrated"]);
+    const migRaw = raw[fields.length] ?? null;
+    const done = parseMigrated(migRaw);
+    if (Object.hasOwn(done, clerkId)) return false;
+    const changes: CasChange[] = [];
+    let merged = 0;
+    fields.forEach((field, i) => {
+      const cur = raw[i] ?? null;
+      const next = JSON.stringify(mergeConservative(parseJson(cur), values[field], field === "zoomPayments") ?? null);
+      if (next !== cur) merged++;
+      changes.push({ field, expected: cur, next: next !== cur ? next : null });
+    });
+    const entries = Object.entries(done).sort((x, y) => x[1].localeCompare(y[1])).slice(-19);
+    changes.push({ field: "migrated", expected: migRaw, next: JSON.stringify(Object.fromEntries([...entries, [clerkId, new Date().toISOString()]])) });
+    const meta = { email: person.email, updatedAt: new Date().toISOString(), clerkId };
+    if (await store.cas(key, changes, meta)) {
+      // Another Clerk account with the same email migrated before (shouldn't happen within one Clerk
+      // application; another application's account is expected). Logged without the email.
+      if (Object.keys(done).length && merged) console.warn(`[user-state] merged ${merged} field(s) of a second Clerk account into an existing person (nothing overwritten)`);
+      return true;
+    }
+    if (attempt > 1) await new Promise((r) => setTimeout(r, 20 + Math.random() * 80 * attempt));
   }
-  // Another Clerk account with the same email migrated before (shouldn't happen within one Clerk
-  // application; another application's account is expected). Logged without the email.
-  if (other && merged) console.warn(`[user-state] merged ${merged} field(s) of a second Clerk account into an existing person (nothing overwritten)`);
-  await updateField(store, key, person, "migrated", (_cur, raw) => {
-    const m = parseMigrated(raw);
-    if (Object.hasOwn(m, person.clerkId)) return UNCHANGED;
-    const entries = Object.entries(m).sort((a, b) => a[1].localeCompare(b[1])).slice(-19);
-    return Object.fromEntries([...entries, [person.clerkId, new Date().toISOString()]]);
-  });
-  return true;
+  throw new Error("user state migration could not be saved (concurrent updates)");
 }
 
 /** The fields of one person from Redis, migrating their Clerk metadata first when needed. */

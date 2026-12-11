@@ -18,6 +18,8 @@ import {
   upstashUserState,
   userStateStore,
   CAS_SCRIPT,
+  type CasChange,
+  type CasMeta,
   type ClerkLike,
   type UserStateRedis,
 } from "../lib/user-state";
@@ -52,7 +54,7 @@ class FakeRedis implements UserStateRedis {
   async hmgetMany(keys: readonly string[], fields: readonly string[]) {
     return Promise.all(keys.map((k) => this.hmget(k, fields)));
   }
-  async cas(key: string, field: string, expected: string | null, next: string, meta: { email: string; clerkId?: string; updatedAt: string }) {
+  async cas(key: string, changes: readonly CasChange[], meta: CasMeta) {
     if (this.failWrites) throw new Error("redis write refused");
     const hook = this.beforeCas;
     if (hook) {
@@ -61,8 +63,8 @@ class FakeRedis implements UserStateRedis {
     }
     this.casCalls++;
     const m = this.h(key);
-    if ((m.get(field) ?? null) !== expected) return false;
-    m.set(field, next);
+    if (changes.some((c) => (m.get(c.field) ?? null) !== c.expected)) return false;
+    for (const c of changes) if (c.next !== null) m.set(c.field, c.next);
     m.set("updatedAt", meta.updatedAt);
     if (!m.has("email")) m.set("email", meta.email);
     if (meta.clerkId) m.set("clerkId", meta.clerkId);
@@ -158,6 +160,18 @@ describe("user state", () => {
     assert.equal(store.casCalls, calls, "a second read migrates nothing");
   });
 
+  it("a migration that lost the race never replays stale Clerk metadata over a later change", async () => {
+    const meta = { progress: { course: { lesson: 1 } } };
+    const user = clerkUser(A, EMAIL, meta);
+    // Request 2 has read the unmigrated hash; before its write, request 1 migrates and the person unmarks the lesson.
+    store.beforeCas = async () => {
+      await readState(user, ["progress"], { store });
+      await patchState(user, "progress", () => ({ course: { lesson: null } }), { store });
+    };
+    await readState(user, ["progress"], { store });
+    assert.deepEqual(store.field(EMAIL, "progress"), { course: {} });
+  });
+
   it("migration never overwrites what Redis already has; a second account with the same email is merged conservatively", async () => {
     // Redis already has newer progress (written after an earlier migration).
     await patchState(clerkUser(A, EMAIL), "progress", () => ({ c1: { p9: 1 } }), { store });
@@ -227,7 +241,7 @@ describe("user state", () => {
     const user = clerkUser(A, EMAIL);
     let n = 0;
     const collide = async () => {
-      await store.cas(personKey(EMAIL), "progress", (await store.hmget(personKey(EMAIL), ["progress"]))[0], JSON.stringify({ n: n++ }), { email: EMAIL, updatedAt: "t" });
+      await store.cas(personKey(EMAIL), [{ field: "progress", expected: (await store.hmget(personKey(EMAIL), ["progress"]))[0] ?? null, next: JSON.stringify({ n: n++ }) }], { email: EMAIL, updatedAt: "t" });
       store.beforeCas = collide;
     };
     store.beforeCas = collide;
@@ -277,8 +291,8 @@ describe("Upstash adapter", () => {
     const a = upstashUserState(fake as unknown as Parameters<typeof upstashUserState>[0]);
     assert.deepEqual(await a.hmget("k", ["progress", "migrated"]), ['{"c":{"p":1}}', null]);
     assert.deepEqual(await a.hmgetMany(["k1", "k2"], ["email"]), [[null], [null]]);
-    assert.equal(await a.cas("k", "progress", null, "{}", { email: EMAIL, updatedAt: "t" }), true);
-    assert.deepEqual(evals, [{ script: CAS_SCRIPT, keys: ["k", PEOPLE_SET], args: ["progress", "1", "", "{}", "t", EMAIL, ""] }]);
+    assert.equal(await a.cas("k", [{ field: "progress", expected: null, next: "{}" }, { field: "migrated", expected: "{}", next: null }], { email: EMAIL, updatedAt: "t" }), true);
+    assert.deepEqual(evals, [{ script: CAS_SCRIPT, keys: ["k", PEOPLE_SET], args: ["2", "progress", "1", "", "{}", "migrated", "0", "{}", "", "t", EMAIL, ""] }]);
     assert.deepEqual(await a.smembers(PEOPLE_SET), ["ap:user:x"]);
   });
 });
