@@ -16,7 +16,7 @@
 import yaml from "yaml";
 import { isStrictEmail } from "@/lib/email-address";
 import { isQuestionId, MAX_MESSAGE, TOPIC_LABEL, type Question } from "@/lib/questions";
-import type { ContactMessage } from "@/lib/contact";
+import { contactAdminUrl, type ContactMessage } from "@/lib/contact";
 import { isSafeSlug } from "@/lib/slug";
 
 export const QUESTION_REPLIES_DIR = "config/question-replies";
@@ -220,13 +220,14 @@ export function composeStudentReplyEmail(
  * their reply, with a link to the conversation in the admin.
  */
 export function composeContactFollowUpEmail(
-  m: Pick<ContactMessage, "id" | "site" | "email" | "name" | "verified">,
+  m: Pick<ContactMessage, "id" | "site" | "offering" | "email" | "name" | "verified">,
   reply: Pick<Reply, "message">,
   ctx: { title: string; siteOrigin: string }
 ): { subject: string; text: string; html: string } {
   const firstLine = reply.message.split("\n")[0]!.slice(0, 60);
   const subject = `[${ctx.title}] Contact follow-up: ${firstLine}${reply.message.length > firstLine.length ? "…" : ""}`;
-  const thread = `${ctx.siteOrigin}/admin/sites/${m.site}/messages#c-${m.id}`;
+  // The course's Questions page for a message about a course (its Help recipients get this email).
+  const thread = contactAdminUrl(ctx.siteOrigin, m);
   const head = [
     `From: ${m.name ? `${m.name} <${m.email}>` : m.email}`,
     m.verified ? "Email: verified (signed in)" : "Email: typed by the visitor, not verified",

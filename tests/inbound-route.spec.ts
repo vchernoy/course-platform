@@ -401,7 +401,7 @@ describe("contact messages", () => {
     const mail = state.sent[0]!;
     expect(mail.to).toEqual(["site-owner@example.com"]);
     expect(mail.reply_to).toBe(TEAM_C());
-    expect(String(mail.text)).toContain(`/admin/sites/promo/messages#c-${CID}`);
+    expect(String(mail.text)).toContain(`/admin/sites/promo/messages?show=all#c-${CID}`);
   });
 
   it("the site's team answers by email: the visitor gets the reply itself, reply-to the thread", async () => {
@@ -518,5 +518,17 @@ describe("the daily email budget (lib/email-budget.ts)", () => {
     vi.stubEnv("RESEND_DAILY_LIMIT", "none");
     expect((await post(webhook(id))).result).toMatch(/^forwarded: sender/);
     expect(state.sent.at(-1)!.to).toEqual(["support@example.com"]);
+  });
+});
+
+describe("a visitor's follow-up on a message about a course", () => {
+  it("goes to the course's Help recipients with a link to the course's Questions page, not the site inbox", async () => {
+    state.contacts = [{ ...state.contacts[0], offering: "course" }];
+    const id = email({ from: "visitor@example.com", to: [STUDENT_C()], text: "And the price?", headers: {} });
+    expect((await post(webhook(id))).result).toBe("added");
+    const mail = state.sent[0]!;
+    expect(mail.to).toEqual(["course-owner@example.com"]);
+    expect(String(mail.text)).toContain(`https://site.example/admin/offerings/course/questions?show=all#c-${CID}`);
+    expect(String(mail.text) + String(mail.html)).not.toContain("/admin/sites/");
   });
 });
