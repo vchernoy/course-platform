@@ -4,6 +4,7 @@ import { ReplyThread } from "@/components/admin/ReplyThread";
 import type { ContactWithStatus } from "@/lib/contact";
 import { setContactStatusAction } from "@/lib/contact-actions";
 import { QUESTION_STATUSES, type QuestionStatus } from "@/lib/questions";
+import { inboundConfig } from "@/lib/inbound-email";
 import type { Reply } from "@/lib/replies";
 import { replyToContactAction, resendContactReplyAction, type ReplyState } from "@/lib/reply-actions";
 
@@ -31,6 +32,8 @@ export function ContactMessageList({
   replies?: ReadonlyMap<string, readonly Reply[]>;
   result?: { to: string; state: ReplyState };
 }) {
+  // With replies by email set up (lib/inbound-email.ts), the visitor's answer comes back here.
+  const repliesLand = inboundConfig() ? "if they answer it, their reply shows up here." : "replies to it come to your support address.";
   return (
     <ul className="mt-6 space-y-4" data-admin-contact-messages>
       {messages.map((m) => (
@@ -61,7 +64,7 @@ export function ContactMessageList({
             action={replyToContactAction}
             resend={resendContactReplyAction}
             hidden={{ site: m.site, ...(offering ? { offering } : {}), id: m.id }}
-            note={`Sent by email to ${m.email}${m.verified ? "" : " (typed by the visitor, not verified)"}; replies to it come to your support address.`}
+            note={`Sent by email to ${m.email}${m.verified ? "" : " (typed by the visitor, not verified)"}; ${repliesLand}`}
             result={result?.to === m.id ? result.state : undefined}
             to={m.email}
           />

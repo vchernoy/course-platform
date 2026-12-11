@@ -37,3 +37,17 @@ describe("mailto links from stored addresses", () => {
     expect(renderToStaticMarkup(<MailtoLink email="pat@example.com" subject="Re: a&b" />)).toContain('href="mailto:pat@example.com?subject=Re%3A%20a%26b"');
   });
 });
+
+describe("where a visitor's answer lands (the note under the reply box)", () => {
+  it("with replies by email set up: back in the admin; otherwise the support address", () => {
+    const html = () => renderToStaticMarkup(<ContactMessageList messages={[msg("pat@example.com")]} />);
+    vi.stubEnv("INBOUND_EMAIL_DOMAIN", "");
+    expect(html()).toContain("replies to it come to your support address");
+    vi.stubEnv("INBOUND_EMAIL_DOMAIN", "in.example.com");
+    vi.stubEnv("RESEND_WEBHOOK_SECRET", "whsec_dGVzdA==");
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    vi.stubEnv("REFERRAL_SECRET", "test-secret");
+    expect(html()).toContain("their reply shows up here");
+    vi.unstubAllEnvs();
+  });
+});
