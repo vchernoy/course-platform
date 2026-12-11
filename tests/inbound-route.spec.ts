@@ -299,6 +299,18 @@ describe("a student's reply to the notification", () => {
     expect(mail.reply_to).toBe(TEAM_Q());
   });
 
+  it("a new buyer whose enrollment isn't deployed yet: a recent question waits (retry), an old one is refused", async () => {
+    // new@example.com has no deployed access (the post-payment grant is a browser cookie).
+    state.questions = [{ ...state.questions[0], email: "new@example.com", at: new Date(Date.now() - 3600_000).toISOString() }];
+    const r = await post(webhook(email({ from: "new@example.com" })));
+    expect(r.status).toBeGreaterThanOrEqual(500);
+    expect(state.replies).toHaveLength(0);
+    expect(state.sent).toHaveLength(0);
+    state.questions = [{ ...state.questions[0], at: new Date(Date.now() - 3 * 86400_000).toISOString() }];
+    expect((await post(webhook(email({ from: "new@example.com" })))).result).toMatch(/^forwarded: access/);
+    expect(state.replies).toHaveLength(0);
+  });
+
   it("is idempotent on the email id", async () => {
     const id = email({});
     expect((await post(webhook(id))).result).toBe("added");

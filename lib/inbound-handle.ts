@@ -350,7 +350,10 @@ export function findThread(email: Pick<ReceivedEmail, "to" | "cc" | "bcc" | "rec
   return null;
 }
 
-export type HandleDeps = { config: InboundConfig; store: InboundStore | null; fetch?: Fetch; siteOrigin: string; env?: Env };
+export type HandleDeps = { config: InboundConfig; store: InboundStore | null; fetch?: Fetch; siteOrigin: string; env?: Env; now?: () => number };
+
+/** How long after a question a reply from someone without deployed access waits for the deploy. */
+const NEW_BUYER_GRACE_MS = 24 * 3600 * 1000;
 
 /** One verified webhook event (parsed JSON). */
 export async function handleInboundEvent(event: unknown, deps: HandleDeps): Promise<InboundOutcome> {
@@ -475,7 +478,14 @@ async function onQuestion(ref: ThreadRef, from: string, raw: string, deps: Handl
   }
   if (normalizeEmail(q.email) !== from) return "sender";
   // Like the Help page: only while they may open the course (its team always may).
-  if (!canEditOffering(from, ref.scope) && !(offeringOpenNow(ref.scope) && canAccessOffering(from, ref.scope))) return "access";
+  if (!canEditOffering(from, ref.scope) && !(offeringOpenNow(ref.scope) && canAccessOffering(from, ref.scope))) {
+    // A new buyer may ask on the Help page before their enrollment is deployed (the post-payment
+    // grant is a browser cookie, which an email doesn't carry). For a recent question, wait for the
+    // deploy: a retryable answer makes Resend deliver it again later.
+    const askedAgo = (deps.now?.() ?? Date.now()) - Date.parse(q.at);
+    if (offeringOpenNow(ref.scope) && askedAgo >= 0 && askedAgo < NEW_BUYER_GRACE_MS) return "retry";
+    return "access";
+  }
   if (q.status === "closed") return "closed";
   const cleaned = cleanMessage(raw);
   if ("error" in cleaned) return cleaned.error;
