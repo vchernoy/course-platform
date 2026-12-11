@@ -160,6 +160,22 @@
 :root[data-active-style="chalkboard"] .lesson-mdx a {
   color: #ffd479;
 }
+/* <Button> on site pages (components/mdx/ButtonLink.tsx): a label readable on its fill in every
+   theme, never underlined. Specific enough to beat the theme link colors above. */
+:root .lesson-mdx a.ap-button {
+  text-decoration-line: none;
+}
+:root .lesson-mdx a.ap-button-primary,
+:root[data-active-style] .lesson-mdx a.ap-button-primary {
+  color: #fff;
+}
+:root[data-active-style="chalkboard"] .lesson-mdx a.ap-button-primary {
+  color: #1b2b23;
+}
+:root .lesson-mdx a.ap-button-secondary,
+:root[data-active-style] .lesson-mdx a.ap-button-secondary {
+  color: var(--color-zinc-900);
+}
 :root[data-active-style="notebook"] :is(code, pre) {
   background-color: #efe9d6;
   color: #22304d;

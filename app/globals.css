@@ -40,28 +40,6 @@
     border-radius: 2px;
   }
 
-  /* <Button> on site pages (components/mdx/ButtonLink.tsx): not styled like a text link. */
-  .lesson-mdx a.ap-button {
-    text-decoration-line: none;
-  }
-  .lesson-mdx a.ap-button-primary {
-    color: #fff;
-    background-color: var(--color-zinc-900);
-  }
-  .lesson-mdx a.ap-button-primary:hover {
-    color: #fff;
-    background-color: var(--color-zinc-800);
-  }
-  .lesson-mdx a.ap-button-secondary {
-    color: var(--color-zinc-900);
-    background-color: #fff;
-    box-shadow: inset 0 0 0 1px var(--color-zinc-300);
-  }
-  .lesson-mdx a.ap-button-secondary:hover {
-    color: var(--color-zinc-900);
-    background-color: var(--color-zinc-50);
-  }
-
   /* Permalink from rehype-autolink-headings (h2/h3 only); icon lives in .icon-link */
   .lesson-mdx h2:hover .heading-permalink,
   .lesson-mdx h3:hover .heading-permalink {

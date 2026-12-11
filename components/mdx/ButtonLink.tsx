@@ -22,8 +22,11 @@ export function Button({ href, secondary, children }: { href?: unknown; secondar
   const target = safeButtonHref(href);
   if (!target) return <span>{children}</span>;
   const outlined = secondary === true || secondary === "" || secondary === "true";
-  // Colors in app/globals.css (.ap-button): page links (.lesson-mdx a) would win over utility classes.
-  const cls = `ap-button ${outlined ? "ap-button-secondary" : "ap-button-primary"} inline-flex justify-center rounded-lg px-5 py-2.5 text-sm font-medium`;
+  // Backgrounds use the classes the page themes already remap (app/styles.css); the label color and
+  // underline are set there per theme, since page links (.lesson-mdx a) would win over utilities.
+  const cls = outlined
+    ? "ap-button ap-button-secondary inline-flex justify-center rounded-lg bg-white px-5 py-2.5 text-sm font-medium ring-1 ring-zinc-300 hover:bg-zinc-50"
+    : "ap-button ap-button-primary inline-flex justify-center rounded-lg bg-zinc-900 px-5 py-2.5 text-sm font-medium hover:bg-zinc-800";
   const external = target.startsWith("https://");
   return (
     <a href={target} className={cls} {...(external ? { rel: "noopener" } : {})}>
