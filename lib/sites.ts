@@ -1,4 +1,5 @@
 import fs from "fs";
+import { MESSENGER_ERROR, parseMessengerLink } from "@/lib/messenger";
 import path from "path";
 import yaml from "yaml";
 import { listCollectionSlugs, readContentFile, siteDir } from "@/lib/content-roots";
@@ -53,6 +54,8 @@ export type SiteMeta = {
   access?: SiteAccess;
   /** The pages' language (`lang` of the page text); default English. Optional notes are in the other one. */
   language?: "en" | "ru";
+  /** A Messenger link (https://m.me/…) shown under the site's contact forms (lib/messenger.ts). */
+  messenger?: string;
 };
 
 
@@ -160,6 +163,11 @@ export function validateSiteContent(raw: unknown): SiteMeta {
   if (o.language !== undefined) {
     if (o.language !== "en" && o.language !== "ru") throw new Error(prefix('"language" must be "en" or "ru"'));
     out.language = o.language;
+  }
+  if (o.messenger !== undefined) {
+    const link = parseMessengerLink(o.messenger);
+    if (!link) throw new Error(prefix(MESSENGER_ERROR));
+    out.messenger = link;
   }
 
   Object.assign(out, parseReleaseFields(o, "", "site.yaml"));
