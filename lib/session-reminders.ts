@@ -8,11 +8,13 @@
  * (emails get forwarded): students sign in to see it there, next to "Add to calendar".
  */
 import { createHash } from "crypto";
+import { sendViaResend, type BudgetStore } from "@/lib/email-budget";
 import { releaseState, type ReleaseFields } from "@/lib/offering-release";
 import { SESSION_ZONES, sessionDate, sessionTimeRange, type LiveSession } from "@/lib/live-sessions";
 import { normalizeEmail, studentAllowsOffering, todayUtc, type StudentsConfig } from "@/lib/students";
 
 type Fetch = typeof fetch;
+type Env = Record<string, string | undefined>;
 
 export const WINDOW_START_MS = 12 * 3600_000;
 export const WINDOW_END_MS = 36 * 3600_000;
@@ -105,38 +107,43 @@ export function composeReminder(r: PlannedReminder, siteOrigin: string): { subje
  * each, paced under Resend's rate limit. Each request's idempotency key is a hash of exactly that
  * email, so a rerun within 24 h skips everyone already sent, still reaches people enrolled since, and
  * sends anew only when the email itself changed (e.g. its lesson link). Stops at `deadlineMs` (the
- * function's time limit) and counts the rest as `skipped`, so the caller can alert. Returns how many
+ * function's time limit) and counts the rest as `skipped`, so the caller can alert. Reminders are
+ * "normal" priority in the daily email budget (lib/email-budget.ts): once the budget says no, the
+ * rest are counted as `budget` and not tried (the count only grows during the day). Returns how many
  * Resend accepted. Never throws; logs no addresses.
  */
 export async function sendReminder(
   r: PlannedReminder,
   recipients: readonly string[],
   sender: { from: string; replyTo: string },
-  opts: { apiKey: string; siteOrigin: string; fetch?: Fetch; pauseMs?: number; deadlineMs?: number; now?: () => number }
-): Promise<{ sent: number; failed: number; skipped: number }> {
+  opts: { apiKey: string; siteOrigin: string; fetch?: Fetch; pauseMs?: number; deadlineMs?: number; now?: () => number; env?: Env; store?: BudgetStore | null }
+): Promise<{ sent: number; failed: number; skipped: number; budget: number }> {
   const mail = composeReminder(r, opts.siteOrigin);
   const pause = opts.pauseMs ?? PAUSE_MS;
   let sent = 0;
   let failed = 0;
   const now = opts.now ?? Date.now;
   for (const [i, to] of recipients.entries()) {
-    if (opts.deadlineMs !== undefined && now() + pause >= opts.deadlineMs) return { sent, failed, skipped: recipients.length - i };
+    if (opts.deadlineMs !== undefined && now() + pause >= opts.deadlineMs) return { sent, failed, skipped: recipients.length - i, budget: 0 };
     if (i > 0 && pause > 0) await new Promise((res) => setTimeout(res, pause));
-    const body = JSON.stringify({ from: sender.from, to: [to], reply_to: sender.replyTo, subject: mail.subject, text: mail.text, html: mail.html });
+    const payload = { from: sender.from, to: [to], reply_to: sender.replyTo, subject: mail.subject, text: mail.text, html: mail.html };
+    const body = JSON.stringify(payload);
     const timeout = Math.max(1, Math.min(REQUEST_TIMEOUT_MS, opts.deadlineMs === undefined ? REQUEST_TIMEOUT_MS : opts.deadlineMs - now()));
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeout);
     try {
-      const res = await (opts.fetch ?? fetch)("https://api.resend.com/emails", {
-        method: "POST",
+      const res = await sendViaResend(payload, {
+        apiKey: opts.apiKey,
+        priority: "normal",
+        env: opts.env,
+        fetch: opts.fetch,
+        store: opts.store,
+        now,
         signal: ctrl.signal,
-        headers: {
-          authorization: `Bearer ${opts.apiKey}`,
-          "content-type": "application/json",
-          "idempotency-key": `reminder-${createHash("sha256").update(body).digest("hex").slice(0, 40)}`,
-        },
-        body,
+        headers: { "idempotency-key": `reminder-${createHash("sha256").update(body).digest("hex").slice(0, 40)}` },
+        label: "reminders",
       });
+      if (res === "skipped-budget") return { sent, failed, skipped: 0, budget: recipients.length - i };
       if (res.ok) sent++;
       else {
         failed++;
@@ -149,5 +156,5 @@ export async function sendReminder(
       clearTimeout(timer);
     }
   }
-  return { sent, failed, skipped: 0 };
+  return { sent, failed, skipped: 0, budget: 0 };
 }

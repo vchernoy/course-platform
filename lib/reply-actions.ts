@@ -83,7 +83,7 @@ export async function replyToQuestionAction(formData: FormData): Promise<void> {
   // Always recorded: the status shown here may be a stale snapshot (no Redis), and the newest event wins.
   await markQuestion(customer, { id, offering: slug, status: "answered", at, by: email });
   const mail = composeReplyNotification({ offering: slug, offeringTitle, questionId: id, siteOrigin: await requestOrigin() });
-  const sent = await sendQuestionEmail(customer, { ...mail, to: [q.email], replyTo: welcomeSender(customer).replyTo });
+  const sent = await sendQuestionEmail(customer, { ...mail, to: [q.email], replyTo: welcomeSender(customer).replyTo }, { priority: "essential" });
   done(sent === "sent" ? "sent" : sent === "disabled" ? "nomail" : "unsent");
 }
 
@@ -129,7 +129,7 @@ export async function replyToContactAction(formData: FormData): Promise<void> {
     }
   }
   const mail = composeContactReplyEmail(message, reply, { title });
-  const sent = await sendQuestionEmail(customer, { ...mail, to: [message.email], replyTo: welcomeSender(customer).replyTo });
+  const sent = await sendQuestionEmail(customer, { ...mail, to: [message.email], replyTo: welcomeSender(customer).replyTo }, { priority: "essential" });
   done(sent === "sent" ? "sent" : sent === "disabled" ? "nomail" : "unsent");
 }
 

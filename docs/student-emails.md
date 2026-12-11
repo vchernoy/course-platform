@@ -59,3 +59,46 @@ Setup, once, in Vercel (Production):
 
 If sending fails, you get an alert ([alerts.md](alerts.md)). Vercel → project → **Schedules** →
 `session-reminders` shows the runs, and **Run Schedule** runs it by hand.
+
+## Daily email budget (Resend Free: 100 a day)
+
+Resend Free allows **100 emails a day**. Each To/CC/BCC recipient counts as one email, and received
+(inbound) emails count too. Over the limit Resend refuses the email; nothing is queued. So every email
+the platform sends (welcome, reminders, Help and contact notifications and replies, email alerts) goes
+through one counter (`lib/email-budget.ts`) that keeps the last emails of the day for what matters most.
+
+The day is assumed to be the **UTC** day (00:00–24:00 UTC), as Resend's dashboard shows it.
+
+| Priority | Emails | Sent while today's count (after it) stays within |
+|---|---|---|
+| essential | welcome email (payment, credit, household, access given by hand); replies to students and visitors (reply notification, contact reply); the budget alert itself | the limit (100) |
+| normal | live session reminders to students | limit − 10 (90) |
+| low | team notifications (new Help question, student follow-up, new contact message), other email alerts, anything else | the warn level (80) |
+
+With the defaults: below 80 everything goes; from 80 to 89 low-priority emails are skipped; from 90
+to 99 only essential ones go; at 100 nothing is sent (Resend would refuse). An email to several
+people goes only if all of them fit. A skipped email is logged with counts only (no addresses) and
+the data is still stored: Help questions and contact messages are in the admin inbox as always (no
+"not emailed" alert for each skip: those skips are expected), a reply shows "not emailed", reminders
+not sent are counted in the run's log.
+
+Alerts (Slack and email, [alerts.md](alerts.md)), once each per day: when the count reaches the warn
+level ("Resend: N of L emails sent today (UTC). Low-priority emails (team notifications) are now
+skipped; upgrade Resend to Pro to lift the daily limit."), and when the limit is reached or Resend
+answers that the daily quota is used up (HTTP 429). After such an answer every email is skipped for
+the rest of the UTC day. Admin home shows "Emails today (UTC): N of L", amber from the warn level.
+
+The count is kept in Upstash Redis (the same `KV_REST_API_URL` / `KV_REST_API_TOKEN` as referral
+stats), key `ap:mail:<yyyymmdd>`, counting only emails Resend accepted; keys expire after 3 days.
+Without Redis, or while Redis fails, each server instance counts on its own (best effort: Vercel runs
+several, so it under-counts); a Redis error never stops an email.
+A rerun of the reminders job doesn't use the budget twice: a send whose idempotency key Resend
+already accepted (remembered 26 h, hashed, in `ap:mail:idem:*`) is a replay, not a new email, so it
+is neither counted nor skipped, and the rerun still reaches people not sent yet.
+
+| Variable | Default | |
+|---|---|---|
+| `RESEND_DAILY_LIMIT` | `100` | Emails a day. `0` or `none`: no limit (e.g. on Resend Pro); nothing is skipped, the count is still shown. |
+| `RESEND_WARN_AT` | `80` (80% of the limit) | From this count low-priority emails are skipped and the owner is alerted. |
+
+To lift the limit, upgrade Resend to Pro and set `RESEND_DAILY_LIMIT=none`.

@@ -16,6 +16,7 @@ import path from "node:path";
 import { PLATFORM_DOMAIN, PLATFORM_NAME, PLATFORM_SUPPORT_EMAIL } from "@/lib/brand";
 import { containedFileRealPath, offeringDir } from "@/lib/content-roots";
 import type { EnrollmentRecord } from "@/lib/enrollment-records";
+import { sendViaResend, type BudgetStore } from "@/lib/email-budget";
 import { nextSession, SESSION_ZONES, sessionDate, sessionTimeRange, type LiveSession } from "@/lib/live-sessions";
 
 type Env = Record<string, string | undefined>;
@@ -107,12 +108,15 @@ export function composeWelcomeEmail(input: WelcomeInput): { subject: string; tex
   return { subject: `You're enrolled: ${input.offeringTitle}`, text, html };
 }
 
-/** Sends the welcome email; "disabled" without a Resend key. Errors are logged without the address. */
+/**
+ * Sends the welcome email; "disabled" without a Resend key, "skipped-budget" when the day's Resend
+ * limit is reached (lib/email-budget.ts; welcome emails are "essential"). Errors are logged without the address.
+ */
 export async function sendWelcomeEmail(
   customer: string,
   input: WelcomeInput,
-  opts: { env?: Env; fetch?: Fetch } = {}
-): Promise<"sent" | "disabled" | "failed"> {
+  opts: { env?: Env; fetch?: Fetch; store?: BudgetStore | null } = {}
+): Promise<"sent" | "disabled" | "failed" | "skipped-budget"> {
   const env = opts.env ?? process.env;
   const key = env.RESEND_API_KEY?.trim();
   if (!key) return "disabled";
@@ -121,12 +125,11 @@ export async function sendWelcomeEmail(
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 8000);
   try {
-    const res = await (opts.fetch ?? fetch)("https://api.resend.com/emails", {
-      method: "POST",
-      signal: ctrl.signal,
-      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-      body: JSON.stringify({ from, to: [input.record.email], reply_to: replyTo, subject: mail.subject, text: mail.text, html: mail.html }),
-    });
+    const res = await sendViaResend(
+      { from, to: [input.record.email], reply_to: replyTo, subject: mail.subject, text: mail.text, html: mail.html },
+      { apiKey: key, priority: "essential", env, fetch: opts.fetch, store: opts.store, signal: ctrl.signal, label: "welcome" }
+    );
+    if (res === "skipped-budget") return res;
     if (res.ok) return "sent";
     console.error(`[welcome] ${input.record.offering}: Resend answered HTTP ${res.status}`);
     return "failed";
