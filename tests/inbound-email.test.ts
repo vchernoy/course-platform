@@ -9,7 +9,8 @@ import {
   autoReplyReason,
   htmlToText,
   inboundConfig,
-  isOwnDomain,
+  isPlatformSender,
+  platformSenderAddresses,
   normalizeHeaders,
   parseAddress,
   replyBody,
@@ -162,11 +163,21 @@ describe("senders", () => {
     assert.equal(parseAddress(undefined), null);
   });
 
-  it("our own domains, subdomains too; not a lookalike", () => {
-    assert.ok(isOwnDomain("hello@send.example.com", ["send.example.com"]));
-    assert.ok(isOwnDomain("Team <x@in.send.example.com>", ["send.example.com"]));
-    assert.equal(isOwnDomain("pat@notsend.example.com", ["send.example.com"]), false);
-    assert.equal(isOwnDomain("pat@example.com", ["send.example.com"]), false);
+  it("loop protection: the platform's own sending addresses and the inbound domain, not the whole sending domain", () => {
+    const env = { EMAIL_FROM_ACME: "Acme Courses <hello@acme.example.com>", EMAIL_FROM_OTHER: "news@other.example.com", ALERTS_EMAIL_FROM: "Alerts <alerts@ops.example.com>" };
+    assert.deepEqual(
+      [...platformSenderAddresses(env)].sort(),
+      ["alerts@activepress.app", "alerts@ops.example.com", "hello@acme.example.com", "hello@activepress.app", "news@other.example.com"]
+    );
+    for (const from of ["hello@acme.example.com", "Acme <HELLO@acme.example.com>", "news@other.example.com", "alerts@ops.example.com", "hello@activepress.app", "alerts@activepress.app"]) {
+      assert.ok(isPlatformSender(from, "in.example.com", env), from);
+    }
+    assert.ok(isPlatformSender("reply+abc@in.example.com", "in.example.com", env));
+    assert.ok(isPlatformSender("x@sub.in.example.com", "in.example.com", env));
+    // The customer's team and students on the same domain are people, not loops.
+    for (const from of ["teacher@acme.example.com", "pat@acme.example.com", "support@activepress.app", "pat@notin.example.com", "not an address"]) {
+      assert.equal(isPlatformSender(from, "in.example.com", env), false, from);
+    }
   });
 });
 

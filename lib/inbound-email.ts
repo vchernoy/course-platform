@@ -24,6 +24,7 @@
  */
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { isStrictEmail } from "@/lib/email-address";
+import { PLATFORM_DOMAIN } from "@/lib/brand";
 import { isQuestionId } from "@/lib/questions";
 import { referralSecret } from "@/lib/referral-attribution";
 import { isSafeSlug } from "@/lib/slug";
@@ -273,11 +274,33 @@ export function addressDomain(raw: string): string | null {
   return m ? m[1]!.toLowerCase() : null;
 }
 
-/** True when `from` is on one of our own domains (the sending domain or the inbound one), subdomains too. */
-export function isOwnDomain(from: string, ownDomains: readonly string[]): boolean {
-  const d = addressDomain(from);
-  if (!d) return false;
-  return ownDomains.some((o) => o && (d === o || d.endsWith(`.${o}`)));
+/**
+ * The addresses the platform itself sends from: every `EMAIL_FROM_<CUSTOMER>` (lib/welcome-email.ts),
+ * the default sender hello@<platform domain>, and the alerts sender (`ALERTS_EMAIL_FROM`, default
+ * alerts@<platform domain>, lib/alerts.ts). Lowercased.
+ */
+export function platformSenderAddresses(env: Env = process.env): Set<string> {
+  const out = new Set<string>([`hello@${PLATFORM_DOMAIN}`, `alerts@${PLATFORM_DOMAIN}`]);
+  for (const [k, v] of Object.entries(env)) {
+    if (!v || !(k.startsWith("EMAIL_FROM_") || k === "ALERTS_EMAIL_FROM")) continue;
+    const a = parseAddress(v);
+    if (a) out.add(a);
+  }
+  return out;
+}
+
+/**
+ * Loop protection: true for an email from one of the platform's own sending addresses, or from any
+ * address on the inbound domain (reply+ addresses included). Not the whole sending domain: a
+ * customer may send from its own domain (EMAIL_FROM_ACME=hello@acme.example) while its team and
+ * students write from other mailboxes there. Machine-made emails are caught by autoReplyReason.
+ */
+export function isPlatformSender(from: string, inboundDomain: string, env: Env = process.env): boolean {
+  const a = parseAddress(from);
+  if (!a) return false;
+  const d = a.slice(a.lastIndexOf("@") + 1);
+  const inbound = inboundDomain.toLowerCase();
+  return d === inbound || d.endsWith(`.${inbound}`) || platformSenderAddresses(env).has(a);
 }
 
 // ---------------------------------------------------------------------------------------------

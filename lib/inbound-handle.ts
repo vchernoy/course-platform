@@ -3,9 +3,9 @@
  * (app/api/inbound-email/route.ts). The event holds metadata only, so the email's text and headers
  * are fetched with the Received emails API (GET /emails/receiving/<id>, RESEND_API_KEY). Then:
  *
- * 1. once per email id (Redis SET NX, 7 days; given back when the email is to be tried again);
- * 2. dropped without a trace in any thread: auto-replies and bounces, emails from our own domains
- *    (loops), emails to no reply address of ours or with a token that doesn't verify;
+ * 1. once per email id (a lease while handled, a 7-day marker once done; see claim);
+ * 2. dropped without a trace in any thread: auto-replies and bounces, emails from the platform's own
+ *    sending addresses or the inbound domain (loops), emails to no reply address of ours or with a token that doesn't verify;
  * 3. the conversation is loaded, and the sender checked: the From address must pass DKIM or DMARC,
  *    and be the asker (Help question) or the visitor (contact message) for an email that went to
  *    them, or an admin who may answer that question or message for an email that went to the team;
@@ -29,9 +29,8 @@ import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
 import { recordEmailUsage } from "@/lib/email-budget";
 import { contactMessageInSource, enrollmentsWritable, questionInSource } from "@/lib/enrollment-writer";
 import {
-  addressDomain,
   autoReplyReason,
-  isOwnDomain,
+  isPlatformSender,
   normalizeHeaders,
   parseAddress,
   replyBody,
@@ -340,16 +339,6 @@ export function findThread(email: Pick<ReceivedEmail, "to" | "cc" | "bcc" | "rec
   return null;
 }
 
-/** Our own domains: the customer's sending address's and the inbound one. */
-function ownDomains(customer: string | null, config: InboundConfig, env: Env): string[] {
-  const out = [config.domain];
-  for (const c of customer ? [customer] : []) {
-    const d = addressDomain(welcomeSender(c, env).from);
-    if (d) out.push(d);
-  }
-  return out;
-}
-
 export type HandleDeps = { config: InboundConfig; store: InboundStore | null; fetch?: Fetch; siteOrigin: string; env?: Env };
 
 /** One verified webhook event (parsed JSON). */
@@ -393,7 +382,8 @@ async function processEmail(id: string, deps: HandleDeps, env: Env, mark: (what:
   if (auto) return { status: 200, result: `dropped: auto (${auto})` };
 
   const ref = findThread(email, config);
-  if (isOwnDomain(from, ownDomains(ref?.customer ?? null, config, env))) return { status: 200, result: "dropped: own domain" };
+  // Loop protection: our own senders and the inbound domain only, not everyone on the sending domain.
+  if (isPlatformSender(from, config.domain, env)) return { status: 200, result: "dropped: own sender" };
   if (!ref) return { status: 200, result: "dropped: no thread" };
 
   const { full, reply } = replyBody(email);

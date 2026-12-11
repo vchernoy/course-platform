@@ -368,7 +368,8 @@ describe("a student's reply to the notification", () => {
   it("auto-replies, our own domain, and emails to no thread of ours are dropped without a forward", async () => {
     expect((await post(webhook(email({ headers: { "auto-submitted": "auto-replied" } })))).result).toBe("dropped: auto (auto-submitted)");
     expect((await post(webhook(email({ subject: "Out of office: back Monday" })))).result).toBe("dropped: auto (subject)");
-    expect((await post(webhook(email({ from: "hello@send.example.com" })))).result).toBe("dropped: own domain");
+    expect((await post(webhook(email({ from: "hello@send.example.com" })))).result).toBe("dropped: own sender");
+    expect((await post(webhook(email({ from: "reply+abc@in.example.com" })))).result).toBe("dropped: own sender");
     expect((await post(webhook(email({ to: ["hello@in.example.com"] })))).result).toBe("dropped: no thread");
     const forged = STUDENT_Q().replace(/\+(.)/, (_m, c: string) => `+${c === "a" ? "b" : "a"}`);
     expect((await post(webhook(email({ to: [forged] })))).result).toBe("dropped: no thread");
@@ -596,5 +597,18 @@ describe("a team reply by email whose email to the visitor fails", () => {
     expect(String(notice.text)).toContain("Email it again");
     expect(await post(webhook(id))).toEqual({ status: 200, result: "duplicate" });
     expect(state.replies).toHaveLength(1);
+  });
+});
+
+describe("a customer sending from its own domain", () => {
+  it("drops only the platform's sending address; a team member on the same domain is processed", async () => {
+    vi.stubEnv("EMAIL_FROM_ACME", "Acme Courses <hello@example.com>");
+    expect((await post(webhook(email({ from: "hello@example.com", to: [TEAM_Q()], headers: {} }))))).toEqual({ status: 200, result: "dropped: own sender" });
+    expect(state.log).toEqual([]);
+    const id = email({ from: "course-owner@example.com", to: [TEAM_Q()], text: "Answer", headers: {} });
+    expect(await post(webhook(id))).toEqual({ status: 200, result: "added" });
+    expect(state.replies[0]).toMatchObject({ from: "team", by: "course-owner@example.com" });
+    // And a student on that domain too.
+    expect((await post(webhook(email({}))))).toEqual({ status: 200, result: "added" });
   });
 });
