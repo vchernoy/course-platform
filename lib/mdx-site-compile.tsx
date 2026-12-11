@@ -13,6 +13,7 @@ import remarkMath from "remark-math";
 import { Anchor } from "@/components/mdx/Anchor";
 import { createInlineActiveDocument, createSiteActiveDocument } from "@/components/mdx/ActiveDocument";
 import { AnchorBlock } from "@/components/mdx/AnchorBlock";
+import { Button, Buttons } from "@/components/mdx/ButtonLink";
 import { Callout } from "@/components/mdx/Callout";
 import { Details } from "@/components/mdx/Details";
 import { SiteImage } from "@/components/mdx/SiteImage";
@@ -92,6 +93,9 @@ function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageCon
     ActiveDocument: createSiteActiveDocument(siteSlug, preview),
     ActiveDocumentInline: createInlineActiveDocument(preview),
     AnchorBlock,
+    // <Buttons><Button href="#notify-me">…</Button><Button href="/s/…" secondary>…</Button></Buttons>: call-to-action links.
+    Button,
+    Buttons,
     Callout,
     Details,
     // <NotifyMe /> (optional title, text, topic, button, lang="ru"): the "email me about new classes" form. The site is

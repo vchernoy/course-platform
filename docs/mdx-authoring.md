@@ -242,6 +242,19 @@ Simply put: returns earn further returns.
 
 Where messages are stored, who gets them, and the limits: [help-questions.md](./help-questions.md#site-contact-form-write-to-us).
 
+## Buttons (site pages)
+
+Call-to-action links that look like buttons, in a row (stacked on phones):
+
+```mdx
+<Buttons>
+  <Button href="#notify-me">Узнать о старте</Button>
+  <Button href="/s/investing-for-beginners/fund-fees" secondary>Попробовать калькулятор</Button>
+</Buttons>
+```
+
+`href` may be an anchor on the page (`#notify-me` is the `<NotifyMe />` form, `#contact` the contact form), a path on this site (`/…`) or an `https://` link; anything else shows as plain text. `secondary` gives an outlined button ([`components/mdx/ButtonLink.tsx`](../components/mdx/ButtonLink.tsx)).
+
 ## Self-tests (several questions with a score)
 
 For a lesson check with several questions, use a ```` ```selftest ```` fenced block written in YAML. Learners answer, press **Check answers**, and see a score, which answers were right, the correct answer and an optional explanation. **Try again** clears it.
