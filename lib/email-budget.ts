@@ -23,12 +23,18 @@
  * Without Redis, or when Redis fails, an in-process counter is used instead: per server instance,
  * best effort (Vercel runs several), so it under-counts. A Redis error never blocks a send.
  *
+ * Idempotent replays: a send with an Idempotency-Key header that Resend already accepted (recorded
+ * in ap:mail:idem:<sha256(key)> for 26 h, Resend keeps keys 24 h; in-process without Redis) is sent
+ * without counting or gating: Resend replays the earlier result and sends no new email, so a rerun
+ * of the reminders job neither uses budget again nor is blocked from reaching people not yet sent.
+ *
  * When Resend answers 429 with a quota error (or a 429 that isn't plainly its per-second rate
  * limit), the day is marked exhausted (ap:mail:<day>:full) and later sends today are skipped at once.
  *
  * Alerts (lib/alerts.ts, Slack and email): once a day when the count reaches W, once when the limit
  * is reached or Resend refuses for quota. No addresses in alerts or logs: counts only.
  */
+import { createHash } from "node:crypto";
 import { Redis } from "@upstash/redis";
 import { sendAlert } from "@/lib/alerts";
 
@@ -101,9 +107,47 @@ function mem(day: string) {
   return memory;
 }
 
+// Idempotency keys Resend accepted (in-process fallback): hashed key -> expiry ms.
+const IDEM_TTL_S = 26 * 3600;
+const MAX_IDEM = 10_000;
+const idemMemory = new Map<string, number>();
+
 /** For tests. */
 export function resetEmailBudgetMemory(): void {
   memory = { day: "", count: 0, flags: new Set() };
+  idemMemory.clear();
+}
+
+function idempotencyKey(headers: Record<string, string> | undefined): string | null {
+  for (const [k, v] of Object.entries(headers ?? {})) {
+    if (k.toLowerCase() === "idempotency-key" && v) return `ap:mail:idem:${createHash("sha256").update(v).digest("hex")}`;
+  }
+  return null;
+}
+
+async function idemSeen(store: BudgetStore | null, key: string, nowMs: number): Promise<boolean> {
+  if (store) {
+    try {
+      return (await store.get(key)) !== null;
+    } catch (e) {
+      logRedis(e);
+    }
+  }
+  const exp = idemMemory.get(key);
+  return exp !== undefined && exp > nowMs;
+}
+
+async function idemRecord(store: BudgetStore | null, key: string, nowMs: number): Promise<void> {
+  if (store) {
+    try {
+      await store.set(key, 1, { ex: IDEM_TTL_S });
+      return;
+    } catch (e) {
+      logRedis(e);
+    }
+  }
+  if (idemMemory.size >= MAX_IDEM) idemMemory.clear(); // only a cache: forgetting means counting a replay again
+  idemMemory.set(key, nowMs + IDEM_TTL_S * 1000);
 }
 
 function logRedis(e: unknown): void {
@@ -237,9 +281,21 @@ export async function sendViaResend(payload: ResendPayload, opts: SendViaResendO
   const fetchImpl = opts.fetch ?? fetch;
   const config = budgetConfig(env);
   const n = recipientCount(payload);
-  const ctx: Ctx = { store: opts.store === undefined ? budgetStore(env) : opts.store, day: budgetDay((opts.now ?? Date.now)()) };
+  const nowMs = (opts.now ?? Date.now)();
+  const ctx: Ctx = { store: opts.store === undefined ? budgetStore(env) : opts.store, day: budgetDay(nowMs) };
   const alerts = opts.budgetAlerts !== false;
   const label = opts.label ?? "email";
+  const post = () =>
+    fetchImpl(RESEND_URL, {
+      method: "POST",
+      signal: opts.signal,
+      headers: { authorization: `Bearer ${opts.apiKey}`, "content-type": "application/json", ...opts.headers },
+      body: JSON.stringify(payload),
+    });
+
+  // A replay of a request Resend already accepted sends no new email: no count, no gate.
+  const idem = idempotencyKey(opts.headers);
+  if (idem && (await idemSeen(ctx.store, idem, nowMs))) return post();
 
   if (config.limit !== null && (await hasFlag(ctx, "full"))) {
     console.warn(`[email-budget] ${label}: skipped (${opts.priority}, ${n} recipient(s)): Resend's daily quota is used up`);
@@ -255,12 +311,7 @@ export async function sendViaResend(payload: ResendPayload, opts: SendViaResendO
   }
   let res: Response;
   try {
-    res = await fetchImpl(RESEND_URL, {
-      method: "POST",
-      signal: opts.signal,
-      headers: { authorization: `Bearer ${opts.apiKey}`, "content-type": "application/json", ...opts.headers },
-      body: JSON.stringify(payload),
-    });
+    res = await post();
   } catch (e) {
     await add(ctx, -n);
     throw e;
@@ -274,6 +325,7 @@ export async function sendViaResend(payload: ResendPayload, opts: SendViaResendO
     }
     return res;
   }
+  if (idem) await idemRecord(ctx.store, idem, nowMs);
   if (alerts && config.limit !== null) {
     if (after >= config.limit) await budgetAlert(ctx, "limit", after, config.limit, { env, fetch: fetchImpl, now: opts.now });
     else if (after >= config.warnAt) await budgetAlert(ctx, "warned", after, config.limit, { env, fetch: fetchImpl, now: opts.now });

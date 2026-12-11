@@ -212,6 +212,48 @@ describe("email budget (Resend daily limit)", () => {
     assert.deepEqual([status.count, status.shared], [81, false]);
   });
 
+  it("idempotent replays (same Idempotency-Key) neither use budget nor are blocked at the cap; the first send counts", async () => {
+    const r = fakeRedis({ [DAY]: 88 });
+    const rec = recorder();
+    const opts = (key: string) => ({ apiKey: "k", priority: "normal" as const, env: {}, fetch: rec.f, store: r.store, now, headers: { "idempotency-key": key } });
+    assert.notEqual(await sendViaResend(mail(), opts("reminder-a")), "skipped-budget");
+    assert.notEqual(await sendViaResend(mail(), opts("reminder-b")), "skipped-budget");
+    assert.equal(r.values.get(DAY), 90);
+    // Keys are stored hashed, with an expiry.
+    assert.ok([...r.values.keys()].some((k) => /^ap:mail:idem:[0-9a-f]{64}$/.test(k)));
+    assert.ok(![...r.values.keys()].some((k) => k.includes("reminder-a")));
+    // A rerun: replays go to Resend (which returns the earlier result) at the cap, uncounted.
+    assert.notEqual(await sendViaResend(mail(), opts("reminder-a")), "skipped-budget");
+    assert.notEqual(await sendViaResend(mail(), opts("reminder-b")), "skipped-budget");
+    assert.equal(r.values.get(DAY), 90);
+    assert.equal(rec.resend().length, 4);
+    // A new key at the cap is still gated.
+    assert.equal(await sendViaResend(mail(), opts("reminder-c")), "skipped-budget");
+    // A failed send records no key: its retry counts.
+    const bad = recorder(500);
+    await sendViaResend(mail(), { ...opts("reminder-d"), fetch: bad.f, priority: "essential" });
+    await sendViaResend(mail(), { ...opts("reminder-d"), priority: "essential" });
+    assert.equal(r.values.get(DAY), 91);
+  });
+
+  it("idempotent replays without Redis: remembered on this instance", async () => {
+    const rec = recorder();
+    const opts = { apiKey: "k", priority: "low" as const, env: {}, fetch: rec.f, store: null, now, headers: { "Idempotency-Key": "x-1" } };
+    await sendViaResend(mail(), opts);
+    await sendViaResend(mail(), opts);
+    assert.equal((await emailBudgetStatus({ env: {}, store: null, now })).count, 1);
+  });
+
+  it("a reminders rerun reaches people not yet sent without counting the others again", async () => {
+    const live = parseLiveSession({ at: "2027-03-03T06:00:00Z", topics: [] }, "m");
+    const [r] = remindersDue([{ slug: "c", title: "C", liveReminders: true, modules: [{ slug: "m", title: "M", live, lessons: [] }] }], live.startMs - 20 * 3600_000);
+    const store = fakeRedis({ [DAY]: 87 });
+    const o = { apiKey: "k", siteOrigin: "https://x", fetch: recorder().f, pauseMs: 0, env: {}, store: store.store, now };
+    assert.deepEqual(await sendReminder(r!, ["a@mail.net", "b@mail.net"], { from: "a", replyTo: "b" }, o), { sent: 2, failed: 0, skipped: 0, budget: 0 });
+    assert.deepEqual(await sendReminder(r!, ["a@mail.net", "b@mail.net", "c@mail.net"], { from: "a", replyTo: "b" }, o), { sent: 3, failed: 0, skipped: 0, budget: 0 });
+    assert.equal(store.values.get(DAY), 90);
+  });
+
   it("limit 'none': nothing is skipped, the count is still kept", async () => {
     for (const env of [{ RESEND_DAILY_LIMIT: "none" }, { RESEND_DAILY_LIMIT: "0" }]) {
       const { res, r } = await send("low", 500, { env });

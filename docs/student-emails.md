@@ -92,6 +92,9 @@ The count is kept in Upstash Redis (the same `KV_REST_API_URL` / `KV_REST_API_TO
 stats), key `ap:mail:<yyyymmdd>`, counting only emails Resend accepted; keys expire after 3 days.
 Without Redis, or while Redis fails, each server instance counts on its own (best effort: Vercel runs
 several, so it under-counts); a Redis error never stops an email.
+A rerun of the reminders job doesn't use the budget twice: a send whose idempotency key Resend
+already accepted (remembered 26 h, hashed, in `ap:mail:idem:*`) is a replay, not a new email, so it
+is neither counted nor skipped, and the rerun still reaches people not sent yet.
 
 | Variable | Default | |
 |---|---|---|
