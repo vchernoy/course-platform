@@ -1,6 +1,6 @@
 import { effectiveOfferingVisibility, isPublicOfferingLanding, listOfferingSlugs, loadOffering, type OfferingMeta } from "@/lib/offerings";
 import { sitePageView } from "@/lib/site-access";
-import { listSitePageSlugs, listSiteSlugs, loadSite, type SiteMeta } from "@/lib/sites";
+import { listSiteSlugs, loadSite, sitePageSlugsOnDisk, type SiteMeta } from "@/lib/sites";
 
 /**
  * The paths search engines may index (app/sitemap.ts): the home page, public course pages
@@ -40,7 +40,7 @@ export function deployedIndexablePaths(nowMs: number): string[] {
   }
   for (const slug of safe(listSiteSlugs)) {
     try {
-      sites.push({ slug, meta: loadSite(slug), pages: listSitePageSlugs(slug) });
+      sites.push({ slug, meta: loadSite(slug), pages: sitePageSlugsOnDisk(slug) });
     } catch {
       /* skip */
     }
