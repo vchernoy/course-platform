@@ -193,6 +193,11 @@ describe("auto-replies", () => {
     assert.equal(autoReplyReason({}, "Automatic reply: Re: question", "pat@example.com"), "subject");
     assert.equal(autoReplyReason({}, "Автоответ: Re: вопрос", "pat@example.com"), "subject");
     assert.equal(autoReplyReason({}, "Re: hi", "MAILER-DAEMON@example.com"), "sender");
+    // A person's reply whose conversation subject mentions the phrase is not a robot.
+    assert.equal(autoReplyReason({}, "Re: Will I keep access while I am out of office? (Course)", "pat@example.com"), null);
+    assert.equal(autoReplyReason({}, "Re: [Course] Follow-up: я буду в отпуске", "pat@example.com"), null);
+    assert.equal(autoReplyReason({}, "[Course] Undeliverable: Re: hi", "pat@example.com"), "subject");
+    assert.equal(autoReplyReason(h({ "Auto-Submitted": "no" }), "Out of office: my question", "pat@example.com"), null);
     assert.equal(autoReplyReason({}, "Re: hi", "no-reply@example.com"), "sender");
   });
   it("keeps a person's reply", () => {

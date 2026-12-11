@@ -246,9 +246,11 @@ export function normalizeHeaders(raw: unknown): HeaderMap {
   return out;
 }
 
+// Only at the start of the subject ("Automatic reply: …", "Out of Office: …", "Undeliverable: …"):
+// a person's "Re: … out of office …" keeps the phrase further in, from the conversation's subject.
 const AUTO_SUBJECT_RE =
-  /\b(?:out of (?:the )?office|auto(?:matic)?[- ]?(?:reply|response|antwort)|autoreply|vacation (?:reply|response)|away from (?:the )?office|delivery status notification|undeliverable|mail delivery (?:failed|failure)|abwesenheitsnotiz|réponse automatique|respuesta automática)\b/i;
-const AUTO_SUBJECT_RU_RE = /автоответ|автоматический ответ|вне офиса|в отпуске/i;
+  /^\s*(?:\[[^\]]*\]\s*)?(?:out of (?:the )?office|auto(?:matic)?[- ]?(?:reply|response|antwort)|autoreply|vacation (?:reply|response)|away from (?:the )?office|delivery status notification|undeliverable|mail delivery (?:failed|failure)|abwesenheitsnotiz|réponse automatique|respuesta automática)\b/i;
+const AUTO_SUBJECT_RU_RE = /^\s*(?:\[[^\]]*\]\s*)?(?:автоответ|автоматический ответ|вне офиса|в отпуске)/i;
 const AUTO_SENDER_RE = /^(?:mailer-daemon|postmaster|no-?reply|do-?not-?reply|bounces?)(?:[+-].*)?@/i;
 
 /**
@@ -263,7 +265,8 @@ export function autoReplyReason(headers: HeaderMap, subject: string, from: strin
   if (precedence && ["bulk", "junk", "list", "auto_reply", "auto-reply"].includes(precedence)) return "precedence";
   if (headers["x-autoreply"] || headers["x-autorespond"] || headers["x-autoresponder"]) return "x-autoreply";
   if (headers["list-id"] || headers["list-unsubscribe"]) return "list";
-  if (AUTO_SUBJECT_RE.test(subject) || AUTO_SUBJECT_RU_RE.test(subject)) return "subject";
+  // An explicit "Auto-Submitted: no" says a person wrote it, whatever the subject.
+  if (auto !== "no" && (AUTO_SUBJECT_RE.test(subject) || AUTO_SUBJECT_RU_RE.test(subject))) return "subject";
   if (AUTO_SENDER_RE.test(from)) return "sender";
   return null;
 }
