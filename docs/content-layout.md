@@ -246,6 +246,9 @@ Two separate questions ([#73](https://github.com/vchernoy/course-platform/issues
 - **Who sees it once it is?** `visibility`:
   - `public`: everyone; listed on the home page; indexed by search engines. The home page and the dashboard link to the site's home page, or, while that page is narrowed to `unlisted` (say, a course's sales page before launch), to the first menu page anyone may find; a public site with no such page is not listed ([`lib/site-access.ts`](../lib/site-access.ts) `siteEntryPage`);
   - `unlisted`: anyone with the link; not listed, not indexed (`noindex, nofollow`);
+
+  Indexed pages are also listed in `/sitemap.xml` (with `/robots.txt` pointing to it), for search engines ([`lib/sitemap.ts`](../lib/sitemap.ts)): the home page, public course pages and every site page a signed-out visitor can read that isn't `noindex`.
+
   - `private` (the default): the team, plus the people in **`sharedWith`**, signed in with that email. Everyone else gets **404**.
 
 ```yaml
