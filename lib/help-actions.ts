@@ -7,6 +7,7 @@ import { sendAlert } from "@/lib/alerts";
 import { canViewOffering, getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
 import { enrollmentsWritable, writeQuestion, writeQuestionStatus } from "@/lib/enrollment-writer";
+import { threadReplyTo } from "@/lib/inbound-email";
 import { pushLive } from "@/lib/live-store";
 import { findLessonMeta, loadOffering } from "@/lib/offerings";
 import { fallbackRecipient, sendQuestionEmail } from "@/lib/question-email";
@@ -76,7 +77,9 @@ export async function askQuestionAction(formData: FormData): Promise<void> {
     siteOrigin: await requestOrigin(),
     asker: email,
   });
-  const sent = await sendQuestionEmail(customer, { ...mail, to: to.length ? to : [fallbackRecipient(customer)], replyTo: email });
+  // Reply-to the conversation when replies by email are set up (lib/inbound-email.ts), else the student.
+  const replyTo = threadReplyTo({ customer, kind: "question", scope: slug, id: q.id, audience: "team" }, email);
+  const sent = await sendQuestionEmail(customer, { ...mail, to: to.length ? to : [fallbackRecipient(customer)], replyTo });
   // Recorded either way (the admin inbox has it); tell the operator when the email didn't go out.
   if (sent === "failed") {
     await sendAlert({ title: "Help question not emailed", details: { Offering: slug, Question: q.id, Where: "the admin inbox has it" } }).catch(() => undefined);

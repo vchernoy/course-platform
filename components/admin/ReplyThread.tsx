@@ -14,7 +14,7 @@ export function replyStateText(state: ReplyState, kind: "question" | "contact", 
     case "unsent":
       return kind === "question"
         ? "Reply saved and shown to the student, but the notification email couldn't be sent."
-        : `Reply saved, but the email to ${to ?? "the visitor"} couldn't be sent. Please write to them directly.`;
+        : `Reply saved, but the email to ${to ?? "the visitor"} couldn't be sent. Use "Email it again" under the reply, or write to them directly.`;
     case "empty":
       return "Please write a reply.";
     case "long":
@@ -47,8 +47,11 @@ export function ReplyThread({
   note,
   result,
   to,
+  resend,
 }: {
   kind: "question" | "contact";
+  /** Contact messages: an "Email it again" button under each team reply (lib/reply-actions.ts resendContactReplyAction). */
+  resend?: (formData: FormData) => Promise<void>;
   replies: readonly Reply[];
   action: (formData: FormData) => Promise<void>;
   /** Hidden form fields naming the message (offering/site, id). */
@@ -68,8 +71,24 @@ export function ReplyThread({
                 <p className="text-xs text-zinc-500">
                   <span className="font-medium text-zinc-700">{r.from === "team" ? `Team (${r.by})` : kind === "question" ? "Student" : "Visitor"}</span> ·{" "}
                   <time dateTime={r.at}>{when(r.at)}</time>
+                  {r.via === "email" ? (
+                    <span className="ml-1 rounded bg-zinc-100 px-1 text-[10px] uppercase tracking-wide text-zinc-500" data-via="email">
+                      by email
+                    </span>
+                  ) : null}
                 </p>
                 <p className="mt-1 whitespace-pre-wrap break-words">{r.from === "team" ? <Linkified text={r.message} /> : r.message}</p>
+                {resend && kind === "contact" && r.from === "team" ? (
+                  <form action={resend} className="mt-1 text-right" data-resend-reply={r.id}>
+                    {Object.entries(hidden).map(([name, value]) => (
+                      <input key={name} type="hidden" name={name} value={value} />
+                    ))}
+                    <input type="hidden" name="reply" value={r.id} />
+                    <button type="submit" className="text-[11px] text-zinc-500 underline underline-offset-2 hover:text-zinc-800">
+                      Email it again
+                    </button>
+                  </form>
+                ) : null}
               </div>
             </li>
           ))}

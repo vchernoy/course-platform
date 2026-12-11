@@ -2,7 +2,7 @@
  * Replies (lib/reply-actions.ts): who may answer what, that a reply is in the users source before it
  * is copied to Redis (never only in Redis), and what each email holds.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { questionId } from "@/lib/questions";
 
 const QID = questionId("pat@example.com", "2027-03-02T10:00:00.000Z", 1);
@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   priorities: [] as (string | undefined)[],
   questions: [] as Record<string, unknown>[],
   contacts: [] as Record<string, unknown>[],
+  contactReplies: new Map<string, Record<string, unknown>[]>(),
   log: [] as string[],
   replies: [] as Record<string, unknown>[],
   statuses: [] as Record<string, unknown>[],
@@ -55,7 +56,7 @@ vi.mock("@/lib/enrollment-writer", () => ({
   writeContactStatus: async (_c: string, e: Record<string, unknown>) => void state.statuses.push(e),
 }));
 vi.mock("@/lib/live-store", () => ({ pushLive: async (list: string) => (state.log.push(`live ${list}`), true), liveStore: () => null }));
-vi.mock("@/lib/threads", () => ({ questionsNow: async () => state.questions, contactMessagesNow: async () => state.contacts }));
+vi.mock("@/lib/threads", () => ({ questionsNow: async () => state.questions, contactMessagesNow: async () => state.contacts, contactRepliesNow: async () => state.contactReplies }));
 vi.mock("@/lib/offerings", () => ({ loadOffering: (s: string) => ({ slug: s, title: "Investing Basics", help: undefined }) }));
 vi.mock("@/lib/sites", () => ({ loadSite: () => ({ title: "Promo site" }) }));
 vi.mock("@/lib/admins", async (orig) => ({
@@ -76,7 +77,7 @@ vi.mock("@/lib/alerts", () => ({ sendAlert: async () => undefined }));
 vi.mock("@/lib/request-origin", () => ({ requestOrigin: async () => "https://site.example" }));
 vi.mock("@/lib/welcome-email", () => ({ welcomeSender: () => ({ from: "Team <hello@example.com>", replyTo: "Support <support@example.com>" }) }));
 
-import { replyToContactAction, replyToQuestionAction, studentReplyAction } from "@/lib/reply-actions";
+import { replyToContactAction, replyToQuestionAction, resendContactReplyAction, studentReplyAction } from "@/lib/reply-actions";
 
 const form = (fields: Record<string, string>) => {
   const f = new FormData();
@@ -248,6 +249,70 @@ describe("a student's reply on the Help page", () => {
     expect(await reply()).toBe(back("error"));
     expect(state.released).toBe(1);
     expect(state.log).toEqual([]);
+    expect(state.mails).toEqual([]);
+  });
+});
+
+describe("with replies by email set up (lib/inbound-email.ts)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const on = () => {
+    vi.stubEnv("INBOUND_EMAIL_DOMAIN", "in.example.com");
+    vi.stubEnv("RESEND_WEBHOOK_SECRET", "whsec_dGVzdA==");
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    vi.stubEnv("REFERRAL_SECRET", "test-secret");
+  };
+  const THREAD = /^reply\+[a-z2-7]{36}@in\.example\.com$/;
+
+  it("each email replies to its conversation instead of a person's mailbox; the From stays", async () => {
+    on();
+    state.email = "course-owner@example.com";
+    await run(replyToQuestionAction(form({ offering: "course", id: QID, message: "Hi" })));
+    await run(replyToContactAction(form({ site: "promo", id: CID, message: "Hi", offering: "course" })));
+    state.email = "pat@example.com";
+    await run(studentReplyAction(form({ offering: "course", id: QID, message: "Thanks" })));
+    expect(state.mails).toHaveLength(3);
+    for (const mail of state.mails) expect(mail.replyTo).toMatch(THREAD);
+    // The student's notification and the team's follow-up have different addresses (who may answer).
+    expect(state.mails[0]!.replyTo).not.toBe(state.mails[2]!.replyTo);
+  });
+
+  it("without the full setup, Reply-To is as before", async () => {
+    on();
+    vi.stubEnv("RESEND_WEBHOOK_SECRET", "");
+    state.email = "pat@example.com";
+    await run(studentReplyAction(form({ offering: "course", id: QID, message: "Thanks" })));
+    expect(state.mails[0]!.replyTo).toBe("pat@example.com");
+  });
+});
+
+describe("Email it again (a team reply on a contact message)", () => {
+  const TEAM_REPLY = { id: "20270303T091500123Z-1", parent: CID, scope: "promo", from: "team", by: "site-editor@example.com", message: "Yes, from $100.", at: "2027-03-03T09:15:00.123Z" };
+  const STUDENT_REPLY = { id: "20270303T101500000Z-1", parent: CID, scope: "promo", from: "student", message: "And the price?", at: "2027-03-03T10:15:00.000Z" };
+  const resend = (reply: string, fields: Record<string, string> = {}) => run(resendContactReplyAction(form({ site: "promo", id: CID, reply, ...fields })));
+  beforeEach(() => {
+    state.contactReplies = new Map([[`promo/${CID}`, [TEAM_REPLY, STUDENT_REPLY]]]);
+  });
+
+  it("emails the recorded reply to the visitor again (essential), recording nothing", async () => {
+    state.email = "site-editor@example.com";
+    expect(await resend(TEAM_REPLY.id)).toBe(`REDIRECT /admin/sites/promo/messages?reply=sent&to=${CID}#c-${CID}`);
+    expect(state.log).toEqual([]);
+    expect(state.statuses).toEqual([]);
+    const mail = state.mails[0]!;
+    expect(mail.to).toEqual(["visitor@example.com"]);
+    expect(mail.text).toContain("Yes, from $100.");
+    expect(state.priorities).toEqual(["essential"]);
+    state.sendResult = "failed";
+    expect(await resend(TEAM_REPLY.id)).toContain("reply=unsent");
+  });
+
+  it("only for those who may answer, and only a team reply of that conversation", async () => {
+    state.email = "other-owner@example.com";
+    expect(await resend(TEAM_REPLY.id)).toBe("REDIRECT /admin");
+    state.email = "site-editor@example.com";
+    expect(await resend(STUDENT_REPLY.id)).toContain("reply=missing");
+    expect(await resend("20990101T000000000Z-1")).toContain("reply=missing");
+    expect(await resend("../x")).toContain("reply=missing");
     expect(state.mails).toEqual([]);
   });
 });

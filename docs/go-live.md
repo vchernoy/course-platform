@@ -47,6 +47,7 @@ Before the course itself, check that these are set (each once per platform):
 - Vercel (Production):
   - `GITHUB_TOKEN_VCHERNOY_USERS` = the read-only token (**Contents: Read-only**) for the private users and courses repositories; the name is `tokenEnv` in [`config/sources.yaml`](../config/sources.yaml). Without it the build can't read students, enrollments or lessons ([content sources](content-sources.md)).
   - `RESEND_API_KEY`: welcome emails, the reminders the day before a live session, question notices and alert emails ([student emails](student-emails.md), [alerts](alerts.md)). Without it nothing is emailed.
+  - `INBOUND_EMAIL_DOMAIN` and `RESEND_WEBHOOK_SECRET` (optional): replies by email land in the conversation on the site ([help-questions.md](help-questions.md#replies-by-email)). Without them replies go to the customer's reply-to mailbox, as before.
   - `CRON_SECRET`: any long random string. Vercel Cron sends it to the daily jobs in [`vercel.json`](../vercel.json) (session reminders, Telegram cleanup); without it they do nothing.
 - GitHub, this repository → Settings → Secrets and variables → Actions, for the scheduled redeploy ([`.github/workflows/redeploy-on-source-change.yml`](../.github/workflows/redeploy-on-source-change.yml); [batched deploys](content-sources.md#batched-deploys-enrollments-students-content)):
   - `VERCEL_DEPLOY_HOOK` (secret): a Vercel deploy hook for branch `main`;

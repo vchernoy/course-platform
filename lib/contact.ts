@@ -195,6 +195,17 @@ export function contactPagePath(site: unknown, page: unknown): string | null {
   return typeof page === "string" && isSafeSlug(page) ? `/s/${site}/${page}` : null;
 }
 
+/**
+ * The admin page where the team that gets a contact message's emails can open it: for a message
+ * about a course, that course's Questions page ("From site contact forms"), since its emails go to
+ * the course's Help recipients, who may have no rights on the site; else the site's Messages page
+ * (its owners). `?show=all` keeps it in view once it is no longer new; `#c-<id>` is its anchor on both.
+ */
+export function contactAdminUrl(siteOrigin: string, m: Pick<ContactMessage, "id" | "site" | "offering">): string {
+  const page = m.offering ? `/admin/offerings/${m.offering}/questions` : `/admin/sites/${m.site}/messages`;
+  return `${siteOrigin}${page}?show=all#c-${m.id}`;
+}
+
 function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
@@ -209,7 +220,7 @@ export function composeContactEmail(
 ): { subject: string; text: string; html: string } {
   const firstLine = m.message.split("\n")[0]!.slice(0, 60);
   const subject = `[${ctx.offeringTitle ?? ctx.siteTitle}] Contact form: ${firstLine}${m.message.length > firstLine.length ? "…" : ""}`;
-  const inbox = `${ctx.siteOrigin}/admin/sites/${m.site}/messages`;
+  const inbox = contactAdminUrl(ctx.siteOrigin, m);
   const pageUrl = `${ctx.siteOrigin}/s/${m.site}${m.page === "index" ? "" : `/${m.page}`}`;
   const head = [
     `From: ${m.name ? `${m.name} <${m.email}>` : m.email}`,
@@ -217,10 +228,10 @@ export function composeContactEmail(
     `Page: ${ctx.pageTitle ?? m.page} (${pageUrl})`,
     ...(ctx.offeringTitle ? [`Course: ${ctx.offeringTitle}`] : []),
   ];
-  const text = `${head.join("\n")}\n\n${m.message}\n\n—\nReply to this email to answer ${m.email}. All messages: ${inbox}\n`;
+  const text = `${head.join("\n")}\n\n${m.message}\n\n—\nReply to this email to answer ${m.email}. In the admin: ${inbox}\n`;
   const html =
     `<p style="color:#52525b;font-size:13px">${head.map(escapeHtml).join("<br>")}</p>` +
     `<div style="white-space:pre-wrap;font-size:15px">${escapeHtml(m.message)}</div>` +
-    `<p style="color:#71717a;font-size:12px">Reply to this email to answer ${escapeHtml(m.email)}. <a href="${escapeHtml(inbox)}">All messages</a></p>`;
+    `<p style="color:#71717a;font-size:12px">Reply to this email to answer ${escapeHtml(m.email)}. <a href="${escapeHtml(inbox)}">Open it in the admin</a></p>`;
   return { subject, text, html };
 }

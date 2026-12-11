@@ -20,6 +20,7 @@ import {
   questionStatusPath,
   serializeQuestion,
   serializeQuestionStatus,
+  validateQuestion,
   type Question,
   type QuestionStatusEvent,
 } from "@/lib/questions";
@@ -30,6 +31,7 @@ import {
   EMAIL_DAILY_LIMIT as CONTACT_EMAIL_DAILY_LIMIT,
   serializeContactMessage,
   serializeContactStatus,
+  validateContactMessage,
   type ContactMessage,
   type ContactStatusEvent,
 } from "@/lib/contact";
@@ -411,6 +413,30 @@ export async function referralPayoutRecorded(customer: string, referredSession: 
 export async function creditInSource(customer: string, creditId: string, deps: WriteDeps = {}): Promise<Credit | null> {
   const text = await enrollmentsFileText(customer, creditPath(creditId), deps);
   return text === null ? null : validateCredit(yaml.parse(text));
+}
+
+/** The month (and a time in it) a question or contact id's day falls in: their files are kept by month. */
+function atOfId(id: string): string {
+  return `${id.slice(0, 4)}-${id.slice(4, 6)}-${id.slice(6, 8)}T00:00:00.000Z`;
+}
+
+/**
+ * A Help question as it is in the users source now (a fresh look: the deployed copy lags until the
+ * next deploy), or null when there is no such file. Throws when the source can't be read.
+ */
+export async function questionInSource(customer: string, offering: string, id: string, deps: WriteDeps = {}): Promise<Question | null> {
+  const text = await enrollmentsFileText(customer, questionPath({ offering, id, at: atOfId(id) }), deps);
+  if (text === null) return null;
+  const q = validateQuestion(yaml.parse(text));
+  return q.offering === offering && q.id === id ? q : null;
+}
+
+/** A site contact message as it is in the users source now, like questionInSource. */
+export async function contactMessageInSource(customer: string, site: string, id: string, deps: WriteDeps = {}): Promise<ContactMessage | null> {
+  const text = await enrollmentsFileText(customer, contactPath({ site, id, at: atOfId(id) }), deps);
+  if (text === null) return null;
+  const m = validateContactMessage(yaml.parse(text));
+  return m.site === site && m.id === id ? m : null;
 }
 
 async function enrollmentsFileText(customer: string, relative: string, deps: WriteDeps): Promise<string | null> {

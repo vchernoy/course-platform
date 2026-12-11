@@ -152,11 +152,16 @@ describe("site contact messages (lib/contact.ts)", () => {
     const mail = composeContactEmail(MSG, { siteTitle: "Promo", offeringTitle: "Investing", pageTitle: "Home", siteOrigin: "https://site.test" });
     assert.match(mail.subject, /^\[Investing\] Contact form: When does it start\?…$/);
     assert.match(mail.text, /typed by the visitor, not verified/);
-    assert.match(mail.text, /https:\/\/site\.test\/admin\/sites\/promo\/messages/);
+    // About a course: its Questions page, where the course's team (its Help recipients) can open it.
+    assert.ok(mail.text.includes(`https://site.test/admin/offerings/course/questions?show=all#c-${MSG.id}`));
+    assert.doesNotMatch(mail.text, /admin\/sites/);
     assert.doesNotMatch(mail.html, /<script>/);
     const signedIn = composeContactEmail({ ...MSG, verified: true, name: undefined }, { siteTitle: "Promo", siteOrigin: "https://site.test" });
     assert.match(signedIn.text, /Email: verified \(signed in\)/);
     assert.match(signedIn.subject, /^\[Promo\]/);
+    const siteOnly = composeContactEmail({ ...MSG, offering: undefined }, { siteTitle: "Promo", siteOrigin: "https://site.test" });
+    assert.ok(siteOnly.text.includes(`https://site.test/admin/sites/promo/messages?show=all#c-${MSG.id}`));
+    assert.ok(siteOnly.html.includes(`href="https://site.test/admin/sites/promo/messages?show=all#c-${MSG.id}"`));
   });
 });
 

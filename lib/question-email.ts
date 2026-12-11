@@ -13,7 +13,14 @@ export async function sendQuestionEmail(
   customer: string,
   mail: { to: readonly string[]; replyTo: string; subject: string; text: string; html: string },
   /** priority (lib/email-budget.ts): "low" for team notifications (default), "essential" for emails to students/visitors. */
-  opts: { env?: Env; fetch?: Fetch; priority?: EmailPriority; store?: BudgetStore | null } = {}
+  opts: {
+    env?: Env;
+    fetch?: Fetch;
+    priority?: EmailPriority;
+    store?: BudgetStore | null;
+    /** Resend's Idempotency-Key: a repeat within 24 hours sends nothing new (and isn't counted again). */
+    idempotencyKey?: string;
+  } = {}
 ): Promise<"sent" | "disabled" | "failed" | "skipped-budget"> {
   const env = opts.env ?? process.env;
   const key = env.RESEND_API_KEY?.trim();
@@ -24,7 +31,16 @@ export async function sendQuestionEmail(
   try {
     const res = await sendViaResend(
       { from, to: [...mail.to], reply_to: mail.replyTo, subject: mail.subject, text: mail.text, html: mail.html },
-      { apiKey: key, priority: opts.priority ?? "low", env, fetch: opts.fetch, store: opts.store, signal: ctrl.signal, label: "help" }
+      {
+        apiKey: key,
+        priority: opts.priority ?? "low",
+        env,
+        fetch: opts.fetch,
+        store: opts.store,
+        signal: ctrl.signal,
+        label: "help",
+        ...(opts.idempotencyKey ? { headers: { "Idempotency-Key": opts.idempotencyKey } } : {}),
+      }
     );
     if (res === "skipped-budget") return res;
     if (res.ok) return "sent";

@@ -128,3 +128,29 @@ describe("the admin's reply box", () => {
     expect(html("contact", "error")).toContain("it wasn&#x27;t saved");
   });
 });
+
+describe("replies by email", () => {
+  it("are marked 'by email' on both sides; site replies aren't", () => {
+    const viaEmail: Reply = { ...student, id: "20270303T111500000Z-1", message: "Thanks", via: "email" };
+    const help = renderToStaticMarkup(<QuestionThread question={question()} replies={[team, viaEmail]} action={action} />);
+    expect(help.match(/data-via="email"/g)).toHaveLength(1);
+    expect(help).toContain("by email");
+    const admin = renderToStaticMarkup(<ReplyThread kind="question" replies={[team, viaEmail]} action={action} hidden={{ offering: "course", id: QID }} note="" />);
+    expect(admin.match(/data-via="email"/g)).toHaveLength(1);
+    const none = renderToStaticMarkup(<ReplyThread kind="question" replies={[team, student]} action={action} hidden={{ offering: "course", id: QID }} note="" />);
+    expect(none).not.toContain("data-via");
+  });
+});
+
+describe("Email it again", () => {
+  it("under each team reply of a contact message, when the page passes the action; never on Help questions", () => {
+    const resend = async () => undefined;
+    const contact = renderToStaticMarkup(<ReplyThread kind="contact" replies={[team, student]} action={action} resend={resend} hidden={{ site: "promo", id: QID }} note="" />);
+    expect(contact.match(/data-resend-reply=/g)).toHaveLength(1);
+    expect(contact).toContain(`data-resend-reply="${team.id}"`);
+    expect(contact).toContain(`name="reply" value="${team.id}"`);
+    expect(contact).toContain("Email it again");
+    const question = renderToStaticMarkup(<ReplyThread kind="question" replies={[team, student]} action={action} resend={resend} hidden={{ offering: "course", id: QID }} note="" />);
+    expect(question).not.toContain("data-resend-reply");
+  });
+});

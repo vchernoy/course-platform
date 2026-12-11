@@ -5,7 +5,7 @@ import type { ContactWithStatus } from "@/lib/contact";
 import { setContactStatusAction } from "@/lib/contact-actions";
 import { QUESTION_STATUSES, type QuestionStatus } from "@/lib/questions";
 import type { Reply } from "@/lib/replies";
-import { replyToContactAction, type ReplyState } from "@/lib/reply-actions";
+import { replyToContactAction, resendContactReplyAction, type ReplyState } from "@/lib/reply-actions";
 
 const LABEL: Record<QuestionStatus, string> = { new: "New", answered: "Answered", closed: "Closed" };
 const BADGE: Record<QuestionStatus, string> = {
@@ -59,6 +59,7 @@ export function ContactMessageList({
             kind="contact"
             replies={replies?.get(`${m.site}/${m.id}`) ?? []}
             action={replyToContactAction}
+            resend={resendContactReplyAction}
             hidden={{ site: m.site, ...(offering ? { offering } : {}), id: m.id }}
             note={`Sent by email to ${m.email}${m.verified ? "" : " (typed by the visitor, not verified)"}; replies to it come to your support address.`}
             result={result?.to === m.id ? result.state : undefined}

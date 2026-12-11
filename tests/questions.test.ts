@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { validateAdminsContent } from "../lib/admins";
 import { loadQuestions } from "../lib/enrollment-records";
-import { writeQuestion, writeQuestionStatus } from "../lib/enrollment-writer";
+import { contactMessageInSource, questionInSource, writeContactMessage, writeQuestion, writeQuestionStatus } from "../lib/enrollment-writer";
 import { validateOfferingContent } from "../lib/offerings";
 import { sendQuestionEmail } from "../lib/question-email";
 import { cleanMessage, composeQuestionEmail, DAILY_LIMIT, foldQuestions, helpRecipients, questionId, questionPath, validateQuestion, type Question } from "../lib/questions";
@@ -130,6 +130,20 @@ describe("help questions are stored in the private users source", () => {
     assert.equal(loadQuestions("acme", "spring-2027").find((x) => x.id === first.id)!.status, "answered");
     assert.deepEqual(loadQuestions("acme", "other-course"), []);
   });
+
+  it("reads one question or contact message back from the source by its id (replies by email)", async () => {
+    const w = await writeQuestion("acme", { offering: "spring-2027", topic: "technical", email: "pat@mail.net", message: "Can't sign in", at: "2027-03-31T23:59:00.000Z" });
+    assert.equal(w.result, "created");
+    if (w.result !== "created") return;
+    assert.deepEqual(await questionInSource("acme", "spring-2027", w.question.id), w.question);
+    assert.equal(await questionInSource("acme", "other-course", w.question.id), null);
+    assert.equal(await questionInSource("acme", "spring-2027", w.question.id.replace(/-1$/, "-2")), null);
+    const c = await writeContactMessage("acme", { site: "promo", page: "index", email: "visitor@example.com", verified: false, message: "Hi", at: "2027-03-02T10:00:00.000Z" });
+    assert.equal(c.result, "created");
+    if (c.result !== "created") return;
+    assert.deepEqual(await contactMessageInSource("acme", "promo", c.message.id), c.message);
+    assert.equal(await contactMessageInSource("acme", "other-site", c.message.id), null);
+  });
 });
 
 describe("help questions in a GitHub source spare the enrollments token (#103)", () => {
@@ -208,5 +222,38 @@ describe("help questions in a GitHub source spare the enrollments token (#103)",
     const failing = (async (url: string, init?: RequestInit) => (url === dirUrl ? new Response("", { status: 500 }) : r.fake(url, init))) as unknown as typeof fetch;
     const w = await writeQuestion("acme", q, { fetch: failing, env });
     assert.equal(w.result === "created" && w.question.id, today(2));
+  });
+});
+
+describe("reading one question back from a GitHub source", () => {
+  let tmp: string;
+  const origCwd = process.cwd();
+  beforeEach(() => {
+    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "help-gh-read-")));
+    process.chdir(tmp);
+    fs.mkdirSync(path.join(tmp, "config"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, "config/sources.yaml"),
+      "customers:\n  - id: acme\n    sources:\n      - repo: acme/users\n        ref: main\n        path: data\n        tokenEnv: GITHUB_TOKEN_ACME\n        enrollments:\n          tokenEnv: GITHUB_TOKEN_ENROLLMENTS_ACME\n"
+    );
+  });
+  afterEach(() => {
+    process.chdir(origCwd);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+  const env = { GITHUB_TOKEN_ENROLLMENTS_ACME: "ghp_writer" };
+  const id = questionId("pat@example.com", "2027-03-02T10:00:00.000Z", 1);
+  const url = `https://api.github.com/repos/acme/users/contents/data/config/questions/spring-2027/2027-03/${id}.yaml?ref=main`;
+  const q: Question = { id, offering: "spring-2027", topic: "technical", email: "pat@example.com", message: "Can't sign in", at: "2027-03-02T10:00:00.000Z" };
+
+  it("from its month's folder: the question, null when absent, a throw when GitHub fails", async () => {
+    const answer = (status: number, body = "") => (async (u: string) => {
+      assert.equal(u, url);
+      return new Response(body, { status });
+    }) as unknown as typeof fetch;
+    const { serializeQuestion } = await import("../lib/questions");
+    assert.deepEqual(await questionInSource("acme", "spring-2027", id, { fetch: answer(200, serializeQuestion(q)), env }), q);
+    assert.equal(await questionInSource("acme", "spring-2027", id, { fetch: answer(404), env }), null);
+    await assert.rejects(questionInSource("acme", "spring-2027", id, { fetch: answer(502), env }), /HTTP 502/);
   });
 });

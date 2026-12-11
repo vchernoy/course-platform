@@ -53,7 +53,7 @@ export function QuestionThread({
       <ol className="mt-3 space-y-3" aria-label="Conversation">
         <Bubble mine who="You" at={q.at} text={q.message} />
         {replies.map((r) => (
-          <Bubble key={r.id} mine={r.from === "student"} who={r.from === "student" ? "You" : "Course team"} at={r.at} text={r.message} links={r.from === "team"} />
+          <Bubble key={r.id} mine={r.from === "student"} who={r.from === "student" ? "You" : "Course team"} at={r.at} text={r.message} links={r.from === "team"} byEmail={r.via === "email"} />
         ))}
       </ol>
       {result ? (
@@ -85,12 +85,17 @@ export function QuestionThread({
   );
 }
 
-function Bubble({ mine, who, at, text, links }: { mine: boolean; who: string; at: string; text: string; links?: boolean }) {
+function Bubble({ mine, who, at, text, links, byEmail }: { mine: boolean; who: string; at: string; text: string; links?: boolean; byEmail?: boolean }) {
   return (
     <li className={`flex ${mine ? "justify-end" : "justify-start"}`} data-from={mine ? "student" : "team"}>
       <div className={`max-w-[85%] rounded-2xl px-4 py-2 shadow-sm ${mine ? "rounded-br-sm bg-sky-100 text-zinc-900" : "rounded-bl-sm border border-zinc-200 bg-white text-zinc-900"}`}>
         <p className="text-xs text-zinc-500">
           <span className="font-medium text-zinc-700">{who}</span> · <time dateTime={at}>{when(at)}</time>
+          {byEmail ? (
+            <span className="ml-1 rounded bg-zinc-100 px-1 text-[10px] uppercase tracking-wide text-zinc-500" data-via="email">
+              by email
+            </span>
+          ) : null}
         </p>
         <p className="mt-1 whitespace-pre-wrap break-words">{links ? <Linkified text={text} /> : text}</p>
       </div>
