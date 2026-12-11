@@ -9,6 +9,7 @@ import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { isSafeSlug } from "@/lib/slug";
 import { MessengerLink } from "@/components/MessengerLink";
+import { Say } from "@/components/Say";
 import { loadOffering } from "@/lib/offerings";
 import { loadSite } from "@/lib/sites";
 
@@ -27,6 +28,9 @@ export async function ContactForm({
   title,
   text,
   button,
+  titleEn,
+  textEn,
+  buttonEn,
 }: {
   siteSlug: string;
   pageSlug: string;
@@ -36,8 +40,13 @@ export async function ContactForm({
   title?: string;
   text?: string;
   button?: string;
+  /** On a Russian page with the "Show English" switch: the English title, text and button (else the defaults). */
+  titleEn?: string;
+  textEn?: string;
+  buttonEn?: string;
 }) {
   const w = CONTACT_WORDS[lang];
+  const en = CONTACT_WORDS.en;
   const customer = customerOfSite(siteSlug);
   if (offering !== undefined && (!isSafeSlug(offering) || !customer || customerOfOffering(offering) !== customer)) {
     return (
@@ -61,20 +70,21 @@ export async function ContactForm({
   return (
     <section id="contact" aria-labelledby="contact-title" className="not-prose my-8 scroll-mt-20 rounded-xl border border-zinc-200 bg-white p-5" data-contact-form>
       <h2 id="contact-title" className="text-base font-semibold text-zinc-900">
-        {title ?? w.title}
+        <Say lang={lang} ru={title ?? w.title} en={titleEn ?? (lang === "en" ? (title ?? en.title) : en.title)} />
       </h2>
-      <p className="mt-1 text-sm text-zinc-600">{text ?? w.text}</p>
+      <p className="mt-1 text-sm text-zinc-600">
+        <Say lang={lang} ru={text ?? w.text} en={textEn ?? (lang === "en" ? (text ?? en.text) : en.text)} />
+      </p>
       {!email && !throttleStore() ? (
         // Anonymous messages need the Redis limits; signed-in ones are limited by the stored files.
         <p className="mt-3 text-sm text-zinc-700" data-contact-sign-in>
           <Link href={`/sign-in?redirect_url=${encodeURIComponent(`${here}#contact`)}`} className="font-medium text-zinc-900 underline underline-offset-2">
-            {w.signInLink}
+            <Say lang={lang} ru={w.signInLink} en={en.signInLink} />
           </Link>
-          {lang === "ru" ? "" : " "}
-          {w.signInRest}
+          <Say lang={lang} ru={w.signInRest} en={` ${en.signInRest}`} />
         </p>
       ) : (
-        <ContactFormClient site={siteSlug} page={pageSlug} offering={offering} lang={lang} email={email} button={button} />
+        <ContactFormClient site={siteSlug} page={pageSlug} offering={offering} lang={lang} email={email} button={button} buttonEn={buttonEn} />
       )}
       <MessengerLink href={messenger} lang={lang} />
     </section>

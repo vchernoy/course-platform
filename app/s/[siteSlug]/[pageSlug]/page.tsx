@@ -73,7 +73,7 @@ export default async function SitePage({ params, searchParams }: Props) {
   const content = await compileSitePageMdx({ siteSlug, source, pageSlug, language: sitePageLanguage(hit.site, pageSlug) });
 
   return (
-    <article className="lesson-mdx" lang={sitePageLanguage(hit.site, pageSlug)}>
+    <article className={hasEnNotes(source) ? "lesson-mdx en-switch" : "lesson-mdx"} lang={sitePageLanguage(hit.site, pageSlug)}>
       <SitePageStateNote view={hit.view} isTeam={hit.viewer.isTeam} ownLabel={hit.ownLabel} />
       {hasRuNotes(source) ? <RuNotesToggle className="mb-4" /> : null}
       {hasEnNotes(source) ? <EnNotesToggle className="mb-4" /> : null}

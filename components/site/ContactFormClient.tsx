@@ -1,10 +1,11 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { CONTACT_STATE_TEXT, CONTACT_WORDS } from "@/components/site/contact-words";
 import { isContactState, MAX_CONTACT_MESSAGE, MAX_EMAIL, MAX_NAME, type ContactState } from "@/lib/contact-shared";
 import { HONEYPOT_FIELD } from "@/lib/subscribe";
+import { Say } from "@/components/Say";
 
 /**
  * The fields of `<ContactForm>`. Posts to /api/contact; with JavaScript the answer shows in place,
@@ -19,6 +20,7 @@ export function ContactFormClient({
   lang,
   email,
   button,
+  buttonEn,
 }: {
   site: string;
   page: string;
@@ -27,8 +29,15 @@ export function ContactFormClient({
   /** The signed-in visitor's verified email: shown, not editable (the server uses it). */
   email?: string;
   button?: string;
+  buttonEn?: string;
 }) {
-  const w = CONTACT_WORDS[lang];
+  // Each of the form's words, in both languages on a Russian page (components/Say.tsx).
+  const w = Object.fromEntries(
+    Object.keys(CONTACT_WORDS.en).map((k) => {
+      const key = k as keyof (typeof CONTACT_WORDS)["en"];
+      return [key, <Say key={key} lang={lang} ru={CONTACT_WORDS[lang][key]} en={CONTACT_WORDS.en[key]} />];
+    })
+  ) as Record<keyof (typeof CONTACT_WORDS)["en"], ReactNode>;
   const fromUrl = useSearchParams()?.get("contact");
   const [state, setState] = useState<ContactState | null>(isContactState(fromUrl) ? fromUrl : null);
   const [sent, setSent] = useState<{ message: string; email?: string } | null>(null);
@@ -145,11 +154,11 @@ export function ContactFormClient({
       </label>
       {state ? (
         <div role="alert" data-contact-state={state} className="rounded-lg border-2 border-red-300 bg-red-50 px-3 py-2 text-sm font-medium text-red-800">
-          {CONTACT_STATE_TEXT[lang][state]}
+          <Say lang={lang} ru={CONTACT_STATE_TEXT[lang][state]} en={CONTACT_STATE_TEXT.en[state]} />
         </div>
       ) : null}
       <button type="submit" disabled={busy} className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-60">
-        {busy ? w.sending : (button ?? w.button)}
+        {busy ? w.sending : button || buttonEn ? <Say lang={lang} ru={button ?? CONTACT_WORDS[lang].button} en={buttonEn ?? (lang === "en" ? (button ?? CONTACT_WORDS.en.button) : CONTACT_WORDS.en.button)} /> : w.button}
       </button>
     </form>
   );
