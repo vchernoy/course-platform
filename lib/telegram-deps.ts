@@ -20,7 +20,7 @@ export function toBotUser(user: ClerkUser, state: StateValues = { telegram: meta
 }
 
 /**
- * People listed from Redis by linkedUsers, by the Clerk user id they are listed under, so the daily
+ * People listed from Redis by linkedUsers, by their Redis person key (the id they are listed under), so the daily
  * cleanup can save their link without a Clerk call (and for a person whose Clerk user is in another
  * Clerk application).
  */
@@ -63,6 +63,7 @@ export async function botDeps(config: TelegramConfig): Promise<BotDeps> {
     // Deep-merges into the stored link (null removes a key), as Clerk metadata did.
     saveTelegram: async (userId, patch) => {
       const listed = userStateStore() ? listedPeople.get(userId) : undefined;
+      if (!listed && userId.startsWith("ap:user:")) throw new Error("listed person is no longer known; run the cleanup again");
       const owner = listed ?? (await clerk.users.getUser(userId));
       await patchState(owner, "telegram", () => patch);
     },
@@ -89,13 +90,14 @@ export async function botDeps(config: TelegramConfig): Promise<BotDeps> {
 }
 
 /** Everyone with a linked Telegram account (lib/user-state.ts everyonesState; enough for a course platform's size). */
-export async function linkedUsers(max = 5000): Promise<BotUser[]> {
+export async function linkedUsers(max = 5000, opts: Omit<Parameters<typeof everyonesState>[1], "max"> = {}): Promise<BotUser[]> {
   const out: BotUser[] = [];
-  for (const p of await everyonesState(["telegram"], { max })) {
+  for (const p of await everyonesState(["telegram"], { ...opts, max })) {
     const telegram = parseTelegramLink(p.values.telegram);
     if (!telegram) continue;
-    // A person restored from a backup may have no Clerk user id yet: the Redis key stands in for it.
-    const id = p.clerkId ?? p.key;
+    // A Redis person is listed by their unique Redis key (one Clerk id can sit on two people after an
+    // email change); only Clerk-backed users are listed by their Clerk id.
+    const id = p.key ?? p.clerkId;
     if (!id) continue;
     if (p.email && p.key) listedPeople.set(id, { email: p.email, clerkId: p.clerkId ?? "" });
     out.push({ id, ...(p.email ? { email: p.email } : {}), telegram });

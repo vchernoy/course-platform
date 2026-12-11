@@ -28,6 +28,7 @@ import { redisFromEnv } from "../lib/redis-env";
 import { backupForCustomer, backupUserState, BACKUP_PATH, parseBackup, restoreUserState, serializeBackup } from "../lib/user-state-backup";
 import { gitBlobSha, putEnrollmentsFile } from "../lib/enrollment-writer";
 import { closurePatch, paymentPatch } from "../lib/zoom-join";
+import { linkedUsers } from "../lib/telegram-deps";
 import { zoomPayments } from "../lib/zoom";
 import { progressPatch, parseProgress } from "../lib/progress";
 
@@ -182,6 +183,15 @@ describe("user state", () => {
       await readState(user, ["progress"], { store });
     };
     assert.deepEqual(await readState(user, ["progress"], { store }), { progress: { course: { lesson: 1 } } });
+  });
+
+  it("lists Redis people for the Telegram cleanup by their unique key, even when two share a Clerk id", async () => {
+    for (const email of ["old@example.com", "new@example.com"]) {
+      await patchState({ email, clerkId: A }, "telegram", () => ({ id: email.length, linkedAt: "2026-01-01T00:00:00.000Z", chats: { "-1": "c" } }), { store });
+    }
+    const users = await linkedUsers(10, { store, users: async () => [] });
+    assert.equal(users.length, 2);
+    assert.deepEqual(users.map((u) => u.id).sort(), [personKey("new@example.com"), personKey("old@example.com")].sort());
   });
 
   it("a migration that lost the race never replays stale Clerk metadata over a later change", async () => {
