@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { FocusPanel } from "@/components/FocusPanel";
 import { isStudentReplyState, QuestionThread } from "@/components/help/QuestionThread";
+import { MessengerLink } from "@/components/MessengerLink";
 import { PortalBreadcrumbs } from "@/components/portal/PortalBreadcrumbs";
 import { getCurrentUserEmail, loadOfferingForViewer, requireOfferingAccess } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
@@ -138,6 +139,7 @@ export default async function OfferingHelpPage({ params, searchParams }: Props) 
             Send
           </button>
         </form>
+        <MessengerLink href={offering.messenger} />
       </section>
 
       {mine.length ? (
