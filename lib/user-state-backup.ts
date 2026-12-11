@@ -17,7 +17,7 @@ import { putEnrollmentsFile, type WriteDeps } from "@/lib/enrollment-writer";
 import { loadSourcesConfig } from "@/lib/sources";
 import { normalizeEmail } from "@/lib/students";
 import { parseTelegramLink } from "@/lib/telegram";
-import { listPeople, markMigrated, mergeConservative, patchPersonState, STATE_FIELDS, type StateField, type StateValues, type UserStateRedis } from "@/lib/user-state";
+import { listPeople, markMigrated, mergeStateField, patchPersonState, STATE_FIELDS, type StateField, type StateValues, type UserStateRedis } from "@/lib/user-state";
 
 export const BACKUP_PATH = "user-state/backup.json";
 export const BACKUP_VERSION = 1;
@@ -131,7 +131,7 @@ export async function restoreUserState(store: UserStateRedis, backup: UserStateB
       }
       // A patch that is the merged value itself: mergePatch(current, merged) === merged for objects.
       const r = await patchPersonState(store, person, f, (cur) => {
-        const merged = mergeConservative(cur, v, f === "zoomPayments");
+        const merged = mergeStateField(f, cur, v);
         return JSON.stringify(merged) === JSON.stringify(cur) ? null : merged;
       });
       if (JSON.stringify(r.before) !== JSON.stringify(r.after)) fieldsChanged++;

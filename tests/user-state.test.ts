@@ -8,6 +8,7 @@ import {
   everyonesState,
   listPeople,
   mergeConservative,
+  mergeStateField,
   mergePatch,
   patchState,
   PEOPLE_SET,
@@ -94,6 +95,13 @@ const B = "user_bbbbbbbbbbbb";
 const EMAIL = "student@example.com";
 
 describe("merging", () => {
+  it("never moves Telegram memberships onto another Telegram account", () => {
+    const a = { id: 111, chats: { "-1": "course-a" } };
+    const b = { id: 222, chats: { "-2": "course-b" } };
+    assert.deepEqual(mergeStateField("telegram", a, b), a);
+    assert.deepEqual(mergeStateField("telegram", a, { id: 111, chats: { "-2": "course-b" } }), { id: 111, chats: { "-1": "course-a", "-2": "course-b" } });
+  });
+
   it("payment merges keep the later refund and closure times", () => {
     const old = { c: { paid: ["s1"], refunded: ["s0"], refundedAt: "2026-01-01T00:00:00.000Z", closedAt: "2026-03-01T00:00:00.000Z" } };
     const fresh = { c: { paid: [], refunded: ["s1"], refundedAt: "2026-06-01T00:00:00.000Z", closedAt: "2026-02-01T00:00:00.000Z" } };

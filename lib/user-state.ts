@@ -226,6 +226,19 @@ export function mergePatch(target: unknown, patch: unknown): unknown {
  */
 const LATEST_WINS = new Set(["refundedAt", "closedAt"]);
 
+/**
+ * The conservative merge for one state field (migration and restore). A Telegram link is one
+ * identity: when both sides hold links to different Telegram accounts, the existing one is kept
+ * whole (memberships are never moved onto another account; the bot re-links on the next /start).
+ */
+export function mergeStateField(field: StateField, existing: unknown, incoming: unknown): unknown {
+  if (field === "telegram" && isPlainObject(existing) && isPlainObject(incoming) && existing.id !== undefined && incoming.id !== undefined && existing.id !== incoming.id) {
+    console.warn("[user-state] two different Telegram accounts for one person: kept the existing link");
+    return existing;
+  }
+  return mergeConservative(existing, incoming, field === "zoomPayments");
+}
+
 function later(a: string, b: string): string {
   const ta = Date.parse(a);
   const tb = Date.parse(b);
@@ -311,7 +324,7 @@ async function ensureMigrated(store: UserStateRedis, key: string, person: Person
     let merged = 0;
     fields.forEach((field, i) => {
       const cur = raw[i] ?? null;
-      const next = JSON.stringify(mergeConservative(parseJson(cur), values[field], field === "zoomPayments") ?? null);
+      const next = JSON.stringify(mergeStateField(field, parseJson(cur), values[field]) ?? null);
       if (next !== cur) merged++;
       changes.push({ field, expected: cur, next: next !== cur ? next : null });
     });
