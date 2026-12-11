@@ -1,6 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
+import { Say } from "@/components/Say";
 
 const TEXT_RU: Record<string, { text: string; className: string }> = {
   ok: { text: "Спасибо! Напишем, когда объявим следующий поток.", className: "text-emerald-800" },
@@ -25,11 +26,11 @@ const TEXT: Record<string, { text: string; className: string }> = {
 /** The result of the last "Notify me" submit (?subscribed=ok|invalid|error), read in the browser. */
 export function NotifyMeStatus({ lang = "en" }: { lang?: "en" | "ru" }) {
   const state = useSearchParams()?.get("subscribed");
-  const table = lang === "ru" ? TEXT_RU : TEXT;
-  const t = state && Object.hasOwn(table, state) ? table[state] : undefined;
+  const t = state && Object.hasOwn(TEXT, state) ? TEXT[state] : undefined;
+  const ru = state && Object.hasOwn(TEXT_RU, state) ? TEXT_RU[state] : undefined;
   return t ? (
     <p role="status" className={`mt-2 text-sm ${t.className}`} data-subscribed={state}>
-      {t.text}
+      <Say lang={lang} ru={ru?.text ?? t.text} en={t.text} />
     </p>
   ) : null;
 }

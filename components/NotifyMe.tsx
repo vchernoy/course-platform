@@ -1,6 +1,7 @@
 import { auth } from "@clerk/nextjs/server";
 import { CurrentPathInput } from "@/components/CurrentPathInput";
 import { NotifyMeStatus } from "@/components/NotifyMeStatus";
+import { Say } from "@/components/Say";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
 import { kitApiKey } from "@/lib/kit";
@@ -36,6 +37,9 @@ export async function NotifyMe({
   title,
   text,
   button,
+  titleEn,
+  textEn,
+  buttonEn,
 }: {
   offering?: string;
   site?: string;
@@ -45,8 +49,13 @@ export async function NotifyMe({
   title?: string;
   text?: string;
   button?: string;
+  /** On a Russian page with the "Show English" switch: the English title, text and button (else the defaults). */
+  titleEn?: string;
+  textEn?: string;
+  buttonEn?: string;
 }) {
   const w = WORDS[lang];
+  const en = WORDS.en;
   const customer = offering ? customerOfOffering(offering) : site ? customerOfSite(site) : null;
   if (!customer || !kitApiKey(customer)) return null;
   const { userId } = await auth();
@@ -56,9 +65,11 @@ export async function NotifyMe({
   return (
     <section aria-labelledby="notify-me" className="not-prose my-8 rounded-xl border border-zinc-200 bg-white p-5" data-notify-me>
       <h2 id="notify-me" className="text-base font-semibold text-zinc-900">
-        {title ?? w.title}
+        <Say lang={lang} ru={title ?? w.title} en={titleEn ?? (lang === "en" ? (title ?? en.title) : en.title)} />
       </h2>
-      <p className="mt-1 text-sm text-zinc-600">{text ?? w.text}</p>
+      <p className="mt-1 text-sm text-zinc-600">
+        <Say lang={lang} ru={text ?? w.text} en={textEn ?? (lang === "en" ? (text ?? en.text) : en.text)} />
+      </p>
       <form method="post" action="/api/subscribe" className="mt-3 flex flex-wrap items-center gap-2">
         {offering ? <input type="hidden" name="offering" value={offering} /> : <input type="hidden" name="site" value={site} />}
         <input type="hidden" name="topic" value={topic} />
@@ -71,7 +82,7 @@ export async function NotifyMe({
         </div>
         {email ? (
           <span className="text-sm text-zinc-700">
-            {w.writeTo} <span className="font-medium">{email}</span>.
+            <Say lang={lang} ru={w.writeTo} en={en.writeTo} /> <span className="font-medium">{email}</span>.
           </span>
         ) : (
           <input
@@ -86,7 +97,7 @@ export async function NotifyMe({
           />
         )}
         <button type="submit" className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800">
-          {button ?? w.button}
+          <Say lang={lang} ru={button ?? w.button} en={buttonEn ?? (lang === "en" ? (button ?? en.button) : en.button)} />
         </button>
       </form>
       <NotifyMeStatus lang={lang} />

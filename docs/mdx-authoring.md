@@ -242,6 +242,10 @@ Simply put: returns earn further returns.
 
 Where messages are stored, who gets them, and the limits: [help-questions.md](./help-questions.md#site-contact-form-write-to-us).
 
+### Forms on a Russian page with "Show English"
+
+On a Russian page with English notes (`:::en`), the words of `<NotifyMe>` and `<ContactForm>` (title, text, labels, button, messages, the Messenger line) switch to English while the reader has "Show English" on ([`components/Say.tsx`](../components/Say.tsx)). A form with its own Russian `title`, `text` or `button` takes the English ones as `titleEn`, `textEn` and `buttonEn`; without them, the form's default English words show.
+
 ## Buttons (site pages)
 
 Call-to-action links that look like buttons, in a row (stacked on phones):

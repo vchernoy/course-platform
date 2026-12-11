@@ -100,7 +100,7 @@ function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageCon
     Details,
     // <NotifyMe /> (optional title, text, topic, button, lang="ru"): the "email me about new classes" form. The site is
     // always this page's own, so a page can't subscribe people to another customer's list.
-    NotifyMe: (props: { title?: string; text?: string; topic?: string; button?: string; lang?: string }) =>
+    NotifyMe: (props: { title?: string; text?: string; topic?: string; button?: string; lang?: string; titleEn?: string; textEn?: string; buttonEn?: string }) =>
       preview ? (
         <p className="rounded-md border border-dashed border-zinc-300 p-3 text-sm text-zinc-500">[Notify-me form]</p>
       ) : (
@@ -111,12 +111,15 @@ function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageCon
           button={typeof props.button === "string" ? props.button : undefined}
           lang={props.lang === "ru" ? "ru" : "en"}
           topic={typeof props.topic === "string" ? props.topic : undefined}
+          titleEn={str(props.titleEn)}
+          textEn={str(props.textEn)}
+          buttonEn={str(props.buttonEn)}
         />
       ),
     // <ContactForm /> (optional offering, title, text, button, lang): "Write to us", a visitor's question
     // emailed to the course team (lib/contact-submit.ts). id="contact", so [Write to us](#contact) links
     // to it. Its words follow the page's language unless lang= says otherwise.
-    ContactForm: (props: { offering?: string; title?: string; text?: string; button?: string; lang?: string }) =>
+    ContactForm: (props: { offering?: string; title?: string; text?: string; button?: string; lang?: string; titleEn?: string; textEn?: string; buttonEn?: string }) =>
       preview || !page.pageSlug ? (
         <p id="contact" className="rounded-md border border-dashed border-zinc-300 p-3 text-sm text-zinc-500">
           [Contact form]
@@ -130,6 +133,9 @@ function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageCon
           title={str(props.title)}
           text={str(props.text)}
           button={str(props.button)}
+          titleEn={str(props.titleEn)}
+          textEn={str(props.textEn)}
+          buttonEn={str(props.buttonEn)}
         />
       ),
     img: (props: ImgHTMLAttributes<HTMLImageElement>) => (
