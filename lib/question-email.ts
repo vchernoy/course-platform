@@ -3,6 +3,7 @@
  * "disabled" without RESEND_API_KEY (the question is still recorded and shows in the admin inbox).
  * Never throws; errors are logged without addresses.
  */
+import { sendViaResend, type BudgetStore, type EmailPriority } from "@/lib/email-budget";
 import { welcomeSender } from "@/lib/welcome-email";
 
 type Env = Record<string, string | undefined>;
@@ -11,8 +12,9 @@ type Fetch = typeof fetch;
 export async function sendQuestionEmail(
   customer: string,
   mail: { to: readonly string[]; replyTo: string; subject: string; text: string; html: string },
-  opts: { env?: Env; fetch?: Fetch } = {}
-): Promise<"sent" | "disabled" | "failed"> {
+  /** priority (lib/email-budget.ts): "low" for team notifications (default), "essential" for emails to students/visitors. */
+  opts: { env?: Env; fetch?: Fetch; priority?: EmailPriority; store?: BudgetStore | null } = {}
+): Promise<"sent" | "disabled" | "failed" | "skipped-budget"> {
   const env = opts.env ?? process.env;
   const key = env.RESEND_API_KEY?.trim();
   if (!key || mail.to.length === 0) return "disabled";
@@ -20,12 +22,11 @@ export async function sendQuestionEmail(
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 8000);
   try {
-    const res = await (opts.fetch ?? fetch)("https://api.resend.com/emails", {
-      method: "POST",
-      signal: ctrl.signal,
-      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-      body: JSON.stringify({ from, to: [...mail.to], reply_to: mail.replyTo, subject: mail.subject, text: mail.text, html: mail.html }),
-    });
+    const res = await sendViaResend(
+      { from, to: [...mail.to], reply_to: mail.replyTo, subject: mail.subject, text: mail.text, html: mail.html },
+      { apiKey: key, priority: opts.priority ?? "low", env, fetch: opts.fetch, store: opts.store, signal: ctrl.signal, label: "help" }
+    );
+    if (res === "skipped-budget") return res;
     if (res.ok) return "sent";
     console.error(`[help] Resend answered HTTP ${res.status}`);
     return "failed";

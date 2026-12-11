@@ -82,7 +82,9 @@ vi.mock("@/lib/enrollment-writer", () => ({
   },
 }));
 vi.mock("@/lib/question-email", () => ({
-  sendQuestionEmail: async (_customer: string, mail: (typeof state.mails)[number]) => {
+  sendQuestionEmail: async (_customer: string, mail: (typeof state.mails)[number], opts?: { priority?: string }) => {
+    // A team notification: the default priority ("low") in the daily email budget.
+    if (opts?.priority !== undefined) throw new Error(`unexpected priority ${opts.priority}`);
     state.mails.push(mail);
     return state.sendResult;
   },

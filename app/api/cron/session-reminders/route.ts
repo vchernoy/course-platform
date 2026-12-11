@@ -49,6 +49,7 @@ export async function GET(request: Request) {
   let sent = 0;
   let failed = 0;
   let skipped = 0;
+  let budget = 0;
   for (const r of due) {
     const customer = customerOfOffering(r.offering);
     if (!customer) continue;
@@ -57,13 +58,15 @@ export async function GET(request: Request) {
     sent += result.sent;
     failed += result.failed;
     skipped += result.skipped;
-    console.info(`[reminders] ${r.offering}/${r.moduleSlug}: ${result.sent} sent, ${result.failed} failed, ${result.skipped} not sent (time limit)`);
+    budget += result.budget;
+    console.info(`[reminders] ${r.offering}/${r.moduleSlug}: ${result.sent} sent, ${result.failed} failed, ${result.skipped} not sent (time limit), ${result.budget} not sent (daily email budget)`);
   }
+  // Not sent for the daily email budget: no alert of its own (lib/email-budget.ts already alerted).
   if (failed || skipped) {
     await sendAlert({
       title: "Session reminders not sent",
-      details: { Failed: String(failed), "Not sent (time limit)": String(skipped), Sent: String(sent), Sessions: due.map((d) => `${d.offering}/${d.moduleSlug}`).join(", ") },
+      details: { Failed: String(failed), "Not sent (time limit)": String(skipped), Sent: String(sent), "Not sent (daily email budget)": budget ? String(budget) : undefined, Sessions: due.map((d) => `${d.offering}/${d.moduleSlug}`).join(", ") },
     });
   }
-  return Response.json({ ok: failed === 0 && skipped === 0, sessions: due.length, sent, failed, skipped });
+  return Response.json({ ok: failed === 0 && skipped === 0, sessions: due.length, sent, failed, skipped, budget });
 }

@@ -13,6 +13,7 @@
  * email address is masked before sending.
  */
 import { PLATFORM_DOMAIN, PLATFORM_NAME } from "@/lib/brand";
+import { sendViaResend, type BudgetStore, type EmailPriority } from "@/lib/email-budget";
 
 type Env = Record<string, string | undefined>;
 type Fetch = typeof fetch;
@@ -80,8 +81,32 @@ async function post(fetchImpl: Fetch, url: string, init: RequestInit): Promise<b
   }
 }
 
+async function emailAlert(
+  email: { key: string },
+  payload: { from: string; to: string[]; subject: string | undefined; text: string },
+  opts: { env: Env; fetch: Fetch; priority: EmailPriority; budgetAlerts?: boolean; store?: BudgetStore | null; now?: () => number }
+): Promise<boolean> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  try {
+    const res = await sendViaResend(payload, { apiKey: email.key, signal: ctrl.signal, label: "alert", ...opts });
+    return res !== "skipped-budget" && res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Sends the alert to every configured channel; returns the channels that accepted it. */
-export async function sendAlert(alert: Alert, opts: { env?: Env; fetch?: Fetch } = {}): Promise<AlertChannel[]> {
+/**
+ * Alert emails go through the daily email budget (lib/email-budget.ts) as "low" priority unless
+ * told otherwise; `budgetAlerts: false` is for the budget alert itself (no recursion).
+ */
+export async function sendAlert(
+  alert: Alert,
+  opts: { env?: Env; fetch?: Fetch; priority?: EmailPriority; budgetAlerts?: boolean; store?: BudgetStore | null; now?: () => number } = {}
+): Promise<AlertChannel[]> {
   const env = opts.env ?? process.env;
   const fetchImpl = opts.fetch ?? fetch;
   const lines = alertLines(alert, env);
@@ -99,10 +124,9 @@ export async function sendAlert(alert: Alert, opts: { env?: Env; fetch?: Fetch }
   const email = emailConfig(env);
   if (email) {
     jobs.push(
-      post(fetchImpl, "https://api.resend.com/emails", {
-        headers: { authorization: `Bearer ${email.key}`, "content-type": "application/json" },
-        body: JSON.stringify({ from: email.from, to: email.to, subject: lines[0], text: lines.join("\n") }),
-      }).then((ok) => (ok ? "email" : null))
+      emailAlert(email, { from: email.from, to: email.to, subject: lines[0], text: lines.join("\n") }, { env, fetch: fetchImpl, priority: opts.priority ?? "low", budgetAlerts: opts.budgetAlerts, store: opts.store, now: opts.now }).then((ok) =>
+        ok ? "email" : null
+      )
     );
   }
   const sent = (await Promise.all(jobs)).filter((c): c is AlertChannel => c !== null);

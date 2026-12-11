@@ -1,0 +1,262 @@
+import assert from "node:assert/strict";
+import { beforeEach, describe, it } from "node:test";
+import { sendAlert } from "../lib/alerts";
+import {
+  budgetAllows,
+  budgetConfig,
+  emailBudgetStatus,
+  recipientCount,
+  recordEmailUsage,
+  resetEmailBudgetMemory,
+  sendViaResend,
+  type BudgetStore,
+  type EmailPriority,
+} from "../lib/email-budget";
+import { sendQuestionEmail } from "../lib/question-email";
+import { sendWelcomeEmail } from "../lib/welcome-email";
+import { remindersDue, sendReminder } from "../lib/session-reminders";
+import { parseLiveSession } from "../lib/live-sessions";
+
+const NOW = Date.parse("2027-03-02T10:00:00.000Z");
+const now = () => NOW;
+const DAY = "ap:mail:20270302";
+/** For call sites that take no clock: today's key. */
+const TODAY = () => `ap:mail:${new Date().toISOString().slice(0, 10).replace(/-/g, "")}`;
+
+function fakeRedis(initial: Record<string, number> = {}) {
+  const values = new Map<string, unknown>(Object.entries(initial));
+  const calls: string[] = [];
+  const store: BudgetStore = {
+    incrby: (async (k: string, n: number) => {
+      calls.push(`incrby ${k} ${n}`);
+      const v = Number(values.get(k) ?? 0) + n;
+      values.set(k, v);
+      return v;
+    }) as never,
+    decrby: (async (k: string, n: number) => {
+      calls.push(`decrby ${k} ${n}`);
+      const v = Number(values.get(k) ?? 0) - n;
+      values.set(k, v);
+      return v;
+    }) as never,
+    expire: (async (k: string) => {
+      calls.push(`expire ${k}`);
+      return 1;
+    }) as never,
+    get: (async (k: string) => (values.has(k) ? values.get(k) : null)) as never,
+    set: (async (k: string, v: unknown, o?: { nx?: boolean }) => {
+      calls.push(`set ${k}`);
+      if (o?.nx && values.has(k)) return null;
+      values.set(k, v);
+      return "OK";
+    }) as never,
+  };
+  return { store, values, calls };
+}
+
+function failingRedis(): BudgetStore {
+  const boom = (async () => {
+    throw new Error("redis down");
+  }) as never;
+  return { incrby: boom, decrby: boom, expire: boom, get: boom, set: boom };
+}
+
+type Call = { url: string; body: Record<string, unknown> };
+function recorder(status = 200, body = "{}") {
+  const calls: Call[] = [];
+  const f = (async (url: string, init: RequestInit) => {
+    calls.push({ url, body: init.body ? JSON.parse(String(init.body)) : {} });
+    return new Response(body, { status });
+  }) as unknown as typeof fetch;
+  return { calls, f, resend: () => calls.filter((c) => c.url === "https://api.resend.com/emails") };
+}
+
+const SLACK = "https://hooks.slack.com/services/T000/B000/xyz";
+const ALERT_ENV = { ALERTS_SLACK_WEBHOOK_URL: SLACK, RESEND_API_KEY: "re_x", ALERTS_EMAIL_TO: "owner@example.com" };
+const mail = (to: string[] = ["a@example.com"], extra: Record<string, unknown> = {}) => ({ from: "x@example.com", to, subject: "s", text: "t", ...extra });
+
+async function send(priority: EmailPriority, count: number, opts: { to?: string[]; env?: Record<string, string>; f?: typeof fetch; store?: BudgetStore | null } = {}) {
+  const r = fakeRedis({ [DAY]: count });
+  const rec = recorder();
+  const res = await sendViaResend(mail(opts.to), { apiKey: "re_x", priority, env: opts.env ?? {}, fetch: opts.f ?? rec.f, store: opts.store === undefined ? r.store : opts.store, now });
+  return { res, r, rec };
+}
+
+describe("email budget (Resend daily limit)", () => {
+  beforeEach(() => resetEmailBudgetMemory());
+
+  it("config: defaults 100/80, 'none' and '0' turn the gate off, the warn level follows the limit", () => {
+    assert.deepEqual(budgetConfig({}), { limit: 100, warnAt: 80 });
+    assert.deepEqual(budgetConfig({ RESEND_DAILY_LIMIT: "none" }).limit, null);
+    assert.deepEqual(budgetConfig({ RESEND_DAILY_LIMIT: "0" }).limit, null);
+    assert.deepEqual(budgetConfig({ RESEND_DAILY_LIMIT: "200" }), { limit: 200, warnAt: 160 });
+    assert.deepEqual(budgetConfig({ RESEND_DAILY_LIMIT: "100", RESEND_WARN_AT: "70" }), { limit: 100, warnAt: 70 });
+    assert.deepEqual(budgetConfig({ RESEND_DAILY_LIMIT: "50", RESEND_WARN_AT: "80" }), { limit: 50, warnAt: 50 });
+  });
+
+  it("tiers at 79/80/89/90/99/100 per priority", () => {
+    const c = budgetConfig({});
+    const table: [number, boolean, boolean, boolean][] = [
+      // count, low, normal, essential
+      [79, true, true, true],
+      [80, false, true, true],
+      [89, false, true, true],
+      [90, false, false, true],
+      [99, false, false, true],
+      [100, false, false, false],
+    ];
+    for (const [count, low, normal, essential] of table) {
+      assert.equal(budgetAllows("low", count, 1, c), low, `low at ${count}`);
+      assert.equal(budgetAllows("normal", count, 1, c), normal, `normal at ${count}`);
+      assert.equal(budgetAllows("essential", count, 1, c), essential, `essential at ${count}`);
+    }
+  });
+
+  it("the same tiers through sendViaResend, with Redis", async () => {
+    for (const [count, priority, sent] of [
+      [79, "low", true],
+      [80, "low", false],
+      [89, "normal", true],
+      [90, "normal", false],
+      [99, "essential", true],
+      [100, "essential", false],
+    ] as const) {
+      const { res, r, rec } = await send(priority, count);
+      assert.equal(res !== "skipped-budget", sent, `${priority} at ${count}`);
+      assert.equal(rec.resend().length, sent ? 1 : 0);
+      assert.equal(r.values.get(DAY), sent ? count + 1 : count);
+    }
+  });
+
+  it("counts every To/CC/BCC recipient; a batch must fit entirely", async () => {
+    assert.equal(recipientCount({ to: ["a@example.com", "b@example.com"], cc: "c@example.com", bcc: ["d@example.com"] }), 4);
+    // 78 + 3 = 81 > 80: a low batch of three is skipped as a whole, a batch of two fits.
+    assert.equal((await send("low", 78, { to: ["a@example.com", "b@example.com", "c@example.com"] })).res, "skipped-budget");
+    const two = await send("low", 78, { to: ["a@example.com", "b@example.com"] });
+    assert.notEqual(two.res, "skipped-budget");
+    assert.equal(two.r.values.get(DAY), 80);
+    assert.equal((await send("essential", 98, { to: ["a@example.com", "b@example.com", "c@example.com"] })).res, "skipped-budget");
+  });
+
+  it("counts only emails Resend accepted", async () => {
+    const r = fakeRedis();
+    const bad = recorder(500);
+    const res = await sendViaResend(mail(), { apiKey: "k", priority: "low", env: {}, fetch: bad.f, store: r.store, now });
+    assert.ok(res !== "skipped-budget" && res.status === 500);
+    assert.equal(r.values.get(DAY), 0);
+    const boom = (async () => {
+      throw new Error("network");
+    }) as unknown as typeof fetch;
+    await assert.rejects(sendViaResend(mail(), { apiKey: "k", priority: "low", env: {}, fetch: boom, store: r.store, now }));
+    assert.equal(r.values.get(DAY), 0);
+    const ok = recorder();
+    await sendViaResend(mail(["a@example.com", "b@example.com"]), { apiKey: "k", priority: "low", env: {}, fetch: ok.f, store: r.store, now });
+    assert.equal(r.values.get(DAY), 2);
+    assert.ok(r.calls.some((c) => c === `expire ${DAY}`));
+  });
+
+  it("a 429 quota answer exhausts the day: later sends skip at once, and the limit alert goes out once", async () => {
+    const r = fakeRedis({ [DAY]: 12 });
+    const refused = recorder(429, JSON.stringify({ name: "daily_quota_exceeded", statusCode: 429 }));
+    const res = await sendViaResend(mail(), { apiKey: "k", priority: "essential", env: ALERT_ENV, fetch: refused.f, store: r.store, now });
+    assert.ok(res !== "skipped-budget" && res.status === 429);
+    assert.equal(r.values.get(`${DAY}:full`), 1);
+    assert.equal(r.values.get(`${DAY}:limit`), 1);
+    // The alert: Slack and an essential email (refused too here), no addresses.
+    const slack = refused.calls.filter((c) => c.url === SLACK);
+    assert.equal(slack.length, 1);
+    assert.match(String(slack[0]!.body.text), /Resend: 12 of 100 emails sent today \(UTC\)/);
+    const ok = recorder();
+    assert.equal(await sendViaResend(mail(), { apiKey: "k", priority: "essential", env: ALERT_ENV, fetch: ok.f, store: r.store, now }), "skipped-budget");
+    assert.equal(ok.calls.length, 0);
+    const status = await emailBudgetStatus({ env: {}, store: r.store, now });
+    assert.equal(status.exhausted, true);
+  });
+
+  it("Resend's per-second rate limit (429 rate_limit_exceeded) doesn't exhaust the day", async () => {
+    const r = fakeRedis();
+    const limited = recorder(429, JSON.stringify({ name: "rate_limit_exceeded" }));
+    await sendViaResend(mail(), { apiKey: "k", priority: "low", env: {}, fetch: limited.f, store: r.store, now });
+    assert.equal(r.values.has(`${DAY}:full`), false);
+  });
+
+  it("one warn alert per day when the count reaches 80, with the agreed text and no addresses", async () => {
+    const r = fakeRedis({ [DAY]: 78 });
+    const rec = recorder();
+    for (let i = 0; i < 4; i++) await sendViaResend(mail(), { apiKey: "k", priority: "essential", env: ALERT_ENV, fetch: rec.f, store: r.store, now });
+    const slack = rec.calls.filter((c) => c.url === SLACK);
+    assert.equal(slack.length, 1);
+    const text = String(slack[0]!.body.text);
+    assert.match(text, /Resend: 80 of 100 emails sent today \(UTC\)\. Low-priority emails \(team notifications\) are now skipped; upgrade Resend to Pro to lift the daily limit\./);
+    assert.doesNotMatch(text, /a@example\.com/);
+    // 4 sends + the alert email (essential, counted, no second alert).
+    assert.equal(r.values.get(DAY), 83);
+    const alertMail = rec.resend().find((c) => (c.body.to as string[])[0] === "owner@example.com")!;
+    assert.match(String(alertMail.body.text), /Low-priority emails/);
+  });
+
+  it("a Redis error never blocks sending: the in-process counter takes over", async () => {
+    const rec = recorder();
+    const res = await sendViaResend(mail(), { apiKey: "k", priority: "low", env: {}, fetch: rec.f, store: failingRedis(), now });
+    assert.ok(res !== "skipped-budget" && res.ok);
+    assert.equal(rec.resend().length, 1);
+    assert.equal((await emailBudgetStatus({ env: {}, store: null, now })).count, 1);
+  });
+
+  it("without Redis: counted on this instance, and gated by that count", async () => {
+    await recordEmailUsage(80, { store: null, now });
+    const rec = recorder();
+    assert.equal(await sendViaResend(mail(), { apiKey: "k", priority: "low", env: {}, fetch: rec.f, store: null, now }), "skipped-budget");
+    assert.notEqual(await sendViaResend(mail(), { apiKey: "k", priority: "normal", env: {}, fetch: rec.f, store: null, now }), "skipped-budget");
+    const status = await emailBudgetStatus({ env: {}, store: null, now });
+    assert.deepEqual([status.count, status.shared], [81, false]);
+  });
+
+  it("limit 'none': nothing is skipped, the count is still kept", async () => {
+    for (const env of [{ RESEND_DAILY_LIMIT: "none" }, { RESEND_DAILY_LIMIT: "0" }]) {
+      const { res, r } = await send("low", 500, { env });
+      assert.notEqual(res, "skipped-budget");
+      assert.equal(r.values.get(DAY), 501);
+    }
+  });
+});
+
+describe("email budget: each call site's priority", () => {
+  beforeEach(() => resetEmailBudgetMemory());
+  const env = { RESEND_API_KEY: "re_x" };
+
+  it("welcome email is essential (goes at 99, not at 100)", async () => {
+    const input = { record: { email: "pat@example.com", offering: "c", until: undefined }, offeringTitle: "C", siteOrigin: "https://x", modules: [], nowMs: NOW };
+    for (const [count, expected] of [
+      [99, "sent"],
+      [100, "skipped-budget"],
+    ] as const) {
+      const r = fakeRedis({ [TODAY()]: count });
+      assert.equal(await sendWelcomeEmail("acme", input, { env, fetch: recorder().f, store: r.store }), expected);
+    }
+  });
+
+  it("Help/contact team notifications are low by default; replies to students pass essential", async () => {
+    const today = TODAY();
+    const m = { to: ["owner@example.com"], replyTo: "pat@example.com", subject: "s", text: "t", html: "h" };
+    assert.equal(await sendQuestionEmail("acme", m, { env, fetch: recorder().f, store: fakeRedis({ [today]: 79 }).store }), "sent");
+    assert.equal(await sendQuestionEmail("acme", m, { env, fetch: recorder().f, store: fakeRedis({ [today]: 80 }).store }), "skipped-budget");
+    assert.equal(await sendQuestionEmail("acme", m, { env, fetch: recorder().f, store: fakeRedis({ [today]: 99 }).store, priority: "essential" }), "sent");
+  });
+
+  it("session reminders are normal: sent at 89, the rest counted as budget at 90", async () => {
+    const live = parseLiveSession({ at: "2027-03-03T06:00:00Z", topics: [] }, "m");
+    const [r] = remindersDue([{ slug: "c", title: "C", liveReminders: true, modules: [{ slug: "m", title: "M", live, lessons: [] }] }], live.startMs - 20 * 3600_000);
+    assert.ok(r);
+    const store = fakeRedis({ [DAY]: 88 }).store;
+    const res = await sendReminder(r, ["a@mail.net", "b@mail.net", "c@mail.net", "d@mail.net"], { from: "a", replyTo: "b" }, { apiKey: "k", siteOrigin: "https://x", fetch: recorder().f, pauseMs: 0, env: {}, store, now });
+    assert.deepEqual(res, { sent: 2, failed: 0, skipped: 0, budget: 2 });
+  });
+
+  it("other email alerts are low: skipped from 80, Slack still goes", async () => {
+    const rec = recorder();
+    const sent = await sendAlert({ title: "Payment not recorded" }, { env: ALERT_ENV, fetch: rec.f, store: fakeRedis({ [TODAY()]: 80 }).store });
+    assert.deepEqual(sent, ["slack"]);
+    assert.equal(rec.resend().length, 0);
+  });
+});
