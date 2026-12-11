@@ -26,6 +26,10 @@ const state = vi.hoisted(() => ({
   received: {} as Record<string, Record<string, unknown>>,
   fetchFails: false,
   sendFails: false,
+  /** Resend refuses emails to this address. */
+  failTo: null as string | null,
+  /** pushLive never returns (the function killed midway). */
+  hangLive: false,
   inSource: { question: null as Record<string, unknown> | null | "throw", contact: null as Record<string, unknown> | null | "throw" },
   sourceReads: [] as string[],
 }));
@@ -104,7 +108,14 @@ vi.mock("@/lib/enrollment-writer", () => ({
   writeQuestionStatus: async (_c: string, e: Record<string, unknown>) => void state.statuses.push(e),
   writeContactStatus: async (_c: string, e: Record<string, unknown>) => void state.statuses.push(e),
 }));
-vi.mock("@/lib/live-store", () => ({ pushLive: async (list: string) => (state.log.push(`live ${list}`), true), liveStore: () => null }));
+vi.mock("@/lib/live-store", () => ({
+  pushLive: async (list: string) => {
+    if (state.hangLive) await new Promise(() => undefined);
+    state.log.push(`live ${list}`);
+    return true;
+  },
+  liveStore: () => null,
+}));
 vi.mock("@/lib/threads", () => ({ questionsNow: async () => state.questions, contactMessagesNow: async () => state.contacts }));
 vi.mock("@/lib/offerings", () => ({
   listOfferingSlugs: () => ["course"],
@@ -211,6 +222,8 @@ beforeEach(() => {
     received: {},
     fetchFails: false,
     sendFails: false,
+    failTo: null,
+    hangLive: false,
     inSource: { question: null, contact: null },
     sourceReads: [],
   });
@@ -223,6 +236,7 @@ beforeEach(() => {
     }
     if (url === "https://api.resend.com/emails" && init.method === "POST") {
       if (state.sendFails) return new Response("timeout", { status: 500 });
+      if (state.failTo && (JSON.parse(String(init.body)) as { to: string[] }).to.includes(state.failTo)) return new Response("error", { status: 500 });
       state.sent.push(JSON.parse(String(init.body)));
       return Response.json({ id: "sent-1" });
     }
@@ -530,5 +544,57 @@ describe("a visitor's follow-up on a message about a course", () => {
     expect(mail.to).toEqual(["course-owner@example.com"]);
     expect(String(mail.text)).toContain(`https://site.example/admin/offerings/course/questions?show=all#c-${CID}`);
     expect(String(mail.text) + String(mail.html)).not.toContain("/admin/sites/");
+  });
+});
+
+describe("a delivery that dies midway (a lease, not a permanent seen marker)", () => {
+  it("another delivery meanwhile is asked to retry; after the lease runs out the retry finishes without recording twice", async () => {
+    const id = email({});
+    state.hangLive = true;
+    void POST(webhook(id)); // never finishes: the function killed after writing the reply
+    await vi.waitFor(() => expect(state.replies).toHaveLength(1));
+    expect(state.redis.get(`ap:inbound:handled:${id}`)).toBe("recorded");
+    expect(state.redis.has(`ap:inbound:seen:${id}`)).toBe(false);
+    state.hangLive = false;
+    expect(await post(webhook(id))).toEqual({ status: 503, result: "in progress" });
+    state.redis.delete(`ap:inbound:lease:${id}`); // LEASE_SECONDS later
+    expect(await post(webhook(id))).toEqual({ status: 200, result: "added (already, before a retry)" });
+    expect(state.replies).toHaveLength(1);
+    expect(await post(webhook(id))).toEqual({ status: 200, result: "duplicate" });
+    expect(state.redis.has(`ap:inbound:lease:${id}`)).toBe(false);
+  });
+
+  it("a forward already sent isn't sent again on a retry", async () => {
+    const id = email({ from: "stranger@example.com", headers: {} });
+    state.redis.set(`ap:inbound:handled:${id}`, "forwarded");
+    expect(await post(webhook(id))).toEqual({ status: 200, result: "forwarded (already, before a retry)" });
+    expect(state.sent).toEqual([]);
+  });
+
+  it("the seven-day marker is set only after handling finished", async () => {
+    const id = email({});
+    state.writeThrows = true;
+    expect((await post(webhook(id))).status).toBe(500);
+    expect(state.redis.has(`ap:inbound:seen:${id}`)).toBe(false);
+    expect(state.redis.has(`ap:inbound:lease:${id}`)).toBe(false);
+    state.writeThrows = false;
+    expect((await post(webhook(id))).result).toBe("added");
+    expect(state.redis.get(`ap:inbound:seen:${id}`)).toBe("1");
+  });
+});
+
+describe("a team reply by email whose email to the visitor fails", () => {
+  it("is recorded once, acknowledged, and the admin who wrote it is told to email it again", async () => {
+    state.failTo = "visitor@example.com";
+    const id = email({ from: "site-editor@example.com", to: [TEAM_C()], text: "Yes, from $100.", headers: {} });
+    expect(await post(webhook(id))).toEqual({ status: 200, result: "added" });
+    expect(state.replies).toHaveLength(1);
+    expect(state.sent.map((m) => m.to)).toEqual([["site-editor@example.com"]]);
+    const notice = state.sent[0]!;
+    expect(String(notice.subject)).toContain("saved but not emailed to visitor@example.com");
+    expect(String(notice.text)).toContain(`https://site.example/admin/sites/promo/messages?show=all#c-${CID}`);
+    expect(String(notice.text)).toContain("Email it again");
+    expect(await post(webhook(id))).toEqual({ status: 200, result: "duplicate" });
+    expect(state.replies).toHaveLength(1);
   });
 });

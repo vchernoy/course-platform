@@ -8,13 +8,13 @@ import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { loadOffering } from "@/lib/offerings";
 import { cleanMessage, isQuestionId } from "@/lib/questions";
-import { cleanTeamReply } from "@/lib/replies";
-import { studentReplyOnQuestion, teamReplyOnContact, teamReplyOnQuestion } from "@/lib/reply-core";
+import { cleanTeamReply, isReplyId } from "@/lib/replies";
+import { deliverContactReply, studentReplyOnQuestion, teamReplyOnContact, teamReplyOnQuestion } from "@/lib/reply-core";
 import { requestOrigin } from "@/lib/request-origin";
 import { loadSite } from "@/lib/sites";
 import { isSafeSlug } from "@/lib/slug";
 import { normalizeEmail } from "@/lib/students";
-import { contactMessagesNow, questionsNow } from "@/lib/threads";
+import { contactMessagesNow, contactRepliesNow, questionsNow } from "@/lib/threads";
 
 /*
  * Replies (lib/replies.ts) from the site. Each action checks who is signed in and what they may
@@ -83,6 +83,38 @@ export async function replyToContactAction(formData: FormData): Promise<void> {
     done("missing");
   }
   done(await teamReplyOnContact({ customer, site, message, title, by: email, text: cleaned.message }));
+}
+
+/**
+ * "Email it again": sends a team reply already recorded on a contact message to the visitor once
+ * more, e.g. when its email couldn't be sent (Resend down, the day's email budget, a reply by email
+ * whose delivery failed). Nothing is recorded; the same people who may answer may resend.
+ */
+export async function resendContactReplyAction(formData: FormData): Promise<void> {
+  const site = String(formData.get("site") ?? "");
+  const offering = String(formData.get("offering") ?? "");
+  const id = formData.get("id");
+  const replyId = formData.get("reply");
+  if (!isSafeSlug(site) || (offering && !isSafeSlug(offering))) redirect("/admin");
+  const email = await getCurrentUserEmail();
+  const customer = customerOfSite(site);
+  if (!email || !customer || !isQuestionId(id)) redirect("/admin");
+  const message = (await contactMessagesNow(customer, { site })).find((m) => m.id === id);
+  if (!canAdminActOnContact(email, site, offering || undefined, message)) redirect("/admin");
+  const back = offering ? `/admin/offerings/${offering}/questions` : `/admin/sites/${site}/messages`;
+  function done(state: ReplyState): never {
+    redirect(`${back}?reply=${state}&to=${id}#c-${id}`);
+  }
+  if (!message || !isReplyId(replyId)) done("missing");
+  const reply = (await contactRepliesNow(customer, [site])).get(`${site}/${id}`)?.find((r) => r.id === replyId && r.from === "team");
+  if (!reply) done("missing");
+  let title: string;
+  try {
+    title = message.offering ? loadOffering(message.offering).title : loadSite(site).title;
+  } catch {
+    done("missing");
+  }
+  done(await deliverContactReply(customer, site, message, reply, title));
 }
 
 /**

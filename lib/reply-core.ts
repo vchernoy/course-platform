@@ -28,16 +28,24 @@ import {
 } from "@/lib/replies";
 import { welcomeSender } from "@/lib/welcome-email";
 
-type Via = { via?: "email" };
+type Via = {
+  via?: "email";
+  /**
+   * Called right after the reply is written to the users source, before anything else (replies by
+   * email mark their email handled here, so a retry after a crash doesn't record it twice).
+   */
+  onRecorded?: (reply: Reply) => Promise<void>;
+};
 
 /** sent: recorded and emailed; nomail: recorded, email not configured; unsent: recorded, the email failed; error: not recorded. */
 export type TeamReplyResult = "sent" | "nomail" | "unsent" | "error";
 /** ok: recorded (the team's email is best effort); limit: the day's limit, nothing recorded; error: not recorded. */
 export type StudentReplyResult = "ok" | "limit" | "error";
 
-async function record(customer: string, kind: ReplyKind, r: Omit<Reply, "id">): Promise<Reply | null> {
+async function record(customer: string, kind: ReplyKind, r: Omit<Reply, "id">, onRecorded?: Via["onRecorded"]): Promise<Reply | null> {
   try {
     const reply = await writeReply(customer, kind, r);
+    if (onRecorded) await onRecorded(reply).catch(() => undefined);
     await pushLive(kind === "question" ? "help:r" : "contact:r", r.scope, reply);
     return reply;
   } catch (e) {
@@ -95,7 +103,7 @@ export async function teamReplyOnQuestion(input: {
 } & Via): Promise<TeamReplyResult> {
   const { customer, offering, question: q, by } = input;
   const at = new Date().toISOString();
-  const reply = await record(customer, "question", { parent: q.id, scope: offering.slug, from: "team", by, message: input.message, at, ...(input.via ? { via: input.via } : {}) });
+  const reply = await record(customer, "question", { parent: q.id, scope: offering.slug, from: "team", by, message: input.message, at, ...(input.via ? { via: input.via } : {}) }, input.onRecorded);
   if (!reply) return "error";
   // Always recorded: the status shown may be a stale snapshot (no Redis), and the newest event wins.
   await markQuestion(customer, { id: q.id, offering: offering.slug, status: "answered", at, by });
@@ -120,10 +128,18 @@ export async function teamReplyOnContact(input: {
 } & Via): Promise<TeamReplyResult> {
   const { customer, site, message: m, by } = input;
   const at = new Date().toISOString();
-  const reply = await record(customer, "contact", { parent: m.id, scope: site, from: "team", by, message: input.text, at, ...(input.via ? { via: input.via } : {}) });
+  const reply = await record(customer, "contact", { parent: m.id, scope: site, from: "team", by, message: input.text, at, ...(input.via ? { via: input.via } : {}) }, input.onRecorded);
   if (!reply) return "error";
   await markContact(customer, { id: m.id, site, status: "answered", at, by });
-  const mail = composeContactReplyEmail(m, reply, { title: input.title });
+  return deliverContactReply(customer, site, m, reply, input.title);
+}
+
+/**
+ * Emails a team reply on a contact message to the visitor (the reply itself, their message quoted),
+ * reply-to the conversation (else the customer's support address). Also "Email it again" in the admin.
+ */
+export async function deliverContactReply(customer: string, site: string, m: ContactMessage, reply: Pick<Reply, "message">, title: string): Promise<TeamReplyResult> {
+  const mail = composeContactReplyEmail(m, reply, { title });
   const replyTo = threadReplyTo({ customer, kind: "contact", scope: site, id: m.id, audience: "student" }, welcomeSender(customer).replyTo);
   // To the visitor: essential in the daily email budget.
   return mailResult(await sendQuestionEmail(customer, { ...mail, to: [m.email], replyTo }, { priority: "essential" }));
@@ -146,7 +162,7 @@ export async function studentReplyOnQuestion(input: {
   const slug = offering.slug;
   const at = new Date().toISOString();
   if ((await replyThrottle(customer, "question", slug, q.id, slug, email, at)) === "limit") return "limit";
-  const reply = await record(customer, "question", { parent: q.id, scope: slug, from: "student", message: input.message, at, ...(input.via ? { via: input.via } : {}) });
+  const reply = await record(customer, "question", { parent: q.id, scope: slug, from: "student", message: input.message, at, ...(input.via ? { via: input.via } : {}) }, input.onRecorded);
   if (!reply) {
     await releaseQuestionThrottle(slug, email, at);
     return "error";
@@ -181,7 +197,7 @@ export async function visitorReplyOnContact(input: {
   const at = new Date().toISOString();
   const bucket = `site:${site}`;
   if ((await replyThrottle(customer, "contact", site, m.id, bucket, m.email, at)) === "limit") return "limit";
-  const reply = await record(customer, "contact", { parent: m.id, scope: site, from: "student", message: input.text, at, ...(input.via ? { via: input.via } : {}) });
+  const reply = await record(customer, "contact", { parent: m.id, scope: site, from: "student", message: input.text, at, ...(input.via ? { via: input.via } : {}) }, input.onRecorded);
   if (!reply) {
     await releaseQuestionThrottle(bucket, m.email, at);
     return "error";

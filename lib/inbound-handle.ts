@@ -23,6 +23,7 @@
 import { Redis } from "@upstash/redis";
 import { canAdminMutateOffering } from "@/lib/admin-auth";
 import { canAccessOffering, canEditOffering, offeringOpenNow } from "@/lib/authz";
+import { contactAdminUrl, type ContactMessage } from "@/lib/contact";
 import { canAdminActOnContact } from "@/lib/contact-access";
 import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
 import { recordEmailUsage } from "@/lib/email-budget";
@@ -54,9 +55,15 @@ type Env = Record<string, string | undefined>;
 type Fetch = typeof fetch;
 
 /** The minimum of the Redis API used here (a fake in tests). */
-export type InboundStore = Pick<Redis, "set" | "del" | "incr" | "decr" | "expire">;
+export type InboundStore = Pick<Redis, "get" | "set" | "del" | "incr" | "decr" | "expire">;
 
 export const SEEN_TTL_SECONDS = 7 * 24 * 3600;
+/**
+ * How long one delivery holds an email while it is handled (the route's maxDuration is 60 s). A
+ * delivery that dies midway (the function killed) lets go when it expires, so Resend's retry is
+ * handled instead of being taken for a duplicate.
+ */
+export const LEASE_SECONDS = 120;
 export const FORWARD_DAILY_LIMIT = 30;
 export const ATTACHMENTS_NOTE = "(attachments not saved)";
 
@@ -131,31 +138,87 @@ export async function fetchReceivedEmail(id: string, apiKey: string, fetchImpl: 
 }
 
 // In-process fallbacks without Redis: only this server's memory, a best effort.
-const seenHere = new Set<string>();
+const doneHere = new Set<string>();
+const leaseHere = new Map<string, number>();
+const handledHere = new Map<string, Handled>();
 const countedHere = new Set<string>();
 const forwardsHere = new Map<string, number>();
 
 /** For tests. */
 export function clearInboundMemory(): void {
-  seenHere.clear();
+  doneHere.clear();
+  leaseHere.clear();
+  handledHere.clear();
   countedHere.clear();
   forwardsHere.clear();
 }
 
-/** "new" the first time an email id is seen (claimed), "seen" after. Without Redis, this server's memory. */
-async function claim(store: InboundStore | null, id: string): Promise<"new" | "seen"> {
+const doneKey = (id: string) => `ap:inbound:seen:${id}`;
+const leaseKey = (id: string) => `ap:inbound:lease:${id}`;
+const handledKey = (id: string) => `ap:inbound:handled:${id}`;
+
+/**
+ * "done": this email was handled to the end before (a duplicate); "busy": another delivery is
+ * handling it now (its lease, LEASE_SECONDS); "new": this delivery holds the lease. The done marker
+ * is set only once handling finished (finish), so a delivery that dies midway never makes the next
+ * one a duplicate. Without Redis (or on its error), this server's memory.
+ */
+async function claim(store: InboundStore | null, id: string): Promise<"new" | "busy" | "done"> {
   if (store) {
     try {
-      const ok = await store.set(`ap:inbound:seen:${id}`, "1", { nx: true, ex: SEEN_TTL_SECONDS });
-      return ok ? "new" : "seen";
+      if ((await store.get(doneKey(id))) !== null) return "done";
+      return (await store.set(leaseKey(id), "1", { nx: true, ex: LEASE_SECONDS })) ? "new" : "busy";
     } catch (e) {
       console.error(`[inbound] idempotency store unavailable: ${e instanceof Error ? e.message : "error"}`);
     }
   }
-  if (seenHere.has(id)) return "seen";
-  if (seenHere.size > 10_000) seenHere.clear();
-  seenHere.add(id);
+  if (doneHere.has(id)) return "done";
+  const now = Date.now();
+  if ((leaseHere.get(id) ?? 0) > now) return "busy";
+  if (leaseHere.size > 10_000) leaseHere.clear();
+  leaseHere.set(id, now + LEASE_SECONDS * 1000);
   return "new";
+}
+
+/** Lets go of the lease; when handled to the end (`done`), marks the email done for SEEN_TTL_SECONDS. */
+async function finish(store: InboundStore | null, id: string, done: boolean): Promise<void> {
+  if (done) {
+    if (doneHere.size > 10_000) doneHere.clear();
+    doneHere.add(id);
+  }
+  leaseHere.delete(id);
+  if (!store) return;
+  try {
+    if (done) await store.set(doneKey(id), "1", { ex: SEEN_TTL_SECONDS });
+    await store.del(leaseKey(id));
+  } catch (e) {
+    console.error(`[inbound] idempotency store unavailable: ${e instanceof Error ? e.message : "error"}`);
+  }
+}
+
+/**
+ * What was already done with an email (its reply recorded, or it was forwarded): marked right after
+ * the write or the forward, so a delivery retried after a crash doesn't record or forward it twice.
+ */
+export type Handled = "recorded" | "forwarded";
+
+async function markHandled(store: InboundStore | null, id: string, what: Handled): Promise<void> {
+  if (handledHere.size > 10_000) handledHere.clear();
+  handledHere.set(id, what);
+  if (store) await store.set(handledKey(id), what, { ex: SEEN_TTL_SECONDS }).catch(() => undefined);
+}
+
+async function handledBefore(store: InboundStore | null, id: string): Promise<Handled | null> {
+  if (store) {
+    try {
+      const v = await store.get(handledKey(id));
+      if (v === "recorded" || v === "forwarded") return v;
+      if (v !== null) return null;
+    } catch {
+      // As without Redis.
+    }
+  }
+  return handledHere.get(id) ?? null;
 }
 
 /**
@@ -177,11 +240,6 @@ async function countReceived(store: InboundStore | null, id: string, env: Env): 
     countedHere.add(id);
   }
   if (first) await recordEmailUsage(1, { env }).catch(() => undefined);
-}
-
-async function unclaim(store: InboundStore | null, id: string): Promise<void> {
-  seenHere.delete(id);
-  if (store) await store.del(`ap:inbound:seen:${id}`).catch(() => undefined);
 }
 
 /** True while the customer's forwards of today are under FORWARD_DAILY_LIMIT (counted when true). */
@@ -250,6 +308,18 @@ export function composeForward(email: Pick<ReceivedEmail, "from" | "subject">, f
   return { subject, text, html };
 }
 
+/** To the admin who answered a contact message by email, when the answer couldn't be emailed on. */
+export function composeUndeliveredNotice(m: Pick<ContactMessage, "email">, title: string, adminUrl: string): { subject: string; text: string; html: string } {
+  const subject = `[${title}] Your reply was saved but not emailed to ${m.email}`;
+  const text =
+    `Your reply by email was added to the conversation, but the email to ${m.email} couldn't be sent.\n\n` +
+    `Open the message in the admin and use "Email it again" under your reply: ${adminUrl}\n`;
+  const html =
+    `<p>Your reply by email was added to the conversation, but the email to ${escapeHtml(m.email)} couldn't be sent.</p>` +
+    `<p><a href="${escapeHtml(adminUrl)}">Open the message in the admin</a> and use "Email it again" under your reply.</p>`;
+  return { subject, text, html };
+}
+
 function candidates(kind: InboundKind): { scope: string; customer: string }[] {
   const slugs = kind === "question" ? listOfferingSlugs() : listSiteSlugs();
   const customerOf = kind === "question" ? customerOfOffering : customerOfSite;
@@ -289,22 +359,28 @@ export async function handleInboundEvent(event: unknown, deps: HandleDeps): Prom
   if (!ev || ev.type !== "email.received") return { status: 200, result: "ignored" };
   const id = ev.data?.email_id;
   if (typeof id !== "string" || !EMAIL_ID_RE.test(id)) return { status: 200, result: "ignored" };
-  if ((await claim(deps.store, id)) === "seen") return { status: 200, result: "duplicate" };
+  const claimed = await claim(deps.store, id);
+  if (claimed === "done") return { status: 200, result: "duplicate" };
+  // Another delivery is on it: Resend asks again later (if that one dies, its lease runs out).
+  if (claimed === "busy") return { status: 503, result: "in progress" };
   await countReceived(deps.store, id, env);
   let outcome: InboundOutcome;
   try {
-    outcome = await processEmail(id, deps, env);
+    const before = await handledBefore(deps.store, id);
+    outcome = before
+      ? { status: 200, result: `${before === "recorded" ? "added" : "forwarded"} (already, before a retry)` }
+      : await processEmail(id, deps, env, (what) => markHandled(deps.store, id, what));
   } catch (e) {
     console.error(`[inbound] ${id}: ${e instanceof Error ? e.message.slice(0, 200) : "error"}`);
     outcome = { status: 500, result: "error" };
   }
-  // To be tried again (Resend retries a failed webhook): forget the id, so the retry isn't a duplicate.
-  if (outcome.status !== 200) await unclaim(deps.store, id);
+  // Done only when handled to the end; else Resend's retry is handled again.
+  await finish(deps.store, id, outcome.status === 200);
   if (outcome.result !== "added") console.log(`[inbound] ${id}: ${outcome.result}`);
   return outcome;
 }
 
-async function processEmail(id: string, deps: HandleDeps, env: Env): Promise<InboundOutcome> {
+async function processEmail(id: string, deps: HandleDeps, env: Env, mark: (what: Handled) => Promise<void>): Promise<InboundOutcome> {
   const { config } = deps;
   const email = await fetchReceivedEmail(id, config.apiKey, deps.fetch);
   if (email === "error") return { status: 502, result: "fetch failed" };
@@ -336,6 +412,7 @@ async function processEmail(id: string, deps: HandleDeps, env: Env): Promise<Inb
       await releaseForward(deps.store, ref.customer, day);
       return { status: 502, result: `forward failed: ${reason}` };
     }
+    await mark("forwarded");
     return { status: 200, result: `forwarded: ${reason} (${sent})` };
   };
 
@@ -345,7 +422,8 @@ async function processEmail(id: string, deps: HandleDeps, env: Env): Promise<Inb
 
   const attachments = (email.attachments ?? []).filter((a) => a?.content_disposition !== "inline").length;
   const raw = attachments && reply ? `${reply}\n\n${ATTACHMENTS_NOTE}` : reply;
-  const result = ref.kind === "question" ? await onQuestion(ref, from, raw, deps) : await onContact(ref, from, raw, deps);
+  const recorded = async () => mark("recorded");
+  const result = ref.kind === "question" ? await onQuestion(ref, from, raw, deps, recorded) : await onContact(ref, from, raw, deps, env, recorded);
   if (result === "added") return { status: 200, result: "added" };
   if (result === "retry") return { status: 500, result: "not recorded" };
   return forward(result);
@@ -364,7 +442,7 @@ async function inSource<T>(read: () => Promise<T | null>): Promise<T | null | "e
   }
 }
 
-async function onQuestion(ref: ThreadRef, from: string, raw: string, deps: HandleDeps): Promise<"added" | "retry" | ForwardReason> {
+async function onQuestion(ref: ThreadRef, from: string, raw: string, deps: HandleDeps, onRecorded: () => Promise<void>): Promise<"added" | "retry" | ForwardReason> {
   let q: Awaited<ReturnType<typeof questionsNow>>[number] | undefined = (await questionsNow(ref.customer, ref.scope)).find((x) => x.id === ref.id);
   if (!q) {
     // Maybe asked after the last deploy, with no Redis copy: look in the users source itself.
@@ -383,7 +461,7 @@ async function onQuestion(ref: ThreadRef, from: string, raw: string, deps: Handl
     if (!canAdminMutateOffering(from, ref.scope)) return "sender";
     const cleaned = cleanTeamReply(raw);
     if ("error" in cleaned) return cleaned.error;
-    const r = await teamReplyOnQuestion({ customer: ref.customer, offering: { slug: ref.scope, title: offering.title }, question: q, by: from, message: cleaned.message, siteOrigin: deps.siteOrigin, via: "email" });
+    const r = await teamReplyOnQuestion({ customer: ref.customer, offering: { slug: ref.scope, title: offering.title }, question: q, by: from, message: cleaned.message, siteOrigin: deps.siteOrigin, via: "email", onRecorded });
     return r === "error" ? "retry" : "added";
   }
   if (normalizeEmail(q.email) !== from) return "sender";
@@ -392,11 +470,11 @@ async function onQuestion(ref: ThreadRef, from: string, raw: string, deps: Handl
   if (q.status === "closed") return "closed";
   const cleaned = cleanMessage(raw);
   if ("error" in cleaned) return cleaned.error;
-  const r = await studentReplyOnQuestion({ customer: ref.customer, offering: { slug: ref.scope, title: offering.title, help: offering.help }, question: q, email: from, message: cleaned.message, siteOrigin: deps.siteOrigin, via: "email" });
+  const r = await studentReplyOnQuestion({ customer: ref.customer, offering: { slug: ref.scope, title: offering.title, help: offering.help }, question: q, email: from, message: cleaned.message, siteOrigin: deps.siteOrigin, via: "email", onRecorded });
   return r === "ok" ? "added" : r === "limit" ? "limit" : "retry";
 }
 
-async function onContact(ref: ThreadRef, from: string, raw: string, deps: HandleDeps): Promise<"added" | "retry" | ForwardReason> {
+async function onContact(ref: ThreadRef, from: string, raw: string, deps: HandleDeps, env: Env, onRecorded: () => Promise<void>): Promise<"added" | "retry" | ForwardReason> {
   let m: Awaited<ReturnType<typeof contactMessagesNow>>[number] | undefined = (await contactMessagesNow(ref.customer, { site: ref.scope })).find((x) => x.id === ref.id);
   if (!m) {
     const found = await inSource(() => contactMessageInSource(ref.customer, ref.scope, ref.id));
@@ -417,8 +495,16 @@ async function onContact(ref: ThreadRef, from: string, raw: string, deps: Handle
     if (!canAdminActOnContact(from, ref.scope, m.offering, m)) return "sender";
     const cleaned = cleanTeamReply(raw);
     if ("error" in cleaned) return cleaned.error;
-    const r = await teamReplyOnContact({ customer: ref.customer, site: ref.scope, message: m, title, by: from, text: cleaned.message, via: "email" });
-    return r === "error" ? "retry" : "added";
+    const r = await teamReplyOnContact({ customer: ref.customer, site: ref.scope, message: m, title, by: from, text: cleaned.message, via: "email", onRecorded });
+    if (r === "error") return "retry";
+    // Recorded, but the visitor's email didn't go (Resend failed, or the day's budget): retrying would
+    // record it twice, so the admin who wrote it is told, and "Email it again" in the admin sends it.
+    if (r === "unsent") {
+      const notice = composeUndeliveredNotice(m, title, contactAdminUrl(deps.siteOrigin, m));
+      const told = await sendQuestionEmail(ref.customer, { ...notice, to: [from], replyTo: welcomeSender(ref.customer, env).replyTo }, { env, fetch: deps.fetch, priority: "normal" });
+      console.error(`[inbound] ${ref.scope}: reply on ${m.id} recorded, the visitor's email not sent; the replier told (${told})`);
+    }
+    return "added";
   }
   if (normalizeEmail(m.email) !== from) return "sender";
   if (m.status === "closed") return "closed";
@@ -433,6 +519,7 @@ async function onContact(ref: ThreadRef, from: string, raw: string, deps: Handle
     text: cleaned.message,
     siteOrigin: deps.siteOrigin,
     via: "email",
+    onRecorded,
   });
   return r === "ok" ? "added" : r === "limit" ? "limit" : "retry";
 }

@@ -141,3 +141,16 @@ describe("replies by email", () => {
     expect(none).not.toContain("data-via");
   });
 });
+
+describe("Email it again", () => {
+  it("under each team reply of a contact message, when the page passes the action; never on Help questions", () => {
+    const resend = async () => undefined;
+    const contact = renderToStaticMarkup(<ReplyThread kind="contact" replies={[team, student]} action={action} resend={resend} hidden={{ site: "promo", id: QID }} note="" />);
+    expect(contact.match(/data-resend-reply=/g)).toHaveLength(1);
+    expect(contact).toContain(`data-resend-reply="${team.id}"`);
+    expect(contact).toContain(`name="reply" value="${team.id}"`);
+    expect(contact).toContain("Email it again");
+    const question = renderToStaticMarkup(<ReplyThread kind="question" replies={[team, student]} action={action} resend={resend} hidden={{ offering: "course", id: QID }} note="" />);
+    expect(question).not.toContain("data-resend-reply");
+  });
+});

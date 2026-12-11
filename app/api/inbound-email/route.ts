@@ -2,6 +2,8 @@ import { inboundConfig, verifyWebhookSignature } from "@/lib/inbound-email";
 import { handleInboundEvent, inboundStore } from "@/lib/inbound-handle";
 
 export const runtime = "nodejs";
+/** Below the handler's lease (lib/inbound-handle.ts LEASE_SECONDS), so a killed run lets go of it. */
+export const maxDuration = 60;
 
 /** The webhook is metadata only (the body is fetched from Resend); anything bigger isn't one. */
 const MAX_BODY_BYTES = 256 * 1024;
