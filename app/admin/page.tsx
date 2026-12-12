@@ -60,7 +60,7 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Pr
           ) : null}
           {alert ? (
             <p className="mt-2 font-medium text-zinc-900" role="status">
-              {alert === "none" ? "Test alert: nothing was delivered." : `Test alert sent by ${alertChannelLabels(alert).join(" and ")}.`}
+              {alertChannelLabels(alert).length ? `Test alert sent by ${alertChannelLabels(alert).join(" and ")}.` : "Test alert: nothing was delivered."}
             </p>
           ) : null}
           {channels.length ? (
