@@ -592,7 +592,7 @@ describe("GitHub enrollment writer", () => {
 
 describe("EnrollmentSection with platform checkout", () => {
   const enrollment = { status: "open" as const, amount: 480, price: "$480" };
-  const html = (viewer?: { signedIn: boolean; enrolled: boolean; paymentsReady: boolean; codes?: string[] }, checkoutProblem?: string) =>
+  const html = (viewer?: Parameters<typeof EnrollmentSection>[0]["viewer"], checkoutProblem?: string) =>
     renderToStaticMarkup(createElement(EnrollmentSection, { offeringSlug: "spring-2027", enrollment, viewer, checkoutProblem }));
   it("asks signed-out visitors to sign in first", () => {
     const out = html({ signedIn: false, enrolled: false, paymentsReady: true });
@@ -614,6 +614,13 @@ describe("EnrollmentSection with platform checkout", () => {
     assert.match(html({ signedIn: true, enrolled: true, paymentsReady: true }), /Open the class/);
     assert.match(html({ signedIn: true, enrolled: false, paymentsReady: false }), /Enrollment opens soon/);
     assert.match(html({ signedIn: true, enrolled: false, paymentsReady: true }, "unavailable"), /Payments are not available right now/);
+  });
+  it("says when codes weren't checked after too many that didn't work", () => {
+    const price = { list: "$480", total: "$480", lines: [], codes: [], invalidCodes: [] };
+    assert.match(html({ signedIn: true, enrolled: false, paymentsReady: true, price: { ...price, codeLimit: true } }), /Too many discount codes that didn&#x27;t work/);
+    assert.match(html({ signedIn: true, enrolled: false, paymentsReady: true, price: { ...price, invalidCodes: ["NOPE"] } }), /isn&#x27;t valid/);
+    assert.doesNotMatch(html({ signedIn: true, enrolled: false, paymentsReady: true, price }), /role="alert"/);
+    assert.match(html({ signedIn: true, enrolled: false, paymentsReady: true }, "code-limit"), /Too many discount codes/);
   });
 });
 
