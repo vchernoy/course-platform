@@ -3,7 +3,7 @@ import { MESSENGER_ERROR, parseMessengerLink } from "@/lib/messenger";
 import path from "path";
 import yaml from "yaml";
 import { listCollectionSlugs, readContentFile, siteDir } from "@/lib/content-roots";
-import { assertSafeSlug, isSafeSlug } from "@/lib/slug";
+import { assertSafeSlug, isSafeAssetSegment, isSafeSlug } from "@/lib/slug";
 import { parseReleaseFields } from "@/lib/offering-release";
 import { normalizeEmail } from "@/lib/students";
 
@@ -29,6 +29,12 @@ export type SitePageSettings = {
   access?: SiteAccess;
   /** This page's language, when it differs from the site's (`language`). */
   language?: "en" | "ru";
+  /**
+   * The picture on this page's link preview card (Facebook, Telegram, …): a .png or .jpg path under
+   * the site's `assets/` folder, such as `previews/compound-interest.png`. Anyone who sees the link
+   * sees it, even when the page itself is for members only.
+   */
+  image?: string;
 };
 
 /**
@@ -188,12 +194,12 @@ export function validateSiteContent(raw: unknown): SiteMeta {
       const where = `pages.${slug}`;
       if (slug !== "index" && !isSafeSlug(slug)) throw new Error(prefix(`"pages" has an invalid page slug ${JSON.stringify(slug)}`));
       if (value === null || typeof value !== "object" || Array.isArray(value)) {
-        throw new Error(prefix(`${where} must be a mapping (visibility, draft, opensAt, sharedWith, access, language)`));
+        throw new Error(prefix(`${where} must be a mapping (visibility, draft, opensAt, sharedWith, access, language, image)`));
       }
       const row = value as Record<string, unknown>;
       for (const key of Object.keys(row)) {
-        if (!["visibility", "draft", "opensAt", "sharedWith", "access", "language"].includes(key)) {
-          throw new Error(prefix(`${where}.${key} is not a page setting (use visibility, draft, opensAt, sharedWith, access, language)`));
+        if (!["visibility", "draft", "opensAt", "sharedWith", "access", "language", "image"].includes(key)) {
+          throw new Error(prefix(`${where}.${key} is not a page setting (use visibility, draft, opensAt, sharedWith, access, language, image)`));
         }
       }
       const settings: SitePageSettings = parseReleaseFields(row, where, "site.yaml");
@@ -215,11 +221,29 @@ export function validateSiteContent(raw: unknown): SiteMeta {
         if (row.language !== "en" && row.language !== "ru") throw new Error(prefix(`${where}.language must be "en" or "ru"`));
         settings.language = row.language;
       }
+      if (row.image !== undefined) settings.image = parsePageImage(row.image, `${where}.image`);
       pages[slug] = settings;
     }
     out.pages = pages;
   }
   return out;
+}
+
+/** Picture types the link preview card can draw. */
+export const PAGE_IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg"] as const;
+
+/** `pages.<slug>.image`: a relative .png/.jpg path under `assets/`, no `..` or absolute paths. */
+function parsePageImage(value: unknown, where: string): string {
+  if (typeof value !== "string" || !value.trim()) throw new Error(prefix(`${where} must be a file path under assets/, such as previews/page.png`));
+  const rel = value.trim().replace(/^(\.\.\/)?assets\//, "");
+  const segments = rel.split("/");
+  if (rel.startsWith("/") || segments.some((s) => !isSafeAssetSegment(s))) {
+    throw new Error(prefix(`${where} must be a file path under assets/, such as previews/page.png (got ${JSON.stringify(value)})`));
+  }
+  if (!PAGE_IMAGE_EXTENSIONS.some((ext) => rel.toLowerCase().endsWith(ext))) {
+    throw new Error(prefix(`${where} must be a .png or .jpg file (got ${JSON.stringify(value)})`));
+  }
+  return rel;
 }
 
 /** Folder of a configured site; throws "Site not found" when no source has it. */
@@ -256,6 +280,10 @@ function verifySiteOnDisk(siteSlug: string, meta: SiteMeta): void {
   for (const page of Object.keys(meta.pages ?? {})) {
     if (!fs.existsSync(sitePageFilePath(siteSlug, page))) {
       throw new Error(prefix(`pages.${page} has no page file (pages/${page}.mdx)`));
+    }
+    const image = meta.pages?.[page]?.image;
+    if (image && !fs.existsSync(path.join(/*turbopackIgnore: true*/ requireSiteDir(siteSlug), "assets", image))) {
+      throw new Error(prefix(`pages.${page}.image: assets/${image} does not exist`));
     }
   }
 

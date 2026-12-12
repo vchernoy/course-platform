@@ -84,6 +84,7 @@ export function writeSiteYaml(projectRoot: string, siteSlug: string, meta: SiteM
   if (meta.language) doc.language = meta.language;
   // Who may read (#47): dropping it would open group-only pages to everyone.
   if (meta.access) doc.access = siteAccessToYaml(meta.access);
+  if (meta.messenger) doc.messenger = meta.messenger;
   if (meta.pages && Object.keys(meta.pages).length > 0) {
     doc.pages = Object.fromEntries(
       Object.entries(meta.pages).map(([slug, p]) => [
@@ -95,6 +96,7 @@ export function writeSiteYaml(projectRoot: string, siteSlug: string, meta: SiteM
           ...(p.sharedWith?.length ? { sharedWith: [...p.sharedWith] } : {}),
           ...(p.language ? { language: p.language } : {}),
           ...(p.access ? { access: siteAccessToYaml(p.access) } : {}),
+          ...(p.image ? { image: p.image } : {}),
         },
       ])
     );

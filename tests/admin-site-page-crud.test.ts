@@ -210,7 +210,7 @@ describe("site.yaml rewrites keep visibility settings (#73)", () => {
     }
   });
 
-  it("create keeps who may read (access) and the language, for the site and each page", () => {
+  it("create keeps who may read (access), the language, the messenger link and preview pictures", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "site-crud-"));
     try {
       const siteSlug = "test-site";
@@ -225,15 +225,19 @@ describe("site.yaml rewrites keep visibility settings (#73)", () => {
           access: "members",
           language: "ru",
           navigation: [{ title: "Home", page: "index" }],
-          pages: { club: { access: ["group:alumni", "group:vip"], language: "en" }, index: { access: "public" } },
+          messenger: "m.me/SomePage",
+          pages: { club: { access: ["group:alumni", "group:vip"], language: "en", image: "previews/club.png" }, index: { access: "public" } },
         }),
         "utf8"
       );
+      fs.mkdirSync(path.join(root, "assets", "previews"), { recursive: true });
+      fs.writeFileSync(path.join(root, "assets", "previews", "club.png"), "");
       assert.equal(createSitePageOnDisk(tmp, siteSlug, { title: "New", slug: "new-page", addToNavigation: false }).ok, true);
       const meta = tryReadSiteMetaFromYaml(tmp, siteSlug)!;
       assert.deepEqual(meta.access, { kind: "members" });
       assert.equal(meta.language, "ru");
-      assert.deepEqual(meta.pages?.club, { access: { kind: "groups", groups: ["alumni", "vip"] }, language: "en" });
+      assert.equal(meta.messenger, "https://m.me/SomePage");
+      assert.deepEqual(meta.pages?.club, { access: { kind: "groups", groups: ["alumni", "vip"] }, language: "en", image: "previews/club.png" });
       assert.deepEqual(meta.pages?.index, { access: { kind: "public" } });
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });

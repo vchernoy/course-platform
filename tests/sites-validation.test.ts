@@ -70,4 +70,17 @@ describe("validateSiteContent", () => {
     assert.equal(sitePageLanguage(validateSiteContent({ ...base, language: "ru" }), "x"), "ru");
     assert.throws(() => validateSiteContent({ ...base, pages: { index: { language: "fr" } } }), /language/);
   });
+
+  it("accepts a page's link preview picture under assets/, and rejects other paths", () => {
+    const base = { title: "Hello", navigation: [{ title: "Home", page: "index" }] };
+    const image = (value: unknown) => validateSiteContent({ ...base, pages: { index: { image: value } } }).pages?.index?.image;
+    assert.equal(image("previews/home.png"), "previews/home.png");
+    assert.equal(image("hero.JPG"), "hero.JPG");
+    // The same path as written in a page (../assets/…) or with assets/ in front.
+    assert.equal(image("../assets/hero.jpg"), "hero.jpg");
+    assert.equal(image("assets/previews/a.jpeg"), "previews/a.jpeg");
+    for (const bad of ["/etc/passwd.png", "../secret.png", "previews/../../x.png", "a b.png", "", 3, "hero.webp", "hero.svg"]) {
+      assert.throws(() => image(bad), /image/, String(bad));
+    }
+  });
 });

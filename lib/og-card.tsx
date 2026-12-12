@@ -6,6 +6,7 @@ import { loadSite, loadSitePageSource } from "@/lib/sites";
 import { sitePageView } from "@/lib/site-access";
 import { sitePageDescription, sitePageTitle } from "@/lib/site-page-meta";
 import { isSafeSlug } from "@/lib/slug";
+import { safeSiteAssetFilePath } from "@/lib/site-assets";
 
 export const OG_SIZE = { width: 1200, height: 630 };
 
@@ -52,6 +53,41 @@ function card({ kicker, title, description, footer }: Card) {
   );
 }
 
+/**
+ * A page with its own picture: the picture fills the card, with the site's name in a small label.
+ * No title or description on it: Facebook, Telegram and others print those as text under the image,
+ * and Facebook shows only a middle strip of the image in feeds and comments, so text on the image
+ * gets cut and every card looks alike. Pictures should keep their subject in the middle.
+ */
+function pictureCard(picture: string, kicker: string) {
+  return new ImageResponse(
+    (
+      <div style={{ width: "100%", height: "100%", display: "flex", position: "relative", background: IVORY, fontFamily: "Inter" }}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={picture} width={OG_SIZE.width} height={OG_SIZE.height} alt="" style={{ objectFit: "cover" }} />
+        <div style={{ position: "absolute", left: 40, bottom: 36, display: "flex", padding: "10px 22px", borderRadius: 999, background: "rgba(21,21,26,0.72)", color: "#fff", fontSize: 26, fontWeight: 800 }}>{kicker}</div>
+      </div>
+    ),
+    { ...OG_SIZE, fonts: ogFonts() }
+  );
+}
+
+/**
+ * The page's own picture (`pages.<slug>.image` in site.yaml) as a data URI, or undefined when it has
+ * none or the file can't be read (the card then has no picture rather than failing).
+ */
+function pagePicture(siteSlug: string, image: string | undefined): string | undefined {
+  if (!image) return undefined;
+  const file = safeSiteAssetFilePath(siteSlug, image.split("/"));
+  if (!file) return undefined;
+  try {
+    const mime = file.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg";
+    return `data:${mime};base64,${fs.readFileSync(file).toString("base64")}`;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The platform's generic card: used whenever a page isn't open to anonymous visitors. */
 export function platformCard() {
   return card({ kicker: PLATFORM_DOMAIN, title: PLATFORM_NAME, description: PLATFORM_TAGLINE, footer: PLATFORM_NAME });
@@ -60,7 +96,8 @@ export function platformCard() {
 /**
  * A site page's link preview (#73 follow-up). Crawlers are anonymous, so the card shows a page's
  * title and description only when an anonymous visitor may open it; drafts, scheduled and private
- * pages (and missing ones) get the platform card, revealing nothing.
+ * pages (and missing ones) get the platform card, revealing nothing. A page with
+ * `pages.<slug>.image` in site.yaml gets that picture instead of the text card.
  */
 export function sitePageCard(siteSlug: string, pageSlug: string) {
   if (!isSafeSlug(siteSlug) || (pageSlug !== "index" && !isSafeSlug(pageSlug))) return platformCard();
@@ -75,6 +112,8 @@ export function sitePageCard(siteSlug: string, pageSlug: string) {
     }
     const title = sitePageTitle(site, pageSlug, source);
     const description = sitePageDescription(source);
+    const picture = pagePicture(siteSlug, site.pages?.[pageSlug]?.image);
+    if (picture) return pictureCard(picture, site.title);
     return card({ kicker: site.title, title, description, footer: `Powered by ${PLATFORM_NAME}` });
   } catch {
     return platformCard();
