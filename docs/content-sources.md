@@ -77,19 +77,23 @@ Without `config/sources.yaml`, this repository is the only source (customer `def
 
 **When a source can't be fetched**
 
-- **On Vercel** (or with `SOURCES_STRICT=1`), the build fails and names the source. The previous deployment keeps serving, so a deploy can't silently drop a customer's students or courses.
+- **On Vercel** (or with `SOURCES_STRICT=1`), that customer is **frozen**: their sources are replaced with the last good copy from an earlier build, and every other customer deploys as usual (see "One customer's problem" below). Without a good copy, the build fails and names the source; the previous deployment keeps serving. Either way a deploy can't silently drop a customer's students or courses.
 - **Locally**, the source is skipped with a warning, so you can work on public content without tokens.
 
 **When a config file has a mistake**
 
-After fetching, the same script loads each customer's `admins.yaml`, `students.yaml`, `discounts.yaml` (with its group files), `referrals.yaml` and `groups.yaml`, the way the site does, and checks that each offering's `salesPage` names an existing page of a site of the same customer ([`lib/config-check.ts`](../lib/config-check.ts)). The site reads them on every request, and one bad entry makes the whole file unusable: a bad `admins.yaml` would lock every admin out. So any mistake stops the build, everywhere, and the previous deployment keeps serving. The log names the file and the entry, with email addresses shortened:
+After fetching, the same script loads each customer's `admins.yaml`, `students.yaml`, `discounts.yaml` (with its group files), `referrals.yaml` and `groups.yaml`, the way the site does, and checks that each offering's `salesPage` names an existing page of a site of the same customer ([`lib/config-check.ts`](../lib/config-check.ts)). The site reads them on every request, and one bad entry makes the whole file unusable: a bad `admins.yaml` would lock every admin out. So a mistake never goes live: that customer is frozen at their last good sources and everyone else deploys. The log names the file and the entry, with email addresses shortened:
 
 ```text
 [content-sources] ERROR vchernoy admins.yaml: … admins[0].assignments[0].scope.slug is required when type is offering
-[content-sources] 1 config file(s) have mistakes; stopping the build. Fix them in the users repo.
+[content-sources] ERROR vchernoy: 1 config file(s) have mistakes; this customer keeps the sources of 2027-01-01T10:00:00.000Z and everyone else deploys. Fix them in the customer's repo.
 ```
 
-Until it's fixed, the scheduled redeploy check keeps trying (and failing) every run, so the change never goes live half-applied.
+The next commit to the customer's repository (the fix) triggers a new deploy through the scheduled redeploy check.
+
+**One customer's problem doesn't stop the others**
+
+After a build's sources pass the config check, each customer's fetched sources (`external-content/<customer>/`) are kept in `.next/cache/content-sources-good/<customer>/`, which Vercel keeps between builds ([`lib/source-freeze.ts`](../lib/source-freeze.ts)). When a customer's GitHub source can't be fetched or their config has a mistake, only that customer is put back to that copy; the build goes on, and the owner gets an alert ([alerts.md](./alerts.md)) because a frozen customer gets no new students, enrollments or lessons until it's fixed. The build still stops, as before, when there is no good copy (the first build, or a build without cache), when the good copy fails the check too (say, together with a change in this repository), or when a `dir:` source is missing.
 
 **When a lesson or page has a mistake**
 
