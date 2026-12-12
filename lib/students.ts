@@ -3,7 +3,7 @@ import { cache } from "react";
 import yaml from "yaml";
 import { customerConfigFiles, customerOfOffering, readContentFile } from "@/lib/content-roots";
 import { householdAccessRows, loadAccessChanges, loadCreditEnrollments, loadEnrollmentRecords, loadHouseholds, type EnrollmentRecord } from "@/lib/enrollment-records";
-import { accessMoves, grantRows, latestAccessChanges, payerAccessEnded, withoutOverridden } from "@/lib/access-changes";
+import { accessMoves, type AccessChange, grantRows, latestAccessChanges, payerAccessEnded, withoutOverridden } from "@/lib/access-changes";
 import type { CreditEnrollment } from "@/lib/credits";
 import type { Household } from "@/lib/household";
 import { isIsoCalendarDate } from "./dates";
@@ -318,10 +318,20 @@ export function loadStudentsForCustomer(customer: string, opts: { household?: bo
   return studentsForCustomer(customer, opts.household !== false);
 }
 
-const studentsForCustomer = cache((customer: string, withHousehold: boolean): StudentsConfig => {
+const studentsForCustomer = cache((customer: string, withHousehold: boolean): StudentsConfig => buildStudents(customer, withHousehold, []));
+
+/**
+ * Everyone's access as it will be once `pending` access changes (just written, not deployed yet)
+ * are in: for an owner's close or grant, to see whose household place it ends or gives back.
+ */
+export function studentsAfterAccessChanges(customer: string, pending: readonly AccessChange[]): StudentsConfig {
+  return buildStudents(customer, true, pending);
+}
+
+function buildStudents(customer: string, withHousehold: boolean, pending: readonly AccessChange[]): StudentsConfig {
   const records = loadEnrollmentRecords(customer);
   // Owners' access changes (lib/access-changes.ts) override every way in that started before them.
-  const changes = loadAccessChanges(customer);
+  const changes = [...loadAccessChanges(customer), ...pending];
   const latest = latestAccessChanges(changes);
   const credits = loadCreditEnrollments(customer);
   // Everyone's own access: no household places. Hosts of a household not tied to a payment are
@@ -360,7 +370,7 @@ const studentsForCustomer = cache((customer: string, withHousehold: boolean): St
     // Households of students who didn't pay through the site: the host's access as it is now.
     { students: withoutOverridden(hosted.map((h) => h.row), latest, (_r, i) => hosted[i]!.approvedAt) },
   ]);
-});
+}
 
 /** Whether `email` has a place in a household not tied to a payment, for this offering, today. */
 export function hasHostedHouseholdAccess(own: StudentsConfig, households: ReadonlyMap<string, Household>, email: string, offering: string, today: string): boolean {
@@ -454,4 +464,34 @@ export function emailAccessUntil(email: string, offeringSlug: string): string | 
   const customer = customerOfOffering(offeringSlug);
   if (!customer) return null;
   return studentAccessUntil(loadStudentsForCustomer(customer), email, offeringSlug);
+}
+
+/**
+ * Household members of `offering` whose access an owner's change ends or gives back (closing or
+ * moving the payer or host, or giving it back), for their personal Zoom links (#68). `before` and
+ * `after` are everyone's access without and with the change; emails the change names itself are
+ * left out (the caller handles those). Pure.
+ */
+export function householdAccessFlips(
+  before: StudentsConfig,
+  after: StudentsConfig,
+  households: ReadonlyMap<string, Household>,
+  offering: string,
+  changed: readonly string[]
+): { ended: string[]; reopened: string[] } {
+  const skip = new Set(changed.map(normalizeEmail));
+  const members = new Set<string>();
+  for (const h of households.values()) {
+    if (h.offering !== offering) continue;
+    for (const m of h.members) if (!skip.has(normalizeEmail(m.email))) members.add(normalizeEmail(m.email));
+  }
+  const ended: string[] = [];
+  const reopened: string[] = [];
+  for (const email of [...members].sort()) {
+    const had = studentAllowsOffering(before, email, offering);
+    const has = studentAllowsOffering(after, email, offering);
+    if (had && !has) ended.push(email);
+    else if (!had && has) reopened.push(email);
+  }
+  return { ended, reopened };
 }

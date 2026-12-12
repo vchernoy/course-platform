@@ -8,13 +8,14 @@ import { requestOrigin } from "@/lib/request-origin";
 import { canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
+import { loadHouseholds } from "@/lib/enrollment-records";
 import { newAccessChangeId, type AccessChange } from "@/lib/access-changes";
 import { isIsoCalendarDate } from "@/lib/dates";
 import { enrollmentsWritable, writeAccessChange } from "@/lib/enrollment-writer";
 import { loadOffering } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
 import { cancelZoomForRefund, recordZoomClosure } from "@/lib/zoom-join";
-import { accessMoveRefusal, loadStudentsForCustomer, normalizeEmail, studentAccessUntil, studentAllowsOffering, studentRecordingGrants } from "@/lib/students";
+import { accessMoveRefusal, householdAccessFlips, loadStudentsForCustomer, normalizeEmail, studentsAfterAccessChanges, studentAccessUntil, studentAllowsOffering, studentRecordingGrants } from "@/lib/students";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -88,6 +89,26 @@ export async function changeAccessAction(formData: FormData): Promise<void> {
     } catch (e) {
       console.error(`[access] ${slug}: zoom: ${e instanceof Error ? e.message : String(e)}`);
     }
+  }
+  // Household members follow the payer or host (#96): a close or move-away that ends their place
+  // stops their personal Zoom link too, and access given back lifts the hold. Best effort.
+  try {
+    const flips = householdAccessFlips(
+      students,
+      studentsAfterAccessChanges(customer, changes),
+      loadHouseholds(customer),
+      slug,
+      changes.map((c) => c.email)
+    );
+    for (const email of flips.ended) {
+      await recordZoomClosure(email, slug, true).catch((e) => console.error(`[access] ${slug}: household zoom state: ${e instanceof Error ? e.message : String(e)}`));
+      await cancelZoomForRefund(customer, loadOffering(slug), email).catch((e) => console.error(`[access] ${slug}: household zoom: ${e instanceof Error ? e.message : String(e)}`));
+    }
+    for (const email of flips.reopened) {
+      await recordZoomClosure(email, slug, false).catch((e) => console.error(`[access] ${slug}: household zoom state: ${e instanceof Error ? e.message : String(e)}`));
+    }
+  } catch (e) {
+    console.error(`[access] ${slug}: household zoom: ${e instanceof Error ? e.message : String(e)}`);
   }
   // "Send the welcome email" (ticked by default): to whoever now has access, after a grant or a move.
   let welcome: string | undefined;
