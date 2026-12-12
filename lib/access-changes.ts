@@ -135,14 +135,73 @@ export function accessChangeFor(latest: ReadonlyMap<string, AccessChange>, email
   return latest.get(key(email, offering));
 }
 
+/** A move to another email (accessMoves): when, and the new email. */
+export type AccessMove = { at: string; to: string };
+
 /**
- * Whether an owner closed this payer's access to the payment's offering after the payment: the
- * payment then no longer covers its household (#96) or counts for `paidFor` groups. A later grant
- * reopens it. A move to another email (`moved-from`) doesn't close it: the purchase moved.
+ * Every "Move to another email", by the old email and offering, oldest first. A move writes a
+ * `moved-to` grant and a `moved-from` end with the same offering, time and owner
+ * (lib/access-actions.ts), so they are paired on those; a pair that isn't unique is left out (the
+ * payment then stays put). Built from every change, not just the latest: later changes to either
+ * email don't undo a move that happened.
  */
-export function payerAccessEnded(record: { email: string; offering: string; paidAt: string }, latest: ReadonlyMap<string, AccessChange>): boolean {
-  const c = latest.get(key(record.email, record.offering));
-  return !!c && c.action === "end" && c.reason !== "moved-from" && !(record.paidAt > c.at);
+export function accessMoves(changes: readonly AccessChange[]): Map<string, AccessMove[]> {
+  const pair = (c: AccessChange) => `${c.offering}\n${c.at}\n${c.by.trim().toLowerCase()}`;
+  const to = new Map<string, string[]>();
+  for (const c of changes) if (c.action === "grant" && c.reason === "moved-to") to.set(pair(c), [...(to.get(pair(c)) ?? []), c.email.trim().toLowerCase()]);
+  const from = new Map<string, AccessChange[]>();
+  for (const c of changes) if (c.action === "end" && c.reason === "moved-from") from.set(pair(c), [...(from.get(pair(c)) ?? []), c]);
+  const out = new Map<string, AccessMove[]>();
+  for (const [k, ends] of from) {
+    const targets = to.get(k);
+    const end = ends[0]!;
+    if (ends.length !== 1 || targets?.length !== 1 || targets[0] === end.email.trim().toLowerCase()) continue;
+    const at = key(end.email, end.offering);
+    out.set(at, [...(out.get(at) ?? []), { at: end.at, to: targets[0]! }].sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0)));
+  }
+  return out;
+}
+
+/**
+ * Who holds this payment now, for its household (#96) and `paidFor` groups: the payer, or the email
+ * their access was moved to after the payment (followed through later moves; a later grant to an
+ * earlier email doesn't take it back), or undefined when an owner closed the holder's access after
+ * the payment or the move. A later grant reopens it; changes before the payment don't count.
+ * `moves`: accessMoves(); without it a move keeps the payment on the old email.
+ */
+export function paymentHolder(
+  record: { email: string; offering: string; paidAt: string },
+  latest: ReadonlyMap<string, AccessChange>,
+  moves: ReadonlyMap<string, readonly AccessMove[]> = new Map()
+): string | undefined {
+  let email = record.email.trim().toLowerCase();
+  let since = record.paidAt;
+  // Each step takes a move strictly later than the one before, so the walk ends within the number of
+  // moves on record (no cycles); the bound is only a guard, and past it nobody holds the payment.
+  let steps = 0;
+  for (const list of moves.values()) steps += list.length;
+  for (let i = 0; i <= steps; i++) {
+    const move = moves.get(key(email, record.offering))?.find((m) => m.at > since);
+    if (move) {
+      email = move.to;
+      since = move.at;
+      continue;
+    }
+    const c = latest.get(key(email, record.offering));
+    if (!c || since > c.at || c.action === "grant") return email;
+    // A move this function couldn't pair (older data): the payment stays with the old email.
+    return c.reason === "moved-from" ? email : undefined;
+  }
+  return undefined;
+}
+
+/** Whether an owner closed access for whoever holds this payment now (see paymentHolder). */
+export function payerAccessEnded(
+  record: { email: string; offering: string; paidAt: string },
+  latest: ReadonlyMap<string, AccessChange>,
+  moves: ReadonlyMap<string, readonly AccessMove[]> = new Map()
+): boolean {
+  return paymentHolder(record, latest, moves) === undefined;
 }
 
 /** A student row from one source; `since` is when that way in started (none: always before any change). */

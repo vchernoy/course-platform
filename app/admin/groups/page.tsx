@@ -6,7 +6,7 @@ import { forbidden } from "next/navigation";
 import { isCustomerOwnerFromConfig, loadAdminsForCustomer } from "@/lib/admins";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { listCustomerIds } from "@/lib/content-roots";
-import { latestAccessChanges } from "@/lib/access-changes";
+import { accessMoves, latestAccessChanges } from "@/lib/access-changes";
 import { loadAccessChanges, loadEnrollmentRecords, loadHouseholds } from "@/lib/enrollment-records";
 import { groupMembers, loadGroupsForCustomer, manualStudentRows, type GroupMember } from "@/lib/user-groups";
 
@@ -33,8 +33,10 @@ export default async function AdminGroupsPage() {
       const records = loadEnrollmentRecords(customer);
       const manual = manualStudentRows(customer);
       const households = loadHouseholds(customer);
-      const latest = latestAccessChanges(loadAccessChanges(customer));
-      return { customer, names: loadPersonNames(customer), groups: groups.map((g) => ({ g, members: groupMembers(g, records, manual, undefined, households, latest) })) };
+      const changes = loadAccessChanges(customer);
+      const latest = latestAccessChanges(changes);
+      const moves = accessMoves(changes);
+      return { customer, names: loadPersonNames(customer), groups: groups.map((g) => ({ g, members: groupMembers(g, records, manual, undefined, households, latest, moves) })) };
     } catch (e) {
       return { customer, error: e instanceof Error ? e.message : String(e) };
     }

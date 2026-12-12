@@ -6,7 +6,7 @@ import { parseSiteAccess, validateSiteContent } from "../lib/sites";
 import { validateStudentsContent } from "../lib/students";
 import { isCustomerOwnerFromConfig, validateAdminsContent } from "../lib/admins";
 import { groupMembers, groupsOf, validateGroupsContent } from "../lib/user-groups";
-import { latestAccessChanges, type AccessChange } from "../lib/access-changes";
+import { accessMoves, latestAccessChanges, paymentHolder, type AccessChange } from "../lib/access-changes";
 
 const groups = validateGroupsContent({
   alumni: { title: "Investing alumni", paidFor: ["basics-2026", "constructor"] },
@@ -86,6 +86,69 @@ describe("user groups (#47)", () => {
     // A change before the payment, or a grant, doesn't take anyone out.
     assert.deepEqual(of("buyer@mail.net", change("closed", "2026-04-01T00:00:00Z")), ["alumni"]);
     assert.deepEqual(of("spouse@mail.net", change("extended", "2026-06-01T00:00:00Z", "grant")), ["alumni"]);
+  });
+
+  it("a move takes the payment's paidFor membership to the new email; closing that email ends it and the household's", () => {
+    const r = rec("buyer@mail.net", "basics-2026");
+    const households = new Map([
+      [r.stripeSession, { stripeSession: r.stripeSession, offering: "basics-2026", members: [{ email: "spouse@mail.net", relation: "spouse" as const, approvedAt: "2026-05-02T00:00:00Z", approvedBy: "o@x.com" }], pending: [], declined: [] }],
+    ]);
+    const at = "2026-06-01T00:00:00Z";
+    const base = { offering: "basics-2026", by: "o@x.com", source: "platform" as const };
+    const move: AccessChange[] = [
+      { ...base, id: "access-aaaaaaaaaaaa", email: "new@mail.net", action: "grant", at, reason: "moved-to" },
+      { ...base, id: "access-bbbbbbbbbbbb", email: "buyer@mail.net", action: "end", at, reason: "moved-from" },
+    ];
+    const of = (email: string, changes: AccessChange[]) => [...groupsOf(email, groups, [r], manual, today, households, latestAccessChanges(changes), accessMoves(changes))];
+    assert.deepEqual(of("new@mail.net", move), ["alumni"]);
+    assert.deepEqual(of("buyer@mail.net", move), []);
+    assert.deepEqual(of("spouse@mail.net", move), ["alumni"]);
+    const closed: AccessChange[] = [...move, { ...base, id: "access-cccccccccccc", email: "new@mail.net", action: "end", at: "2026-07-01T00:00:00Z", reason: "closed" }];
+    assert.deepEqual(of("new@mail.net", closed), []);
+    assert.deepEqual(of("buyer@mail.net", closed), []);
+    assert.deepEqual(of("spouse@mail.net", closed), []);
+    // A move followed again: the latest email holds it.
+    const twice: AccessChange[] = [
+      ...move,
+      { ...base, id: "access-dddddddddddd", email: "third@mail.net", action: "grant", at: "2026-07-01T00:00:00Z", reason: "moved-to" },
+      { ...base, id: "access-eeeeeeeeeeee", email: "new@mail.net", action: "end", at: "2026-07-01T00:00:00Z", reason: "moved-from" },
+    ];
+    assert.deepEqual(of("third@mail.net", twice), ["alumni"]);
+    assert.deepEqual(of("new@mail.net", twice), []);
+    // A later grant to the old email doesn't take the payment back from the new one.
+    const regrant: AccessChange[] = [...closed, { ...base, id: "access-ffffffffffff", email: "buyer@mail.net", action: "grant", at: "2026-08-01T00:00:00Z", reason: "added" }];
+    assert.deepEqual(of("buyer@mail.net", regrant), []);
+    assert.deepEqual(of("spouse@mail.net", regrant), []);
+    // A move before the payment doesn't move it.
+    const early: AccessChange[] = move.map((c) => ({ ...c, at: "2026-01-01T00:00:00Z" }));
+    assert.deepEqual(of("buyer@mail.net", early), ["alumni"]);
+  });
+
+  it("a long chain of moves is followed to its end, including a closure there", () => {
+    const base = { offering: "basics-2026", by: "o@x.com", source: "platform" as const };
+    const at = (i: number) => new Date(Date.UTC(2026, 5, 1) + i * 3600_000).toISOString();
+    const chain: AccessChange[] = [];
+    for (let i = 0; i < 30; i++) {
+      const id = (n: number) => `access-${String(n).padStart(12, "0")}`;
+      chain.push({ ...base, id: id(2 * i), email: `m${i + 1}@mail.net`, action: "grant", at: at(i), reason: "moved-to" });
+      chain.push({ ...base, id: id(2 * i + 1), email: i === 0 ? "buyer@mail.net" : `m${i}@mail.net`, action: "end", at: at(i), reason: "moved-from" });
+    }
+    const r = rec("buyer@mail.net", "basics-2026");
+    assert.equal(paymentHolder(r, latestAccessChanges(chain), accessMoves(chain)), "m30@mail.net");
+    const closed = [...chain, { ...base, id: "access-zzzzzzzzzzzz", email: "m30@mail.net", action: "end" as const, at: at(40), reason: "closed" as const }];
+    assert.equal(paymentHolder(r, latestAccessChanges(closed), accessMoves(closed)), undefined);
+  });
+
+  it("accessMoves pairs a move's two changes; an ambiguous pair is left out", () => {
+    const base = { offering: "c", by: "o@x.com", source: "platform" as const, at: "2026-06-01T00:00:00Z" };
+    const pair: AccessChange[] = [
+      { ...base, id: "access-aaaaaaaaaaaa", email: "New@mail.net", action: "grant", reason: "moved-to" },
+      { ...base, id: "access-bbbbbbbbbbbb", email: "old@mail.net", action: "end", reason: "moved-from" },
+    ];
+    assert.deepEqual([...accessMoves(pair)], [["old@mail.net\nc", [{ at: base.at, to: "new@mail.net" }]]]);
+    assert.deepEqual([...accessMoves([...pair, { ...base, id: "access-cccccccccccc", email: "other@mail.net", action: "grant", reason: "moved-to" }])], []);
+    assert.deepEqual([...accessMoves([pair[1]!])], []);
+    assert.deepEqual([...accessMoves([pair[0]!, { ...pair[1]!, by: "someone@x.com" }])], []);
   });
 
   it("listed emails, with per-email and per-group end dates", () => {
