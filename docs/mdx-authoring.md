@@ -201,6 +201,28 @@ Most investors start with <Term>ETFs</Term> rather than single <Term of="stock">
 - A term that isn't in glossary.yaml shows as plain text (wavy red underline in the admin preview), and the server logs it. A broken glossary.yaml shows every term as plain text and logs the error.
 - Each name may be used by one term only.
 
+## Link preview pictures
+
+When a site page's link is shared (Facebook, Telegram, Slack, …), the preview card shows an image
+made from the page's title and first paragraph. To make a page stand out, give it its own picture
+in `site.yaml`:
+
+```yaml
+pages:
+  compound-interest: { image: previews/compound-interest.png }
+```
+
+- The path is under the site's `assets/` folder; `.png` or `.jpg`, best at 1200×630.
+- The picture then fills the card, with the site's name in a small label. The title and
+  description still show, as text under the image.
+- Facebook shows only a middle strip of the image in feeds and comments, so keep the subject in
+  the middle and avoid text near the top and bottom edges.
+- Anyone who sees the link sees the picture, even when the page is for members only. Drafts,
+  scheduled and private pages keep the platform's card.
+- Facebook keeps a card it has seen: after a change, open the
+  [Sharing Debugger](https://developers.facebook.com/tools/debug/), paste the page URL and press
+  **Scrape Again**.
+
 ## A Russian site with optional English
 
 A site can be written in Russian: set `language: ru` in its `site.yaml`, or for one page only
