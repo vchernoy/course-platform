@@ -535,6 +535,29 @@ y0 = { year: 0, balance: 10000, paid: 10000 }
 ````
 `````
 
+Since 0.24.0:
+
+- **Line charts:** `:::line` draws one line per `::series` over generated rows, with the same `from`,
+  `next`, `until` and `limit` as tables. `x=` labels the rows; "Show data" shows the same numbers as a table.
+- **Live chart labels:** `:value[expr]` and `{{expr}}` in a chart title or a bar, segment, slice or series
+  label show the current value.
+- **Formats:** `plain` / `plain:N` without digit grouping (a year reads 2026) and `compact` / `compact:N`
+  for short large numbers (1.2K, 3.4M).
+
+`````mdx
+````active-md
+```calc
+input years = 10 in 1..40
+fn year(prev) prev with { year: prev.year + 1, balance: prev.balance * 1.05 + 1200 }
+y0 = { year: 0, balance: 10000 }
+```
+
+:::line[Balance over :value[years]{format=int} years]{from=y0 next="year(row)" until="row.year >= years" limit=41 x="2026 + row.year" xformat=plain format=compact}
+::series[Balance]{value=row.balance}
+:::
+````
+`````
+
 The full syntax, with which attributes are constants and which are live, is ActiveMD's
 [docs/CONTROLS.md](https://github.com/vchernoy/active-md/blob/main/docs/CONTROLS.md).
 

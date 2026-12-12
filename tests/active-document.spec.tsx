@@ -150,6 +150,43 @@ describe("ActiveDocument", () => {
       expect(html).toContain('<span class="active-chart-share">1,400</span>');
     }
   });
+  it("renders ActiveMD 0.24.0 line charts, live chart titles and the plain and compact formats inside lesson MDX", async () => {
+    const active = [
+      '```calc',
+      'input years = 3 in 1..30',
+      'input start = 1200000 in 0..10000000',
+      'fn year(prev) prev with { year: prev.year + 1, balance: prev.balance * 1.05 }',
+      'y0 = { year: 0, balance: start }',
+      '```',
+      '',
+      ':edit[Years]{input=years} :value[2026 + years]{format=plain} :value[start]{format=compact}',
+      '',
+      ':::pie[Split after :value[years]{format=int} years]',
+      '::slice[Start]{value=start}',
+      '::slice[Growth]{value="start * 0.05 * years"}',
+      ':::',
+      '',
+      ':::line[Balance by year]{from=y0 next="year(row)" until="row.year >= years" limit=31 x="2026 + row.year" xformat=plain format=compact}',
+      '::series[Balance]{value=row.balance}',
+      ':::',
+    ].join('\n');
+    for (const compile of [compileLessonMdxContent, compileLessonMdxContentForHtmlPreview]) {
+      const html = renderToStaticMarkup(await compile({ offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + active + '\n````', videos: {}, resources: {} }));
+      expect(html).not.toContain('role="alert"');
+      expect(html).not.toContain('active-error');
+      // plain: a year without digit grouping; compact: a short large number.
+      expect(html).toContain('data-active-value="2026 + years" data-active-format="plain" aria-live="polite">2029</output>');
+      expect(html).toContain('data-active-value="start" data-active-format="compact" aria-live="polite">1.2M</output>');
+      // A live value in a chart title, in the visible title and the chart's accessible name.
+      expect(html).toContain('<figcaption class="active-chart-title">Split after <span class="active-value" data-active-value="years" data-active-format="int">3</span> years</figcaption>');
+      expect(html).toContain('aria-label="Pie chart: Split after 3 years"');
+      // The line chart: its data table (years 2026 to 2029), the value axis and the values the runtime redraws from.
+      expect(html).toContain('<caption>Balance by year</caption>');
+      expect(html).toContain('<tbody><tr><th scope="row">2026</th><td>1.2M</td></tr><tr><th scope="row">2027</th><td>1.3M</td></tr><tr><th scope="row">2028</th><td>1.3M</td></tr><tr><th scope="row">2029</th><td>1.4M</td></tr></tbody>');
+      expect(html).toContain('class="active-line-y"><span>1.5M</span><span>1M</span><span>500K</span><span>0</span></div>');
+      expect(html).toContain('data-active-line-values="4|0,1,2,3|1200000,1260000,1323000,1389150"');
+    }
+  });
   it("sanitizes inline source and reports failures without enabling MDX JavaScript", async () => {
     const compile = async (body: string) => renderToStaticMarkup(await compileLessonMdxContentForHtmlPreview({
       offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + body + '\n````', videos: {}, resources: {},
