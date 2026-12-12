@@ -6,6 +6,7 @@ import { parseSiteAccess, validateSiteContent } from "../lib/sites";
 import { validateStudentsContent } from "../lib/students";
 import { isCustomerOwnerFromConfig, validateAdminsContent } from "../lib/admins";
 import { groupMembers, groupsOf, validateGroupsContent } from "../lib/user-groups";
+import { latestAccessChanges, type AccessChange } from "../lib/access-changes";
 
 const groups = validateGroupsContent({
   alumni: { title: "Investing alumni", paidFor: ["basics-2026", "constructor"] },
@@ -67,6 +68,24 @@ describe("user groups (#47)", () => {
     // A household recorded for another course than the payment grants nothing.
     const wrong = new Map([[r.stripeSession, { ...households.get(r.stripeSession)!, offering: "unrelated" }]]);
     assert.deepEqual([...groupsOf("spouse@mail.net", groups, [r], manual, today, wrong)], []);
+  });
+
+  it("Close access on a payer: out of paidFor groups with their household; a move takes only the payer out", () => {
+    const r = rec("buyer@mail.net", "basics-2026");
+    const households = new Map([
+      [r.stripeSession, { stripeSession: r.stripeSession, offering: "basics-2026", members: [{ email: "spouse@mail.net", relation: "spouse" as const, approvedAt: "2026-05-02T00:00:00Z", approvedBy: "o@x.com" }], pending: [], declined: [] }],
+    ]);
+    const change = (reason: AccessChange["reason"], at = "2026-06-01T00:00:00Z", action: AccessChange["action"] = "end"): Map<string, AccessChange> =>
+      latestAccessChanges([{ id: "access-aaaaaaaaaaaa", offering: "basics-2026", email: "Buyer@mail.net", action, at, by: "o@x.com", source: "platform", reason }]);
+    const of = (email: string, latest: Map<string, AccessChange>) => [...groupsOf(email, groups, [r], manual, today, households, latest)];
+    assert.deepEqual(of("buyer@mail.net", new Map()), ["alumni"]);
+    assert.deepEqual(of("buyer@mail.net", change("closed")), []);
+    assert.deepEqual(of("spouse@mail.net", change("closed")), []);
+    assert.deepEqual(of("buyer@mail.net", change("moved-from")), []);
+    assert.deepEqual(of("spouse@mail.net", change("moved-from")), ["alumni"]);
+    // A change before the payment, or a grant, doesn't take anyone out.
+    assert.deepEqual(of("buyer@mail.net", change("closed", "2026-04-01T00:00:00Z")), ["alumni"]);
+    assert.deepEqual(of("spouse@mail.net", change("extended", "2026-06-01T00:00:00Z", "grant")), ["alumni"]);
   });
 
   it("listed emails, with per-email and per-group end dates", () => {

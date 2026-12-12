@@ -234,6 +234,33 @@ describe("household events in a folder source: live state, serialized writes, ac
     assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), false);
   });
 
+  it("Close access on a payer ends their household's places; a move keeps them; a later grant reopens", async () => {
+    await writeEnrollmentRecord("acme", { email: "payer@mail.net", offering: "c", until: "2099-01-01", paidAt: "2027-03-01T10:00:00.000Z", stripeSession: S, source: "stripe" });
+    assert.equal(await writeHouseholdEvent("acme", ev({ kind: "approve", by: "o@x.com" }), 1), "created");
+    assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), true);
+    const change = (over: { action: "grant" | "end"; reason: "closed" | "moved-from" | "extended"; at: string; email?: string }) =>
+      writeAccessChange("acme", { id: newAccessChangeId(), offering: "c", email: "payer@mail.net", by: "o@x.com", source: "platform", ...over });
+    // Moved to another email: the purchase moved, the household keeps its place.
+    await change({ action: "end", reason: "moved-from", at: "2027-04-01T10:00:00.000Z" });
+    assert.equal(emailHasOfferingAccess("payer@mail.net", "c"), false);
+    assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), true);
+    // Closed: the household loses it too.
+    await change({ action: "end", reason: "closed", at: "2027-04-02T10:00:00.000Z" });
+    assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), false);
+    // Given back: the payment covers the household again.
+    await change({ action: "grant", reason: "extended", at: "2027-04-03T10:00:00.000Z" });
+    assert.equal(emailHasOfferingAccess("payer@mail.net", "c"), true);
+    assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), true);
+  });
+
+  it("a payment made after Close access covers its household", async () => {
+    await writeAccessChange("acme", { id: newAccessChangeId(), offering: "c", email: "payer@mail.net", action: "end", reason: "closed", at: "2027-02-01T10:00:00.000Z", by: "o@x.com", source: "platform" });
+    await writeEnrollmentRecord("acme", { email: "payer@mail.net", offering: "c", until: "2099-01-01", paidAt: "2027-03-01T10:00:00.000Z", stripeSession: S, source: "stripe" });
+    assert.equal(await writeHouseholdEvent("acme", ev({ kind: "approve", by: "o@x.com" }), 1), "created");
+    assert.equal(emailHasOfferingAccess("payer@mail.net", "c"), true);
+    assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), true);
+  });
+
   it("a hand-added student hosts a household: members follow the host's access, and can't host one themselves", async () => {
     const host = "helper@example.com"; // in students.yaml, no payment
     const key = householdHostKey("c", host);

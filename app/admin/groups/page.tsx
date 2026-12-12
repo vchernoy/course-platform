@@ -6,7 +6,8 @@ import { forbidden } from "next/navigation";
 import { isCustomerOwnerFromConfig, loadAdminsForCustomer } from "@/lib/admins";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { listCustomerIds } from "@/lib/content-roots";
-import { loadEnrollmentRecords, loadHouseholds } from "@/lib/enrollment-records";
+import { latestAccessChanges } from "@/lib/access-changes";
+import { loadAccessChanges, loadEnrollmentRecords, loadHouseholds } from "@/lib/enrollment-records";
 import { groupMembers, loadGroupsForCustomer, manualStudentRows, type GroupMember } from "@/lib/user-groups";
 
 export const metadata: Metadata = { title: "Groups · Admin", robots: { index: false, follow: false } };
@@ -32,7 +33,8 @@ export default async function AdminGroupsPage() {
       const records = loadEnrollmentRecords(customer);
       const manual = manualStudentRows(customer);
       const households = loadHouseholds(customer);
-      return { customer, names: loadPersonNames(customer), groups: groups.map((g) => ({ g, members: groupMembers(g, records, manual, undefined, households) })) };
+      const latest = latestAccessChanges(loadAccessChanges(customer));
+      return { customer, names: loadPersonNames(customer), groups: groups.map((g) => ({ g, members: groupMembers(g, records, manual, undefined, households, latest) })) };
     } catch (e) {
       return { customer, error: e instanceof Error ? e.message : String(e) };
     }
