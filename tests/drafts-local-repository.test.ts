@@ -29,6 +29,26 @@ describe("draft file names per admin", () => {
   const target = { kind: "offeringLesson" as const, parentSlug: "course", pageOrLessonSlug: "intro" };
   const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "draft-keys-"));
 
+  it("no legacy name can equal a current name, and a file at a current name that another admin wrote is never used", async () => {
+    const current = draftEmailBasenames("alice@x.com").current;
+    assert.match(current, /--[0-9a-f]{16}$/);
+    // With a single hyphen, the crafted email alice@x.com-<hash> got exactly alice's current name as its legacy name.
+    const crafted = sanitizeDraftEmailBasename(`alice@x.com-${current.slice(-16)}`);
+    assert.equal(crafted, current.replace("--", "-"));
+    assert.notEqual(crafted, current);
+    assert.doesNotMatch(crafted, /--/);
+    const root = tmp();
+    const repo = new LocalFileDraftRepository(root);
+    const fp = path.join(root, "offerings", "course", "intro", `${current}.mdx`);
+    fs.mkdirSync(path.dirname(fp), { recursive: true });
+    fs.writeFileSync(fp, serializeDraftMdxFile({ updatedAt: "2026-01-01T00:00:00.000Z", updatedBy: "mallory@x.com", baseHash: "abc" }, "planted"), "utf8");
+    assert.equal(await repo.getDraft(target, "alice@x.com"), null);
+    assert.deepEqual(await repo.listDraftsForAdmin("alice@x.com"), []);
+    await assert.rejects(repo.saveDraft(target, "alice@x.com", "mine", "# P\n"), /another admin/);
+    await repo.deleteDraft(target, "alice@x.com");
+    assert.match(fs.readFileSync(fp, "utf8"), /planted/);
+  });
+
   it("emails with the same readable part get different files", async () => {
     const names = ["john.smith@x.com", "john-smith@x.com", "john+smith@x.com"].map((e) => draftEmailBasenames(e).current);
     assert.equal(new Set(names).size, 3);

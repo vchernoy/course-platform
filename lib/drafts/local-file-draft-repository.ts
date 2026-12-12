@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import { assertValidDraftTarget } from "@/lib/drafts/draft-target-path";
 import { parseDraftMdxFile, serializeDraftMdxFile } from "@/lib/drafts/draft-frontmatter";
-import { draftEmailBasenames, legacyDraftIsOwn } from "@/lib/drafts/email-filename";
+import { draftEmailBasenames, draftIsOwn } from "@/lib/drafts/email-filename";
 import { hashPublishedMdxSource } from "@/lib/drafts/source-hash";
 import type { DraftRecord, DraftRepository, DraftStored, DraftTarget } from "@/lib/drafts/types";
 import { isSafeSlug } from "@/lib/slug";
@@ -62,12 +62,22 @@ export class LocalFileDraftRepository implements DraftRepository {
     };
   }
 
+  /** Whether the file at `fp` is a draft another admin wrote (a corrupt or missing file is not). */
+  private othersAt(fp: string, adminEmail: string): boolean {
+    try {
+      const d = this.readDraftAt(fp);
+      return !!d && !draftIsOwn(d.updatedBy, adminEmail);
+    } catch {
+      return false;
+    }
+  }
+
   /** The old file name's path when the draft there is this admin's (lib/drafts/email-filename.ts). */
   private ownLegacyPath(target: DraftTarget, adminEmail: string): string | null {
     const fp = this.draftFilePath(target, adminEmail, "legacy");
     try {
       const d = this.readDraftAt(fp);
-      return d && legacyDraftIsOwn(d.updatedBy, adminEmail) ? fp : null;
+      return d && draftIsOwn(d.updatedBy, adminEmail) ? fp : null;
     } catch {
       return null;
     }
@@ -75,7 +85,7 @@ export class LocalFileDraftRepository implements DraftRepository {
 
   async getDraft(target: DraftTarget, adminEmail: string): Promise<DraftStored | null> {
     const current = this.readDraftAt(this.draftFilePath(target, adminEmail));
-    if (current) return current;
+    if (current && draftIsOwn(current.updatedBy, adminEmail)) return current;
     const legacy = this.ownLegacyPath(target, adminEmail);
     return legacy ? this.readDraftAt(legacy) : null;
   }
@@ -88,6 +98,7 @@ export class LocalFileDraftRepository implements DraftRepository {
   ): Promise<void> {
     const norm = normalizeEmail(adminEmail);
     const fp = this.draftFilePath(target, adminEmail);
+    if (this.othersAt(fp, adminEmail)) throw new Error("The draft at this path belongs to another admin.");
     fs.mkdirSync(path.dirname(fp), { recursive: true });
 
     let baseHash = hashPublishedMdxSource(publishedSourceBody);
@@ -114,7 +125,8 @@ export class LocalFileDraftRepository implements DraftRepository {
 
   async deleteDraft(target: DraftTarget, adminEmail: string): Promise<void> {
     const legacy = this.ownLegacyPath(target, adminEmail);
-    fs.rmSync(this.draftFilePath(target, adminEmail), { force: true });
+    const fp = this.draftFilePath(target, adminEmail);
+    if (!this.othersAt(fp, adminEmail)) fs.rmSync(fp, { force: true });
     if (legacy) fs.rmSync(legacy, { force: true });
   }
 
@@ -155,7 +167,7 @@ export class LocalFileDraftRepository implements DraftRepository {
           try {
             const raw = fs.readFileSync(fp, "utf8");
             const { meta, body } = parseDraftMdxFile(raw);
-            if (fp === legacyFp && !legacyDraftIsOwn(meta.updatedBy, adminEmail)) continue;
+            if (!draftIsOwn(meta.updatedBy, adminEmail)) continue;
             const draftTarget: DraftTarget =
               kind === "offeringLesson"
                 ? {

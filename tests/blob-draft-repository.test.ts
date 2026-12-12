@@ -218,4 +218,29 @@ describe("BlobDraftRepository (mock SDK)", () => {
     assert.deepEqual((await repo.listDraftsForAdmin("john.smith@x.com")).map((d) => d.source.trim()), ["new"]);
     assert.equal((await repo.getDraft(target, "john-smith@x.com"))?.source.trim(), "theirs");
   });
+
+  it("a blob at this admin's current name that another admin wrote is not read, listed, overwritten or deleted", async () => {
+    const bodies = new Map<string, string>();
+    const sdk = {
+      put: async (pathname: string, body: string) => (bodies.set(pathname, body), { pathname }),
+      get: async (pathname: string) => {
+        const raw = bodies.get(pathname);
+        return raw === undefined ? null : { statusCode: 200, stream: utf8Stream(raw) };
+      },
+      head: async (pathname: string) => ({ url: pathname }),
+      del: async (pathname: string) => void bodies.delete(pathname),
+      list: async (opts: { prefix?: string }) => ({ blobs: [...bodies.keys()].filter((k) => k.startsWith(opts.prefix ?? "")).map((pathname) => ({ pathname })), cursor: "", hasMore: false }),
+    } as unknown as BlobDraftSdk;
+    const { serializeDraftMdxFile } = await import("../lib/drafts/draft-frontmatter");
+    const { draftEmailBasenames } = await import("../lib/drafts/email-filename");
+    const repo = new BlobDraftRepository(sdk);
+    const target = { kind: "offeringLesson" as const, parentSlug: "course", pageOrLessonSlug: "intro" };
+    const pathname = `drafts/offerings/course/intro/${draftEmailBasenames("alice@x.com").current}.mdx`;
+    bodies.set(pathname, serializeDraftMdxFile({ updatedAt: "2026-01-01T00:00:00.000Z", updatedBy: "mallory@x.com", baseHash: "abc" }, "planted"));
+    assert.equal(await repo.getDraft(target, "alice@x.com"), null);
+    assert.deepEqual(await repo.listDraftsForAdmin("alice@x.com"), []);
+    await assert.rejects(repo.saveDraft(target, "alice@x.com", "mine", "# P\n"), /another admin/);
+    await repo.deleteDraft(target, "alice@x.com");
+    assert.match(bodies.get(pathname)!, /planted/);
+  });
 });
