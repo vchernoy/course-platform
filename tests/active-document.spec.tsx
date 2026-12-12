@@ -3,8 +3,23 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { Element, Nodes } from "hast";
+import { fromHtml } from "hast-util-from-html";
+import { toString } from "hast-util-to-string";
+import { renderActive } from "@vchernoy/remark-active";
 import { readActiveDocument } from "../lib/active-document";
 import { compileLessonMdxContent, compileLessonMdxContentForHtmlPreview } from "../lib/mdx-lesson-compile";
+
+// Every element under a parsed HTML node, in document order (for structural assertions).
+const isElement = (node: Nodes): node is Element => node.type === "element";
+function descendants(node: Nodes): Element[] {
+  if (!("children" in node)) return [];
+  return node.children.flatMap(child => isElement(child) ? [child, ...descendants(child)] : []);
+}
+const hasClass = (el: Element, name: string) => Array.isArray(el.properties.className) && el.properties.className.includes(name);
+// The text of every <output> showing a given expression.
+const outputs = (html: string, expression: string) => descendants(fromHtml(html, { fragment: true }))
+  .filter(el => el.tagName === "output" && el.properties.dataActiveValue === expression).map(el => toString(el));
 
 describe("ActiveDocument", () => {
   it("supports bounded fenced ActiveMD inside MDX while preserving components and ordinary calc examples", async () => {
@@ -72,7 +87,7 @@ describe("ActiveDocument", () => {
       'fn grow(x) x * (1 + rate / 100)',
       'prices = [12, 30, 7.5]',
       'total = sum(prices)',
-      'big = len(for p in prices if p > 10 do p)',
+      'big = len(for p in prices if p > 10 then p)',
       '{ balance, paid } = { balance: grow(1000), paid: 1000 }',
       'over = if total > 40',
       '  then 1',
@@ -87,12 +102,13 @@ describe("ActiveDocument", () => {
       '',
       '$$\\bar p = {{mean(prices) | fixed:1}}$$',
     ].join('\n');
+    // The fixture uses the current syntax: no "older form" warnings (lesson pages don't show them).
+    expect(renderActive(active, { locale: "en-US" }).messages).toEqual([]);
     for (const compile of [compileLessonMdxContent, compileLessonMdxContentForHtmlPreview]) {
       const html = renderToStaticMarkup(await compile({ offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + active + '\n````', videos: {}, resources: {} }));
       expect(html).not.toContain('role="alert"');
       expect(html).toContain('>49.5</output>');
-      expect(html).toContain('data-active-value="big"');
-      expect(html).toContain('>2</output>');
+      expect(outputs(html, "big")).toEqual(["2"]);
       expect(html).toContain('>1,050</output>');
       expect(html).toContain('>1,000</output>');
       expect(html).toContain('Over forty.');
@@ -180,11 +196,33 @@ describe("ActiveDocument", () => {
       // A live value in a chart title, in the visible title and the chart's accessible name.
       expect(html).toContain('<figcaption class="active-chart-title">Split after <span class="active-value" data-active-value="years" data-active-format="int">3</span> years</figcaption>');
       expect(html).toContain('aria-label="Pie chart: Split after 3 years"');
-      // The line chart: its data table (years 2026 to 2029), the value axis and the values the runtime redraws from.
-      expect(html).toContain('<caption>Balance by year</caption>');
-      expect(html).toContain('<tbody><tr><th scope="row">2026</th><td>1.2M</td></tr><tr><th scope="row">2027</th><td>1.3M</td></tr><tr><th scope="row">2028</th><td>1.3M</td></tr><tr><th scope="row">2029</th><td>1.4M</td></tr></tbody>');
-      expect(html).toContain('class="active-line-y"><span>1.5M</span><span>1M</span><span>500K</span><span>0</span></div>');
-      expect(html).toContain('data-active-line-values="4|0,1,2,3|1200000,1260000,1323000,1389150"');
+      // The line chart, checked by structure rather than the runtime's internal attribute encodings: an SVG
+      // with the series path, the "Show data" toggle, the value axis and the data table (years 2026 to 2029).
+      const charts = descendants(fromHtml(html, { fragment: true })).filter(el => el.tagName === "figure" && hasClass(el, "active-line"));
+      expect(charts).toHaveLength(1);
+      const line = descendants(charts[0]);
+      const svgs = line.filter(el => el.tagName === "svg");
+      expect(svgs).toHaveLength(1);
+      const paths = descendants(svgs[0]).filter(el => el.tagName === "path" && hasClass(el, "active-line-path"));
+      expect(paths).toHaveLength(1);
+      expect(String(paths[0].properties.d)).toMatch(/^M/);
+      const toggles = line.filter(el => el.tagName === "details" && hasClass(el, "active-line-toggle"));
+      expect(toggles).toHaveLength(1);
+      expect(descendants(toggles[0]).filter(el => el.tagName === "summary").map(el => toString(el))).toEqual(["Show data"]);
+      const axis = line.find(el => hasClass(el, "active-line-y"));
+      expect(axis && axis.children.filter(isElement).map(el => toString(el))).toEqual(["1.5M", "1M", "500K", "0"]);
+      const tables = line.filter(el => el.tagName === "table");
+      expect(tables).toHaveLength(1);
+      const table = descendants(tables[0]);
+      expect(table.filter(el => el.tagName === "caption").map(el => toString(el))).toEqual(["Balance by year"]);
+      const body = table.find(el => el.tagName === "tbody");
+      const rows = body ? body.children.filter(isElement).map(row => row.children.filter(isElement).map(cell => [cell.tagName, toString(cell)].join(":"))) : [];
+      expect(rows).toEqual([
+        ["th:2026", "td:1.2M"],
+        ["th:2027", "td:1.3M"],
+        ["th:2028", "td:1.3M"],
+        ["th:2029", "td:1.4M"],
+      ]);
     }
   });
   it("renders ActiveMD 0.25.0 for bodies (no do before { or if, an else-less if skips) inside lesson MDX", async () => {
@@ -204,9 +242,11 @@ describe("ActiveDocument", () => {
     for (const compile of [compileLessonMdxContent, compileLessonMdxContentForHtmlPreview]) {
       const html = renderToStaticMarkup(await compile({ offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + active + '\n````', videos: {}, resources: {} }));
       expect(html).not.toContain('role="alert"');
-      expect(html).toContain('data-active-value="len(big)"');
-      expect(html).toContain('>42</output>');
-      expect(html).toContain('>50.4</output>');
+      // Lengths too, so a skipped element can't pass as one that became 0: 12 and 30 pass; 7.5 * 1.2 = 9 doesn't.
+      expect(outputs(html, "len(big)")).toEqual(["2"]);
+      expect(outputs(html, "sum(big)")).toEqual(["42"]);
+      expect(outputs(html, "len(taxed)")).toEqual(["2"]);
+      expect(outputs(html, "sum(taxed)")).toEqual(["50.4"]);
     }
   });
   it("sanitizes inline source and reports failures without enabling MDX JavaScript", async () => {
