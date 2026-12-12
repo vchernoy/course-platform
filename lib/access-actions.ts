@@ -14,7 +14,7 @@ import { enrollmentsWritable, writeAccessChange } from "@/lib/enrollment-writer"
 import { loadOffering } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
 import { cancelZoomForRefund, recordZoomClosure } from "@/lib/zoom-join";
-import { loadStudentsForCustomer, normalizeEmail, studentAccessUntil, studentAllowsOffering, studentRecordingGrants } from "@/lib/students";
+import { accessMoveRefusal, loadStudentsForCustomer, normalizeEmail, studentAccessUntil, studentAllowsOffering, studentRecordingGrants } from "@/lib/students";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -58,8 +58,8 @@ export async function changeAccessAction(formData: FormData): Promise<void> {
   } else if (kind === "move") {
     const to = normalizeEmail(String(formData.get("to") ?? ""));
     if (!EMAIL_RE.test(to)) back(slug, "to");
-    if (to === email) back(slug, "same");
-    if (!has) back(slug, "no-access");
+    const refusal = accessMoveRefusal(students, email, to, slug);
+    if (refusal) back(slug, refusal);
     const keep = studentAccessUntil(students, email, slug);
     // The new email first: if the second write fails, both have access rather than neither.
     changes.push({ ...base, id: newAccessChangeId(), email: to, action: "grant", ...(keep ? { until: keep } : {}), ...(recordings.length ? { recordings } : {}), reason: "moved-to" });

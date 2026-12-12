@@ -46,6 +46,7 @@ export const ACCESS_MESSAGES: Record<string, string> = {
   email: "That isn't an email address.",
   to: "The new email isn't an email address.",
   same: "The new email is the same as the old one.",
+  "to-has-access": "The new email already has access to this course, so nothing was moved (a move would replace that access). Give the new email the access you want with \u201cGive access\u201d, then close the old one.",
   until: "The last day must be a date like 2027-12-31.",
   "no-access": "This email has no access to this course (yet), so there is nothing to close or move. Changes from the last 15 minutes may not show yet.",
   unavailable: "Access changes can't be recorded right now (no writable enrollments source).",

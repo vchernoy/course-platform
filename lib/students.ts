@@ -422,6 +422,20 @@ export function studentRecordingGrants(config: StudentsConfig, email: string, of
   return ownGrants(row.recordings, offeringSlug);
 }
 
+/**
+ * Why a move of `from`'s access to `to` (lib/access-actions.ts) can't be made, or null. A move writes
+ * a grant for `to` that overrides `to`'s other ways in (lib/access-changes.ts), so it is refused when
+ * `to` already has access to this offering: merging two accesses could shorten one (or widen
+ * recordings past both). The owner gives `to` the access they want with "Give access" instead. An
+ * expired access of `to` doesn't count: its recordings end with it (lib/recordings.ts). Pure.
+ */
+export function accessMoveRefusal(config: StudentsConfig, from: string, to: string, offeringSlug: string, today: string = todayUtc()): "same" | "no-access" | "to-has-access" | null {
+  if (normalizeEmail(from) === normalizeEmail(to)) return "same";
+  if (!studentAllowsOffering(config, from, offeringSlug, "0000-00-00")) return "no-access";
+  if (studentAllowsOffering(config, to, offeringSlug, today)) return "to-has-access";
+  return null;
+}
+
 /** The grants stored for a slug (own keys only), or one plain grant when none are. */
 function ownGrants(recordings: Record<string, RecordingGrant[]> | undefined, slug: string): RecordingGrant[] {
   return recordings && Object.hasOwn(recordings, slug) ? recordings[slug]! : [{}];
