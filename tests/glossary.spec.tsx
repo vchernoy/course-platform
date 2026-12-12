@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createGlossaryComponents } from "../components/mdx/Term";
 import { findTerm, glossarySections, validateGlossaryContent } from "../lib/glossary";
 import { compileLessonMdxContent } from "../lib/mdx-lesson-compile";
+import { remarkGlossaryTerms } from "../lib/mdx-glossary-auto";
 import { serializeLessonMdxPreviewHtml } from "../lib/mdx-lesson-preview-serialize";
 
 const glossary = validateGlossaryContent({
@@ -161,5 +162,32 @@ describe("glossary terms marked automatically", () => {
     expect(html.match(/data-of="bond"/g)).toHaveLength(1);
     expect(html).toContain('<aside><p>An <mark data-of="exchange-traded fund">ETF</mark> in a tip.</p></aside>');
     expect(html).toContain('<td><mark data-of="asset-backed security">ABS</mark></td>');
+  });
+
+  it("a plural that stands for another term is marked as before, also once every other term is", () => {
+    const g = validateGlossaryContent({ terms: [{ en: "security", ru: "ценная бумага" }, { en: "securities", ru: "ценные бумаги", auto: false }] });
+    const tree = { type: "root", children: [{ type: "paragraph", children: [{ type: "text", value: "A security. Two securities." }] }] };
+    remarkGlossaryTerms(g)()(tree as never);
+    const marked = (tree.children[0]!.children as { type: string; attributes?: { value: string }[] }[]).filter((n) => n.type === "mdxJsxTextElement");
+    expect(marked.map((n) => n.attributes![0]!.value)).toEqual(["security", "securities"]);
+  });
+
+  it("a large glossary on a long lesson stays fast; names not starting with a letter are found too", () => {
+    const big = validateGlossaryContent({
+      terms: [
+        ...Array.from({ length: 1998 }, (_, i) => ({ en: `word${i.toString(36)} alpha`, also: [`word${i.toString(36)}-x beta`], ru: "r" })),
+        { en: "$100 rule", ru: "правило" },
+        { en: "securities lending", ru: "кредитование ценными бумагами" },
+      ],
+    });
+    let value = "";
+    for (let i = 0; value.length < 128 * 1024; i++) value += `the quick brown fox and ${i % 5 === 0 ? `Word${(i % 1998).toString(36)} alpha` : "a bond"}, `;
+    value += "The $100 rule. Securities  lending.";
+    const tree = { type: "root", children: [{ type: "paragraph", children: [{ type: "text", value }] }] };
+    const started = performance.now();
+    remarkGlossaryTerms(big)()(tree as never);
+    expect(performance.now() - started).toBeLessThan(500);
+    const marked = (tree.children[0]!.children as { type: string; children?: { value: string }[] }[]).filter((n) => n.type === "mdxJsxTextElement");
+    expect(marked.map((n) => n.children![0]!.value).slice(-2)).toEqual(["$100 rule", "Securities  lending"]);
   });
 });

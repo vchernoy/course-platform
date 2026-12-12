@@ -113,6 +113,19 @@ export function validateGlossaryContent(raw: unknown): Glossary {
   return { terms };
 }
 
+/** Every name of every term by its key (termKey), built once per glossary object. */
+const termIndexes = new WeakMap<Glossary, Map<string, GlossaryTerm>>();
+function termIndex(glossary: Glossary): Map<string, GlossaryTerm> {
+  let index = termIndexes.get(glossary);
+  if (!index) {
+    index = new Map();
+    // File order; the first term with a name wins (validated glossaries have no duplicates).
+    for (const t of glossary.terms) for (const n of [t.en, ...t.also]) if (!index.has(termKey(n))) index.set(termKey(n), t);
+    termIndexes.set(glossary, index);
+  }
+  return index;
+}
+
 /** The term a lesson's text refers to: its name or another name, or the plural of one ("stocks", "ETFs"). */
 export function findTerm(glossary: Glossary, name: string): GlossaryTerm | undefined {
   const k = termKey(name);
@@ -121,8 +134,9 @@ export function findTerm(glossary: Glossary, name: string): GlossaryTerm | undef
   if (k.endsWith("ies")) candidates.push(`${k.slice(0, -3)}y`);
   if (k.endsWith("es")) candidates.push(k.slice(0, -2));
   if (k.endsWith("s")) candidates.push(k.slice(0, -1));
+  const index = termIndex(glossary);
   for (const c of candidates) {
-    const hit = glossary.terms.find((t) => termKey(t.en) === c || t.also.some((a) => termKey(a) === c));
+    const hit = index.get(c);
     if (hit) return hit;
   }
   return undefined;
