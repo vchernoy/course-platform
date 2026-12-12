@@ -132,13 +132,15 @@ function candidateEnd(value: string, i: number, c: Candidate): number {
       if (!isDash(value[j])) return -1;
       j++;
     } else {
-      for (const unit of ch) if (!sameLetter(value[j++], unit)) return -1;
+      // `ch` is one code point; the text is read by UTF-16 code unit, so compare unit by unit
+      // (a character outside the BMP, such as 𝛽, is two).
+      for (let u = 0; u < ch.length; u++) if (!sameLetter(value[j++], ch[u]!)) return -1;
     }
   }
   for (const ending of c.endings) {
     let k = j;
     let ok = true;
-    for (const unit of ending) if (!sameLetter(value[k++], unit)) (ok = false);
+    for (let u = 0; u < ending.length; u++) if (!sameLetter(value[k++], ending[u]!)) ok = false;
     if (ok && endsWord(value, k)) return k;
   }
   return -1;
@@ -175,8 +177,16 @@ function candidatesFor(matcher: Matcher, word: string): Candidate[] {
 /** The next name in `value` at or after `from`: the leftmost, and at one place the longest. */
 function nextName(matcher: Matcher, value: string, from: number): { index: number; text: string } | null {
   let found: { index: number; text: string } | null = null;
+  // Names that don't start with a letter ("$100 rule") first: the word scan then stops at that
+  // match, so a page repeating such a name isn't rescanned to its end on every mention.
+  let other: RegExpExecArray | null = null;
+  if (matcher.other) {
+    matcher.other.lastIndex = from;
+    other = matcher.other.exec(value);
+  }
   matcher.words.lastIndex = from;
   for (let w = matcher.words.exec(value); w; w = matcher.words.exec(value)) {
+    if (other && w.index > other.index) break;
     const candidates = candidatesFor(matcher, w[0]);
     if (!candidates.length || !mayStartAt(value, w.index)) continue;
     for (const c of candidates) {
@@ -188,11 +198,8 @@ function nextName(matcher: Matcher, value: string, from: number): { index: numbe
     }
     if (found) break;
   }
-  if (matcher.other) {
-    matcher.other.lastIndex = from;
-    const m = matcher.other.exec(value);
-    if (m && (!found || m.index < found.index || (m.index === found.index && m[0].length > found.text.length))) found = { index: m.index, text: m[0] };
-  }
+  const m = other;
+  if (m && (!found || m.index < found.index || (m.index === found.index && m[0].length > found.text.length))) found = { index: m.index, text: m[0] };
   return found;
 }
 

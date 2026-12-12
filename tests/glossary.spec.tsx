@@ -190,4 +190,23 @@ describe("glossary terms marked automatically", () => {
     const marked = (tree.children[0]!.children as { type: string; children?: { value: string }[] }[]).filter((n) => n.type === "mdxJsxTextElement");
     expect(marked.map((n) => n.children![0]!.value).slice(-2)).toEqual(["$100 rule", "Securities  lending"]);
   });
+
+  it("names with a character outside the BMP are found, like before", () => {
+    const g = validateGlossaryContent({ terms: [{ en: "𝛽 coefficient", ru: "коэффициент бета" }] });
+    const tree = { type: "root", children: [{ type: "paragraph", children: [{ type: "text", value: "A 𝛽 coefficients table." }] }] };
+    remarkGlossaryTerms(g)()(tree as never);
+    const marked = (tree.children[0]!.children as { type: string; children?: { value: string }[] }[]).filter((n) => n.type === "mdxJsxTextElement");
+    expect(marked.map((n) => n.children![0]!.value)).toEqual(["𝛽 coefficients"]);
+  });
+
+  it("a repeated name that doesn't start with a letter doesn't rescan the page each time", () => {
+    const g = validateGlossaryContent({ terms: [{ en: "$100 rule", ru: "правило" }, { en: "bond", ru: "облигация" }] });
+    const value = "$100 rule. ".repeat(4000) + "A bond.";
+    const tree = { type: "root", children: [{ type: "paragraph", children: [{ type: "text", value }] }] };
+    const started = performance.now();
+    remarkGlossaryTerms(g)()(tree as never);
+    expect(performance.now() - started).toBeLessThan(300);
+    const marked = (tree.children[0]!.children as { type: string; children?: { value: string }[] }[]).filter((n) => n.type === "mdxJsxTextElement");
+    expect(marked.map((n) => n.children![0]!.value)).toEqual(["$100 rule", "bond"]);
+  });
 });
