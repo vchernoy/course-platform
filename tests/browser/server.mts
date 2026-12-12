@@ -29,6 +29,34 @@ const activeCss = readFileSync("app/globals.css", "utf8").split("\n").filter(lin
 const formattedInputs = renderActive("```calc\ninput amount = 10000\ninput years = 30\n```\n\n- Amount :edit[Amount]{input=amount format=int}\n- Years :edit[Years]{input=years}\n", { locale: "en-US" }).html;
 const wideRow = (age: number) => `| ${age} | $10,000 | 1 | 1 | $10,450 | $227,996 | $275,935 | $207,875 | $41,024 |`;
 const wideTable = renderActive(["| age | income | dependent | 8615 | standard deduction | balance before conversion | Roth Conversion | taxable | tax |", "|" + "---|".repeat(9), ...[18, 19, 23].map(wideRow)].join("\n"), { locale: "en-US" }).html;
+// ActiveMD 0.23.0: an array, a generated table and generated stacked columns (a generic savings
+// sample), styled with the platform's `.active-document` rules and then the runtime's stylesheet, in
+// the order app/layout.tsx imports them.
+const generatedRows = renderActive([
+  "```calc",
+  "input start = 1000 in 0..100000",
+  "input add = 100 in 0..10000",
+  "input years = 3 in 1..30",
+  "steps = [10, 20, 30, 40]",
+  "fn year(prev) { prev with { year: prev.year + 1, balance: prev.balance + add, paid: prev.paid + add } }",
+  "y0 = { year: 0, balance: start, paid: start }",
+  "```",
+  "",
+  ":edit[Years]{input=years format=int} Steps :value[sum(steps)]{format=int}",
+  "",
+  ":::table[Savings by year]{from=y0 next=\"year(row)\" until=\"row.year >= years\" limit=31 format=int}",
+  "::col[Year]{value=row.year}",
+  "::col[Balance]{value=row.balance}",
+  "::col[Paid in]{value=row.paid}",
+  ":::",
+  "",
+  ":::bars[Savings by year]{direction=up from=y0 next=\"year(row)\" until=\"row.year >= years\" limit=31 format=int}",
+  "::bar[Year {{row.year}}]",
+  "::segment[Start]{value=start color=1}",
+  "::segment[Added]{value=\"row.paid - start\" color=3}",
+  ":::",
+].join("\n"), { locale: "en-US" }).html;
+const generatedCss = activeCss + "\n" + readFileSync("node_modules/@vchernoy/active-runtime/style.css", "utf8");
 async function start() {
 const bundle = await build({ entryPoints: ["tests/browser/entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
 const persistBundle = await build({ entryPoints: ["tests/browser/persist-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
@@ -37,6 +65,7 @@ const stub = { name: "editor-failure-stubs", setup(b: import("esbuild").PluginBu
   b.onResolve({ filter: /^(@\/lib\/(admin-preview-(site|lesson)-action|draft-(site|lesson)-actions)|next\/navigation)$/ }, () => ({ path: new URL("./editor-failure-stubs.ts", import.meta.url).pathname }));
 } };
 const editorBundle = await build({ entryPoints: ["tests/browser/editor-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", plugins: [stub], define: { "process.env.NODE_ENV": '"development"' } });
+const generatedBundle = await build({ entryPoints: ["tests/browser/generated-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
 const selfTestBundle = await build({ entryPoints: ["tests/browser/self-test-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
 // The admin's Students table (#167) with sample rows.
 // Its row actions are server actions: stubs that record the form fields instead.
@@ -93,6 +122,12 @@ createServer((req, res) => {
   if (req.url === "/wide-table") {
     res.setHeader("Content-Type", "text/html");
     res.end('<!doctype html><meta name="viewport" content="width=device-width"><style>body{margin:0;padding:16px;font:16px sans-serif}' + activeCss + '</style><main style="max-width:640px"><div class="active-document">' + wideTable + '</div></main>');
+    return;
+  }
+  if (req.url === "/generated.js") { res.setHeader("Content-Type", "text/javascript"); res.end(generatedBundle.outputFiles[0].text); return; }
+  if (req.url === "/generated-rows") {
+    res.setHeader("Content-Type", "text/html");
+    res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{margin:0;padding:16px;font:16px sans-serif}' + generatedCss + '</style><main style="max-width:640px"><div id="root"></div></main><script type="application/json" id="payload">' + JSON.stringify(generatedRows).replace(/</g, "\\u003c") + '</script><script type="module" src="/generated.js"></script>');
     return;
   }
   if (req.url === "/bundle.js") { res.setHeader("Content-Type", "text/javascript"); res.end(bundle.outputFiles[0].text); return; }
