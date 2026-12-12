@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { normalizeEmail } from "@/lib/students";
 
 const MAX_BASENAME = 200;
@@ -36,4 +37,26 @@ export function sanitizeDraftEmailBasename(email: string): string {
     throw new Error("Email cannot be mapped to a safe draft filename.");
   }
   return combined;
+}
+
+/**
+ * Draft file names for an admin. `current` adds a hash of the normalized email to the readable
+ * part, because the readable part alone collides (`john.smith@`, `john-smith@` and `john+smith@`
+ * all give `john-smith-…`), and one admin would then see or overwrite another's draft. The hash
+ * follows a double hyphen, which a legacy name never contains, so no legacy name can equal a
+ * current one. `legacy` is the name drafts had before: still read, but only when the file says
+ * this admin wrote it (`updatedBy`), and removed once the draft is saved again or deleted.
+ */
+export function draftEmailBasenames(email: string): { current: string; legacy: string } {
+  const legacy = sanitizeDraftEmailBasename(email);
+  const hash = createHash("sha256").update(normalizeEmail(email)).digest("hex").slice(0, 16);
+  return { current: `${legacy}--${hash}`, legacy };
+}
+
+/**
+ * Whether a stored draft belongs to this admin, by its `updatedBy`. Checked for every file read,
+ * overwritten or deleted, current names included, so a file a name doesn't own is never used.
+ */
+export function draftIsOwn(updatedBy: string | undefined, email: string): boolean {
+  return !!updatedBy && normalizeEmail(updatedBy) === normalizeEmail(email);
 }

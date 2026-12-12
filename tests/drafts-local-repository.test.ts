@@ -8,7 +8,7 @@ import {
   serializeDraftMdxFile,
 } from "../lib/drafts/draft-frontmatter";
 import { getDraftStatus } from "../lib/drafts/draft-status";
-import { sanitizeDraftEmailBasename } from "../lib/drafts/email-filename";
+import { draftEmailBasenames, sanitizeDraftEmailBasename } from "../lib/drafts/email-filename";
 import { LocalFileDraftRepository } from "../lib/drafts/local-file-draft-repository";
 import { hashPublishedMdxSource } from "../lib/drafts/source-hash";
 
@@ -22,6 +22,71 @@ describe("sanitizeDraftEmailBasename", () => {
     assert.throws(() => sanitizeDraftEmailBasename(""), /Invalid email/);
     assert.throws(() => sanitizeDraftEmailBasename("noperiod"), /Invalid email/);
     assert.throws(() => sanitizeDraftEmailBasename("@nodomain.com"), /Invalid email/);
+  });
+});
+
+describe("draft file names per admin", () => {
+  const target = { kind: "offeringLesson" as const, parentSlug: "course", pageOrLessonSlug: "intro" };
+  const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "draft-keys-"));
+
+  it("no legacy name can equal a current name, and a file at a current name that another admin wrote is never used", async () => {
+    const current = draftEmailBasenames("alice@x.com").current;
+    assert.match(current, /--[0-9a-f]{16}$/);
+    // With a single hyphen, the crafted email alice@x.com-<hash> got exactly alice's current name as its legacy name.
+    const crafted = sanitizeDraftEmailBasename(`alice@x.com-${current.slice(-16)}`);
+    assert.equal(crafted, current.replace("--", "-"));
+    assert.notEqual(crafted, current);
+    assert.doesNotMatch(crafted, /--/);
+    const root = tmp();
+    const repo = new LocalFileDraftRepository(root);
+    const fp = path.join(root, "offerings", "course", "intro", `${current}.mdx`);
+    fs.mkdirSync(path.dirname(fp), { recursive: true });
+    fs.writeFileSync(fp, serializeDraftMdxFile({ updatedAt: "2026-01-01T00:00:00.000Z", updatedBy: "mallory@x.com", baseHash: "abc" }, "planted"), "utf8");
+    assert.equal(await repo.getDraft(target, "alice@x.com"), null);
+    assert.deepEqual(await repo.listDraftsForAdmin("alice@x.com"), []);
+    await assert.rejects(repo.saveDraft(target, "alice@x.com", "mine", "# P\n"), /another admin/);
+    await repo.deleteDraft(target, "alice@x.com");
+    assert.match(fs.readFileSync(fp, "utf8"), /planted/);
+  });
+
+  it("emails with the same readable part get different files", async () => {
+    const names = ["john.smith@x.com", "john-smith@x.com", "john+smith@x.com"].map((e) => draftEmailBasenames(e).current);
+    assert.equal(new Set(names).size, 3);
+    assert.equal(draftEmailBasenames("john.smith@x.com").legacy, draftEmailBasenames("john-smith@x.com").legacy);
+    const repo = new LocalFileDraftRepository(tmp());
+    await repo.saveDraft(target, "john.smith@x.com", "dot", "# P\n");
+    await repo.saveDraft(target, "john-smith@x.com", "dash", "# P\n");
+    assert.equal((await repo.getDraft(target, "john.smith@x.com"))?.source, "dot");
+    assert.equal((await repo.getDraft(target, "john-smith@x.com"))?.source, "dash");
+    assert.deepEqual((await repo.listDraftsForAdmin("john.smith@x.com")).map((d) => d.source), ["dot"]);
+  });
+
+  it("a draft under the old name is read only by the admin who wrote it, and moves on save", async () => {
+    const root = tmp();
+    const repo = new LocalFileDraftRepository(root);
+    const dir = path.join(root, "offerings", "course", "intro");
+    fs.mkdirSync(dir, { recursive: true });
+    const legacy = path.join(dir, "john-smith-x-com.mdx");
+    fs.writeFileSync(legacy, serializeDraftMdxFile({ updatedAt: "2026-01-01T00:00:00.000Z", updatedBy: "john.smith@x.com", baseHash: "abc" }, "old"));
+    assert.equal((await repo.getDraft(target, "John.Smith@x.com"))?.source, "old");
+    assert.equal(await repo.getDraft(target, "john-smith@x.com"), null);
+    assert.deepEqual((await repo.listDraftsForAdmin("john-smith@x.com")).map((d) => d.source), []);
+    assert.deepEqual((await repo.listDraftsForAdmin("john.smith@x.com")).map((d) => d.source), ["old"]);
+    // Someone else saving never touches it.
+    await repo.saveDraft(target, "john-smith@x.com", "theirs", "# P\n");
+    assert.ok(fs.existsSync(legacy));
+    // Its author saving moves it to the new name, keeping the base hash.
+    await repo.saveDraft(target, "john.smith@x.com", "new", "# P\n");
+    assert.ok(!fs.existsSync(legacy));
+    const mine = await repo.getDraft(target, "john.smith@x.com");
+    assert.equal(mine?.source, "new");
+    assert.equal(mine?.baseHash, "abc");
+    // Delete removes the old name too.
+    fs.writeFileSync(legacy, serializeDraftMdxFile({ updatedAt: "2026-01-01T00:00:00.000Z", updatedBy: "john.smith@x.com", baseHash: "abc" }, "old"));
+    await repo.deleteDraft(target, "john.smith@x.com");
+    assert.ok(!fs.existsSync(legacy));
+    assert.equal(await repo.getDraft(target, "john.smith@x.com"), null);
+    assert.equal((await repo.getDraft(target, "john-smith@x.com"))?.source, "theirs");
   });
 });
 

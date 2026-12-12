@@ -1,4 +1,4 @@
-import { sanitizeDraftEmailBasename } from "@/lib/drafts/email-filename";
+import { draftEmailBasenames } from "@/lib/drafts/email-filename";
 import type { DraftTarget } from "@/lib/drafts/types";
 import { isSafeSlug } from "@/lib/slug";
 
@@ -27,9 +27,9 @@ export function assertValidDraftTarget(target: DraftTarget): void {
  * drafts/offerings/<offering>/<lesson>/<sanitized-email>.mdx
  * drafts/sites/<site>/<page>/<sanitized-email>.mdx
  */
-export function draftBlobPathname(target: DraftTarget, adminEmail: string): string {
+export function draftBlobPathname(target: DraftTarget, adminEmail: string, which: "current" | "legacy" = "current"): string {
   assertValidDraftTarget(target);
-  const basename = `${sanitizeDraftEmailBasename(adminEmail)}.mdx`;
+  const basename = `${draftEmailBasenames(adminEmail)[which]}.mdx`;
   const segment = target.kind === "offeringLesson" ? "offerings" : "sites";
   return `drafts/${segment}/${target.parentSlug}/${target.pageOrLessonSlug}/${basename}`;
 }
