@@ -56,7 +56,7 @@ import { prepareSiteMdxSource, siteRemarkPlugins } from "@/lib/mdx-site-compile"
 import { buildOfferingAssetHref } from "@/lib/offering-assets";
 import { loadOfferingResources, type OfferingResourceMap } from "@/lib/offering-resources";
 import { loadOffering } from "@/lib/offerings";
-import { buildSiteAssetHref } from "@/lib/site-assets";
+import { buildSiteAssetHref, siteCoverThumbnailPath } from "@/lib/site-assets";
 import { loadSite, sitePageSlugsOnDisk } from "@/lib/sites";
 import { localPublishDisabledReason } from "@/lib/drafts/deployment-policy";
 import { logProdDiagnostic } from "@/lib/logger";
@@ -596,7 +596,7 @@ export function buildOfferingAssetIndex(offeringSlug: string): AssetIndex {
 /** The index of one site. Throws when it can't be built completely (the route then fails closed). */
 export function buildSiteAssetIndex(siteSlug: string): AssetIndex {
   const dir = itemDir("sites", siteSlug);
-  loadSite(siteSlug);
+  const site = loadSite(siteSlug);
   const builder = new IndexBuilder(path.join(/*turbopackIgnore: true*/ dir, "assets"));
   const apiPrefix = `/api/site-assets/${siteSlug}/`;
   const parse = mdxParser("mdx", [...siteRemarkPlugins()] as PluggableList);
@@ -613,7 +613,11 @@ export function buildSiteAssetIndex(siteSlug: string): AssetIndex {
       imgHref: (src) => buildSiteAssetHref(siteSlug, src),
       readActiveDocument: readDocument,
     };
-    builder.use(referencesOrScan(prepareSiteMdxSource(source, siteSlug), ctx), { kind: "page", page });
+    const use = { kind: "page" as const, page };
+    builder.use(referencesOrScan(prepareSiteMdxSource(source, siteSlug), ctx), use);
+    // Cover components refer to these through metadata rather than spelling out the paths in MDX.
+    const cover = site.pages?.[page]?.image;
+    if (cover) builder.use([cover.split("/"), siteCoverThumbnailPath(cover).split("/")], use);
   }
   const yamlText = readIfExists(path.join(/*turbopackIgnore: true*/ dir, "site.yaml"));
   if (yamlText) builder.share(apiUrlsInText(yamlText, apiPrefix));

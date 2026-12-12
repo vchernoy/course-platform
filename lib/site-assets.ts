@@ -37,6 +37,11 @@ export function buildSiteAssetHref(siteSlug: string, pathOrFile: string): string
   return `/api/site-assets/${siteSlug}/${encoded}`;
 }
 
+/** An optional pre-sized list rendition next to a configured site cover. */
+export function siteCoverThumbnailPath(image: string): string {
+  return image.replace(/\.(png|jpe?g)$/i, ".thumb.jpg");
+}
+
 export function safeSiteAssetFilePath(siteSlug: string, segments: string[]): string | null {
   try {
     assertSafeSlug("siteSlug", siteSlug);
