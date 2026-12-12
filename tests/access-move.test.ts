@@ -1,57 +1,49 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { movedAccess, type StudentsConfig } from "../lib/students";
+import { ACCESS_MESSAGES } from "../lib/admin-messages";
+import { accessMoveRefusal, type StudentsConfig } from "../lib/students";
 
 const cfg = (students: StudentsConfig["students"]): StudentsConfig => ({ students });
+const today = "2027-05-01";
 
-describe("move access to another email keeps the more generous access", () => {
-  it("a target without access gets the old email's access as it is", () => {
-    const c = cfg([{ email: "old@mail.net", offerings: ["c"], until: { c: "2027-06-30" }, recordings: { c: [{ joined: "2027-01-10" }] } }]);
-    assert.deepEqual(movedAccess(c, "old@mail.net", "new@mail.net", "c"), { until: "2027-06-30", recordings: [{ joined: "2027-01-10" }] });
+describe("move access to another email: refused when the new email already has access", () => {
+  it("a target without access: the move goes ahead", () => {
+    const c = cfg([{ email: "old@mail.net", offerings: ["c"], until: { c: "2027-06-30" } }]);
+    assert.equal(accessMoveRefusal(c, "old@mail.net", "new@mail.net", "c", today), null);
   });
 
-  it("a target with unlimited access stays unlimited", () => {
-    const c = cfg([
-      { email: "old@mail.net", offerings: ["c"], until: { c: "2027-06-30" }, recordings: { c: [{ joined: "2027-01-10" }] } },
+  it("a target with access to this offering (unlimited or dated): refused", () => {
+    const unlimited = cfg([
+      { email: "old@mail.net", offerings: ["c"], until: { c: "2027-06-30" } },
       { email: "new@mail.net", offerings: ["c"] },
     ]);
-    const m = movedAccess(c, "old@mail.net", "new@mail.net", "c");
-    assert.equal(m.until, null);
-    assert.deepEqual(m.recordings, [{ joined: "2027-01-10" }, {}]);
-  });
-
-  it("the later end date wins, either way round", () => {
-    const later = cfg([
-      { email: "old@mail.net", offerings: ["c"], until: { c: "2027-06-30" } },
-      { email: "new@mail.net", offerings: ["c"], until: { c: "2027-09-30" } },
+    assert.equal(accessMoveRefusal(unlimited, "old@mail.net", "new@mail.net", "c", today), "to-has-access");
+    const dated = cfg([
+      { email: "old@mail.net", offerings: ["c"] },
+      { email: "New@Mail.net", offerings: ["c"], until: { c: "2027-05-01" } },
     ]);
-    assert.equal(movedAccess(later, "old@mail.net", "new@mail.net", "c").until, "2027-09-30");
-    assert.equal(movedAccess(later, "new@mail.net", "old@mail.net", "c").until, "2027-09-30");
+    assert.equal(accessMoveRefusal(dated, "old@mail.net", "new@mail.net", "c", today), "to-has-access");
   });
 
-  it("an unlimited old email gives unlimited access over a dated target", () => {
+  it("a target whose access ended, or who has another offering only: the move goes ahead", () => {
     const c = cfg([
       { email: "old@mail.net", offerings: ["c"] },
-      { email: "new@mail.net", offerings: ["c"], until: { c: "2027-09-30" } },
+      { email: "ended@mail.net", offerings: ["c"], until: { c: "2027-04-30" } },
+      { email: "other@mail.net", offerings: ["other"] },
     ]);
-    assert.equal(movedAccess(c, "old@mail.net", "new@mail.net", "c").until, null);
+    assert.equal(accessMoveRefusal(c, "old@mail.net", "ended@mail.net", "c", today), null);
+    assert.equal(accessMoveRefusal(c, "old@mail.net", "other@mail.net", "c", today), null);
   });
 
-  it("a target's expired access still counts for its recordings, and grants are not repeated", () => {
-    const c = cfg([
-      { email: "old@mail.net", offerings: ["c"], until: { c: "2027-06-30" }, recordings: { c: [{ joined: "2027-01-10" }] } },
-      { email: "new@mail.net", offerings: ["c"], until: { c: "2020-01-01" }, recordings: { c: [{ joined: "2027-01-10" }, { recordingsUntil: "2027-12-31" }] } },
-    ]);
-    const m = movedAccess(c, "old@mail.net", "new@mail.net", "c");
-    assert.equal(m.until, "2027-06-30");
-    assert.deepEqual(m.recordings, [{ joined: "2027-01-10" }, { recordingsUntil: "2027-12-31" }]);
+  it("the same email, or an old email without access, as before", () => {
+    const c = cfg([{ email: "old@mail.net", offerings: ["c"], until: { c: "2027-01-31" } }]);
+    assert.equal(accessMoveRefusal(c, "old@mail.net", "OLD@mail.net", "c", today), "same");
+    // An ended access can still be moved (it carries its recordings window).
+    assert.equal(accessMoveRefusal(c, "old@mail.net", "new@mail.net", "c", today), null);
+    assert.equal(accessMoveRefusal(c, "none@mail.net", "new@mail.net", "c", today), "no-access");
   });
 
-  it("access to another offering of the target doesn't count", () => {
-    const c = cfg([
-      { email: "old@mail.net", offerings: ["c"], until: { c: "2027-06-30" } },
-      { email: "new@mail.net", offerings: ["other"] },
-    ]);
-    assert.equal(movedAccess(c, "old@mail.net", "new@mail.net", "c").until, "2027-06-30");
+  it("every refusal has an admin message", () => {
+    for (const state of ["same", "no-access", "to-has-access"]) assert.ok(ACCESS_MESSAGES[state], state);
   });
 });
