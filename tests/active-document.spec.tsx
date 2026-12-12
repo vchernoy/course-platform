@@ -37,6 +37,34 @@ describe("ActiveDocument", () => {
       expect(html).toContain('<path class="active-chart-slice active-chart-c3"');
     }
   });
+  it("renders ActiveMD 0.22.0 records from functions, with and == inside lesson MDX", async () => {
+    const active = [
+      '```calc',
+      'input rate = 5 in 0..20',
+      'fn year(prev) { prev with { balance: prev.balance * (1 + rate / 100), paid: prev.paid } }',
+      'y0 = { balance: 10000, paid: 10000 }',
+      'y2 = year(year(y0))',
+      'same = year(y0) == year(y0)',
+      '```',
+      '',
+      ':slider[Rate]{input=rate step=1} :value[y2.balance]{format=fixed:0} of :value[y2.paid]{format=int}',
+      '',
+      ':::when[same]',
+      'Equal records.',
+      ':::',
+      '',
+      '$$B_2 = {{y2.balance | fixed:0}}$$',
+    ].join('\n');
+    for (const compile of [compileLessonMdxContent, compileLessonMdxContentForHtmlPreview]) {
+      const html = renderToStaticMarkup(await compile({ offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + active + '\n````', videos: {}, resources: {} }));
+      expect(html).not.toContain('role="alert"');
+      expect(html).toContain('data-active-value="y2.balance"');
+      expect(html).toContain('>11,025</output>');
+      expect(html).toContain('>10,000</output>');
+      expect(html).toContain('Equal records.');
+      expect(html).toContain('class="katex');
+    }
+  });
   it("sanitizes inline source and reports failures without enabling MDX JavaScript", async () => {
     const compile = async (body: string) => renderToStaticMarkup(await compileLessonMdxContentForHtmlPreview({
       offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + body + '\n````', videos: {}, resources: {},
