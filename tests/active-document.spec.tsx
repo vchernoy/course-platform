@@ -3,8 +3,19 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { Element, Nodes } from "hast";
+import { fromHtml } from "hast-util-from-html";
+import { toString } from "hast-util-to-string";
 import { readActiveDocument } from "../lib/active-document";
 import { compileLessonMdxContent, compileLessonMdxContentForHtmlPreview } from "../lib/mdx-lesson-compile";
+
+// Every element under a parsed HTML node, in document order (for structural assertions).
+const isElement = (node: Nodes): node is Element => node.type === "element";
+function descendants(node: Nodes): Element[] {
+  if (!("children" in node)) return [];
+  return node.children.flatMap(child => isElement(child) ? [child, ...descendants(child)] : []);
+}
+const hasClass = (el: Element, name: string) => Array.isArray(el.properties.className) && el.properties.className.includes(name);
 
 describe("ActiveDocument", () => {
   it("supports bounded fenced ActiveMD inside MDX while preserving components and ordinary calc examples", async () => {
@@ -180,11 +191,33 @@ describe("ActiveDocument", () => {
       // A live value in a chart title, in the visible title and the chart's accessible name.
       expect(html).toContain('<figcaption class="active-chart-title">Split after <span class="active-value" data-active-value="years" data-active-format="int">3</span> years</figcaption>');
       expect(html).toContain('aria-label="Pie chart: Split after 3 years"');
-      // The line chart: its data table (years 2026 to 2029), the value axis and the values the runtime redraws from.
-      expect(html).toContain('<caption>Balance by year</caption>');
-      expect(html).toContain('<tbody><tr><th scope="row">2026</th><td>1.2M</td></tr><tr><th scope="row">2027</th><td>1.3M</td></tr><tr><th scope="row">2028</th><td>1.3M</td></tr><tr><th scope="row">2029</th><td>1.4M</td></tr></tbody>');
-      expect(html).toContain('class="active-line-y"><span>1.5M</span><span>1M</span><span>500K</span><span>0</span></div>');
-      expect(html).toContain('data-active-line-values="4|0,1,2,3|1200000,1260000,1323000,1389150"');
+      // The line chart, checked by structure rather than the runtime's internal attribute encodings: an SVG
+      // with the series path, the "Show data" toggle, the value axis and the data table (years 2026 to 2029).
+      const charts = descendants(fromHtml(html, { fragment: true })).filter(el => el.tagName === "figure" && hasClass(el, "active-line"));
+      expect(charts).toHaveLength(1);
+      const line = descendants(charts[0]);
+      const svgs = line.filter(el => el.tagName === "svg");
+      expect(svgs).toHaveLength(1);
+      const paths = descendants(svgs[0]).filter(el => el.tagName === "path" && hasClass(el, "active-line-path"));
+      expect(paths).toHaveLength(1);
+      expect(String(paths[0].properties.d)).toMatch(/^M/);
+      const toggles = line.filter(el => el.tagName === "details" && hasClass(el, "active-line-toggle"));
+      expect(toggles).toHaveLength(1);
+      expect(descendants(toggles[0]).filter(el => el.tagName === "summary").map(el => toString(el))).toEqual(["Show data"]);
+      const axis = line.find(el => hasClass(el, "active-line-y"));
+      expect(axis && axis.children.filter(isElement).map(el => toString(el))).toEqual(["1.5M", "1M", "500K", "0"]);
+      const tables = line.filter(el => el.tagName === "table");
+      expect(tables).toHaveLength(1);
+      const table = descendants(tables[0]);
+      expect(table.filter(el => el.tagName === "caption").map(el => toString(el))).toEqual(["Balance by year"]);
+      const body = table.find(el => el.tagName === "tbody");
+      const rows = body ? body.children.filter(isElement).map(row => row.children.filter(isElement).map(cell => [cell.tagName, toString(cell)].join(":"))) : [];
+      expect(rows).toEqual([
+        ["th:2026", "td:1.2M"],
+        ["th:2027", "td:1.3M"],
+        ["th:2028", "td:1.3M"],
+        ["th:2029", "td:1.4M"],
+      ]);
     }
   });
   it("sanitizes inline source and reports failures without enabling MDX JavaScript", async () => {

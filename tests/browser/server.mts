@@ -30,8 +30,8 @@ const formattedInputs = renderActive("```calc\ninput amount = 10000\ninput years
 const wideRow = (age: number) => `| ${age} | $10,000 | 1 | 1 | $10,450 | $227,996 | $275,935 | $207,875 | $41,024 |`;
 const wideTable = renderActive(["| age | income | dependent | 8615 | standard deduction | balance before conversion | Roth Conversion | taxable | tax |", "|" + "---|".repeat(9), ...[18, 19, 23].map(wideRow)].join("\n"), { locale: "en-US" }).html;
 // ActiveMD 0.23.0: an array, a generated table and generated stacked columns (a generic savings
-// sample), styled with the platform's `.active-document` rules and then the runtime's stylesheet, in
-// the order app/layout.tsx imports them.
+// sample), plus a 0.24.0 line chart, styled with the platform's `.active-document` rules and then the
+// runtime's stylesheet, in the order app/layout.tsx imports them.
 const generatedRows = renderActive([
   "```calc",
   "input start = 1000 in 0..100000",
@@ -54,6 +54,12 @@ const generatedRows = renderActive([
   "::bar[Year {{row.year}}]",
   "::segment[Start]{value=start color=1}",
   "::segment[Added]{value=\"row.paid - start\" color=3}",
+  ":::",
+  "",
+  // ActiveMD 0.24.0: a generated line chart with a live value in its title (#244).
+  ":::line[Savings after :value[years]{format=int} years]{from=y0 next=\"year(row)\" until=\"row.year >= years\" limit=31 x=\"2026 + row.year\" xformat=plain format=int}",
+  "::series[Balance]{value=row.balance}",
+  "::series[Paid in]{value=row.paid}",
   ":::",
 ].join("\n"), { locale: "en-US" }).html;
 const generatedCss = activeCss + "\n" + readFileSync("node_modules/@vchernoy/active-runtime/style.css", "utf8");

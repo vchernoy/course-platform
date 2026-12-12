@@ -47,3 +47,53 @@ test("generated table rows and stacked columns follow an input", async ({ page }
   await expect(page.locator(".active-error")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+// ActiveMD 0.24.0 (#244): a generated line chart with a live value in its title, on the same page and
+// under the same stylesheet order. Its data table is behind "Show data"; the page never scrolls sideways.
+test("a line chart draws, shows its data table and follows an input", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("/generated-rows");
+  const chart = page.locator("figure.active-line");
+  const paths = chart.locator("svg path.active-line-path");
+  const toggle = chart.locator("details.active-line-toggle");
+  const data = chart.locator(".active-line-data");
+  const table = data.locator("table");
+  const rows = table.locator("tbody tr");
+  const noSidewaysScroll = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+
+  await expect(chart.locator("figcaption")).toHaveText("Savings after 3 years");
+  await expect(paths).toHaveCount(2);
+  await expect(paths.first()).toHaveAttribute("d", /^M[\d.]+ [\d.]+(L[\d.]+ [\d.]+){3}$/);
+  const before = await paths.first().getAttribute("d");
+  await expect(rows).toHaveCount(4);
+  // Closed: the data table is only for screen readers, a 1px clipped box.
+  expect((await data.boundingBox())!.width).toBeLessThanOrEqual(1);
+  await noSidewaysScroll();
+
+  await toggle.getByText("Show data").click();
+  await expect(toggle).toHaveAttribute("open", "");
+  await expect(table).toBeVisible();
+  expect(await table.evaluate(el => getComputedStyle(el).display)).toBe("table");
+  expect((await data.boundingBox())!.width).toBeGreaterThan(100);
+  await expect(rows.first().locator("th")).toHaveText("2026");
+  await expect(rows.last()).toHaveText(["2029", "1,300", "1,300"].join(""));
+  await noSidewaysScroll();
+
+  await page.getByRole("spinbutton", { name: "Years" }).fill("10");
+  await expect(chart.locator("figcaption")).toHaveText("Savings after 10 years");
+  await expect(rows).toHaveCount(11);
+  await expect(rows.last()).toHaveText(["2036", "2,000", "2,000"].join(""));
+  await expect(paths.first()).not.toHaveAttribute("d", before!);
+
+  // Thirty years with the table open: still no sideways page scroll at 390px.
+  await page.getByRole("spinbutton", { name: "Years" }).fill("30");
+  await expect(chart.locator("figcaption")).toHaveText("Savings after 30 years");
+  await expect(rows).toHaveCount(31);
+  await noSidewaysScroll();
+
+  await expect(page.locator(".active-error")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
