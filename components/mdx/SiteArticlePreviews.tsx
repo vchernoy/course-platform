@@ -67,7 +67,7 @@ export function createSiteArticlePreviews(siteSlug: string, pageSlug?: string) {
           prefetch={false}
           data-site-article-row=""
           aria-label={label}
-          className="my-2.5 flex items-start gap-3 rounded-lg border border-zinc-200 bg-white p-3 text-zinc-800 no-underline hover:border-zinc-300 hover:bg-zinc-50 sm:gap-4"
+          className={`my-2.5 grid items-start gap-x-3 gap-y-1 rounded-lg border border-zinc-200 bg-white p-3 text-zinc-800 no-underline hover:border-zinc-300 hover:bg-zinc-50 sm:gap-x-4 ${thumb ? "grid-cols-[6rem_minmax(0,1fr)] sm:grid-cols-[9rem_minmax(0,1fr)]" : "grid-cols-1"}`}
         >
           {thumb ? (
             // eslint-disable-next-line @next/next/no-img-element -- public site assets; optional local thumbnail
@@ -78,14 +78,18 @@ export function createSiteArticlePreviews(siteSlug: string, pageSlug?: string) {
               height={76}
               loading="lazy"
               decoding="async"
-              className="aspect-[1200/630] h-auto w-24 shrink-0 rounded object-cover sm:w-36"
+              className={`aspect-[1200/630] h-auto w-full rounded object-cover ${description ? "sm:row-span-2" : ""}`}
             />
           ) : null}
-          <span className="min-w-0 flex-1 wrap-break-word">
+          <span className="min-w-0 wrap-break-word">
             <span className="block font-semibold leading-snug text-blue-700">{label}</span>
             {context ? <span className="mt-0.5 block text-xs text-zinc-500">{context}</span> : null}
-            {description ? <span className="mt-1 block text-sm leading-snug text-zinc-700">{description}</span> : null}
           </span>
+          {description ? (
+            <span className={`min-w-0 wrap-break-word text-sm leading-snug text-zinc-700 ${thumb ? "col-span-2 sm:col-span-1 sm:col-start-2" : ""}`}>
+              {description}
+            </span>
+          ) : null}
         </Link>
       );
     },
