@@ -539,8 +539,9 @@ Since 0.24.0:
 
 - **Line charts:** `:::line` draws one line per `::series` over generated rows, with the same `from`,
   `next`, `until` and `limit` as tables. `x=` labels the rows; "Show data" shows the same numbers as a table.
-- **Live chart labels:** `:value[expr]` and `{{expr}}` in a chart title or a bar, segment, slice or series
-  label show the current value.
+- **Live chart labels:** `:value[expr]` and `{{expr}}` in a chart title or in a written bar, segment or
+  slice label, or a line `::series` label, show the current value. Segment labels of a generated `:::bars`
+  (one with `from` and `next`) stay constant.
 - **Formats:** `plain` / `plain:N` without digit grouping (a year reads 2026) and `compact` / `compact:N`
   for short large numbers (1.2K, 3.4M).
 
