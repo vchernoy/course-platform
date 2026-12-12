@@ -115,6 +115,13 @@ describe("user groups (#47)", () => {
     ];
     assert.deepEqual(of("third@mail.net", twice), ["alumni"]);
     assert.deepEqual(of("new@mail.net", twice), []);
+    // A later grant to the old email doesn't take the payment back from the new one.
+    const regrant: AccessChange[] = [...closed, { ...base, id: "access-ffffffffffff", email: "buyer@mail.net", action: "grant", at: "2026-08-01T00:00:00Z", reason: "added" }];
+    assert.deepEqual(of("buyer@mail.net", regrant), []);
+    assert.deepEqual(of("spouse@mail.net", regrant), []);
+    // A move before the payment doesn't move it.
+    const early: AccessChange[] = move.map((c) => ({ ...c, at: "2026-01-01T00:00:00Z" }));
+    assert.deepEqual(of("buyer@mail.net", early), ["alumni"]);
   });
 
   it("accessMoves pairs a move's two changes; an ambiguous pair is left out", () => {
@@ -123,7 +130,7 @@ describe("user groups (#47)", () => {
       { ...base, id: "access-aaaaaaaaaaaa", email: "New@mail.net", action: "grant", reason: "moved-to" },
       { ...base, id: "access-bbbbbbbbbbbb", email: "old@mail.net", action: "end", reason: "moved-from" },
     ];
-    assert.deepEqual([...accessMoves(pair)], [["access-bbbbbbbbbbbb", "new@mail.net"]]);
+    assert.deepEqual([...accessMoves(pair)], [["old@mail.net\nc", [{ at: base.at, to: "new@mail.net" }]]]);
     assert.deepEqual([...accessMoves([...pair, { ...base, id: "access-cccccccccccc", email: "other@mail.net", action: "grant", reason: "moved-to" }])], []);
     assert.deepEqual([...accessMoves([pair[1]!])], []);
     assert.deepEqual([...accessMoves([pair[0]!, { ...pair[1]!, by: "someone@x.com" }])], []);

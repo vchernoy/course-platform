@@ -1,5 +1,5 @@
 import yaml from "yaml";
-import { accessMoves, latestAccessChanges, paymentHolder, type AccessChange } from "@/lib/access-changes";
+import { accessMoves, latestAccessChanges, paymentHolder, type AccessChange, type AccessMove } from "@/lib/access-changes";
 import { customerConfigFiles, readContentFile } from "@/lib/content-roots";
 import { isIsoCalendarDate } from "@/lib/dates";
 import { loadAccessChanges, loadEnrollmentRecords, loadHouseholds, type EnrollmentRecord } from "@/lib/enrollment-records";
@@ -96,7 +96,7 @@ export function groupMembers(
   today: string = todayUtc(),
   households: ReadonlyMap<string, Household> = new Map(),
   latest: ReadonlyMap<string, AccessChange> = new Map(),
-  moves: ReadonlyMap<string, string> = new Map()
+  moves: ReadonlyMap<string, readonly AccessMove[]> = new Map()
 ): GroupMember[] {
   if (group.until && group.until < today) return [];
   const paidFor = new Set(group.paidFor);
@@ -127,7 +127,7 @@ export function groupsOf(
   today: string = todayUtc(),
   households: ReadonlyMap<string, Household> = new Map(),
   latest: ReadonlyMap<string, AccessChange> = new Map(),
-  moves: ReadonlyMap<string, string> = new Map()
+  moves: ReadonlyMap<string, readonly AccessMove[]> = new Map()
 ): Set<string> {
   const e = normalizeEmail(email);
   const out = new Set<string>();
