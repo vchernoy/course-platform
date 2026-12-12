@@ -544,6 +544,7 @@ Since 0.24.0:
   (one with `from` and `next`) stay constant.
 - **Formats:** `plain` / `plain:N` without digit grouping (a year reads 2026) and `compact` / `compact:N`
   for short large numbers (1.2K, 3.4M).
+- **Empty array:** `[]`, useful as a branch: `if n > 0 then range(1, n) else []`.
 
 `````mdx
 ````active-md
@@ -556,6 +557,28 @@ y0 = { year: 0, balance: 10000 }
 :::line[Balance over :value[years]{format=int} years]{from=y0 next="year(row)" until="row.year >= years" limit=41 x="2026 + row.year" xformat=plain format=compact}
 ::series[Balance]{value=row.balance}
 :::
+````
+`````
+
+Since 0.25.0:
+
+- **`for` bodies:** `do` can be left out before a body that starts with `{` or `if`. A body that ends
+  in an `if` without `else` leaves the element out, so a filter can use a value the body computes.
+  Write `for p in prices if p > 10 then p`; the older `if … do` form still works but shows a warning.
+
+`````mdx
+````active-md
+```calc
+input limit = 10 in 0..40
+prices = [12, 30, 7.5]
+big = for p in prices if p > limit then p
+taxed = for p in prices {
+  t = p * 1.2
+  if t > limit then t
+}
+```
+
+:value[len(big)] prices are above the limit; with tax, :value[len(taxed)] of them, :value[sum(taxed)]{format=fixed:1} in all.
 ````
 `````
 
