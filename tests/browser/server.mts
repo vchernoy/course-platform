@@ -30,7 +30,7 @@ const formattedInputs = renderActive("```calc\ninput amount = 10000\ninput years
 const wideRow = (age: number) => `| ${age} | $10,000 | 1 | 1 | $10,450 | $227,996 | $275,935 | $207,875 | $41,024 |`;
 const wideTable = renderActive(["| age | income | dependent | 8615 | standard deduction | balance before conversion | Roth Conversion | taxable | tax |", "|" + "---|".repeat(9), ...[18, 19, 23].map(wideRow)].join("\n"), { locale: "en-US" }).html;
 // ActiveMD 0.23.0: an array, a generated table and generated stacked columns (a generic savings
-// sample), plus a 0.24.0 line chart, styled with the platform's `.active-document` rules and then the
+// sample), plus a 0.24.0 line chart and a 0.25.0 for body, styled with the platform's `.active-document` rules and then the
 // runtime's stylesheet, in the order app/layout.tsx imports them.
 const generatedRows = renderActive([
   "```calc",
@@ -38,11 +38,16 @@ const generatedRows = renderActive([
   "input add = 100 in 0..10000",
   "input years = 3 in 1..30",
   "steps = [10, 20, 30, 40]",
+  // ActiveMD 0.25.0: a for body without `do`; its else-less if skips the steps it doesn't keep.
+  "large = for s in steps {",
+  "  t = s * years",
+  "  if t > 60 then t",
+  "}",
   "fn year(prev) { prev with { year: prev.year + 1, balance: prev.balance + add, paid: prev.paid + add } }",
   "y0 = { year: 0, balance: start, paid: start }",
   "```",
   "",
-  ":edit[Years]{input=years format=int} Steps :value[sum(steps)]{format=int}",
+  ":edit[Years]{input=years format=int} Steps :value[sum(steps)]{format=int} Large :value[len(large)]{format=int} / :value[sum(large)]{format=int}",
   "",
   ":::table[Savings by year]{from=y0 next=\"year(row)\" until=\"row.year >= years\" limit=31 format=int}",
   "::col[Year]{value=row.year}",

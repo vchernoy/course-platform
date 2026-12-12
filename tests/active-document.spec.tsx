@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { Element, Nodes } from "hast";
 import { fromHtml } from "hast-util-from-html";
 import { toString } from "hast-util-to-string";
+import { renderActive } from "@vchernoy/remark-active";
 import { readActiveDocument } from "../lib/active-document";
 import { compileLessonMdxContent, compileLessonMdxContentForHtmlPreview } from "../lib/mdx-lesson-compile";
 
@@ -16,6 +17,9 @@ function descendants(node: Nodes): Element[] {
   return node.children.flatMap(child => isElement(child) ? [child, ...descendants(child)] : []);
 }
 const hasClass = (el: Element, name: string) => Array.isArray(el.properties.className) && el.properties.className.includes(name);
+// The text of every <output> showing a given expression.
+const outputs = (html: string, expression: string) => descendants(fromHtml(html, { fragment: true }))
+  .filter(el => el.tagName === "output" && el.properties.dataActiveValue === expression).map(el => toString(el));
 
 describe("ActiveDocument", () => {
   it("supports bounded fenced ActiveMD inside MDX while preserving components and ordinary calc examples", async () => {
@@ -83,7 +87,7 @@ describe("ActiveDocument", () => {
       'fn grow(x) x * (1 + rate / 100)',
       'prices = [12, 30, 7.5]',
       'total = sum(prices)',
-      'big = len(for p in prices if p > 10 do p)',
+      'big = len(for p in prices if p > 10 then p)',
       '{ balance, paid } = { balance: grow(1000), paid: 1000 }',
       'over = if total > 40',
       '  then 1',
@@ -98,12 +102,13 @@ describe("ActiveDocument", () => {
       '',
       '$$\\bar p = {{mean(prices) | fixed:1}}$$',
     ].join('\n');
+    // The fixture uses the current syntax: no "older form" warnings (lesson pages don't show them).
+    expect(renderActive(active, { locale: "en-US" }).messages).toEqual([]);
     for (const compile of [compileLessonMdxContent, compileLessonMdxContentForHtmlPreview]) {
       const html = renderToStaticMarkup(await compile({ offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + active + '\n````', videos: {}, resources: {} }));
       expect(html).not.toContain('role="alert"');
       expect(html).toContain('>49.5</output>');
-      expect(html).toContain('data-active-value="big"');
-      expect(html).toContain('>2</output>');
+      expect(outputs(html, "big")).toEqual(["2"]);
       expect(html).toContain('>1,050</output>');
       expect(html).toContain('>1,000</output>');
       expect(html).toContain('Over forty.');
@@ -237,9 +242,11 @@ describe("ActiveDocument", () => {
     for (const compile of [compileLessonMdxContent, compileLessonMdxContentForHtmlPreview]) {
       const html = renderToStaticMarkup(await compile({ offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + active + '\n````', videos: {}, resources: {} }));
       expect(html).not.toContain('role="alert"');
-      expect(html).toContain('data-active-value="len(big)"');
-      expect(html).toContain('>42</output>');
-      expect(html).toContain('>50.4</output>');
+      // Lengths too, so a skipped element can't pass as one that became 0: 12 and 30 pass; 7.5 * 1.2 = 9 doesn't.
+      expect(outputs(html, "len(big)")).toEqual(["2"]);
+      expect(outputs(html, "sum(big)")).toEqual(["42"]);
+      expect(outputs(html, "len(taxed)")).toEqual(["2"]);
+      expect(outputs(html, "sum(taxed)")).toEqual(["50.4"]);
     }
   });
   it("sanitizes inline source and reports failures without enabling MDX JavaScript", async () => {

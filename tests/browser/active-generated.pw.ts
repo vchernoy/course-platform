@@ -50,7 +50,8 @@ test("generated table rows and stacked columns follow an input", async ({ page }
 
 // ActiveMD 0.24.0 (#244): a generated line chart with a live value in its title, on the same page and
 // under the same stylesheet order. Its data table is behind "Show data"; the page never scrolls sideways.
-test("a line chart draws, shows its data table and follows an input", async ({ page }) => {
+// ActiveMD 0.25.0: a `for` body (steps times years, kept when over 60) follows the same input.
+test("a line chart and a for body follow an input", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
@@ -62,9 +63,13 @@ test("a line chart draws, shows its data table and follows an input", async ({ p
   const data = chart.locator(".active-line-data");
   const table = data.locator("table");
   const rows = table.locator("tbody tr");
+  const largeCount = page.locator('[data-active-value="len(large)"]');
+  const largeSum = page.locator('[data-active-value="sum(large)"]');
   const noSidewaysScroll = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 
   await expect(chart.locator("figcaption")).toHaveText("Savings after 3 years");
+  await expect(largeCount).toHaveText("2");
+  await expect(largeSum).toHaveText("210");
   await expect(paths).toHaveCount(2);
   await expect(paths.first()).toHaveAttribute("d", /^M[\d.]+ [\d.]+(L[\d.]+ [\d.]+){3}$/);
   const before = await paths.first().getAttribute("d");
@@ -84,6 +89,8 @@ test("a line chart draws, shows its data table and follows an input", async ({ p
 
   await page.getByRole("spinbutton", { name: "Years" }).fill("10");
   await expect(chart.locator("figcaption")).toHaveText("Savings after 10 years");
+  await expect(largeCount).toHaveText("4");
+  await expect(largeSum).toHaveText("1,000");
   await expect(rows).toHaveCount(11);
   await expect(rows.last()).toHaveText(["2036", "2,000", "2,000"].join(""));
   await expect(paths.first()).not.toHaveAttribute("d", before!);
@@ -91,6 +98,7 @@ test("a line chart draws, shows its data table and follows an input", async ({ p
   // Thirty years with the table open: still no sideways page scroll at 390px.
   await page.getByRole("spinbutton", { name: "Years" }).fill("30");
   await expect(chart.locator("figcaption")).toHaveText("Savings after 30 years");
+  await expect(largeSum).toHaveText("3,000");
   await expect(rows).toHaveCount(31);
   await noSidewaysScroll();
 
