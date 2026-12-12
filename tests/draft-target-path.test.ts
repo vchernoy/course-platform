@@ -13,7 +13,8 @@ describe("draftBlobPathname / tryParseDraftBlobPathname", () => {
       pageOrLessonSlug: "lesson-1",
     };
     const pathname = draftBlobPathname(target, "alice@example.com");
-    assert.equal(pathname, "drafts/offerings/investing-basics-2026-05/lesson-1/alice-example-com.mdx");
+    assert.match(pathname, /^drafts\/offerings\/investing-basics-2026-05\/lesson-1\/alice-example-com-[0-9a-f]{16}\.mdx$/);
+    assert.equal(draftBlobPathname(target, "alice@example.com", "legacy"), "drafts/offerings/investing-basics-2026-05/lesson-1/alice-example-com.mdx");
     assert.deepEqual(tryParseDraftBlobPathname(pathname), target);
   });
 
@@ -24,7 +25,8 @@ describe("draftBlobPathname / tryParseDraftBlobPathname", () => {
       pageOrLessonSlug: "index",
     };
     const pathname = draftBlobPathname(target, "Bob.User@Example.COM");
-    assert.equal(pathname, "drafts/sites/demo-site/index/bob-user-example-com.mdx");
+    assert.match(pathname, /^drafts\/sites\/demo-site\/index\/bob-user-example-com-[0-9a-f]{16}\.mdx$/);
+    assert.equal(pathname, draftBlobPathname(target, "bob.user@example.com"));
     assert.deepEqual(tryParseDraftBlobPathname(pathname), target);
   });
 

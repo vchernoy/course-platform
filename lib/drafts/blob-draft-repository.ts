@@ -1,7 +1,7 @@
 import { del, get, head, list, put } from "@vercel/blob";
 import { draftBlobPathname, tryParseDraftBlobPathname } from "@/lib/drafts/draft-target-path";
 import { parseDraftMdxFile, serializeDraftMdxFile } from "@/lib/drafts/draft-frontmatter";
-import { sanitizeDraftEmailBasename } from "@/lib/drafts/email-filename";
+import { draftEmailBasenames, legacyDraftIsOwn } from "@/lib/drafts/email-filename";
 import { hashPublishedMdxSource } from "@/lib/drafts/source-hash";
 import type { DraftRecord, DraftRepository, DraftStored, DraftTarget } from "@/lib/drafts/types";
 import { normalizeEmail } from "@/lib/students";
@@ -72,8 +72,7 @@ export class BlobDraftRepository implements DraftRepository {
     }
   }
 
-  async getDraft(target: DraftTarget, adminEmail: string): Promise<DraftStored | null> {
-    const pathname = draftBlobPathname(target, adminEmail);
+  private async readDraftAt(pathname: string): Promise<DraftStored | null> {
     const raw = await this.loadDraftRawUtf8(pathname);
     if (raw === null) return null;
     try {
@@ -87,6 +86,16 @@ export class BlobDraftRepository implements DraftRepository {
     } catch {
       return null;
     }
+  }
+
+  /** This admin's draft under the old file name, if it is theirs (lib/drafts/email-filename.ts). */
+  private async ownLegacyDraft(target: DraftTarget, adminEmail: string): Promise<DraftStored | null> {
+    const legacy = await this.readDraftAt(draftBlobPathname(target, adminEmail, "legacy"));
+    return legacy && legacyDraftIsOwn(legacy.updatedBy, adminEmail) ? legacy : null;
+  }
+
+  async getDraft(target: DraftTarget, adminEmail: string): Promise<DraftStored | null> {
+    return (await this.readDraftAt(draftBlobPathname(target, adminEmail))) ?? (await this.ownLegacyDraft(target, adminEmail));
   }
 
   async saveDraft(
@@ -121,11 +130,18 @@ export class BlobDraftRepository implements DraftRepository {
       contentType: "text/markdown",
       ...this.blobOptions(),
     });
+    await this.deleteOwnLegacy(target, adminEmail);
+  }
+
+  /** Removes this admin's draft under the old file name (never another admin's). */
+  private async deleteOwnLegacy(target: DraftTarget, adminEmail: string): Promise<void> {
+    if (await this.ownLegacyDraft(target, adminEmail)) await this.sdk.del(draftBlobPathname(target, adminEmail, "legacy"), this.blobOptions());
   }
 
   async deleteDraft(target: DraftTarget, adminEmail: string): Promise<void> {
     const pathname = draftBlobPathname(target, adminEmail);
     await this.sdk.del(pathname, this.blobOptions());
+    await this.deleteOwnLegacy(target, adminEmail);
   }
 
   private async listAllWithPrefix(prefix: string): Promise<Array<{ pathname: string }>> {
@@ -148,40 +164,31 @@ export class BlobDraftRepository implements DraftRepository {
   }
 
   async listDraftsForAdmin(adminEmail: string): Promise<DraftRecord[]> {
-    let basename: string;
+    let names: { current: string; legacy: string };
     try {
-      basename = `${sanitizeDraftEmailBasename(adminEmail)}.mdx`;
+      names = draftEmailBasenames(adminEmail);
     } catch {
       return [];
     }
 
-    const suffix = `/${basename}`;
-    const paths = [
-      ...(await this.listAllWithPrefix("drafts/offerings/")),
-      ...(await this.listAllWithPrefix("drafts/sites/")),
-    ].filter((p) => p.pathname.endsWith(suffix));
+    const all = [...(await this.listAllWithPrefix("drafts/offerings/")), ...(await this.listAllWithPrefix("drafts/sites/"))];
+    const byTarget = new Map<string, DraftRecord>();
 
-    const out: DraftRecord[] = [];
-
-    for (const { pathname } of paths) {
-      const draftTarget = tryParseDraftBlobPathname(pathname);
-      if (!draftTarget) continue;
-      const raw = await this.loadDraftRawUtf8(pathname);
-      if (raw === null) continue;
-      try {
-        const { meta, body } = parseDraftMdxFile(raw);
-        out.push({
-          ...draftTarget,
-          source: body,
-          updatedAt: meta.updatedAt,
-          updatedBy: meta.updatedBy,
-          baseHash: meta.baseHash?.trim() ? meta.baseHash.trim() : null,
-        });
-      } catch {
-        /* skip corrupt blobs */
+    // Current names first; an old-name draft only when it is this admin's and there's no newer one.
+    for (const which of ["current", "legacy"] as const) {
+      const suffix = `/${names[which]}.mdx`;
+      for (const { pathname } of all.filter((p) => p.pathname.endsWith(suffix))) {
+        const draftTarget = tryParseDraftBlobPathname(pathname);
+        if (!draftTarget) continue;
+        const k = `${draftTarget.kind}:${draftTarget.parentSlug}:${draftTarget.pageOrLessonSlug}`;
+        if (byTarget.has(k)) continue;
+        const stored = await this.readDraftAt(pathname);
+        if (!stored || (which === "legacy" && !legacyDraftIsOwn(stored.updatedBy, adminEmail))) continue;
+        byTarget.set(k, { ...draftTarget, ...stored });
       }
     }
 
+    const out = [...byTarget.values()];
     out.sort((a, b) => {
       const ak = `${a.kind}:${a.parentSlug}:${a.pageOrLessonSlug}`;
       const bk = `${b.kind}:${b.parentSlug}:${b.pageOrLessonSlug}`;
