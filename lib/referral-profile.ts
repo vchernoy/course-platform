@@ -8,7 +8,7 @@ import { customerConfigFiles, readContentFile } from "@/lib/content-roots";
 import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
 import { loadManualStudentsForCustomer, normalizeEmail } from "@/lib/students";
 import { referralCredit, verifyReferralCode } from "@/lib/referrals";
-import { accountEmails } from "@/lib/verified-email";
+import { accountEmails, verifiedAccountEmail } from "@/lib/verified-email";
 import { patchState, readState, stateBackend, type ClerkLike } from "@/lib/user-state";
 import {
   countingTouch,
@@ -220,7 +220,8 @@ export async function referrerForPurchase(
     const touch = countingTouch(Object.hasOwn(buyer.referrals, offering) ? buyer.referrals[offering] : undefined, rules.attribution, rules.windowDays, nowMs);
     if (!touch || touch.referrer === buyer.userId) return null;
     const referrer = await (await clerkClient()).users.getUser(touch.referrer);
-    const referrerEmail = referrer.primaryEmailAddress?.emailAddress ?? null;
+    // A verified address only: an unverified primary email could claim someone else's share rights.
+    const referrerEmail = verifiedAccountEmail(referrer) ?? null;
     if (!mayShare(customer, offering, { email: referrerEmail, userId: touch.referrer }, settings)) return null;
     const { hadThisCourse } = personCourses(customer, offering, { email: buyer.email, userId: buyer.userId });
     return referralCredit({
