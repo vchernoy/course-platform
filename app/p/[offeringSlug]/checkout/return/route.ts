@@ -48,7 +48,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const expires = grantExpiresAt(session.created);
   const response = thanks("enrolled");
   if (expires <= now) return response;
-  response.cookies.set(grantCookieName(offeringSlug), signGrant(secret, offeringSlug, userId, expires), {
+  response.cookies.set(grantCookieName(offeringSlug), signGrant(secret, offeringSlug, userId, expires, sessionId), {
     httpOnly: true,
     secure: origin.startsWith("https:"),
     sameSite: "lax",

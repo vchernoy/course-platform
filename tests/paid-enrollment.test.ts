@@ -28,7 +28,8 @@ import {
 import { enrollmentsWritable, writeEnrollmentRecord, writeRefundRecord } from "../lib/enrollment-writer";
 import { customerOfOffering } from "../lib/content-roots";
 import { loadOffering, validateOfferingContent } from "../lib/offerings";
-import { GRANT_TTL_SECONDS, grantExpiresAt, signGrant, verifyGrant } from "../lib/paid-access-grant";
+import { GRANT_TTL_SECONDS, grantExpiresAt, grantRevoked, signGrant, verifyGrant } from "../lib/paid-access-grant";
+import type { ZoomPayments } from "../lib/zoom";
 import { enrollmentsSource, validateSourcesContent } from "../lib/sources";
 import { emailAccessUntil, emailHasOfferingAccess, studentAllowsOffering } from "../lib/students";
 
@@ -388,32 +389,54 @@ describe("refunds (charge.refunded)", () => {
 describe("post-payment grant cookie", () => {
   const secret = "whsec_test";
   const now = 1_800_000_000;
-  const value = signGrant(secret, "spring-2027", "user_123", grantExpiresAt(now));
-  it("is valid only for the same offering, user and secret, until it expires", () => {
-    assert.equal(verifyGrant(secret, "spring-2027", "user_123", value, now + 60), true);
-    assert.equal(verifyGrant(secret, "spring-2027", "user_999", value, now), false);
-    assert.equal(verifyGrant(secret, "other-2027", "user_123", value, now), false);
-    assert.equal(verifyGrant("whsec_other", "spring-2027", "user_123", value, now), false);
-    assert.equal(verifyGrant(secret, "spring-2027", "user_123", value, now + GRANT_TTL_SECONDS), false);
-    assert.equal(verifyGrant(secret, "spring-2027", "user_123", undefined, now), false);
+  const S = "cs_test_a1B2c3D4e5F6";
+  const value = signGrant(secret, "spring-2027", "user_123", grantExpiresAt(now), S);
+  const ok = (v: string | undefined, at: number, offering = "spring-2027", user = "user_123", key = secret) => verifyGrant(key, offering, user, v, at) !== null;
+  it("is valid only for the same offering, user and secret, until it expires; names its checkout", () => {
+    assert.deepEqual(verifyGrant(secret, "spring-2027", "user_123", value, now + 60), { session: S, expires: grantExpiresAt(now) });
+    assert.equal(ok(value, now, "spring-2027", "user_999"), false);
+    assert.equal(ok(value, now, "other-2027"), false);
+    assert.equal(ok(value, now, "spring-2027", "user_123", "whsec_other"), false);
+    assert.equal(ok(value, now + GRANT_TTL_SECONDS), false);
+    assert.equal(ok(undefined, now), false);
+    assert.throws(() => signGrant(secret, "spring-2027", "user_123", grantExpiresAt(now), "bad.id"), /unexpected checkout id/);
   });
-  it("rejects tampering, including a pushed-out expiry", () => {
-    const [who, exp, sig] = value.split(".");
-    assert.equal(verifyGrant(secret, "spring-2027", "user_123", `${who}.${Number(exp) + 3600}.${sig}`, now), false);
-    assert.equal(verifyGrant(secret, "spring-2027", "user_123", `${who}.${exp}.${sig!.slice(0, -2)}xx`, now), false);
+  it("rejects tampering, including a pushed-out expiry, another checkout, and the old format", () => {
+    const [who, exp, session, sig] = value.split(".");
+    assert.equal(ok(`${who}.${Number(exp) + 3600}.${session}.${sig}`, now), false);
+    assert.equal(ok(`${who}.${exp}.${session}.${sig!.slice(0, -2)}xx`, now), false);
+    assert.equal(ok(`${who}.${exp}.cs_test_other000000.${sig}`, now), false);
+    assert.equal(ok(`${who}.${exp}.${sig}`, now), false);
     // A validly signed grant that claims to last longer than the TTL is refused too.
-    const far = signGrant(secret, "spring-2027", "user_123", grantExpiresAt(now + 10 * GRANT_TTL_SECONDS));
-    assert.equal(verifyGrant(secret, "spring-2027", "user_123", far, now), false);
+    const far = signGrant(secret, "spring-2027", "user_123", grantExpiresAt(now + 10 * GRANT_TTL_SECONDS), S);
+    assert.equal(ok(far, now), false);
   });
   it("is bounded by the checkout's creation time, however late the return URL is reopened", () => {
     const checkoutCreated = now - 2 * 60 * 60;
     assert.equal(grantExpiresAt(checkoutCreated), checkoutCreated + GRANT_TTL_SECONDS);
     // Reopened 2 hours after the checkout: the grant lasts 4 more hours, not 6.
-    const late = signGrant(secret, "spring-2027", "user_123", grantExpiresAt(checkoutCreated));
-    assert.equal(verifyGrant(secret, "spring-2027", "user_123", late, now + 4 * 60 * 60 - 1), true);
-    assert.equal(verifyGrant(secret, "spring-2027", "user_123", late, now + 4 * 60 * 60), false);
+    const late = signGrant(secret, "spring-2027", "user_123", grantExpiresAt(checkoutCreated), S);
+    assert.equal(ok(late, now + 4 * 60 * 60 - 1), true);
+    assert.equal(ok(late, now + 4 * 60 * 60), false);
     // A checkout older than the window yields an already-expired grant.
     assert.ok(grantExpiresAt(now - GRANT_TTL_SECONDS - 1) <= now);
+  });
+  it("a refund of its checkout, or an owner's Close access after it, ends it at once", () => {
+    const grant = { session: S, expires: grantExpiresAt(now) };
+    const iso = (s: number) => new Date(s * 1000).toISOString();
+    const live = (over: Partial<ZoomPayments> = {}): ZoomPayments => ({ paid: [S], refunded: [], paidAt: { [S]: iso(now) }, ...over });
+    assert.equal(grantRevoked(grant, live(), false), false);
+    assert.equal(grantRevoked(grant, live({ refunded: [S], refundedAt: iso(now + 60) }), false), true);
+    // Another checkout's refund doesn't touch this one.
+    assert.equal(grantRevoked(grant, live({ refunded: ["cs_test_other000000"] }), false), false);
+    // A deployed refund record (the live state missed it).
+    assert.equal(grantRevoked(grant, live(), true), true);
+    // Closed after the checkout: ended. Closed before it (they bought again): stands.
+    assert.equal(grantRevoked(grant, live({ closedAt: iso(now + 60) }), false), true);
+    assert.equal(grantRevoked(grant, live({ closedAt: iso(now - 60) }), false), false);
+    // No paidAt for it (state written before): the checkout time is taken from the grant.
+    assert.equal(grantRevoked(grant, { paid: [], refunded: [], closedAt: iso(now + 60) }, false), true);
+    assert.equal(grantRevoked(grant, { paid: [], refunded: [], closedAt: iso(now - 60) }, false), false);
   });
 });
 

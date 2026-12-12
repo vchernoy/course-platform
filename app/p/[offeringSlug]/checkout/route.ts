@@ -205,7 +205,7 @@ async function enrollWithCredit(
   const nowSec = Math.floor(now.getTime() / 1000);
   const expires = nowSec + GRANT_TTL_SECONDS;
   const response = NextResponse.redirect(new URL(`/p/${offeringSlug}/thanks?status=enrolled`, origin), 303);
-  response.cookies.set(grantCookieName(offeringSlug), signGrant(secret, offeringSlug, userId, expires), {
+  response.cookies.set(grantCookieName(offeringSlug), signGrant(secret, offeringSlug, userId, expires, creditId), {
     httpOnly: true,
     secure: origin.startsWith("https:"),
     sameSite: "lax",

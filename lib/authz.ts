@@ -1,7 +1,11 @@
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { cookies } from "next/headers";
 import { forbidden, redirect } from "next/navigation";
-import { grantCookieName, verifyGrant } from "@/lib/paid-access-grant";
+import { customerOfOffering } from "@/lib/content-roots";
+import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
+import { grantCookieName, grantRevoked, verifyGrant } from "@/lib/paid-access-grant";
+import { readState } from "@/lib/user-state";
+import { zoomPayments } from "@/lib/zoom";
 import { isSafeSlug } from "@/lib/slug";
 import { stripeWebhookSecret } from "@/lib/stripe";
 import { emailHasOfferingAccess } from "@/lib/students";
@@ -32,7 +36,9 @@ export function canAccessOffering(
 /**
  * True when the signed-in user holds a valid post-payment grant for this offering (set by
  * /p/<slug>/checkout/return after Stripe confirmed the payment; bridges the wait for the deploy that
- * publishes their enrollment record).
+ * publishes their enrollment record). A refund of that checkout, or an owner closing their access
+ * after it, ends the grant at once (lib/paid-access-grant.ts grantRevoked). When the live payment
+ * state can't be read, the Clerk copy is used (readState), and failing that the grant stands.
  */
 export async function hasPaidAccessGrant(offeringSlug: string): Promise<boolean> {
   const secret = stripeWebhookSecret();
@@ -40,7 +46,13 @@ export async function hasPaidAccessGrant(offeringSlug: string): Promise<boolean>
   const { userId } = await auth();
   if (!userId) return false;
   const value = (await cookies()).get(grantCookieName(offeringSlug))?.value;
-  return verifyGrant(secret, offeringSlug, userId, value, Math.floor(Date.now() / 1000));
+  const grant = verifyGrant(secret, offeringSlug, userId, value, Math.floor(Date.now() / 1000));
+  if (!grant) return false;
+  const user = await currentUser().catch(() => null);
+  const live = zoomPayments(user ? await readState(user, ["zoomPayments"]).catch(() => undefined) : undefined, offeringSlug);
+  const customer = customerOfOffering(offeringSlug);
+  const deployedRefund = customer ? loadAllEnrollmentRecords(customer).some((r) => r.stripeSession === grant.session && r.refund) : false;
+  return !grantRevoked(grant, live, deployedRefund);
 }
 
 /** Enrolled (students.yaml or a paid record), or paid moments ago (grant cookie). */

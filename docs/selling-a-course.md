@@ -18,7 +18,7 @@ Related: [Content layout](./content-layout.md), [Auth and visibility](./auth-and
    - the user id, and metadata tagged `source: course-platform`.
    
    Stripe shows the payment methods enabled in the account, for example cards, Apple Pay, Google Pay, Link and Afterpay.
-3. **The buyer is let in straight away.** Stripe returns to `/p/<course>/checkout/return`, which confirms with Stripe that the session is paid and belongs to this user and this course. It then sets a signed cookie that lasts 6 hours, so the buyer can open the course immediately. The thank-you page says "You're enrolled".
+3. **The buyer is let in straight away.** Stripe returns to `/p/<course>/checkout/return`, which confirms with Stripe that the session is paid and belongs to this user and this course. It then sets a signed cookie that lasts 6 hours, so the buyer can open the course immediately. The thank-you page says "You're enrolled". The cookie names the checkout: if it is refunded (the webhook records the refund in the buyer's live state) or an owner closes the buyer's access afterwards, the cookie stops working at once.
 4. **The webhook records the enrollment.** `/api/stripe/webhook`:
    - verifies Stripe's signature;
    - ignores any event that is not a paid checkout created by this platform (for example, from other integrations on the same Stripe account);
