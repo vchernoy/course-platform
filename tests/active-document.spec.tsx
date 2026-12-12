@@ -65,6 +65,40 @@ describe("ActiveDocument", () => {
       expect(html).toContain('class="katex');
     }
   });
+  it("renders ActiveMD 0.23.0 arrays, if-then-else, destructuring and expression function bodies inside lesson MDX", async () => {
+    const active = [
+      '```calc',
+      'input rate = 5 in 0..20',
+      'fn grow(x) x * (1 + rate / 100)',
+      'prices = [12, 30, 7.5]',
+      'total = sum(prices)',
+      'big = len(for p in prices if p > 10 do p)',
+      '{ balance, paid } = { balance: grow(1000), paid: 1000 }',
+      'over = if total > 40',
+      '  then 1',
+      '  else 0',
+      '```',
+      '',
+      ':slider[Rate]{input=rate step=1} :value[total] :value[big] :value[balance]{format=fixed:0} of :value[paid]{format=int}',
+      '',
+      ':::when[over]',
+      'Over forty.',
+      ':::',
+      '',
+      '$$\\bar p = {{mean(prices) | fixed:1}}$$',
+    ].join('\n');
+    for (const compile of [compileLessonMdxContent, compileLessonMdxContentForHtmlPreview]) {
+      const html = renderToStaticMarkup(await compile({ offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + active + '\n````', videos: {}, resources: {} }));
+      expect(html).not.toContain('role="alert"');
+      expect(html).toContain('>49.5</output>');
+      expect(html).toContain('data-active-value="big"');
+      expect(html).toContain('>2</output>');
+      expect(html).toContain('>1,050</output>');
+      expect(html).toContain('>1,000</output>');
+      expect(html).toContain('Over forty.');
+      expect(html).toContain('16.5');
+    }
+  });
   it("sanitizes inline source and reports failures without enabling MDX JavaScript", async () => {
     const compile = async (body: string) => renderToStaticMarkup(await compileLessonMdxContentForHtmlPreview({
       offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + body + '\n````', videos: {}, resources: {},
