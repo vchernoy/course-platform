@@ -162,7 +162,42 @@ export function householdSeats(offering: { householdSeats?: number }): number {
  * Why a household request (or an owner's direct add) can't go ahead, or null when it can.
  * `hasAccess` says whether the email already has access to the offering by any other route.
  */
-export function householdProblem(input: {
+/**
+ * Every message a household form can show after a redirect, by code. Pages show only these texts for
+ * `?household=problem:<code>`, never text from the URL, so a crafted link can't put words on the page.
+ */
+export const HOUSEHOLD_PROBLEMS = {
+  "no-seats": "This course doesn't include household members.",
+  relation: "Choose who this person is.",
+  email: "Enter a valid email address.",
+  own: "That's your own email.",
+  "not-real": "Enter a real email address.",
+  member: "This person is already in your household.",
+  asked: "You've already asked to add this person.",
+  "has-access": "This email already has access to the course.",
+  "full-one": "Your payment already covers one household member.",
+  full: "Your payment already covers all the household members it includes.",
+  busy: "This household changed just now. Please reload the page and try again.",
+  "host-email": "Enter the student's email.",
+  "host-is-member": "That student is someone's household member; add people to the main student instead.",
+  "host-no-access": "That student has no access to this course (changes from the last 15 minutes may not show yet).",
+  "host-not-found": "That household wasn't found.",
+  "host-lost-access": "That student has no access to this course now.",
+  "payment-inactive": "That payment isn't active (refunded or not found).",
+  "not-pending": "That request isn't pending any more.",
+  "not-member": "That person isn't a household member.",
+} as const;
+
+export type HouseholdProblem = keyof typeof HOUSEHOLD_PROBLEMS;
+
+/** The text for a `problem:<code>` result, or null for anything else (unknown codes included). */
+export function householdProblemText(result: string | undefined): string | null {
+  if (!result?.startsWith("problem:")) return null;
+  const code = result.slice("problem:".length);
+  return Object.hasOwn(HOUSEHOLD_PROBLEMS, code) ? HOUSEHOLD_PROBLEMS[code as HouseholdProblem] : null;
+}
+
+export function householdProblemCode(input: {
   payerEmail: string;
   email: string;
   relation: string;
@@ -171,18 +206,24 @@ export function householdProblem(input: {
   hasAccess: boolean;
   /** For a payer's request: pending requests use seats too. For an owner's approval: only members. */
   countPending: boolean;
-}): string | null {
+}): HouseholdProblem | null {
   const email = normalize(input.email);
-  if (input.seats <= 0) return "This course doesn't include household members.";
-  if (!RELATIONS.includes(input.relation as Relation)) return "Choose who this person is.";
-  if (!isEmail(email)) return "Enter a valid email address.";
-  if (email === normalize(input.payerEmail)) return "That's your own email.";
-  if (/(^|\.)(example\.(com|org|net)|test|invalid|localhost)$/.test(email.split("@")[1] ?? "")) return "Enter a real email address.";
+  if (input.seats <= 0) return "no-seats";
+  if (!RELATIONS.includes(input.relation as Relation)) return "relation";
+  if (!isEmail(email)) return "email";
+  if (email === normalize(input.payerEmail)) return "own";
+  if (/(^|\.)(example\.(com|org|net)|test|invalid|localhost)$/.test(email.split("@")[1] ?? "")) return "not-real";
   const h = input.household;
-  if (h?.members.some((m) => m.email === email)) return "This person is already in your household.";
-  if (input.countPending && h?.pending.some((p) => p.email === email)) return "You've already asked to add this person.";
-  if (input.hasAccess) return "This email already has access to the course.";
+  if (h?.members.some((m) => m.email === email)) return "member";
+  if (input.countPending && h?.pending.some((p) => p.email === email)) return "asked";
+  if (input.hasAccess) return "has-access";
   const used = (h?.members.length ?? 0) + (input.countPending ? h?.pending.filter((p) => p.email !== email).length ?? 0 : 0);
-  if (used >= input.seats) return input.seats === 1 ? "Your payment already covers one household member." : `Your payment already covers ${input.seats} household members.`;
+  if (used >= input.seats) return input.seats === 1 ? "full-one" : "full";
   return null;
+}
+
+/** The same check as {@link householdProblemCode}, as text. */
+export function householdProblem(input: Parameters<typeof householdProblemCode>[0]): string | null {
+  const code = householdProblemCode(input);
+  return code ? HOUSEHOLD_PROBLEMS[code] : null;
 }

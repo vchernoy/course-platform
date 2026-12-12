@@ -2,6 +2,8 @@
  * Result messages of the admin's access, household, credit and discount forms, shown on the
  * Enrollments page and in the Students table (lib/admin-return.ts sends the result back).
  */
+import { householdProblemText } from "@/lib/household";
+
 export const CREDIT_MESSAGES: Record<string, string> = {
   given: "Credit given. It shows here, and comes off the student's price, after the next deploy (about 15 minutes).",
   email: "That isn't an email address.",
@@ -57,7 +59,7 @@ export function householdResultText(result: string | undefined): string | null {
   return result === "approve" ? "Approved. They get access with the next deploy (about 15 minutes) and a welcome email."
     : result === "decline" ? "Declined."
     : result === "remove" ? "Removed. Their access ends with the next deploy."
-    : result?.startsWith("problem:") ? result.slice(8).slice(0, 200)
+    : result?.startsWith("problem:") ? householdProblemText(result) ?? "Something went wrong; nothing was changed."
     : result ? "Something went wrong; nothing was changed." : null;
 }
 
