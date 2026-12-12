@@ -17,6 +17,7 @@ import { Button, Buttons } from "@/components/mdx/ButtonLink";
 import { Callout } from "@/components/mdx/Callout";
 import { Details } from "@/components/mdx/Details";
 import { SiteImage } from "@/components/mdx/SiteImage";
+import { createSiteArticlePreviews } from "@/components/mdx/SiteArticlePreviews";
 import { remarkCalloutDirectives } from "@/lib/mdx-callouts";
 import { remarkRuNotes } from "@/lib/mdx-ru-notes";
 import { rehypeScrollableTables } from "@/lib/mdx-tables";
@@ -89,6 +90,7 @@ const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageContext = {}) {
   return {
     Anchor,
+    ...createSiteArticlePreviews(siteSlug, page.pageSlug),
     // ActiveMD calculators for promo/blog pages: site-local ../assets/*.md or fenced active-md blocks.
     ActiveDocument: createSiteActiveDocument(siteSlug, preview),
     ActiveDocumentInline: createInlineActiveDocument(preview),

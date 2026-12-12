@@ -223,6 +223,23 @@ pages:
   [Sharing Debugger](https://developers.facebook.com/tools/debug/), paste the page URL and press
   **Scrape Again**.
 
+## Article covers and compact index rows
+
+Use the same `pages.<slug>.image` in `site.yaml` for the share card, the body cover and the
+index thumbnail. These components are opt-in on site pages; ordinary links and existing covers
+do not change.
+
+- Put `<ArticleCover alt="A savings illustration" />` below the article's H1 and outside its
+  `active-md` fence. With no image configured, it renders nothing. Omit `alt` for decorative art.
+- On an index page, use `<ArticleRow page="compound-interest" />` between category headings.
+  This reads the site's page title and first prose paragraph, with one clickable row and a
+  decorative thumbnail. Use optional `title`, `summary` or `note` string attributes to keep curated
+  wording. Rows listing missing, unlisted, scheduled, draft or restricted pages render nothing.
+- For a small download, put a pre-sized `<name>.thumb.jpg` next to the configured image, e.g.
+  `previews/compound-interest.thumb.jpg` for `previews/compound-interest.png`. A 288×151 crop
+  keeps a 144-pixel thumbnail sharp on 2× displays. Without a thumbnail, the row uses the full
+  cover; without a cover it is text-only. Both use the normal site asset permissions.
+
 ## A Russian site with optional English
 
 A site can be written in Russian: set `language: ru` in its `site.yaml`, or for one page only
