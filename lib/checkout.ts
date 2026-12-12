@@ -3,6 +3,7 @@ import { addDuration, parseDuration } from "./dates";
 import type { Quote } from "@/lib/discounts";
 import type { EnrollmentRecord, RefundRecord } from "@/lib/enrollment-records";
 import type { OfferingMeta } from "@/lib/offerings";
+import { isCreditId } from "@/lib/credits";
 import { GRANT_TTL_SECONDS } from "@/lib/paid-access-grant";
 import { CHECKOUT_SOURCE } from "@/lib/stripe";
 import { REWARD_REFUND_KIND } from "@/lib/referral-rewards";
@@ -98,6 +99,10 @@ export function buildCheckoutSessionParams(input: {
         },
       },
     ],
+    // A credit counts as used once the payment's record is deployed; until then a 24 h hold keeps it
+    // off other checkouts (lib/credit-reserve.ts). A delayed method (bank debit) settles days later,
+    // after the hold, so with a credit the buyer pays by card (wallets included), which settles now.
+    ...(quote?.applied.some((a) => isCreditId(a.id)) ? { allowed_payment_method_types: ["card" as const] } : {}),
     // The login email: shown read-only at checkout and used for the receipt.
     customer_email: email,
     client_reference_id: userId,

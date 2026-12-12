@@ -226,10 +226,18 @@ describe("checkout and webhook with discounts", () => {
     assert.deepEqual(validateEnrollmentRecord(JSON.parse(JSON.stringify(written[0]))), written[0], "the record validates");
   });
 
+  it("with a credit the buyer pays by card (a delayed method would settle after the credit's hold)", () => {
+    const withCredit = { listMinor: 48000, totalMinor: 38000, discountMinor: 10000, invalidCodes: [], applied: [{ id: "credit-aaaaaaaaaaaa", label: "Credit", amountMinor: 10000, savedMinor: 10000 }] };
+    const p = buildCheckoutSessionParams({ offeringSlug: "spring-2027", offering, customer: "acme", userId: "u", email: BOB, origin: "https://x.example", quote: withCredit });
+    assert.deepEqual(p.allowed_payment_method_types, ["card"]);
+    assert.equal(params.allowed_payment_method_types, undefined, "other discounts leave the methods to the Stripe Dashboard");
+  });
+
   it("without discounts the checkout is unchanged", () => {
     const plain = buildCheckoutSessionParams({ offeringSlug: "spring-2027", offering, customer: "acme", userId: "u", email: BOB, origin: "https://x.example" });
     assert.equal(plain.line_items?.[0]?.price_data?.unit_amount, 48000);
     assert.equal(plain.metadata?.discounts, undefined);
+    assert.equal(plain.allowed_payment_method_types, undefined);
   });
 });
 
