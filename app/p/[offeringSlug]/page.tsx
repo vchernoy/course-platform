@@ -30,7 +30,7 @@ import { formatMoney, type OfferingMeta } from "@/lib/offerings";
 import { trackReferralVisit } from "@/lib/referral-visit";
 import { accountEmails } from "@/lib/verified-email";
 import { trackCodeLinkVisit } from "@/lib/code-link-visit";
-import { codeTriesBlocked, noteFailedCodes } from "@/lib/code-throttle";
+import { codesWorked, mayTryCodes } from "@/lib/code-throttle";
 
 /**
  * The referral discount this signed-in buyer would get now (#24): the same check as checkout, with
@@ -75,8 +75,9 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
     const referral = customer && email ? await referralDiscountFor(customer, offeringSlug, email) : null;
     const now = Date.now();
     // Too many codes that didn't work in the last hour: codes aren't checked (lib/code-throttle.ts).
+    // An editor previewing as a visitor isn't limited.
     const entered = parseCodesInput(codeInput);
-    const codeLimit = entered.length > 0 && !!userId && (await codeTriesBlocked(userId));
+    const codeLimit = !viewAs && !(await mayTryCodes(userId, entered));
     const codes = codeLimit ? [] : entered;
     const peek = creditPeek();
     // A credit held by another of this buyer's checkouts is shown as the next best one (as checkout does).
@@ -85,7 +86,7 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
       isCreditId,
       async (id) => !peek || !(await peek(id, `${userId}|${offeringSlug}`).catch(() => false))
     );
-    if (q?.invalidCodes.length && userId) await noteFailedCodes(userId, q.invalidCodes.length);
+    if (q && !viewAs && !codeLimit) await codesWorked(userId, codes.filter((c) => !q.invalidCodes.includes(c)));
     if (q) {
       const currency = enrollment.currency ?? "usd";
       const money = (minor: number) => formatMoney(minor / 100, currency);

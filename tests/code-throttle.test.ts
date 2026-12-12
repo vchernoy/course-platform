@@ -1,49 +1,77 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { codeTriesBlocked, FAILED_CODES_PER_HOUR, noteFailedCodes, type CodeThrottleStore } from "../lib/code-throttle";
+import { codesWorked, DISTINCT_CODES_PER_HOUR, mayTryCodes, type CodeThrottleStore } from "../lib/code-throttle";
 
+// Simulates the Lua script (SADD, EXPIRE when there is no TTL, SCARD) and SREM.
 function fakeStore() {
-  const values = new Map<string, number>();
+  const sets = new Map<string, Set<string>>();
   const ttl = new Map<string, number>();
   const store = {
-    get: async (k: string) => values.get(k) ?? null,
-    incrby: async (k: string, n: number) => {
-      values.set(k, (values.get(k) ?? 0) + n);
-      return values.get(k)!;
+    eval: async (_script: string, keys: string[], args: string[]) => {
+      const [key] = keys;
+      const set = sets.get(key) ?? new Set<string>();
+      for (const c of args.slice(1)) set.add(c);
+      sets.set(key, set);
+      if (!ttl.has(key)) ttl.set(key, Number(args[0]));
+      return set.size;
     },
-    expire: async (k: string, seconds: number, option?: string) => {
-      if (option === "NX" && ttl.has(k)) return 0;
-      ttl.set(k, seconds);
-      return 1;
+    srem: async (key: string, ...members: string[]) => {
+      const set = sets.get(key);
+      let n = 0;
+      for (const m of members) if (set?.delete(m)) n++;
+      return n;
     },
   } as unknown as CodeThrottleStore;
-  return { store, values, ttl };
+  return { store, sets, ttl };
 }
 
-describe("failed discount codes per user (lib/code-throttle.ts)", () => {
-  it("blocks after the hourly limit of codes that didn't work, per user", async () => {
+const codes = (n: number, prefix = "C") => Array.from({ length: n }, (_, i) => `${prefix}${i}`);
+
+describe("discount code tries per user (lib/code-throttle.ts)", () => {
+  it("allows up to the hourly number of distinct codes, then refuses", async () => {
     const { store, ttl } = fakeStore();
-    assert.equal(await codeTriesBlocked("user_a", store), false);
-    await noteFailedCodes("user_a", FAILED_CODES_PER_HOUR - 1, store);
-    assert.equal(await codeTriesBlocked("user_a", store), false);
-    await noteFailedCodes("user_a", 1, store);
-    assert.equal(await codeTriesBlocked("user_a", store), true);
-    assert.equal(await codeTriesBlocked("user_b", store), false);
-    // The window starts with the first failure and isn't pushed back by later ones.
-    assert.deepEqual([...ttl.values()], [3600]);
+    for (const c of codes(DISTINCT_CODES_PER_HOUR)) assert.equal(await mayTryCodes("user_a", [c], store), true);
+    assert.equal(await mayTryCodes("user_a", ["ONE-MORE"], store), false);
+    assert.equal(ttl.get("ap:codetries:user_a"), 3600);
+    // Another user has their own allowance.
+    assert.equal(await mayTryCodes("user_b", ["X"], store), true);
   });
 
-  it("without Redis, or when it fails, codes are checked as before", async () => {
-    assert.equal(await codeTriesBlocked("user_a", null), false);
-    await noteFailedCodes("user_a", 5, null);
-    const broken = { get: async () => { throw new Error("down"); }, incrby: async () => { throw new Error("down"); }, expire: async () => 1 } as unknown as CodeThrottleStore;
-    assert.equal(await codeTriesBlocked("user_a", broken), false);
-    await noteFailedCodes("user_a", 5, broken);
+  it("doesn't count the same code again (case-insensitive)", async () => {
+    const { store } = fakeStore();
+    for (let i = 0; i < DISTINCT_CODES_PER_HOUR * 3; i++) assert.equal(await mayTryCodes("user_a", [i % 2 ? "save10" : "SAVE10"], store), true);
   });
 
-  it("nothing is counted for zero failures", async () => {
-    const { store, values } = fakeStore();
-    await noteFailedCodes("user_a", 0, store);
-    assert.equal(values.size, 0);
+  it("codes that worked don't use the allowance", async () => {
+    const { store } = fakeStore();
+    for (const c of codes(DISTINCT_CODES_PER_HOUR)) {
+      assert.equal(await mayTryCodes("user_a", [c], store), true);
+      await codesWorked("user_a", [c.toLowerCase()], store);
+    }
+    assert.equal(await mayTryCodes("user_a", codes(DISTINCT_CODES_PER_HOUR, "D"), store), true);
+    assert.equal(await mayTryCodes("user_a", ["E"], store), false);
+  });
+
+  it("one request with too many codes is refused", async () => {
+    const { store } = fakeStore();
+    assert.equal(await mayTryCodes("user_a", codes(DISTINCT_CODES_PER_HOUR + 1), store), false);
+  });
+
+  it("allows codes without Redis, without codes, or when Redis fails", async () => {
+    assert.equal(await mayTryCodes("user_a", ["X"], null), true);
+    const { store, sets } = fakeStore();
+    assert.equal(await mayTryCodes("user_a", [], store), true);
+    assert.equal(sets.size, 0);
+    const failing = {
+      eval: async () => {
+        throw new Error("down");
+      },
+      srem: async () => {
+        throw new Error("down");
+      },
+    } as unknown as CodeThrottleStore;
+    assert.equal(await mayTryCodes("user_a", ["X"], failing), true);
+    await codesWorked("user_a", ["X"], failing);
+    await codesWorked("user_a", ["X"], null);
   });
 });
