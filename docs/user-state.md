@@ -31,6 +31,17 @@ Without Redis (local development, unit tests, e2e) everything stays in the Clerk
 `privateMetadata`, exactly as before. Accounts without any verified email also stay on Clerk
 metadata (they can't open courses anyway).
 
+### Preview deployments
+
+A Vercel deployment that isn't Production (Preview, Development) gets **no Redis** unless
+`REDIS_NON_PRODUCTION_HOST` is set there to the host of the Redis it was given (for example
+`my-preview-db-12345.upstash.io`). The Upstash Marketplace integration connects every environment to
+the same database by default; without this check a Preview of any branch could read and change every
+student's state. To use Redis in Preview, connect a separate Upstash database to the Preview
+environment and set `REDIS_NON_PRODUCTION_HOST` to its host (Preview only). Without it, Preview keeps
+state in Clerk metadata and the other Redis features are off, as in local development. The check is
+in [`lib/redis-env.ts`](../lib/redis-env.ts); every Redis client takes its credentials from there.
+
 ## Moving from Clerk metadata
 
 Nothing to run. The first time a person's state is read or written, their Clerk `privateMetadata`
