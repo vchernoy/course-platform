@@ -74,4 +74,46 @@ describe("scripts/sync-sources.ts", () => {
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /config files checked/);
   });
+
+  it("strict: a customer whose source fails is frozen at their last good copy, and everyone else deploys", () => {
+    fs.writeFileSync(
+      path.join(project, "config/sources.yaml"),
+      "customers:\n  - id: me\n    sources:\n      - repo: example/private-content\n        tokenEnv: TEST_SYNC_TOKEN\n  - id: other\n    sources:\n      - dir: other\n"
+    );
+    fs.mkdirSync(path.join(project, "other/config"), { recursive: true });
+    fs.writeFileSync(path.join(project, "other/config/admins.yaml"), "admins:\n  - email: o@example.com\n    assignments:\n      - role: owner\n        scope: { type: platform }\n");
+    // No good copy yet: the build stops, as before.
+    let r = run({ SOURCES_STRICT: "1" });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /no good copy .* stopping the build/);
+    // A good copy from an earlier build.
+    const good = path.join(project, ".next/cache/content-sources-good/me");
+    fs.mkdirSync(path.join(good, "example-private-content/config"), { recursive: true });
+    fs.writeFileSync(path.join(good, "example-private-content/config/students.yaml"), "students:\n  - email: kept@example.com\n    offerings: [c]\n");
+    fs.writeFileSync(path.join(good, ".snapshot.json"), JSON.stringify({ savedAt: "2027-01-01T00:00:00.000Z", commits: ["example/private-content@HEAD=abc"] }));
+    r = run({ SOURCES_STRICT: "1" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stderr, /me: 1 source\(s\) failed; this customer keeps the sources of 2027-01-01T00:00:00.000Z/);
+    assert.match(r.stdout, /Frozen at their last good sources: me\./);
+    assert.ok(fs.existsSync(path.join(project, "external-content/me/example-private-content/config/students.yaml")));
+    assert.ok(!fs.existsSync(path.join(project, "external-content/me/.snapshot.json")));
+    // A good copy laid out for another source id (sources.yaml changed since) can't stand in.
+    fs.renameSync(path.join(good, "example-private-content"), path.join(good, "old-id"));
+    r = run({ SOURCES_STRICT: "1" });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /last good copy has no example-private-content/);
+    fs.renameSync(path.join(good, "old-id"), path.join(good, "example-private-content"));
+    r = run({ SOURCES_STRICT: "1" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    // The fingerprint still says "missing", so the scheduled check keeps retrying.
+    const info = JSON.parse(fs.readFileSync(path.join(project, "public/build-info.json"), "utf8"));
+    assert.match(info.sources, /^[0-9a-f]{64}$/);
+  });
+
+  it("strict: a missing dir: source still stops the build", () => {
+    fs.writeFileSync(path.join(project, "config/sources.yaml"), "customers:\n  - id: me\n    sources:\n      - dir: nowhere\n");
+    const r = run({ SOURCES_STRICT: "1" });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /stopping the build/);
+  });
 });

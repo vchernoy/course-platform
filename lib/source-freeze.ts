@@ -1,0 +1,75 @@
+import fs from "node:fs";
+import path from "node:path";
+import { EXTERNAL_CONTENT_DIR } from "./sources"; // relative: also loaded by scripts
+
+/**
+ * The last good copy of each customer's fetched sources, so one customer's mistake can't stop every
+ * customer's deploy (scripts/sync-sources.ts).
+ *
+ * After a build's sources pass the config check, each customer's `external-content/<customer>/` is
+ * copied to `.next/cache/content-sources-good/<customer>/`. Vercel keeps `.next/cache` from one build
+ * to the next. When a later build finds a customer's source unreachable or their config broken, that
+ * customer alone is frozen: their folder is replaced with the last good copy and the rest deploy as
+ * usual. Without a good copy (first build, cache cleared) the build stops, as before.
+ *
+ * Only GitHub sources are copied: `self` and `dir:` sources are part of the platform's own commit.
+ */
+export const GOOD_SOURCES_DIR = path.join(".next", "cache", "content-sources-good");
+const META = ".snapshot.json";
+
+export type SnapshotMeta = { savedAt: string; commits: string[] };
+
+function liveDir(projectRoot: string, customer: string): string {
+  return path.join(projectRoot, EXTERNAL_CONTENT_DIR, customer);
+}
+
+function goodDir(projectRoot: string, customer: string): string {
+  return path.join(projectRoot, GOOD_SOURCES_DIR, customer);
+}
+
+/** The last good copy's metadata, or null when there is none. */
+export function readGoodSnapshot(projectRoot: string, customer: string): SnapshotMeta | null {
+  try {
+    const meta = JSON.parse(fs.readFileSync(path.join(goodDir(projectRoot, customer), META), "utf8")) as Partial<SnapshotMeta>;
+    if (typeof meta.savedAt !== "string" || !Array.isArray(meta.commits)) return null;
+    return { savedAt: meta.savedAt, commits: meta.commits.map(String) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Keeps this build's copy of a customer's sources as their last good one. `commits`: the sources'
+ * commits ("owner/repo@ref=sha"); the same commits as the copy already kept skip the copy.
+ */
+export function saveGoodSnapshot(projectRoot: string, customer: string, commits: string[], now: Date = new Date()): "saved" | "unchanged" | "nothing" {
+  const from = liveDir(projectRoot, customer);
+  const to = goodDir(projectRoot, customer);
+  const sorted = [...commits].sort();
+  if (!fs.existsSync(from)) {
+    fs.rmSync(to, { recursive: true, force: true });
+    return "nothing";
+  }
+  const prev = readGoodSnapshot(projectRoot, customer);
+  if (prev && prev.commits.join("\n") === sorted.join("\n")) return "unchanged";
+  const tmp = `${to}.tmp`;
+  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(tmp), { recursive: true });
+  fs.cpSync(from, tmp, { recursive: true });
+  fs.writeFileSync(path.join(tmp, META), JSON.stringify({ savedAt: now.toISOString(), commits: sorted } satisfies SnapshotMeta) + "\n");
+  fs.rmSync(to, { recursive: true, force: true });
+  fs.renameSync(tmp, to);
+  return "saved";
+}
+
+/** Puts a customer's last good copy in place of this build's sources; null when there is none. */
+export function restoreGoodSnapshot(projectRoot: string, customer: string): SnapshotMeta | null {
+  const meta = readGoodSnapshot(projectRoot, customer);
+  if (!meta) return null;
+  const to = liveDir(projectRoot, customer);
+  fs.rmSync(to, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.cpSync(goodDir(projectRoot, customer), to, { recursive: true });
+  fs.rmSync(path.join(to, META), { force: true });
+  return meta;
+}

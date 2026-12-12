@@ -7,9 +7,13 @@
  * Only `config/` and `content/` of each clone are kept (under the source's `path:` if set); every
  * other file is deleted right after cloning, so it is never part of a build.
  *
- * Strict mode (on Vercel, or SOURCES_STRICT=1): any source that cannot be fetched fails the build,
- * so a deploy never silently drops a customer's students or courses.
+ * Strict mode (on Vercel, or SOURCES_STRICT=1): a source that cannot be fetched never silently drops
+ * a customer's students or courses. That customer is frozen at their last good sources (from the
+ * previous build, lib/source-freeze.ts) and everyone else deploys; without a good copy the build fails.
  * Otherwise (local dev, CI): such sources are skipped with a warning.
+ *
+ * A customer whose config files have mistakes is frozen the same way (in any mode), so one customer's
+ * mistake doesn't stop every customer's deploy.
  *
  * See docs/content-sources.md.
  */
@@ -20,7 +24,9 @@ import { loadEnvConfig } from "@next/env";
 import { checkCustomerConfig } from "../lib/config-check";
 import { keepOnlyPlatformFolders } from "../lib/source-prune";
 import { EXTERNAL_CONTENT_DIR, githubCloneDir, loadSourcesConfig, sourceRootDir } from "../lib/sources";
-import { BUILD_INFO_FILE, sourcesFingerprint } from "../lib/source-fingerprint";
+import { BUILD_INFO_FILE, sourceKey, sourcesFingerprint } from "../lib/source-fingerprint";
+import { restoreGoodSnapshot, saveGoodSnapshot } from "../lib/source-freeze";
+import { sendAlert } from "../lib/alerts";
 
 const projectRoot = process.cwd();
 // Load .env, .env.local, .env.production[.local] the same way `next build` does, so tokens and
@@ -40,7 +46,12 @@ try {
   process.exit(1);
 }
 
-const problems: string[] = [];
+/** GitHub sources that couldn't be fetched, per customer (a good copy can stand in for them). */
+const problems = new Map<string, string[]>();
+/** Other sources (`dir:`) that are missing: no copy can stand in for them. */
+const localProblems: string[] = [];
+/** Commits of each customer's GitHub sources ("owner/repo@ref=sha"), for their good copy. */
+const commitsOf = new Map<string, string[]>();
 
 /** Commit each cloned repository/branch was at, for the build fingerprint (see lib/source-fingerprint.ts). */
 const cloned: { repo: string; ref?: string; sha: string | null }[] = [];
@@ -116,7 +127,10 @@ for (const customer of config.customers) {
         }
         const target = githubCloneDir(projectRoot, customer.id, source.id);
         fs.mkdirSync(path.dirname(target), { recursive: true });
-        cloned.push({ repo: source.repo, ref: source.ref, sha: clone(source.repo, source.ref, token, target) });
+        const sha = clone(source.repo, source.ref, token, target);
+        cloned.push({ repo: source.repo, ref: source.ref, sha });
+        // The layout too (id and path), so a good copy is replaced when only sources.yaml changed.
+        commitsOf.set(customer.id, [...(commitsOf.get(customer.id) ?? []), `${source.id}:${sourceKey(source.repo, source.ref)}=${sha}:${source.path ?? ""}`]);
         // Only config/ and content/ are used; drop the rest (e.g. raw exports with personal data).
         keepOnlyPlatformFolders(target, source.path);
       }
@@ -133,32 +147,72 @@ for (const customer of config.customers) {
         cloned.push({ repo: source.repo, ref: source.ref, sha: null });
       }
       const msg = `${label}: ${e instanceof Error ? e.message : String(e)}`;
-      problems.push(msg);
+      if (source.type === "github") problems.set(customer.id, [...(problems.get(customer.id) ?? []), msg]);
+      else localProblems.push(msg);
       console[strict ? "error" : "warn"](`[content-sources] ${strict ? "ERROR" : "skipping"} ${msg}`);
     }
   }
 }
 
+// Check each customer's admins, students, discounts and referral settings now: the site reads them at
+// request time, and one bad entry would break the admin (or checkout) on the live site. See
+// lib/config-check.ts. A customer with a source that couldn't be fetched (strict mode) or with a
+// config mistake is frozen at their last good sources; everyone else deploys. Without a good copy,
+// the build stops and the last good deploy stays live, as before.
+const fatal: string[] = strict ? [...localProblems] : [];
+const frozen: string[] = [];
+for (const c of config.customers) {
+  const fetchProblems = strict ? (problems.get(c.id) ?? []) : [];
+  const configProblems = checkCustomerConfig(c.id);
+  if (!fetchProblems.length && !configProblems.length) {
+    try {
+      saveGoodSnapshot(projectRoot, c.id, commitsOf.get(c.id) ?? []);
+    } catch (e) {
+      console.warn(`[content-sources] ${c.id}: could not keep a good copy of the sources: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    continue;
+  }
+  for (const p of configProblems) console.error(`[content-sources] ERROR ${p}`);
+  let restored = restoreGoodSnapshot(projectRoot, c.id);
+  // The copy must have every GitHub source as sources.yaml lays them out now: a missing root would
+  // pass the check (absent files are allowed) and deploy without that source's students or courses.
+  const missing = restored ? c.sources.filter((src) => src.type === "github" && !fs.existsSync(sourceRootDir(projectRoot, c.id, src))) : [];
+  if (missing.length) {
+    console.error(`[content-sources] ERROR ${c.id}: the last good copy has no ${missing.map((m) => m.id).join(", ")} (sources.yaml changed since); it can't stand in.`);
+    restored = null;
+  }
+  const after = restored ? checkCustomerConfig(c.id) : [];
+  if (restored && !after.length) {
+    frozen.push(c.id);
+    console.error(
+      `[content-sources] ERROR ${c.id}: ${fetchProblems.length ? `${fetchProblems.length} source(s) failed` : `${configProblems.length} config file(s) have mistakes`}; ` +
+        `this customer keeps the sources of ${restored.savedAt} and everyone else deploys. Fix them in the customer's repo.`
+    );
+    continue;
+  }
+  for (const p of after) console.error(`[content-sources] ERROR ${p} (in the last good copy, too)`);
+  fatal.push(...fetchProblems, ...configProblems);
+}
+
 // Publish which commits this build used (no repository names: only a hash), for the scheduled
-// redeploy check (.github/workflows/redeploy-on-source-change.yml).
+// redeploy check (.github/workflows/redeploy-on-source-change.yml). A source that couldn't be fetched
+// is "missing", so the check keeps retrying; a source with a config mistake has its real commit, so
+// the next commit (the fix) deploys.
 fs.mkdirSync(path.dirname(path.join(projectRoot, BUILD_INFO_FILE)), { recursive: true });
 fs.writeFileSync(
   path.join(projectRoot, BUILD_INFO_FILE),
   JSON.stringify({ sources: sourcesFingerprint(cloned), builtAt: new Date().toISOString() }) + "\n"
 );
 
-if (problems.length && strict) {
-  console.error(`[content-sources] ${problems.length} source(s) failed; stopping the build.`);
+if (fatal.length) {
+  console.error(`[content-sources] ${fatal.length} problem(s) and no good copy of those sources from an earlier build; stopping the build.`);
   process.exit(1);
 }
-
-// Check each customer's admins, students, discounts and referral settings now: the site reads them at
-// request time, and one bad entry would break the admin (or checkout) on the live site. A failed
-// build leaves the last good deploy live. See lib/config-check.ts.
-const configProblems = config.customers.flatMap((c) => checkCustomerConfig(c.id));
-for (const p of configProblems) console.error(`[content-sources] ERROR ${p}`);
-if (configProblems.length) {
-  console.error(`[content-sources] ${configProblems.length} config file(s) have mistakes; stopping the build. Fix them in the users repo.`);
-  process.exit(1);
+log(`config files checked: admins, students, discounts, referrals, groups; offering salesPage links.${frozen.length ? ` Frozen at their last good sources: ${frozen.join(", ")}.` : ""}`);
+// The build succeeds, so tell the owner: a frozen customer gets no new students, enrollments or lessons.
+if (frozen.length && strict) {
+  void sendAlert({
+    title: "A customer's sources are frozen at the last good build",
+    details: { customers: frozen.join(", "), why: "a source couldn't be fetched or a config file has a mistake; see the build log" },
+  });
 }
-log("config files checked: admins, students, discounts, referrals, groups; offering salesPage links.");
