@@ -362,3 +362,19 @@ describe("household events in a GitHub source: read now, not from the deploy", (
     await assert.rejects(readHouseholdEvents("acme", S, { fetch: none, env: {} }), /not set/);
   });
 });
+
+describe("household result messages", () => {
+  it("shows only known texts for problem codes, never text from the URL", async () => {
+    const { householdProblemText, householdProblemCode, HOUSEHOLD_PROBLEMS } = await import("../lib/household");
+    const { householdResultText } = await import("../lib/admin-messages");
+    assert.equal(householdProblemText("problem:busy"), HOUSEHOLD_PROBLEMS.busy);
+    assert.equal(householdProblemText("problem:Your account is locked. Call +1 555 0100"), null);
+    assert.equal(householdProblemText("problem:toString"), null);
+    assert.equal(householdProblemText("sent"), null);
+    assert.equal(householdResultText("problem:Pay again at evil.example"), "Something went wrong; nothing was changed.");
+    assert.equal(householdResultText("problem:not-pending"), HOUSEHOLD_PROBLEMS["not-pending"]);
+    const base = { payerEmail: "payer@mail.net", email: "kid@mail.net", relation: "child", household: undefined, seats: 2, hasAccess: false, countPending: true };
+    assert.equal(householdProblemCode({ ...base, hasAccess: true }), "has-access");
+    assert.equal(householdProblemText(`problem:${householdProblemCode({ ...base, seats: 0 })}`), HOUSEHOLD_PROBLEMS["no-seats"]);
+  });
+});

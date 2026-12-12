@@ -1,12 +1,13 @@
 import { requestHouseholdMemberAction } from "@/lib/household-actions";
-import { RELATION_LABEL, RELATIONS, type Household } from "@/lib/household";
+import { householdProblemText, RELATION_LABEL, RELATIONS, type Household } from "@/lib/household";
 
 /** What happened after the form was sent (?household=…), as a message for the payer. */
 function resultMessage(result: string | undefined): { tone: "ok" | "error"; text: string } | null {
   if (!result) return null;
   if (result === "sent") return { tone: "ok", text: "Request sent. We'll review it and email them when they can sign in. It shows here in a few minutes." };
   if (result === "confirm") return { tone: "error", text: "Please confirm that you live in one household." };
-  if (result.startsWith("problem:")) return { tone: "error", text: result.slice(8).slice(0, 200) };
+  const problem = householdProblemText(result);
+  if (problem) return { tone: "error", text: problem };
   return { tone: "error", text: "Something went wrong. Please try again, or reply to your welcome email." };
 }
 

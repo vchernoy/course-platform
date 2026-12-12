@@ -9,7 +9,7 @@ import { PLATFORM_URL } from "@/lib/brand";
 import { customerOfOffering } from "@/lib/content-roots";
 import { loadEnrollmentRecords } from "@/lib/enrollment-records";
 import { readHouseholdEvents, writeHouseholdEvent } from "@/lib/enrollment-writer";
-import { foldHousehold, householdHostKey, householdProblem, householdSeats, isEmail, isHostKey, normalize, type HouseholdEvent, type Relation } from "@/lib/household";
+import { foldHousehold, householdHostKey, householdProblemCode, householdSeats, isEmail, isHostKey, normalize, type HouseholdEvent, type Relation } from "@/lib/household";
 import { payerRecord } from "@/lib/household-payer";
 import { loadOffering } from "@/lib/offerings";
 import { requestOrigin } from "@/lib/request-origin";
@@ -24,7 +24,7 @@ const doneFor =
   (offering: string, result: string): never =>
     adminBack(formData, offering, { household: result }, "household");
 
-const BUSY = "problem:This household changed just now. Please reload the page and try again.";
+const BUSY = "problem:busy";
 
 /**
  * The household of one payment as stored right now (not as of the last deploy), so seat limits hold
@@ -69,7 +69,7 @@ export async function requestHouseholdMemberAction(formData: FormData): Promise<
     console.error(`[household] ${offering}: could not read the household: ${e instanceof Error ? e.message : "error"}`);
     back(offering, "error");
   }
-  const problem = householdProblem({
+  const problem = householdProblemCode({
     payerEmail,
     email,
     relation,
@@ -121,14 +121,14 @@ export async function decideHouseholdAction(formData: FormData): Promise<void> {
   let hostKey = false;
   if (kind === "add-host") {
     const host = normalize(String(formData.get("host") ?? ""));
-    if (!isEmail(host)) done(offering, "problem:Enter the student's email.");
+    if (!isEmail(host)) done(offering, "problem:host-email");
     const paid = payerRecord(records, offering, host);
     if (paid) {
       session = paid.stripeSession;
     } else {
       const own = loadStudentsForCustomer(customer, { household: false });
       if (!studentAllowsOffering(own, host, offering)) {
-        done(offering, `problem:${emailHasOfferingAccess(host, offering) ? "That student is someone's household member; add people to the main student instead." : "That student has no access to this course (changes from the last 15 minutes may not show yet)."}`);
+        done(offering, emailHasOfferingAccess(host, offering) ? "problem:host-is-member" : "problem:host-no-access");
       }
       session = householdHostKey(offering, host);
     }
@@ -145,13 +145,13 @@ export async function decideHouseholdAction(formData: FormData): Promise<void> {
     hostKey = true;
     // The host's email: from the stored household, or from the form for its first member.
     hostEmail = live.household?.host ?? normalize(String(formData.get("host") ?? ""));
-    if (!isEmail(hostEmail) || householdHostKey(offering, hostEmail) !== session) done(offering, "problem:That household wasn't found.");
+    if (!isEmail(hostEmail) || householdHostKey(offering, hostEmail) !== session) done(offering, "problem:host-not-found");
     const own = loadStudentsForCustomer(customer, { household: false });
-    if (kind === "add" && !studentAllowsOffering(own, hostEmail, offering)) done(offering, "problem:That student has no access to this course now.");
+    if (kind === "add" && !studentAllowsOffering(own, hostEmail, offering)) done(offering, "problem:host-lost-access");
     hostUntil = studentAccessUntil(own, hostEmail, offering) ?? undefined;
   } else {
     const record = records.find((r) => r.stripeSession === session && r.offering === offering);
-    if (!record) done(offering, "problem:That payment isn't active (refunded or not found).");
+    if (!record) done(offering, "problem:payment-inactive");
     hostEmail = record.email;
     hostUntil = record.until;
     hostName = record.name ?? "";
@@ -164,22 +164,22 @@ export async function decideHouseholdAction(formData: FormData): Promise<void> {
   let eventKind: HouseholdEvent["kind"];
   if (kind === "approve" || kind === "add") {
     relation = (kind === "approve" ? pending?.relation : String(formData.get("relation") ?? "")) as Relation;
-    if (kind === "approve" && !pending) done(offering, "problem:That request isn't pending any more.");
+    if (kind === "approve" && !pending) done(offering, "problem:not-pending");
     let seats: number;
     try {
       seats = householdSeats(loadOffering(offering));
     } catch {
       done(offering, "error");
     }
-    const problem = householdProblem({ payerEmail: hostEmail, email, relation, household, seats, hasAccess: emailHasOfferingAccess(email, offering), countPending: false });
+    const problem = householdProblemCode({ payerEmail: hostEmail, email, relation, household, seats, hasAccess: emailHasOfferingAccess(email, offering), countPending: false });
     if (problem) done(offering, `problem:${problem}`);
     eventKind = "approve";
   } else if (kind === "decline") {
-    if (!pending) done(offering, "problem:That request isn't pending any more.");
+    if (!pending) done(offering, "problem:not-pending");
     relation = pending.relation;
     eventKind = "decline";
   } else if (kind === "remove") {
-    if (!member) done(offering, "problem:That person isn't a household member.");
+    if (!member) done(offering, "problem:not-member");
     relation = member.relation;
     eventKind = "remove";
   } else {

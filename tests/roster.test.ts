@@ -237,7 +237,8 @@ describe("Students table actions: where forms go back to, results, mailing CSV",
   it("result messages", () => {
     assert.match(studentsResultText({ access: "done-grant", welcome: "sent" })!, /^Access given\..* Welcome email sent\.$/);
     assert.equal(studentsResultText({ access: "welcome-sent" }), "Welcome email sent again.");
-    assert.equal(studentsResultText({ household: "problem:That student has no access to this course now." }), "That student has no access to this course now.");
+    assert.equal(studentsResultText({ household: "problem:host-lost-access" }), "That student has no access to this course now.");
+    assert.equal(studentsResultText({ household: "problem:That student has no access to this course now." }), "Something went wrong; nothing was changed.");
     assert.match(studentsResultText({ discount: "created" })!, /^Saved\./);
     assert.equal(studentsResultText({ access: "made-up" }), null);
     assert.equal(studentsResultText({}), null);
