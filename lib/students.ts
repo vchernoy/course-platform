@@ -422,6 +422,26 @@ export function studentRecordingGrants(config: StudentsConfig, email: string, of
   return ownGrants(row.recordings, offeringSlug);
 }
 
+/**
+ * The access a move from `from` to `to` gives `to` (lib/access-actions.ts): the more generous of the
+ * two. No end date beats any date, otherwise the later date; the recordings grants of both (each
+ * opens its own window, so keeping both never shortens one). A target without access gets the old
+ * email's access as it is. Pure.
+ */
+export function movedAccess(config: StudentsConfig, from: string, to: string, offeringSlug: string): { until: string | null; recordings: RecordingGrant[] } {
+  const fromUntil = studentAccessUntil(config, from, offeringSlug);
+  const recordings = studentRecordingGrants(config, from, offeringSlug);
+  if (!studentAllowsOffering(config, to, offeringSlug, "0000-00-00")) return { until: fromUntil, recordings };
+  const toUntil = studentAccessUntil(config, to, offeringSlug);
+  const until = fromUntil === null || toUntil === null ? null : fromUntil > toUntil ? fromUntil : toUntil;
+  const seen = new Set<string>();
+  const merged = [...recordings, ...studentRecordingGrants(config, to, offeringSlug)].filter((g) => {
+    const k = `${g.joined ?? ""}|${g.recordingsUntil ?? ""}`;
+    return seen.has(k) ? false : (seen.add(k), true);
+  });
+  return { until, recordings: merged };
+}
+
 /** The grants stored for a slug (own keys only), or one plain grant when none are. */
 function ownGrants(recordings: Record<string, RecordingGrant[]> | undefined, slug: string): RecordingGrant[] {
   return recordings && Object.hasOwn(recordings, slug) ? recordings[slug]! : [{}];

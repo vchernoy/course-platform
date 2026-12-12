@@ -14,7 +14,7 @@ import { enrollmentsWritable, writeAccessChange } from "@/lib/enrollment-writer"
 import { loadOffering } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
 import { cancelZoomForRefund, recordZoomClosure } from "@/lib/zoom-join";
-import { loadStudentsForCustomer, normalizeEmail, studentAccessUntil, studentAllowsOffering, studentRecordingGrants } from "@/lib/students";
+import { loadStudentsForCustomer, movedAccess, normalizeEmail, studentAccessUntil, studentAllowsOffering, studentRecordingGrants } from "@/lib/students";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -60,9 +60,12 @@ export async function changeAccessAction(formData: FormData): Promise<void> {
     if (!EMAIL_RE.test(to)) back(slug, "to");
     if (to === email) back(slug, "same");
     if (!has) back(slug, "no-access");
-    const keep = studentAccessUntil(students, email, slug);
+    // A grant overrides the target's older ways in, so it carries the more generous of the two
+    // accesses: moving onto an email that already has access never shortens it.
+    const moved = movedAccess(students, email, to, slug);
+    const movedRecordings = moved.recordings.slice(0, 20);
     // The new email first: if the second write fails, both have access rather than neither.
-    changes.push({ ...base, id: newAccessChangeId(), email: to, action: "grant", ...(keep ? { until: keep } : {}), ...(recordings.length ? { recordings } : {}), reason: "moved-to" });
+    changes.push({ ...base, id: newAccessChangeId(), email: to, action: "grant", ...(moved.until ? { until: moved.until } : {}), ...(movedRecordings.length ? { recordings: movedRecordings } : {}), reason: "moved-to" });
     changes.push({ ...base, id: newAccessChangeId(), email, action: "end", reason: "moved-from" });
   } else {
     back(slug, "error");
