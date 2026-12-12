@@ -16,10 +16,11 @@ describe("ActiveMD rendering on the server", () => {
     assert.ok(a.ok && b.ok && a.html !== b.html);
   });
 
-  it("errors are cached too, and the size limit is checked before the cache", () => {
+  it("errors are cached too; results are frozen; an oversized source is refused", () => {
     const bad = renderActiveSource("```calc\nx = \n```\n");
     assert.equal(bad.ok, false);
     assert.equal(renderActiveSource("```calc\nx = \n```\n"), bad);
+    assert.ok(Object.isFrozen(bad) && Object.isFrozen(bad.messages));
     assert.equal(renderActiveSource("x".repeat(128 * 1024 + 1)).ok, false);
   });
 

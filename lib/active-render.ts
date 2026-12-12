@@ -38,8 +38,12 @@ export function renderActiveSource(source: string): ActiveRenderResult {
     cache.set(key, hit);
     return hit.result;
   }
+  // Shared by every later view: frozen, so no caller can change it for the others.
   const result = renderUncached(source);
-  const bytes = result.ok ? result.html.length * 2 : 1024;
+  Object.freeze(result.messages);
+  Object.freeze(result);
+  // What the entry holds: the HTML or the error text, and the messages (a broken document can have thousands).
+  const bytes = 2 * ((result.ok ? result.html.length : result.error.length) + JSON.stringify(result.messages).length) + 256;
   cache.set(key, { result, bytes });
   cachedBytes += bytes;
   for (const [k, v] of cache) {
