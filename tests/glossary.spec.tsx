@@ -164,6 +164,14 @@ describe("glossary terms marked automatically", () => {
     expect(html).toContain('<td><mark data-of="asset-backed security">ABS</mark></td>');
   });
 
+  it("a plural that stands for another term is marked as before, also once every other term is", () => {
+    const g = validateGlossaryContent({ terms: [{ en: "security", ru: "ценная бумага" }, { en: "securities", ru: "ценные бумаги", auto: false }] });
+    const tree = { type: "root", children: [{ type: "paragraph", children: [{ type: "text", value: "A security. Two securities." }] }] };
+    remarkGlossaryTerms(g)()(tree as never);
+    const marked = (tree.children[0]!.children as { type: string; attributes?: { value: string }[] }[]).filter((n) => n.type === "mdxJsxTextElement");
+    expect(marked.map((n) => n.attributes![0]!.value)).toEqual(["security", "securities"]);
+  });
+
   it("a large glossary on a long lesson stays fast; names not starting with a letter are found too", () => {
     const big = validateGlossaryContent({
       terms: [

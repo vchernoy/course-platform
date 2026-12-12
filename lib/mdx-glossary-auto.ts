@@ -57,8 +57,6 @@ type Matcher = {
   /** Names that don't start with a letter or digit (rare), as one alternation. */
   other: RegExp | null;
   caseSensitive: Set<string>;
-  /** Terms that can be marked automatically, by `en`. */
-  autoTerms: Set<string>;
 };
 
 const firstWordKey = (s: string): string | null => s.match(/^[\p{L}\p{N}]+/u)?.[0].toLowerCase() ?? null;
@@ -97,7 +95,6 @@ function matcherFor(glossary: Glossary): Matcher | null {
     byFirstWord,
     other: other.length ? new RegExp(`${BEFORE}(?:${other.join("|")})${AFTER}`, "giu") : null,
     caseSensitive: new Set(sorted.filter(isAbbreviation)),
-    autoTerms: new Set(auto.map((t) => t.en)),
   };
 }
 
@@ -276,8 +273,9 @@ export function remarkGlossaryTerms(glossary: Glossary) {
       node.children = out;
     };
 
-    // Once every term that can be marked is, the rest of the page is left as it is.
-    let unmarked = [...matcher.autoTerms].filter((en) => !used.has(en)).length;
+    // Once every term is marked, the rest of the page is left as it is. Every term counts, not only
+    // the automatic ones: a plural of an automatic name can stand for another term ("securities").
+    let unmarked = glossary.terms.filter((t) => !used.has(t.en)).length;
     const splitText = (value: string): Node[] => {
       if (!unmarked) return [{ type: "text", value }];
       const parts: Node[] = [];
@@ -286,7 +284,7 @@ export function remarkGlossaryTerms(glossary: Glossary) {
         const term = termOf(glossary, matcher, m.text);
         if (!term || used.has(term.en)) continue;
         used.add(term.en);
-        if (matcher.autoTerms.has(term.en)) unmarked--;
+        unmarked--;
         if (m.index > last) parts.push({ type: "text", value: value.slice(last, m.index) });
         parts.push(termElement(term, m.text));
         last = m.index + m.text.length;
