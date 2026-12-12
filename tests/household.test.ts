@@ -6,13 +6,13 @@ import path from "node:path";
 import { readHouseholdEvents, writeEnrollmentRecord, writeHouseholdEvent, writeRefundRecord } from "../lib/enrollment-writer";
 import { emailAccessUntil, emailHasOfferingAccess, loadStudentsForCustomer } from "../lib/students";
 import { kitSyncPlan } from "../lib/kit-sync";
-import { hasHouseholdAccess, householdAccessRows, type EnrollmentRecord, type RefundRecord } from "../lib/enrollment-records";
+import { hasHouseholdAccess, householdAccessRows, loadHouseholds, type EnrollmentRecord, type RefundRecord } from "../lib/enrollment-records";
 import { enrollmentReport, paidRowsCsv } from "../lib/enrollments-report";
 import { foldHousehold, householdHostKey, isHostKey, householdEventPath, householdEventSeq, householdProblem, householdSeats, serializeHouseholdEvent, validateHouseholdEvent, type HouseholdEvent } from "../lib/household";
 import { payerRecord } from "../lib/household-payer";
 import { hostedHouseholdsOf } from "../lib/household-hosted";
-import { hasHostedHouseholdAccess, hostedHouseholdRows } from "../lib/students";
-import { newAccessChangeId } from "../lib/access-changes";
+import { hasHostedHouseholdAccess, householdAccessFlips, hostedHouseholdRows, studentsAfterAccessChanges } from "../lib/students";
+import { newAccessChangeId, type AccessChange } from "../lib/access-changes";
 import { writeAccessChange } from "../lib/enrollment-writer";
 import { refundBlocks } from "../lib/zoom-join";
 import { validateOfferingContent } from "../lib/offerings";
@@ -251,6 +251,21 @@ describe("household events in a folder source: live state, serialized writes, ac
     await change({ action: "grant", reason: "extended", at: "2027-04-03T10:00:00.000Z" });
     assert.equal(emailHasOfferingAccess("payer@mail.net", "c"), true);
     assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), true);
+  });
+
+  it("Zoom: an owner's close lists the household members it ends, and a grant back the ones it reopens", async () => {
+    await writeEnrollmentRecord("acme", { email: "payer@mail.net", offering: "c", until: "2099-01-01", paidAt: "2027-03-01T10:00:00.000Z", stripeSession: S, source: "stripe" });
+    assert.equal(await writeHouseholdEvent("acme", ev({ kind: "approve", by: "o@x.com" }), 1), "created");
+    const end = { id: newAccessChangeId(), offering: "c", email: "payer@mail.net", by: "o@x.com", source: "platform" as const, action: "end" as const, reason: "closed" as const, at: "2027-04-02T10:00:00.000Z" };
+    const flips = (pending: AccessChange[]) =>
+      householdAccessFlips(loadStudentsForCustomer("acme"), studentsAfterAccessChanges("acme", pending), loadHouseholds("acme"), "c", pending.map((c) => c.email));
+    assert.deepEqual(flips([end]), { ended: ["pat@mail.net"], reopened: [] });
+    // A move keeps the household's place: nobody's link stops.
+    assert.deepEqual(flips([{ ...end, reason: "moved-from" }, { ...end, id: newAccessChangeId(), email: "new@mail.net", action: "grant", reason: "moved-to" }]), { ended: [], reopened: [] });
+    // Closing the member themselves is the caller's own change, not a household flip.
+    assert.deepEqual(flips([{ ...end, email: "pat@mail.net" }]), { ended: [], reopened: [] });
+    await writeAccessChange("acme", end);
+    assert.deepEqual(flips([{ ...end, id: newAccessChangeId(), action: "grant", reason: "extended", at: "2027-04-03T10:00:00.000Z" }]), { ended: [], reopened: ["pat@mail.net"] });
   });
 
   it("after a move the household follows the new email: closing it ends their places, a grant reopens", async () => {
