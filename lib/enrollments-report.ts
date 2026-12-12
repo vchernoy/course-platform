@@ -1,6 +1,7 @@
 import type { EnrollmentRecord, RefundRecord } from "@/lib/enrollment-records";
 import type { StudentsConfig } from "@/lib/students";
 import { RELATIONS, type Household, type HouseholdMember, type HouseholdRequest, type Relation } from "@/lib/household";
+import { defuseCsvFormula } from "@/lib/csv-cell";
 
 export type EnrollmentStatus = "active" | "expired" | "refunded";
 
@@ -189,7 +190,7 @@ export function paidRowsCsv(rows: readonly PaidRow[], hosted: readonly HostedHou
   const q = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const money = (m?: number) => (m === undefined ? "" : (m / 100).toFixed(2));
   // A leading = + - @ would make a spreadsheet run the cell as a formula.
-  const safe = (v: string) => (/^[=+\-@\t\r]/.test(v) ? `'${v}` : v);
+  const safe = defuseCsvFormula;
   const line = (cells: string[]) => cells.map((v) => q(safe(v))).join(",");
   const out = [head.join(",")];
   for (const r of rows) {

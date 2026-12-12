@@ -1,4 +1,5 @@
 import type { RosterRow, RosterStatus, RosterVia } from "@/lib/roster";
+import { defuseCsvFormula } from "@/lib/csv-cell";
 
 /**
  * Filters of the admin's Students table (#167), kept in the URL query so a view can be shared:
@@ -78,7 +79,7 @@ export function filterRoster(rows: readonly RosterRow[], f: RosterFilters): Rost
 /** The filtered rows as CSV for a spreadsheet; every field quoted, formula-looking cells defused. */
 export function rosterCsv(rows: readonly RosterRow[]): string {
   const head = ["email", "name", "course", "how", "status", "access_until", "paid", "currency", "times_paid", "refunds", "discounts", "codes", "household_of", "relation", "household_members", "added", "added_by", "past_purchases", "unsubscribed"];
-  const q = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`;
+  const q = (v: string) => `"${defuseCsvFormula(v).replace(/"/g, '""')}"`;
   const out = [head.join(",")];
   for (const r of rows) {
     out.push(
@@ -116,7 +117,7 @@ export function rosterCsv(rows: readonly RosterRow[]): string {
  * `skipped` says how many.
  */
 export function mailingCsv(rows: readonly RosterRow[], unsubscribed: ReadonlySet<string> = new Set()): { csv: string; count: number; skipped: number } {
-  const q = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`;
+  const q = (v: string) => `"${defuseCsvFormula(v).replace(/"/g, '""')}"`;
   // Unsubscribed on any of their rows: the selected ones, or others the caller knows about (their past-XL row).
   const off = new Set(rows.filter((r) => r.unsubscribed || unsubscribed.has(r.email)).map((r) => r.email));
   const seen = new Map<string, string>();
