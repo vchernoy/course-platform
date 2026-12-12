@@ -21,6 +21,7 @@ import { accountEmails } from "@/lib/verified-email";
 import { welcomeCreditEnrollment } from "@/lib/credit-welcome";
 import { recordZoomPayment } from "@/lib/zoom-join";
 import { loadReferralSettings, referralDiscountRule, referrerForPurchase, syncReferralProfile } from "@/lib/referral-profile";
+import { codeTriesBlocked, noteFailedCodes } from "@/lib/code-throttle";
 
 /**
  * "Pay & enroll" (a form POST from /p/<slug>): creates a Stripe Checkout Session for the signed-in
@@ -94,8 +95,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const referral = referredBy ? referralDiscountRule(loadReferralSettings(customer), offeringSlug) : null;
     const now = Date.now();
     const quoteFor = (excluded: ReadonlySet<string>) => quoteForBuyer(offeringSlug, offering, email, codes, now, referral ? [referral] : [], excluded);
-    // Codes first: a mistyped code sends the buyer back without holding their credit.
-    if (quoteFor(new Set())?.invalidCodes.length) return back("code");
+    // Codes first: a mistyped code sends the buyer back without holding their credit. Too many codes
+    // that didn't work in the last hour: not checked at all (lib/code-throttle.ts).
+    if (codes.length && (await codeTriesBlocked(userId))) return back("code-limit");
+    const failedCodes = quoteFor(new Set())?.invalidCodes.length ?? 0;
+    if (failedCodes) {
+      await noteFailedCodes(userId, failedCodes);
+      return back("code");
+    }
     const reserve = creditReserver();
     const held = await quoteWithFreeCredit(quoteFor, isCreditId, async (id) => !reserve || (await reserve(id, `${userId}|${offeringSlug}`)));
     if (held.heldElsewhere) return back("credit-used");

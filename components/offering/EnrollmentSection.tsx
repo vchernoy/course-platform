@@ -13,6 +13,8 @@ export type ViewerPrice = {
   /** Codes that applied, carried to checkout. */
   codes: string[];
   invalidCodes: string[];
+  /** Too many codes that didn't work in the last hour: the codes entered weren't checked. */
+  codeLimit?: boolean;
   /** A credit covers the whole price: enrolling needs no payment. */
   free?: boolean;
 };
@@ -43,6 +45,7 @@ const PROBLEMS: Record<string, string> = {
   "no-email": "Your account has no verified email address. Add one in your profile, then try again.",
   preview: "You're previewing as a visitor, so payments are turned off. Switch back to the editor view to pay for real.",
   code: "That discount code isn't valid for your account or this class. Please check it and try again.",
+  "code-limit": "Too many discount codes that didn't work. Please try again in an hour.",
   "credit-used": "That credit has already been used. If you think this is a mistake, contact us.",
   "already-paid": "You've already paid for this class. Your access opens within about 15 minutes; if it doesn't, contact us.",
 };
@@ -151,9 +154,9 @@ export function EnrollmentSection({
               </ul>
             </div>
           ) : null}
-          {price?.invalidCodes.length ? (
+          {price?.codeLimit || price?.invalidCodes.length ? (
             <p role="alert" className="text-sm text-amber-900">
-              {PROBLEMS.code}
+              {price.codeLimit ? PROBLEMS["code-limit"] : PROBLEMS.code}
             </p>
           ) : null}
           <form method="get" action={`/p/${offeringSlug}`} className="flex max-w-sm gap-2" aria-label="Discount code">
