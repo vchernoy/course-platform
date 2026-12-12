@@ -253,6 +253,26 @@ describe("household events in a folder source: live state, serialized writes, ac
     assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), true);
   });
 
+  it("after a move the household follows the new email: closing it ends their places, a grant reopens", async () => {
+    await writeEnrollmentRecord("acme", { email: "payer@mail.net", offering: "c", until: "2099-01-01", paidAt: "2027-03-01T10:00:00.000Z", stripeSession: S, source: "stripe" });
+    assert.equal(await writeHouseholdEvent("acme", ev({ kind: "approve", by: "o@x.com" }), 1), "created");
+    const change = (over: { action: "grant" | "end"; reason: "closed" | "moved-from" | "moved-to" | "extended"; at: string; email: string }) =>
+      writeAccessChange("acme", { id: newAccessChangeId(), offering: "c", by: "o@x.com", source: "platform", ...over });
+    // "Move to another email" writes both changes at the same time by the same owner.
+    const moved = "2027-04-01T10:00:00.000Z";
+    await change({ action: "grant", reason: "moved-to", at: moved, email: "new@mail.net" });
+    await change({ action: "end", reason: "moved-from", at: moved, email: "payer@mail.net" });
+    assert.equal(emailHasOfferingAccess("new@mail.net", "c"), true);
+    assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), true);
+    // Closing the new email's access ends the household's places too.
+    await change({ action: "end", reason: "closed", at: "2027-04-02T10:00:00.000Z", email: "new@mail.net" });
+    assert.equal(emailHasOfferingAccess("new@mail.net", "c"), false);
+    assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), false);
+    // Given back to the new email: the household is back.
+    await change({ action: "grant", reason: "extended", at: "2027-04-03T10:00:00.000Z", email: "new@mail.net" });
+    assert.equal(emailHasOfferingAccess("pat@mail.net", "c"), true);
+  });
+
   it("a payment made after Close access covers its household", async () => {
     await writeAccessChange("acme", { id: newAccessChangeId(), offering: "c", email: "payer@mail.net", action: "end", reason: "closed", at: "2027-02-01T10:00:00.000Z", by: "o@x.com", source: "platform" });
     await writeEnrollmentRecord("acme", { email: "payer@mail.net", offering: "c", until: "2099-01-01", paidAt: "2027-03-01T10:00:00.000Z", stripeSession: S, source: "stripe" });

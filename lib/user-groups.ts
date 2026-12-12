@@ -1,5 +1,5 @@
 import yaml from "yaml";
-import { latestAccessChanges, payerAccessEnded, type AccessChange } from "@/lib/access-changes";
+import { accessMoves, latestAccessChanges, paymentHolder, type AccessChange } from "@/lib/access-changes";
 import { customerConfigFiles, readContentFile } from "@/lib/content-roots";
 import { isIsoCalendarDate } from "@/lib/dates";
 import { loadAccessChanges, loadEnrollmentRecords, loadHouseholds, type EnrollmentRecord } from "@/lib/enrollment-records";
@@ -85,8 +85,9 @@ export type GroupMember = { email: string; via: "email" | "paid" | "household" |
  * Every member of a group and why (for the admin page). `records`: paid, non-refunded enrollment
  * records; `manual`: hand-written students.yaml rows (only `alumni: true` rows count); `households`:
  * members a payment covers (#96), who count for `paidFor` like the payer, and lose it with a refund.
- * `latest` (lib/access-changes.ts): a payer whose access an owner closed is no longer a `paid` member,
- * nor are their household members (a move to another email keeps both, as the purchase moved).
+ * `latest` and `moves` (lib/access-changes.ts paymentHolder): a payment counts for whoever holds it
+ * now. After "Move to another email" that is the new email, not the old one; after Close access on
+ * the holder nobody is a `paid` member through it, nor are the household members it covers.
  */
 export function groupMembers(
   group: UserGroup,
@@ -94,16 +95,20 @@ export function groupMembers(
   manual: readonly StudentEntry[],
   today: string = todayUtc(),
   households: ReadonlyMap<string, Household> = new Map(),
-  latest: ReadonlyMap<string, AccessChange> = new Map()
+  latest: ReadonlyMap<string, AccessChange> = new Map(),
+  moves: ReadonlyMap<string, string> = new Map()
 ): GroupMember[] {
   if (group.until && group.until < today) return [];
   const paidFor = new Set(group.paidFor);
   const out: GroupMember[] = [];
   for (const e of group.emails) if (!e.until || e.until >= today) out.push({ email: e.email, via: "email", ...(e.until ? { until: e.until } : {}) });
-  for (const r of records) if (paidFor.has(r.offering) && !payerAccessEnded(r, latest)) out.push({ email: normalizeEmail(r.email), via: "paid", offering: r.offering, stripeSession: r.stripeSession });
+  for (const r of records) {
+    const holder = paidFor.has(r.offering) ? paymentHolder(r, latest, moves) : undefined;
+    if (holder) out.push({ email: normalizeEmail(holder), via: "paid", offering: r.offering, stripeSession: r.stripeSession });
+  }
   for (const r of records) {
     const h = households.get(r.stripeSession);
-    if (!paidFor.has(r.offering) || !h || h.offering !== r.offering || payerAccessEnded(r, latest)) continue;
+    if (!paidFor.has(r.offering) || !h || h.offering !== r.offering || !paymentHolder(r, latest, moves)) continue;
     for (const m of h.members) out.push({ email: normalizeEmail(m.email), via: "household", offering: r.offering, stripeSession: r.stripeSession });
   }
   for (const s of manual) {
@@ -121,11 +126,12 @@ export function groupsOf(
   manual: readonly StudentEntry[],
   today: string = todayUtc(),
   households: ReadonlyMap<string, Household> = new Map(),
-  latest: ReadonlyMap<string, AccessChange> = new Map()
+  latest: ReadonlyMap<string, AccessChange> = new Map(),
+  moves: ReadonlyMap<string, string> = new Map()
 ): Set<string> {
   const e = normalizeEmail(email);
   const out = new Set<string>();
-  for (const g of Object.values(groups)) if (groupMembers(g, records, manual, today, households, latest).some((m) => m.email === e)) out.add(g.id);
+  for (const g of Object.values(groups)) if (groupMembers(g, records, manual, today, households, latest, moves).some((m) => m.email === e)) out.add(g.id);
   return out;
 }
 
@@ -138,5 +144,6 @@ export function manualStudentRows(customer: string): StudentEntry[] {
 export function emailGroups(customer: string, email: string): Set<string> {
   const groups = loadGroupsForCustomer(customer);
   if (!Object.keys(groups).length) return new Set();
-  return groupsOf(email, groups, loadEnrollmentRecords(customer), manualStudentRows(customer), todayUtc(), loadHouseholds(customer), latestAccessChanges(loadAccessChanges(customer)));
+  const changes = loadAccessChanges(customer);
+  return groupsOf(email, groups, loadEnrollmentRecords(customer), manualStudentRows(customer), todayUtc(), loadHouseholds(customer), latestAccessChanges(changes), accessMoves(changes));
 }

@@ -3,7 +3,7 @@ import { cache } from "react";
 import yaml from "yaml";
 import { customerConfigFiles, customerOfOffering, readContentFile } from "@/lib/content-roots";
 import { householdAccessRows, loadAccessChanges, loadCreditEnrollments, loadEnrollmentRecords, loadHouseholds, type EnrollmentRecord } from "@/lib/enrollment-records";
-import { grantRows, latestAccessChanges, payerAccessEnded, withoutOverridden } from "@/lib/access-changes";
+import { accessMoves, grantRows, latestAccessChanges, payerAccessEnded, withoutOverridden } from "@/lib/access-changes";
 import type { CreditEnrollment } from "@/lib/credits";
 import type { Household } from "@/lib/household";
 import { isIsoCalendarDate } from "./dates";
@@ -321,7 +321,8 @@ export function loadStudentsForCustomer(customer: string, opts: { household?: bo
 const studentsForCustomer = cache((customer: string, withHousehold: boolean): StudentsConfig => {
   const records = loadEnrollmentRecords(customer);
   // Owners' access changes (lib/access-changes.ts) override every way in that started before them.
-  const latest = latestAccessChanges(loadAccessChanges(customer));
+  const changes = loadAccessChanges(customer);
+  const latest = latestAccessChanges(changes);
   const credits = loadCreditEnrollments(customer);
   // Everyone's own access: no household places. Hosts of a household not tied to a payment are
   // looked up here, so a household member can't host one (no chains).
@@ -333,9 +334,11 @@ const studentsForCustomer = cache((customer: string, withHousehold: boolean): St
   ];
   if (!withHousehold) return mergeStudentsConfigs(own);
   const households = loadHouseholds(customer);
-  // A payer whose access an owner closed no longer covers a household (a move keeps it).
+  // A payment whose holder's access an owner closed no longer covers a household. A move keeps it,
+  // and the household then follows the new email: closing that one ends it too.
+  const moves = accessMoves(changes);
   const household = householdAccessRows(
-    records.filter((r) => !payerAccessEnded(r, latest)),
+    records.filter((r) => !payerAccessEnded(r, latest, moves)),
     households
   );
   const hosted = hostedHouseholdRows(mergeStudentsConfigs(own), households, todayUtc());
