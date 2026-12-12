@@ -2,7 +2,7 @@
  * Holding a credit for one checkout (lib/credits.ts), in Upstash Redis (the KV_* / UPSTASH_* env
  * of lib/referral-stats.ts). A credit used towards a paid checkout only shows as used once that
  * payment's record is deployed; until then this hold keeps the same credit off other checkouts:
- * SET NX for a day, owned by one user and course (that same checkout may be retried). Without Redis,
+ * SET NX for a day, owned by one user and course (that same checkout may be retried, which renews it). Without Redis,
  * a credit is only used when it covers the whole price (that path is write-once on its own).
  */
 import { Redis } from "@upstash/redis";
@@ -28,7 +28,10 @@ export function creditReserver(env: Record<string, string | undefined> = process
   return async (creditId, holder) => {
     const key = `ap:credit:${creditId}`;
     if ((await redis.set(key, holder, { nx: true, ex: HOLD_SECONDS })) === "OK") return true;
-    return (await redis.get<string>(key)) === holder;
+    // The same checkout again (a retry): the hold starts over, so a retry late in the day still has a
+    // full day for its payment's record to be deployed. Atomic, so another holder's hold is never touched.
+    const renewed = await redis.eval('if redis.call("GET", KEYS[1]) == ARGV[1] then redis.call("EXPIRE", KEYS[1], ARGV[2]) return 1 end return 0', [key], [holder, String(HOLD_SECONDS)]);
+    return renewed === 1;
   };
 }
 
