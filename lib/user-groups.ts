@@ -85,8 +85,8 @@ export type GroupMember = { email: string; via: "email" | "paid" | "household" |
  * Every member of a group and why (for the admin page). `records`: paid, non-refunded enrollment
  * records; `manual`: hand-written students.yaml rows (only `alumni: true` rows count); `households`:
  * members a payment covers (#96), who count for `paidFor` like the payer, and lose it with a refund.
- * `latest` (lib/access-changes.ts): a payer whose access an owner closed (or moved to another email)
- * is no longer a `paid` member; a closed payer's household members are no longer members either.
+ * `latest` (lib/access-changes.ts): a payer whose access an owner closed is no longer a `paid` member,
+ * nor are their household members (a move to another email keeps both, as the purchase moved).
  */
 export function groupMembers(
   group: UserGroup,
@@ -100,10 +100,10 @@ export function groupMembers(
   const paidFor = new Set(group.paidFor);
   const out: GroupMember[] = [];
   for (const e of group.emails) if (!e.until || e.until >= today) out.push({ email: e.email, via: "email", ...(e.until ? { until: e.until } : {}) });
-  for (const r of records) if (paidFor.has(r.offering) && !payerAccessEnded(r, latest, { moves: true })) out.push({ email: normalizeEmail(r.email), via: "paid", offering: r.offering, stripeSession: r.stripeSession });
+  for (const r of records) if (paidFor.has(r.offering) && !payerAccessEnded(r, latest)) out.push({ email: normalizeEmail(r.email), via: "paid", offering: r.offering, stripeSession: r.stripeSession });
   for (const r of records) {
     const h = households.get(r.stripeSession);
-    if (!paidFor.has(r.offering) || !h || h.offering !== r.offering || payerAccessEnded(r, latest, { moves: false })) continue;
+    if (!paidFor.has(r.offering) || !h || h.offering !== r.offering || payerAccessEnded(r, latest)) continue;
     for (const m of h.members) out.push({ email: normalizeEmail(m.email), via: "household", offering: r.offering, stripeSession: r.stripeSession });
   }
   for (const s of manual) {

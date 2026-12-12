@@ -70,7 +70,7 @@ describe("user groups (#47)", () => {
     assert.deepEqual([...groupsOf("spouse@mail.net", groups, [r], manual, today, wrong)], []);
   });
 
-  it("Close access on a payer: out of paidFor groups with their household; a move takes only the payer out", () => {
+  it("Close access on a payer: out of paidFor groups with their household; a move keeps both", () => {
     const r = rec("buyer@mail.net", "basics-2026");
     const households = new Map([
       [r.stripeSession, { stripeSession: r.stripeSession, offering: "basics-2026", members: [{ email: "spouse@mail.net", relation: "spouse" as const, approvedAt: "2026-05-02T00:00:00Z", approvedBy: "o@x.com" }], pending: [], declined: [] }],
@@ -81,7 +81,7 @@ describe("user groups (#47)", () => {
     assert.deepEqual(of("buyer@mail.net", new Map()), ["alumni"]);
     assert.deepEqual(of("buyer@mail.net", change("closed")), []);
     assert.deepEqual(of("spouse@mail.net", change("closed")), []);
-    assert.deepEqual(of("buyer@mail.net", change("moved-from")), []);
+    assert.deepEqual(of("buyer@mail.net", change("moved-from")), ["alumni"]);
     assert.deepEqual(of("spouse@mail.net", change("moved-from")), ["alumni"]);
     // A change before the payment, or a grant, doesn't take anyone out.
     assert.deepEqual(of("buyer@mail.net", change("closed", "2026-04-01T00:00:00Z")), ["alumni"]);

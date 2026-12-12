@@ -335,7 +335,7 @@ const studentsForCustomer = cache((customer: string, withHousehold: boolean): St
   const households = loadHouseholds(customer);
   // A payer whose access an owner closed no longer covers a household (a move keeps it).
   const household = householdAccessRows(
-    records.filter((r) => !payerAccessEnded(r, latest, { moves: false })),
+    records.filter((r) => !payerAccessEnded(r, latest)),
     households
   );
   const hosted = hostedHouseholdRows(mergeStudentsConfigs(own), households, todayUtc());

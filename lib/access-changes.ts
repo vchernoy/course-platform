@@ -136,19 +136,13 @@ export function accessChangeFor(latest: ReadonlyMap<string, AccessChange>, email
 }
 
 /**
- * Whether an owner ended this payer's access to the payment's offering after the payment: the
+ * Whether an owner closed this payer's access to the payment's offering after the payment: the
  * payment then no longer covers its household (#96) or counts for `paidFor` groups. A later grant
- * reopens it. `moves`: whether a move to another email counts as ended (it does for the payer's own
- * group membership; a household keeps its places, as the purchase moved, not closed).
+ * reopens it. A move to another email (`moved-from`) doesn't close it: the purchase moved.
  */
-export function payerAccessEnded(
-  record: { email: string; offering: string; paidAt: string },
-  latest: ReadonlyMap<string, AccessChange>,
-  opts: { moves: boolean }
-): boolean {
+export function payerAccessEnded(record: { email: string; offering: string; paidAt: string }, latest: ReadonlyMap<string, AccessChange>): boolean {
   const c = latest.get(key(record.email, record.offering));
-  if (!c || c.action !== "end" || record.paidAt > c.at) return false;
-  return opts.moves || c.reason !== "moved-from";
+  return !!c && c.action === "end" && c.reason !== "moved-from" && !(record.paidAt > c.at);
 }
 
 /** A student row from one source; `since` is when that way in started (none: always before any change). */
