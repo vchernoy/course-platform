@@ -6,7 +6,7 @@ import { parseSiteAccess, validateSiteContent } from "../lib/sites";
 import { validateStudentsContent } from "../lib/students";
 import { isCustomerOwnerFromConfig, validateAdminsContent } from "../lib/admins";
 import { groupMembers, groupsOf, validateGroupsContent } from "../lib/user-groups";
-import { accessMoves, latestAccessChanges, type AccessChange } from "../lib/access-changes";
+import { accessMoves, latestAccessChanges, paymentHolder, type AccessChange } from "../lib/access-changes";
 
 const groups = validateGroupsContent({
   alumni: { title: "Investing alumni", paidFor: ["basics-2026", "constructor"] },
@@ -122,6 +122,21 @@ describe("user groups (#47)", () => {
     // A move before the payment doesn't move it.
     const early: AccessChange[] = move.map((c) => ({ ...c, at: "2026-01-01T00:00:00Z" }));
     assert.deepEqual(of("buyer@mail.net", early), ["alumni"]);
+  });
+
+  it("a long chain of moves is followed to its end, including a closure there", () => {
+    const base = { offering: "basics-2026", by: "o@x.com", source: "platform" as const };
+    const at = (i: number) => new Date(Date.UTC(2026, 5, 1) + i * 3600_000).toISOString();
+    const chain: AccessChange[] = [];
+    for (let i = 0; i < 30; i++) {
+      const id = (n: number) => `access-${String(n).padStart(12, "0")}`;
+      chain.push({ ...base, id: id(2 * i), email: `m${i + 1}@mail.net`, action: "grant", at: at(i), reason: "moved-to" });
+      chain.push({ ...base, id: id(2 * i + 1), email: i === 0 ? "buyer@mail.net" : `m${i}@mail.net`, action: "end", at: at(i), reason: "moved-from" });
+    }
+    const r = rec("buyer@mail.net", "basics-2026");
+    assert.equal(paymentHolder(r, latestAccessChanges(chain), accessMoves(chain)), "m30@mail.net");
+    const closed = [...chain, { ...base, id: "access-zzzzzzzzzzzz", email: "m30@mail.net", action: "end" as const, at: at(40), reason: "closed" as const }];
+    assert.equal(paymentHolder(r, latestAccessChanges(closed), accessMoves(closed)), undefined);
   });
 
   it("accessMoves pairs a move's two changes; an ambiguous pair is left out", () => {

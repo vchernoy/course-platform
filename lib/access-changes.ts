@@ -162,8 +162,6 @@ export function accessMoves(changes: readonly AccessChange[]): Map<string, Acces
   return out;
 }
 
-const MAX_MOVES = 20;
-
 /**
  * Who holds this payment now, for its household (#96) and `paidFor` groups: the payer, or the email
  * their access was moved to after the payment (followed through later moves; a later grant to an
@@ -178,7 +176,11 @@ export function paymentHolder(
 ): string | undefined {
   let email = record.email.trim().toLowerCase();
   let since = record.paidAt;
-  for (let i = 0; i <= MAX_MOVES; i++) {
+  // Each step takes a move strictly later than the one before, so the walk ends within the number of
+  // moves on record (no cycles); the bound is only a guard, and past it nobody holds the payment.
+  let steps = 0;
+  for (const list of moves.values()) steps += list.length;
+  for (let i = 0; i <= steps; i++) {
     const move = moves.get(key(email, record.offering))?.find((m) => m.at > since);
     if (move) {
       email = move.to;
@@ -190,7 +192,7 @@ export function paymentHolder(
     // A move this function couldn't pair (older data): the payment stays with the old email.
     return c.reason === "moved-from" ? email : undefined;
   }
-  return email;
+  return undefined;
 }
 
 /** Whether an owner closed access for whoever holds this payment now (see paymentHolder). */
