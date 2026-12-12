@@ -99,6 +99,57 @@ describe("ActiveDocument", () => {
       expect(html).toContain('16.5');
     }
   });
+  it("renders ActiveMD 0.23.0 arrays, a generated table and generated stacked columns inside lesson MDX", async () => {
+    const active = [
+      '```calc',
+      'input start = 1000 in 0..100000',
+      'input add = 100 in 0..10000',
+      'input years = 3 in 1..30',
+      'steps = for x in range(1, 4) do x * 10',
+      'fn bonus(b) if b > 1000 then 50 else 0',
+      'fn year(prev) { prev with { year: prev.year + 1, balance: prev.balance + add + bonus(prev.balance), paid: prev.paid + add } }',
+      'y0 = { year: 0, balance: start, paid: start }',
+      '```',
+      '',
+      ':edit[Years]{input=years} :value[sum(steps)]{format=int} :value[len(steps)]{format=int} :value[max([3, 9, 4])]{format=int}',
+      '',
+      ':::table[Savings by year]{from=y0 next="year(row)" until="row.year >= years" limit=31 format=int}',
+      '::col[Year]{value=row.year}',
+      '::col[Balance]{value=row.balance}',
+      '::col[Paid in]{value=row.paid}',
+      ':::',
+      '',
+      ':::bars[Savings by year]{direction=up from=y0 next="year(row)" until="row.year >= years" limit=31 format=int}',
+      '::bar[Year {{row.year}}]',
+      '::segment[Paid in]{value=row.paid color=1}',
+      '::segment[Bonus]{value="row.balance - row.paid" color=3}',
+      ':::',
+    ].join('\n');
+    for (const compile of [compileLessonMdxContent, compileLessonMdxContentForHtmlPreview]) {
+      const html = renderToStaticMarkup(await compile({ offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + active + '\n````', videos: {}, resources: {} }));
+      expect(html).not.toContain('role="alert"');
+      expect(html).not.toContain('active-error');
+      // Arrays: steps = [10, 20, 30, 40].
+      expect(html).toContain('data-active-value="sum(steps)" data-active-format="int" aria-live="polite">100</output>');
+      expect(html).toContain('data-active-value="len(steps)" data-active-format="int" aria-live="polite">4</output>');
+      expect(html).toContain('aria-live="polite">9</output>');
+      // The generated table: its generator and cells reach the runtime, years 0 to 3 are rendered.
+      expect(html).toContain('data-active-row-from="y0" data-active-row-next="year(row)" data-active-row-until="row.year >= years" data-active-row-limit="31"');
+      expect(html).toContain('<div class="active-table-scroll" role="region" tabindex="0" aria-label="Savings by year"><table><caption class="active-chart-title">Savings by year</caption>');
+      expect(html).toContain('<th scope="col" data-active-cell="row.balance">Balance</th>');
+      expect(html).toContain('<tr><th scope="row">3</th><td>1,400</td><td>1,300</td></tr>');
+      expect(html.match(/<th scope="row">/g)).toHaveLength(4);
+      // Generated stacked columns: one column per row, two segments each.
+      expect(html).toContain('class="active-chart active-bars active-bars-stacked active-bars-up"');
+      expect(html).toContain('data-active-row-label="[&#x22;Year &#x22;,{&#x22;expression&#x22;:&#x22;row.year&#x22;}]"');
+      expect(html).toContain('data-active-bar-values="1000,0;1100,0;1200,50;1300,100"');
+      // Two segments per column for the screen-reader text; the zero bonus of years 0 and 1 draws nothing.
+      expect(html.match(/<span class="active-bar-part"/g)).toHaveLength(8);
+      expect(html.match(/<rect class="active-chart-bar active-chart-segment/g)).toHaveLength(6);
+      expect(html).toContain('<span class="active-chart-label">Year 3<span class="active-visually-hidden">: </span></span>');
+      expect(html).toContain('<span class="active-chart-share">1,400</span>');
+    }
+  });
   it("sanitizes inline source and reports failures without enabling MDX JavaScript", async () => {
     const compile = async (body: string) => renderToStaticMarkup(await compileLessonMdxContentForHtmlPreview({
       offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + body + '\n````', videos: {}, resources: {},

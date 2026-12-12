@@ -1,0 +1,49 @@
+import { expect, test } from "@playwright/test";
+
+// ActiveMD 0.23.0 inside the platform's island (components/mdx/ActiveDocumentClient.tsx): an array, a
+// generated table and generated stacked columns follow an input, with the platform's
+// `.active-document` rules and the runtime stylesheet in the order app/layout.tsx imports them.
+test("generated table rows and stacked columns follow an input", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("/generated-rows");
+  const table = page.locator(".active-table table");
+  const rows = table.locator("tbody tr");
+  const columns = page.locator(".active-bars-up .active-bars-list > .active-chart-item:not([hidden])");
+  await expect(page.locator('[data-active-value="sum(steps)"]')).toHaveText("100");
+  await expect(table.locator("caption")).toHaveText("Savings by year");
+  await expect(rows).toHaveCount(4);
+  await expect(rows.last()).toHaveText(["3", "1,300", "1,300"].join(""));
+  await expect(columns).toHaveCount(4);
+  await expect(columns.last().locator(".active-chart-label")).toContainText("Year 3");
+  await expect(columns.last().locator(".active-bar-parts")).toHaveText("Start 1,000, Added 300");
+
+  await page.getByRole("spinbutton", { name: "Years" }).fill("10");
+  await expect(rows).toHaveCount(11);
+  await expect(rows.last().locator("th")).toHaveText("10");
+  await expect(rows.last().locator("td").first()).toHaveText("2,000");
+  await expect(columns).toHaveCount(11);
+  await expect(columns.last().locator(".active-chart-share")).toHaveText("2,000");
+
+  await page.getByRole("spinbutton", { name: "Years" }).fill("1");
+  await expect(rows).toHaveCount(2);
+  await expect(columns).toHaveCount(2);
+
+  // Thirty years: the table and the columns scroll inside their own labelled region, never the page.
+  await page.getByRole("spinbutton", { name: "Years" }).fill("30");
+  await expect(rows).toHaveCount(31);
+  const region = page.getByRole("region", { name: "Savings by year" });
+  await expect(region).toHaveAttribute("tabindex", "0");
+  // The runtime's `.active-table table { display: table }` wins over the platform's wide-table rule,
+  // so the focusable region scrolls, not the table inside it.
+  expect(await table.evaluate(el => getComputedStyle(el).display)).toBe("table");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  const list = page.locator(".active-bars-up .active-bars-list");
+  expect(await list.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+  await expect(list).toHaveAttribute("tabindex", "0");
+
+  await expect(page.locator(".active-error")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

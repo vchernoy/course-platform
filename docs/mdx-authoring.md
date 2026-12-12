@@ -503,6 +503,38 @@ Since 0.17.0 and 0.18.0, inside an `active-md` fence or an asset document:
 - **Tone:** `:value[gap]{good="gap < 0.05" bad="gap > 0.2"}` colors a result and adds ▲ / ▼.
 - An unquoted value with spaces (`value=a + b`) is now an error that shows the quoted fix (`value="a + b"`).
 
+Since 0.23.0:
+
+- **Calc:** `if c then a else b`; a function body can be any expression; destructuring
+  (`{ balance, paid } = y1`); arrays of numbers
+  (`[1, 2, 3]`, `range(a, b)`, `for x in xs do x * 2`, `sum` / `len` / `mean` / `min` / `max`).
+- **Columns and stacked bars:** `direction=up` draws vertical columns; a `::bar` line without `value`
+  followed by `::segment` lines is one stacked bar. `show=expr` hides a bar, segment or slice while it is 0.
+- **Generated rows:** a table or a bar chart can make one row per step of a record, with `from` (the
+  first row), `next` (the row after `row`), `until` (the last row) and a constant `limit`. Rows follow
+  the reader's inputs.
+
+`````mdx
+````active-md
+```calc
+input years = 10 in 1..40
+fn year(prev) { prev with { year: prev.year + 1, balance: prev.balance * 1.05 + 1200, paid: prev.paid + 1200 } }
+y0 = { year: 0, balance: 10000, paid: 10000 }
+```
+
+:::table[Year by year]{from=y0 next="year(row)" until="row.year >= years" limit=41 format=int}
+::col[Year]{value=row.year}
+::col[Balance]{value=row.balance}
+:::
+
+:::bars[Balance]{direction=up from=y0 next="year(row)" until="row.year >= years" limit=41 every=2 format=int}
+::bar[Year {{row.year}}]
+::segment[Paid in]{value=row.paid color=1}
+::segment[Growth]{value="row.balance - row.paid" color=3}
+:::
+````
+`````
+
 The full syntax, with which attributes are constants and which are live, is ActiveMD's
 [docs/CONTROLS.md](https://github.com/vchernoy/active-md/blob/main/docs/CONTROLS.md).
 
