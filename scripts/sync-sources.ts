@@ -129,7 +129,8 @@ for (const customer of config.customers) {
         fs.mkdirSync(path.dirname(target), { recursive: true });
         const sha = clone(source.repo, source.ref, token, target);
         cloned.push({ repo: source.repo, ref: source.ref, sha });
-        commitsOf.set(customer.id, [...(commitsOf.get(customer.id) ?? []), `${sourceKey(source.repo, source.ref)}=${sha}`]);
+        // The layout too (id and path), so a good copy is replaced when only sources.yaml changed.
+        commitsOf.set(customer.id, [...(commitsOf.get(customer.id) ?? []), `${source.id}:${sourceKey(source.repo, source.ref)}=${sha}:${source.path ?? ""}`]);
         // Only config/ and content/ are used; drop the rest (e.g. raw exports with personal data).
         keepOnlyPlatformFolders(target, source.path);
       }
@@ -172,7 +173,14 @@ for (const c of config.customers) {
     continue;
   }
   for (const p of configProblems) console.error(`[content-sources] ERROR ${p}`);
-  const restored = restoreGoodSnapshot(projectRoot, c.id);
+  let restored = restoreGoodSnapshot(projectRoot, c.id);
+  // The copy must have every GitHub source as sources.yaml lays them out now: a missing root would
+  // pass the check (absent files are allowed) and deploy without that source's students or courses.
+  const missing = restored ? c.sources.filter((src) => src.type === "github" && !fs.existsSync(sourceRootDir(projectRoot, c.id, src))) : [];
+  if (missing.length) {
+    console.error(`[content-sources] ERROR ${c.id}: the last good copy has no ${missing.map((m) => m.id).join(", ")} (sources.yaml changed since); it can't stand in.`);
+    restored = null;
+  }
   const after = restored ? checkCustomerConfig(c.id) : [];
   if (restored && !after.length) {
     frozen.push(c.id);

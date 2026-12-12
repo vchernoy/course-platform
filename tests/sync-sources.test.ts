@@ -97,6 +97,14 @@ describe("scripts/sync-sources.ts", () => {
     assert.match(r.stdout, /Frozen at their last good sources: me\./);
     assert.ok(fs.existsSync(path.join(project, "external-content/me/example-private-content/config/students.yaml")));
     assert.ok(!fs.existsSync(path.join(project, "external-content/me/.snapshot.json")));
+    // A good copy laid out for another source id (sources.yaml changed since) can't stand in.
+    fs.renameSync(path.join(good, "example-private-content"), path.join(good, "old-id"));
+    r = run({ SOURCES_STRICT: "1" });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /last good copy has no example-private-content/);
+    fs.renameSync(path.join(good, "old-id"), path.join(good, "example-private-content"));
+    r = run({ SOURCES_STRICT: "1" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
     // The fingerprint still says "missing", so the scheduled check keeps retrying.
     const info = JSON.parse(fs.readFileSync(path.join(project, "public/build-info.json"), "utf8"));
     assert.match(info.sources, /^[0-9a-f]{64}$/);
