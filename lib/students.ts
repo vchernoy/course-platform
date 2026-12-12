@@ -3,7 +3,7 @@ import { cache } from "react";
 import yaml from "yaml";
 import { customerConfigFiles, customerOfOffering, readContentFile } from "@/lib/content-roots";
 import { householdAccessRows, loadAccessChanges, loadCreditEnrollments, loadEnrollmentRecords, loadHouseholds, type EnrollmentRecord } from "@/lib/enrollment-records";
-import { grantRows, latestAccessChanges, withoutOverridden } from "@/lib/access-changes";
+import { grantRows, latestAccessChanges, payerAccessEnded, withoutOverridden } from "@/lib/access-changes";
 import type { CreditEnrollment } from "@/lib/credits";
 import type { Household } from "@/lib/household";
 import { isIsoCalendarDate } from "./dates";
@@ -333,7 +333,11 @@ const studentsForCustomer = cache((customer: string, withHousehold: boolean): St
   ];
   if (!withHousehold) return mergeStudentsConfigs(own);
   const households = loadHouseholds(customer);
-  const household = householdAccessRows(records, households);
+  // A payer whose access an owner closed no longer covers a household (a move keeps it).
+  const household = householdAccessRows(
+    records.filter((r) => !payerAccessEnded(r, latest)),
+    households
+  );
   const hosted = hostedHouseholdRows(mergeStudentsConfigs(own), households, todayUtc());
   return mergeStudentsConfigs([
     ...own,

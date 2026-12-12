@@ -135,6 +135,16 @@ export function accessChangeFor(latest: ReadonlyMap<string, AccessChange>, email
   return latest.get(key(email, offering));
 }
 
+/**
+ * Whether an owner closed this payer's access to the payment's offering after the payment: the
+ * payment then no longer covers its household (#96) or counts for `paidFor` groups. A later grant
+ * reopens it. A move to another email (`moved-from`) doesn't close it: the purchase moved.
+ */
+export function payerAccessEnded(record: { email: string; offering: string; paidAt: string }, latest: ReadonlyMap<string, AccessChange>): boolean {
+  const c = latest.get(key(record.email, record.offering));
+  return !!c && c.action === "end" && c.reason !== "moved-from" && !(record.paidAt > c.at);
+}
+
 /** A student row from one source; `since` is when that way in started (none: always before any change). */
 type Row = {
   email: string;
