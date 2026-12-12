@@ -187,6 +187,28 @@ describe("ActiveDocument", () => {
       expect(html).toContain('data-active-line-values="4|0,1,2,3|1200000,1260000,1323000,1389150"');
     }
   });
+  it("renders ActiveMD 0.25.0 for bodies (no do before { or if, an else-less if skips) inside lesson MDX", async () => {
+    const active = [
+      '```calc',
+      'input limit = 10 in 0..40',
+      'prices = [12, 30, 7.5]',
+      'big = for p in prices if p > limit then p',
+      'taxed = for p in prices {',
+      '  t = p * 1.2',
+      '  if t > limit then t',
+      '}',
+      '```',
+      '',
+      ':slider[Limit]{input=limit step=1} :value[len(big)] / :value[sum(big)] / :value[len(taxed)] / :value[sum(taxed)]{format=fixed:1}',
+    ].join('\n');
+    for (const compile of [compileLessonMdxContent, compileLessonMdxContentForHtmlPreview]) {
+      const html = renderToStaticMarkup(await compile({ offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + active + '\n````', videos: {}, resources: {} }));
+      expect(html).not.toContain('role="alert"');
+      expect(html).toContain('data-active-value="len(big)"');
+      expect(html).toContain('>42</output>');
+      expect(html).toContain('>50.4</output>');
+    }
+  });
   it("sanitizes inline source and reports failures without enabling MDX JavaScript", async () => {
     const compile = async (body: string) => renderToStaticMarkup(await compileLessonMdxContentForHtmlPreview({
       offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + body + '\n````', videos: {}, resources: {},
