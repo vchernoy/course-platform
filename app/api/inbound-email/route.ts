@@ -13,7 +13,7 @@ const MAX_BODY_BYTES = 256 * 1024;
  * RESEND_WEBHOOK_SECRET. 404 while replies by email aren't set up (lib/inbound-email.ts
  * inboundConfig), 401 for anything not signed with the secret (or signed more than 5 minutes ago),
  * else 200 once handled. A 5xx (Resend unreachable, the users source failed) makes Resend send the
- * event again later. Not behind Clerk: middleware.ts protects only pages.
+ * event again later. Not behind Clerk: proxy.ts protects only pages.
  */
 export async function POST(request: Request) {
   const config = inboundConfig();

@@ -62,7 +62,7 @@ No database sync: edit YAML and reload.
 
 ### `/p/[offeringSlug]`
 
-- No sign-in required: Clerk middleware runs, but `/p/*` is not a protected route, so there is no `auth.protect()` ([`middleware.ts`](../middleware.ts)).
+- No sign-in required: Clerk middleware runs, but `/p/*` is not a protected route, so there is no `auth.protect()` ([`proxy.ts`](../proxy.ts)).
 - Renders only if [`isPublicOfferingLanding`](../lib/offerings.ts) is true (`visibility` is `public` or `unlisted`).
 - Response body uses **`offering.yaml` metadata only** — module and lesson **titles**, not `.mdx` bodies.
 
@@ -162,7 +162,7 @@ friends:
 
 ## Middleware
 
-[`middleware.ts`](../middleware.ts) is Clerk's `clerkMiddleware`. Its `config.matcher` runs it on every path except `_next` internals and paths with a dot (static files), plus `/` and all `/api` routes, so `auth()` works in pages and route handlers everywhere. Inside it, `isProtectedRoute` (`createRouteMatcher` for `/offerings(.*)`, `/dashboard(.*)`, `/courses(.*)`, `/admin(.*)`) decides where it runs `auth.protect()`, which sends anonymous visitors to sign-in. Other paths (`/`, `/p/*`, `/s/*`, `/api/*`) are not protected there; each page or route handler checks access itself. The middleware also records referral clicks on `/p/<slug>?ref=…` and on a course's sales page, `/s/<site>[/<page>]?ref=…&c=<course>`, which count only for that course while the page is still its `salesPage` ([discounts](./discounts.md#referral-links)).
+[`proxy.ts`](../proxy.ts) (Next.js 16 renamed middleware to proxy; it runs on the Node.js runtime) is Clerk's `clerkMiddleware`. Its `config.matcher` runs it on every path except `_next` internals and paths with a dot (static files), plus `/` and all `/api` routes, so `auth()` works in pages and route handlers everywhere. Inside it, `isProtectedRoute` (`createRouteMatcher` for `/offerings(.*)`, `/dashboard(.*)`, `/courses(.*)`, `/admin(.*)`) decides where it runs `auth.protect()`, which sends anonymous visitors to sign-in. Other paths (`/`, `/p/*`, `/s/*`, `/api/*`) are not protected there; each page or route handler checks access itself. The middleware also records referral clicks on `/p/<slug>?ref=…` and on a course's sales page, `/s/<site>[/<page>]?ref=…&c=<course>`, which count only for that course while the page is still its `salesPage` ([discounts](./discounts.md#referral-links)).
 
 ## Security boundaries
 

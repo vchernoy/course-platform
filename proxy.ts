@@ -63,7 +63,7 @@ export default clerkMiddleware(async (auth, req) => {
     }
     return res;
   }
-  // Only this middleware sets the anonymous browser id (above): one sent by the client is dropped,
+  // Only this proxy sets the anonymous browser id (above): one sent by the client is dropped,
   // so a request can't count as another visitor (lib/referral-visit.ts, lib/code-link-visit.ts).
   if (req.headers.has("x-cp-visitor")) {
     const headers = new Headers(req.headers);

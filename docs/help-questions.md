@@ -153,6 +153,6 @@ Anything that fails 4 or 5, or whose conversation is gone, is **not added**: it 
 3. **Vercel env** (Production): `INBOUND_EMAIL_DOMAIN` (the receiving domain, e.g. `in.activepress.app` or `<id>.resend.app`) and `RESEND_WEBHOOK_SECRET` (the `whsec_…` secret). `RESEND_API_KEY` and `REFERRAL_SECRET` (or the Clerk key) must be set too. Redeploy.
 4. Test: ask a question on a course's Help page, reply to the team's email, and check that it appears under the question within seconds (with Redis; else after the next deploy).
 
-All four variables are needed; with any one missing, reply-to addresses stay as before and `/api/inbound-email` answers 404. The route isn't behind sign-in (`middleware.ts` protects pages only); the signature is its only key. Without Redis, a webhook Resend sends twice to two servers could be recorded twice (each server remembers the ids it saw).
+All four variables are needed; with any one missing, reply-to addresses stay as before and `/api/inbound-email` answers 404. The route isn't behind sign-in (`proxy.ts` protects pages only); the signature is its only key. Without Redis, a webhook Resend sends twice to two servers could be recorded twice (each server remembers the ids it saw).
 
 Not in v1: a "show full email" view of the original in the admin (the full email stays in Resend's dashboard, under **Receiving**), saving attachments, and a notice to senders whose email wasn't added.
