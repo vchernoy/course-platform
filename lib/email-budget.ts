@@ -36,6 +36,7 @@
  */
 import { createHash } from "node:crypto";
 import { Redis } from "@upstash/redis";
+import { redisCredentials } from "@/lib/redis-env";
 import { sendAlert } from "@/lib/alerts";
 
 type Env = Record<string, string | undefined>;
@@ -93,9 +94,9 @@ export function budgetDay(nowMs: number): string {
 let cached: { key: string; store: BudgetStore } | null = null;
 
 export function budgetStore(env: Env = process.env): BudgetStore | null {
-  const url = (env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL)?.trim();
-  const token = (env.KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN)?.trim();
-  if (!url || !token) return null;
+  const creds = redisCredentials(env);
+  if (!creds) return null;
+  const { url, token } = creds;
   if (cached?.key !== url) cached = { key: url, store: new Redis({ url, token }) };
   return cached.store;
 }

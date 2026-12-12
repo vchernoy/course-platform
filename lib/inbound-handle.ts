@@ -21,6 +21,7 @@
  * slugs, ids and reasons only, never an address or the text.
  */
 import { Redis } from "@upstash/redis";
+import { redisCredentials } from "@/lib/redis-env";
 import { canAdminMutateOffering } from "@/lib/admin-auth";
 import { canAccessOffering, canEditOffering, offeringOpenNow } from "@/lib/authz";
 import { contactAdminUrl, type ContactMessage } from "@/lib/contact";
@@ -69,9 +70,9 @@ export const ATTACHMENTS_NOTE = "(attachments not saved)";
 let cached: { key: string; store: InboundStore } | null = null;
 
 export function inboundStore(env: Env = process.env): InboundStore | null {
-  const url = (env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL)?.trim();
-  const token = (env.KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN)?.trim();
-  if (!url || !token) return null;
+  const creds = redisCredentials(env);
+  if (!creds) return null;
+  const { url, token } = creds;
   if (cached?.key !== url) cached = { key: url, store: new Redis({ url, token }) };
   return cached.store;
 }
