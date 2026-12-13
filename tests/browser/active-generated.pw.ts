@@ -105,3 +105,18 @@ test("a line chart and a for body follow an input", async ({ page }) => {
   await expect(page.locator(".active-error")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+// ActiveMD 0.26.0 (#252): `values[index]` and a lookup function reading the array follow an input.
+test("array indexing follows an input", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  await page.goto("/array-index");
+  await expect(page.locator('[data-active-value="picked"]')).toHaveText("10");
+  await expect(page.locator('[data-active-value="looked"]')).toHaveText("10");
+  await page.getByRole("spinbutton", { name: "Index" }).fill("2");
+  await expect(page.locator('[data-active-value="picked"]')).toHaveText("30");
+  await expect(page.locator('[data-active-value="looked"]')).toHaveText("30");
+  await expect(page.locator(".active-error")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

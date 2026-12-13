@@ -249,6 +249,25 @@ describe("ActiveDocument", () => {
       expect(outputs(html, "sum(taxed)")).toEqual(["50.4"]);
     }
   });
+  it("renders ActiveMD 0.26.0 array indexing (direct and through a lookup function) inside lesson MDX (#252)", async () => {
+    const active = [
+      '```calc',
+      'values = [10, 20, 30]',
+      'input index = 0 in 0..2',
+      'picked = values[index]',
+      'fn pick(i) values[i]',
+      'looked = pick(index)',
+      '```',
+      '',
+      ':slider[Index]{input=index step=1} :value[picked] / :value[looked]',
+    ].join('\n');
+    for (const compile of [compileLessonMdxContent, compileLessonMdxContentForHtmlPreview]) {
+      const html = renderToStaticMarkup(await compile({ offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + active + '\n````', videos: {}, resources: {} }));
+      expect(html).not.toContain('role="alert"');
+      expect(outputs(html, "picked")).toEqual(["10"]);
+      expect(outputs(html, "looked")).toEqual(["10"]);
+    }
+  });
   it("sanitizes inline source and reports failures without enabling MDX JavaScript", async () => {
     const compile = async (body: string) => renderToStaticMarkup(await compileLessonMdxContentForHtmlPreview({
       offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + body + '\n````', videos: {}, resources: {},

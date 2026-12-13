@@ -67,6 +67,18 @@ const generatedRows = renderActive([
   "::series[Paid in]{value=row.paid}",
   ":::",
 ].join("\n"), { locale: "en-US" }).html;
+// ActiveMD 0.26.0 (#252): array indexing, directly and through a lookup function, follows an input.
+const arrayIndex = renderActive([
+  "```calc",
+  "values = [10, 20, 30]",
+  "input index = 0 in 0..2",
+  "picked = values[index]",
+  "fn pick(i) values[i]",
+  "looked = pick(index)",
+  "```",
+  "",
+  ":edit[Index]{input=index format=int} Picked :value[picked]{format=int} Looked up :value[looked]{format=int}",
+].join("\n"), { locale: "en-US" }).html;
 const generatedCss = activeCss + "\n" + readFileSync("node_modules/@vchernoy/active-runtime/style.css", "utf8");
 async function start() {
 const bundle = await build({ entryPoints: ["tests/browser/entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
@@ -136,6 +148,11 @@ createServer((req, res) => {
     return;
   }
   if (req.url === "/generated.js") { res.setHeader("Content-Type", "text/javascript"); res.end(generatedBundle.outputFiles[0].text); return; }
+  if (req.url === "/array-index") {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{margin:0;padding:16px;font:16px sans-serif}' + generatedCss + '</style><main style="max-width:640px"><div id="root"></div></main><script type="application/json" id="payload">' + JSON.stringify(arrayIndex).replace(/</g, "\\u003c") + '</script><script type="module" src="/generated.js"></script>');
+    return;
+  }
   if (req.url === "/generated-rows") {
     res.setHeader("Content-Type", "text/html");
     res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{margin:0;padding:16px;font:16px sans-serif}' + generatedCss + '</style><main style="max-width:640px"><div id="root"></div></main><script type="application/json" id="payload">' + JSON.stringify(generatedRows).replace(/</g, "\\u003c") + '</script><script type="module" src="/generated.js"></script>');
