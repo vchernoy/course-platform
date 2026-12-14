@@ -120,3 +120,18 @@ test("array indexing follows an input", async ({ page }) => {
   await expect(page.locator(".active-error")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+// ActiveMD 0.27.0 (#255): fold and scan over `range(1, n)` follow an input.
+test("fold and scan follow an input", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  await page.goto("/fold-scan");
+  await expect(page.locator('[data-active-value="total"]')).toHaveText("6");
+  await expect(page.locator('[data-active-value="last_step"]')).toHaveText("6");
+  await page.getByRole("spinbutton", { name: "N" }).fill("5");
+  await expect(page.locator('[data-active-value="total"]')).toHaveText("15");
+  await expect(page.locator('[data-active-value="last_step"]')).toHaveText("15");
+  await expect(page.locator(".active-error")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
