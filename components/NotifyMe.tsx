@@ -32,6 +32,7 @@ const WORDS = {
 export async function NotifyMe({
   offering,
   site,
+  page,
   topic = "all",
   lang = "en",
   title,
@@ -46,6 +47,8 @@ export async function NotifyMe({
   signedOut?: boolean;
   offering?: string;
   site?: string;
+  /** The site page it is on ("index" for the home page): where a no-JavaScript submit returns when the page was rendered without its address (app/s-anon). */
+  page?: string;
   topic?: string;
   /** Language of the form's own words (title, text, button, messages); `title`, `text` and `button` override them. */
   lang?: "en" | "ru";
@@ -63,7 +66,7 @@ export async function NotifyMe({
   if (!customer || !kitApiKey(customer)) return null;
   const { userId } = signedOut ? { userId: null } : await auth();
   const email = userId ? await getCurrentUserEmail() : undefined;
-  const fallback = offering ? `/p/${offering}` : `/s/${site}`;
+  const fallback = offering ? `/p/${offering}` : page && page !== "index" ? `/s/${site}/${page}` : `/s/${site}`;
 
   return (
     <section aria-labelledby="notify-me" className="not-prose my-8 rounded-xl border border-zinc-200 bg-white p-5" data-notify-me>

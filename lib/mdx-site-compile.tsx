@@ -110,6 +110,7 @@ function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageCon
       ) : (
         <NotifyMe
           site={siteSlug}
+          page={page.pageSlug}
           title={typeof props.title === "string" ? props.title : undefined}
           text={typeof props.text === "string" ? props.text : undefined}
           button={typeof props.button === "string" ? props.button : undefined}

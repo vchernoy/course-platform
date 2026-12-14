@@ -88,6 +88,8 @@ describe("the cached routes", () => {
     expect(out).toContain("data-contact-form");
     expect(out).not.toContain("student@example.com");
     expect(out.match(/name="email"/g)?.length).toBe(2);
+    // Without JavaScript, the subscribe form brings the reader back to this page, not the site's home.
+    expect(out).toContain('name="return" value="/s/promo/page"');
 
     // Per request, the same forms show the signed-in reader's address.
     const signedIn = await new Response((await prerender(await compileSitePageMdx({ siteSlug: "promo", source: "<NotifyMe />\n\n<ContactForm />\n", pageSlug: "page" }))).prelude).text();
