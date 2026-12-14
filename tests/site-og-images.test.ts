@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { buildSiteOgImages } from "../lib/build-site-og-images";
+import sharp from "sharp";
+import { buildSiteOgImages, siteOgFile } from "../lib/build-site-og-images";
 import { DEFAULT_SITE_OG_IMAGE, legacySiteOgRedirect, siteOgImage } from "../lib/site-og-images";
 
 const NOW = Date.parse("2027-01-05T12:00:00Z");
@@ -53,9 +54,9 @@ test("published covers have content-addressed URLs; closed pages and mutable sou
     write("live/content/sites/local/assets/cover.png", Buffer.concat([samplePng, Buffer.from("live")]));
 
     process.chdir(temp);
-    const first = buildSiteOgImages(NOW);
+    const first = await buildSiteOgImages(NOW);
     const oldName = first["public-site/article"];
-    assert.match(oldName!, /^[a-f0-9]{64}\.png$/);
+    assert.match(oldName!, /^[a-f0-9]{64}\.jpg$/);
     assert.equal(first["public-site/index"], oldName);
     const withdrawn = first["public-site/withdrawn"];
     assert.deepEqual(Object.keys(first).sort(), ["public-site/article", "public-site/index", "public-site/withdrawn"]);
@@ -64,15 +65,17 @@ test("published covers have content-addressed URLs; closed pages and mutable sou
     const updated = Buffer.concat([samplePng, Buffer.from("revision")]);
     write(`${dir}/assets/cover.png`, updated);
     write(`${dir}/site.yaml`, CONFIG.replace("withdrawn: { image: withdrawn.png }", "withdrawn: { image: withdrawn.png, visibility: private }"));
-    const second = buildSiteOgImages(NOW);
+    const second = await buildSiteOgImages(NOW);
     const newName = second["public-site/article"];
     assert.notEqual(newName, oldName);
     assert.deepEqual(fs.readdirSync("public/site-og"), [newName]);
-    assert.deepEqual(fs.readFileSync(path.join("public/site-og", newName!)), updated);
+    const served = fs.readFileSync(path.join("public/site-og", newName!));
+    assert.ok(served.length < updated.length);
+    assert.equal((await sharp(served).metadata()).format, "jpeg");
 
     const image = siteOgImage("public-site", "article");
     assert.equal(image.url, `/site-og/${newName}`);
-    assert.equal(image.type, "image/png");
+    assert.equal(image.type, "image/jpeg");
     const legacy = legacySiteOgRedirect("public-site", "article");
     assert.equal(legacy.status, 307);
     assert.equal(legacy.headers.get("Location"), image.url);
@@ -87,4 +90,34 @@ test("published covers have content-addressed URLs; closed pages and mutable sou
     process.chdir(cwd);
     fs.rmSync(temp, { recursive: true, force: true });
   }
+});
+
+test("PNG covers become JPEG only when smaller; JPEG covers are copied unchanged", async () => {
+  // A large transparent PNG: JPEG is smaller, and transparency is flattened onto white.
+  const transparent = await sharp({ create: { width: 1200, height: 630, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+    .composite([{ input: await sharp({ create: { width: 600, height: 300, channels: 3, background: "#204080" } }).png().toBuffer(), left: 0, top: 0 }])
+    .png({ compressionLevel: 0 })
+    .toBuffer();
+  const converted = await siteOgFile(transparent);
+  assert.match(converted!.name, /^[a-f0-9]{64}\.jpg$/);
+  assert.ok(converted!.bytes.length < transparent.length);
+  const { data } = await sharp(converted!.bytes).raw().toBuffer({ resolveWithObject: true });
+  const corner = (1200 * 629 + 1199) * 3;
+  assert.ok(data[corner]! > 245 && data[corner + 1]! > 245 && data[corner + 2]! > 245, "transparent area is white");
+  // Same source bytes give the same name; different source bytes give a new one.
+  assert.equal((await siteOgFile(transparent))!.name, converted!.name);
+  assert.notEqual((await siteOgFile(Buffer.concat([transparent, Buffer.from("x")])))!.name, converted!.name);
+
+  // A tiny PNG compresses better than JPEG, so the original stays.
+  const tiny = await sharp({ create: { width: 1, height: 1, channels: 3, background: "#ffffff" } }).png().toBuffer();
+  const kept = await siteOgFile(tiny);
+  assert.match(kept!.name, /^[a-f0-9]{64}\.png$/);
+  assert.deepEqual(kept!.bytes, tiny);
+
+  const jpeg = await sharp({ create: { width: 1200, height: 630, channels: 3, background: "#336699" } }).jpeg().toBuffer();
+  const copied = await siteOgFile(jpeg);
+  assert.match(copied!.name, /^[a-f0-9]{64}\.jpg$/);
+  assert.deepEqual(copied!.bytes, jpeg);
+
+  assert.equal(await siteOgFile(Buffer.from("GIF89a")), null);
 });

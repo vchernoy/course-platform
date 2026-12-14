@@ -45,8 +45,9 @@ const nextConfig: NextConfig = {
         headers: securityHeaders,
       },
       {
+        // File names are content hashes (see lib/build-site-og-images.ts), so a file never changes.
         source: "/site-og/:file",
-        headers: [{ key: "Cache-Control", value: "public, max-age=3600, s-maxage=86400" }],
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       },
       {
         source: OWN_CSP_ROUTES,

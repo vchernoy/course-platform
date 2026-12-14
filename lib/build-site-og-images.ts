@@ -1,12 +1,15 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import sharp from "sharp";
 import { findCollectionItem } from "@/lib/content-roots";
 import { SIGNED_OUT_SITE_VIEWER, sitePageView } from "@/lib/site-access";
 import { safeSiteAssetFilePath } from "@/lib/site-assets";
 import { SITE_OG_DIRECTORY, SITE_OG_MANIFEST, siteOgKey, type SiteOgManifest } from "@/lib/site-og-images";
 import { listSiteSlugs, loadSite } from "@/lib/sites";
 
+/** Bump when the encoder settings change, so re-encoded covers get new immutable URLs. */
+const JPEG_ENCODING = "jpeg-q82-mozjpeg-white-v1";
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 function imageExtension(bytes: Buffer): "png" | "jpg" | null {
@@ -16,11 +19,36 @@ function imageExtension(bytes: Buffer): "png" | "jpg" | null {
 }
 
 /**
+ * Crawlers fetch covers far more often than people do, and a 1200x630 PNG screenshot is ~400 KB.
+ * Re-encode PNG covers as JPEG (transparent areas on white) and keep whichever file is smaller.
+ * JPEG covers are already compact and are copied unchanged. The name hashes the source bytes plus
+ * the encoder settings, so editing a cover or changing the encoder gives a new URL.
+ */
+export async function siteOgFile(bytes: Buffer): Promise<{ name: string; bytes: Buffer } | null> {
+  const extension = imageExtension(bytes);
+  if (!extension) return null;
+  if (extension === "png") {
+    let jpeg: Buffer | null = null;
+    try {
+      jpeg = await sharp(bytes).flatten({ background: "#ffffff" }).jpeg({ quality: 82, mozjpeg: true }).toBuffer();
+    } catch {
+      // An image sharp cannot decode is still served as the original PNG.
+    }
+    if (jpeg && jpeg.length < bytes.length) {
+      const hash = createHash("sha256").update(JPEG_ENCODING).update("\0").update(bytes).digest("hex");
+      return { name: `${hash}.jpg`, bytes: jpeg };
+    }
+  }
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  return { name: `${hash}.${extension}`, bytes };
+}
+
+/**
  * Export covers only for already-open, fully public pages from deploy-time content snapshots.
  * A dir: source can change its access or release rules without a new deploy, so never copy it out.
  * Keep old files out of subsequent builds, including when a page is unpublished.
  */
-export function buildSiteOgImages(nowMs = Date.now()): SiteOgManifest {
+export async function buildSiteOgImages(nowMs = Date.now()): Promise<SiteOgManifest> {
   const output = path.join(process.cwd(), "public", SITE_OG_DIRECTORY);
   const manifestPath = path.join(process.cwd(), SITE_OG_MANIFEST);
   fs.rmSync(output, { recursive: true, force: true });
@@ -43,14 +71,12 @@ export function buildSiteOgImages(nowMs = Date.now()): SiteOgManifest {
       } catch {
         continue;
       }
-      const extension = imageExtension(bytes);
-      if (!extension) continue;
-      const hash = createHash("sha256").update(bytes).digest("hex");
-      const name = `${hash}.${extension}`;
+      const file = await siteOgFile(bytes);
+      if (!file) continue;
 
       // No original asset paths or site/page slugs go into the publicly served directory.
-      fs.writeFileSync(path.join(output, name), bytes);
-      manifest[siteOgKey(siteSlug, pageSlug)] = name;
+      fs.writeFileSync(path.join(output, file.name), file.bytes);
+      manifest[siteOgKey(siteSlug, pageSlug)] = file.name;
     }
   }
   fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
