@@ -2,14 +2,15 @@
 
 import { redirect } from "next/navigation";
 import { canAdminMutateOffering } from "@/lib/admin-auth";
-import { canViewOffering, getCurrentUserEmail } from "@/lib/authz";
+import { canViewOffering, getCurrentUserEmail, getCurrentUserEmails } from "@/lib/authz";
 import { canAdminActOnContact } from "@/lib/contact-access";
 import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
+import { canOwnerActOnContact } from "@/lib/my-messages";
 import { loadOffering } from "@/lib/offerings";
 import { cleanMessage, isQuestionId } from "@/lib/questions";
 import { cleanTeamReply, isReplyId } from "@/lib/replies";
-import { deliverContactReply, studentReplyOnQuestion, teamReplyOnContact, teamReplyOnQuestion } from "@/lib/reply-core";
+import { deliverContactReply, studentReplyOnQuestion, teamReplyOnContact, teamReplyOnQuestion, visitorReplyOnContact } from "@/lib/reply-core";
 import { requestOrigin } from "@/lib/request-origin";
 import { loadSite } from "@/lib/sites";
 import { isSafeSlug } from "@/lib/slug";
@@ -151,3 +152,47 @@ export async function studentReplyAction(formData: FormData): Promise<void> {
   back(await studentReplyOnQuestion({ customer, offering: { slug, title: offering.title, help: offering.help }, question: q, email, message: cleaned.message, siteOrigin: await requestOrigin() }));
 }
 
+/**
+ * "Your messages" (#266): the signed-in owner of a contact message's address answers it on the site,
+ * as they could by email (visitorReplyOnContact: the same limits, the conversation reopens, the team
+ * gets the email). Only a conversation lib/my-messages.ts shows them: one of their verified
+ * addresses, and sent signed in or already answered by the team.
+ */
+export async function ownerContactReplyAction(formData: FormData): Promise<void> {
+  const site = String(formData.get("site") ?? "");
+  const id = formData.get("id");
+  const emails = await getCurrentUserEmails();
+  if (!emails.length) redirect("/sign-in?redirect_url=/dashboard/messages");
+  if (!isSafeSlug(site) || !isQuestionId(id)) redirect("/dashboard/messages");
+  function back(state: StudentReplyState): never {
+    redirect(`/dashboard/messages?replied=${state}&m=${site}.${id}#m-${site}-${id}`);
+  }
+  const cleaned = cleanMessage(formData.get("message"));
+  if ("error" in cleaned) back(cleaned.error);
+  const customer = customerOfSite(site);
+  if (!customer || !enrollmentsWritable(customer)) back("unavailable");
+  const thread = await canOwnerActOnContact(emails, site, id);
+  if (!thread) back("missing");
+  const m = thread.message;
+  if (m.status === "closed") back("closed");
+  let title: string;
+  let help;
+  try {
+    const offering = m.offering ? loadOffering(m.offering) : undefined;
+    help = offering?.help;
+    title = offering ? offering.title : loadSite(site).title;
+  } catch {
+    back("missing");
+  }
+  back(
+    await visitorReplyOnContact({
+      customer,
+      site,
+      message: m,
+      ...(m.offering ? { offering: { slug: m.offering, help } } : {}),
+      title,
+      text: cleaned.message,
+      siteOrigin: await requestOrigin(),
+    })
+  );
+}

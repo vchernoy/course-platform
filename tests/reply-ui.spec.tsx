@@ -13,6 +13,7 @@ vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(n
 import { ReplyThread } from "@/components/admin/ReplyThread";
 import { QuestionThread } from "@/components/help/QuestionThread";
 import { ContactFormClient } from "@/components/site/ContactFormClient";
+import { ContactThreadOwner } from "@/components/messages/ContactThreadOwner";
 
 const action = async () => undefined;
 const QID = "20270302-0123456789ab-1";
@@ -152,5 +153,38 @@ describe("Email it again", () => {
     expect(contact).toContain("Email it again");
     const question = renderToStaticMarkup(<ReplyThread kind="question" replies={[team, student]} action={action} resend={resend} hidden={{ offering: "course", id: QID }} note="" />);
     expect(question).not.toContain("data-resend-reply");
+  });
+});
+
+describe("Your messages: a contact conversation for its owner (#266)", () => {
+  const thread = (status: "new" | "answered" | "closed" = "answered", verified = false) => ({
+    message: { id: QID, site: "promo", page: "pricing", email: "visitor@example.com", verified, message: "Сколько <стоит>?", at: "2027-03-02T10:00:00.000Z", status },
+    replies: [{ id: "20270302T120000000Z-1", parent: QID, scope: "promo", from: "team" as const, by: "owner@example.com", message: "См. https://example.com/p", at: "2027-03-02T12:00:00.000Z", via: "email" as const }],
+  });
+  const render = (t = thread(), result?: "ok" | "closed") =>
+    renderToStaticMarkup(<ContactThreadOwner thread={t} lang="ru" siteTitle="Инвестиции" pageHref="/s/promo/pricing" action={action} result={result} />);
+
+  it("shows the conversation in the page's language, the team as a whole, never the admin's address", () => {
+    const html = render();
+    expect(html).toContain('id="m-promo-' + QID + '"');
+    expect(html).toContain("Команда курса");
+    expect(html).toContain("Сколько &lt;стоит&gt;?");
+    expect(html).toContain('href="https://example.com/p"');
+    expect(html).toContain("по email");
+    expect(html).toContain("data-unverified");
+    expect(html).not.toContain("owner@example.com");
+    expect(html).not.toContain("visitor@example.com");
+    expect(html).toContain('name="site" value="promo"');
+  });
+
+  it("no unverified note for a message sent signed in; no reply box on a closed one", () => {
+    expect(render(thread("answered", true))).not.toContain("data-unverified");
+    const closed = render(thread("closed"));
+    expect(closed).not.toContain("<form");
+    expect(closed).toContain("Переписка закрыта");
+  });
+
+  it("shows the result of the last reply", () => {
+    expect(render(thread(), "ok")).toContain("Ответ отправлен");
   });
 });

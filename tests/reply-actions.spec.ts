@@ -10,6 +10,8 @@ const CID = questionId("unverified:visitor@example.com", "2027-03-02T10:00:00.00
 
 const state = vi.hoisted(() => ({
   email: undefined as string | undefined,
+  /** Every verified address of the signed-in account (getCurrentUserEmails). */
+  emails: [] as string[],
   canView: true,
   writable: true,
   writeThrows: false,
@@ -33,7 +35,7 @@ vi.mock("next/navigation", () => ({
     throw new Error(`REDIRECT ${to}`);
   },
 }));
-vi.mock("@/lib/authz", () => ({ getCurrentUserEmail: async () => state.email, canViewOffering: async () => state.canView }));
+vi.mock("@/lib/authz", () => ({ getCurrentUserEmail: async () => state.email, getCurrentUserEmails: async () => state.emails, canViewOffering: async () => state.canView }));
 vi.mock("@/lib/admin-auth", () => ({
   canAdminMutateOffering: (e: string | undefined, slug: string) => (e === "course-owner@example.com" && slug === "course") || (e === "other-owner@example.com" && slug === "other"),
   canAdminMutateSite: (e: string | undefined, site: string) => e === "site-editor@example.com" && site === "promo",
@@ -77,7 +79,7 @@ vi.mock("@/lib/alerts", () => ({ sendAlert: async () => undefined }));
 vi.mock("@/lib/request-origin", () => ({ requestOrigin: async () => "https://site.example" }));
 vi.mock("@/lib/welcome-email", () => ({ welcomeSender: () => ({ from: "Team <hello@example.com>", replyTo: "Support <support@example.com>" }) }));
 
-import { replyToContactAction, replyToQuestionAction, resendContactReplyAction, studentReplyAction } from "@/lib/reply-actions";
+import { ownerContactReplyAction, replyToContactAction, replyToQuestionAction, resendContactReplyAction, studentReplyAction } from "@/lib/reply-actions";
 
 const form = (fields: Record<string, string>) => {
   const f = new FormData();
@@ -89,6 +91,8 @@ const run = (p: Promise<void>) => p.then(() => "returned", (e: Error) => e.messa
 beforeEach(() => {
   Object.assign(state, {
     email: undefined,
+    emails: [],
+    contactReplies: new Map(),
     canView: true,
     writable: true,
     writeThrows: false,
@@ -314,5 +318,58 @@ describe("Email it again (a team reply on a contact message)", () => {
     expect(await resend("20990101T000000000Z-1")).toContain("reply=missing");
     expect(await resend("../x")).toContain("reply=missing");
     expect(state.mails).toEqual([]);
+  });
+});
+
+describe("the owner of the address replies on Your messages (#266)", () => {
+  const TEAM = { id: "20270302T120000000Z-1", parent: CID, scope: "promo", from: "team", by: "site-editor@example.com", message: "Yes, online.", at: "2027-03-02T12:00:00.000Z" };
+  const reply = (fields: Record<string, string> = {}) => run(ownerContactReplyAction(form({ site: "promo", id: CID, message: "Thanks! And the price?", ...fields })));
+  const answered = () => void state.contactReplies.set(`promo/${CID}`, [TEAM]);
+  const back = (s: string) => `REDIRECT /dashboard/messages?replied=${s}&m=promo.${CID}#m-promo-${CID}`;
+
+  it("sends a signed-out person to sign in, and writes nothing", async () => {
+    expect(await reply()).toBe("REDIRECT /sign-in?redirect_url=/dashboard/messages");
+    expect(state.log).toEqual([]);
+  });
+
+  it("records it like a reply by email: reopens the conversation and emails the team, reply-to the visitor", async () => {
+    state.emails = ["other@example.com", "visitor@example.com"];
+    answered();
+    expect(await reply()).toBe(back("ok"));
+    expect(state.replies[0]).toMatchObject({ parent: CID, scope: "promo", from: "student", message: "Thanks! And the price?" });
+    expect(state.replies[0]).not.toHaveProperty("via");
+    expect(state.statuses[0]).toMatchObject({ id: CID, status: "new", by: "visitor" });
+    expect(state.mails[0]!.to).toEqual(["course-owner@example.com"]);
+  });
+
+  it("hides a typed message the team never answered: it was never sent to that address", async () => {
+    state.emails = ["visitor@example.com"];
+    expect(await reply()).toBe(back("missing"));
+    expect(state.log).toEqual([]);
+  });
+
+  it("shows a message sent signed in even before a reply", async () => {
+    state.emails = ["visitor@example.com"];
+    state.contacts = [{ ...state.contacts[0], verified: true }];
+    expect(await reply()).toBe(back("ok"));
+  });
+
+  it("refuses someone else's message, a closed one, and an empty or linked reply", async () => {
+    answered();
+    state.emails = ["someone@example.com"];
+    expect(await reply()).toBe(back("missing"));
+    state.emails = ["visitor@example.com"];
+    state.contacts = [{ ...state.contacts[0], status: "closed" }];
+    expect(await reply()).toBe(back("closed"));
+    state.contacts = [{ ...state.contacts[0], status: "new" }];
+    expect(await reply({ message: "  " })).toBe(back("empty"));
+    expect(await reply({ message: "see https://spam.example" })).toBe(back("links"));
+    expect(state.log).toEqual([]);
+  });
+
+  it("rejects a bad site or id before reading anything", async () => {
+    state.emails = ["visitor@example.com"];
+    expect(await reply({ site: "../x" })).toBe("REDIRECT /dashboard/messages");
+    expect(await reply({ id: "nope" })).toBe("REDIRECT /dashboard/messages");
   });
 });
