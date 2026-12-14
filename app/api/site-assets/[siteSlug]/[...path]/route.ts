@@ -23,7 +23,7 @@ type RouteCtx = { params: Promise<{ siteSlug: string; path: string[] }> };
  *   aren't in); 404 otherwise, the same as a missing file. Files no page uses (layout, logo,
  *   unused files) follow the site.
  * - **Caching:** `public` only when anyone may fetch the file (open public or unlisted site, and an
- *   unused file or one on a page anyone can read); everything else is `private`.
+ *   unused file or one on a page anyone can read), kept a day by the CDN; everything else is `private`.
  */
 export async function GET(_req: Request, ctx: RouteCtx) {
   const { siteSlug, path: segments } = await ctx.params;
@@ -64,7 +64,9 @@ export async function GET(_req: Request, ctx: RouteCtx) {
   if (!serving) {
     return assetNotFound();
   }
-  const cacheControl = serving === "public" ? "public, max-age=3600" : "private, max-age=3600";
+  // A public file changes only with a deploy, which starts a fresh CDN cache: let the CDN keep it a
+  // day (s-maxage) so repeat views don't reach this function; browsers still recheck hourly.
+  const cacheControl = serving === "public" ? "public, max-age=3600, s-maxage=86400" : "private, max-age=3600";
 
   try {
     const st = await stat(filePath);

@@ -273,7 +273,7 @@ describe("site assets", () => {
     vi.setSystemTime(new Date("2027-01-11T00:00:00Z"));
     const res = await getSite("later.png");
     expect(res.status).toBe(200);
-    expect(res.headers.get("cache-control")).toBe("public, max-age=3600");
+    expect(res.headers.get("cache-control")).toBe("public, max-age=3600, s-maxage=86400");
   });
 
   it("serves the site's team every page's files", async () => {
@@ -289,7 +289,7 @@ describe("site assets", () => {
     for (const file of ["home.png", "logo.png"]) {
       const res = await getSite(file);
       expect(res.status, file).toBe(200);
-      expect(res.headers.get("cache-control")).toBe("public, max-age=3600");
+      expect(res.headers.get("cache-control")).toBe("public, max-age=3600, s-maxage=86400");
     }
   });
 
@@ -331,7 +331,7 @@ describe("production without the build's index file (prebuild lost it)", () => {
     expect(fs.existsSync(path.join(project, "generated/asset-index.json"))).toBe(false);
     const logo = await getSite("logo.png");
     expect(logo.status).toBe(200);
-    expect(logo.headers.get("cache-control")).toBe("public, max-age=3600");
+    expect(logo.headers.get("cache-control")).toBe("public, max-age=3600, s-maxage=86400");
     expect((await getSite("home.png")).status).toBe(200);
     expect((await getSite("draft.png")).status).toBe(404);
     as(STUDENT);
@@ -355,7 +355,7 @@ describe("symlinked pages: the index covers exactly what the routes render", () 
     fs.symlinkSync(path.join(project, "repo/content/sites/blog/sources/linked.mdx"), path.join(project, "repo/content/sites/blog/pages/linked-post.mdx"));
     const res = await getSite("draft.png");
     expect(res.status).toBe(200);
-    expect(res.headers.get("cache-control")).toBe("public, max-age=3600");
+    expect(res.headers.get("cache-control")).toBe("public, max-age=3600, s-maxage=86400");
   });
 
   it("serves a draft lesson's file to a student when an open lesson's symlinked file uses it too", async () => {
@@ -419,7 +419,7 @@ describe("pages that build file names at run time (dynamic strings)", () => {
     clearAssetIndexCache();
     const open = await getSite("logo.png");
     expect(open.status).toBe(200);
-    expect(open.headers.get("cache-control")).toBe("public, max-age=3600");
+    expect(open.headers.get("cache-control")).toBe("public, max-age=3600, s-maxage=86400");
     expect((await getSite("draft.png")).status).toBe(404);
   });
 });

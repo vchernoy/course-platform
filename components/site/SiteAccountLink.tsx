@@ -42,11 +42,11 @@ export function SiteAccountLink({
   const w = WORDS[languages[sitePageOfPath(siteSlug, pathname)] ?? fallback];
   const cls = "rounded-lg border border-zinc-300 px-3 py-1 text-sm font-medium text-zinc-900 hover:bg-zinc-50";
   return signedIn ? (
-    <Link href="/dashboard" className={cls} data-site-account="dashboard">
+    <Link prefetch={false} href="/dashboard" className={cls} data-site-account="dashboard">
       {w.mine}
     </Link>
   ) : (
-    <Link href={siteSignInHref(pathname, search)} className={cls} data-site-account="sign-in">
+    <Link prefetch={false} href={siteSignInHref(pathname, search)} className={cls} data-site-account="sign-in">
       {w.signIn}
     </Link>
   );
