@@ -43,11 +43,13 @@ export default async function SiteLayout({ children, params }: Props) {
   const pageSlugs = new Set(["index", ...Object.keys(site.pages ?? {}), ...site.navigation.map((i) => i.page)]);
   const languages = Object.fromEntries([...pageSlugs].map((p) => [p, sitePageLanguage(site, p)]));
 
+  // Links here don't prefetch: each prefetch of a dynamic page is a server render, on every view of
+  // every page, and most visitors never follow the header or footer links.
   return (
     <div className="min-h-screen bg-zinc-50">
       <header className="border-b border-zinc-200 bg-white">
         <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <Link href={`/s/${siteSlug}`} className="text-lg font-semibold text-zinc-900 hover:underline">
+          <Link prefetch={false} href={`/s/${siteSlug}`} className="text-lg font-semibold text-zinc-900 hover:underline">
             {site.title}
           </Link>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -57,7 +59,7 @@ export default async function SiteLayout({ children, params }: Props) {
                   const href =
                     item.page === "index" ? `/s/${siteSlug}` : `/s/${siteSlug}/${item.page}`;
                   return (
-                    <Link key={`${item.page}:${item.title}`} href={href} className="hover:text-zinc-900">
+                    <Link prefetch={false} key={`${item.page}:${item.title}`} href={href} className="hover:text-zinc-900">
                       {item.title}
                       {item.label ? (
                         <span className="ml-1.5 whitespace-nowrap align-[0.1em] text-[0.625rem] font-semibold uppercase leading-none tracking-wider text-amber-700" data-site-state-badge>
@@ -78,13 +80,13 @@ export default async function SiteLayout({ children, params }: Props) {
       <div className="mx-auto max-w-3xl px-6 py-10">{children}</div>
       <footer className="mx-auto max-w-3xl px-6 pb-10 text-xs text-zinc-500">
         Powered by{" "}
-        <Link href="/" className="font-medium text-zinc-600 underline-offset-2 hover:underline">
+        <Link prefetch={false} href="/" className="font-medium text-zinc-600 underline-offset-2 hover:underline">
           {PLATFORM_NAME}
         </Link>
         {" · "}
-        <Link href="/privacy" className="underline-offset-2 hover:underline">Privacy</Link>
+        <Link prefetch={false} href="/privacy" className="underline-offset-2 hover:underline">Privacy</Link>
         {" · "}
-        <Link href="/terms" className="underline-offset-2 hover:underline">Terms</Link>
+        <Link prefetch={false} href="/terms" className="underline-offset-2 hover:underline">Terms</Link>
       </footer>
     </div>
   );
