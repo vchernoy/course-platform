@@ -302,7 +302,9 @@ uses the same cover for Open Graph and Twitter. A page without an eligible cover
 ActivePress preview. Private, draft, not-yet-open, unlisted, and members/group-only pages never
 export a cover to the static directory. Local `dir:` sources opt out because permissions can change
 outside a deployment. If a scheduled page opens after the build, its cover appears after the next
-build. Old `/opengraph-image` links redirect to the matching static cover or the generic image.
+build. Old `/opengraph-image` links redirect to the matching static cover or the generic image, and
+an earlier PNG URL of a cover that is now served as JPEG redirects to the JPEG while that cover is
+still exported.
 
 ### `assets/` (sites)
 

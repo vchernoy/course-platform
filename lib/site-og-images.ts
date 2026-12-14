@@ -3,6 +3,8 @@ import path from "node:path";
 
 export const SITE_OG_DIRECTORY = "site-og";
 export const SITE_OG_MANIFEST = "generated/site-og-images.json";
+export const SITE_OG_ALIASES = "generated/site-og-aliases.json";
+const SITE_OG_FILE = /^[0-9a-f]{64}\.(?:jpg|png)$/;
 export const DEFAULT_SITE_OG_IMAGE = {
   url: "/opengraph-image.png",
   type: "image/png",
@@ -34,7 +36,7 @@ export function siteOgImage(siteSlug: string, pageSlug: string) {
   const key = siteOgKey(siteSlug, pageSlug);
   const index = siteOgManifest();
   const file = Object.hasOwn(index, key) ? index[key] : undefined;
-  if (!file || !/^[0-9a-f]{64}\.(?:jpg|png)$/.test(file)) return DEFAULT_SITE_OG_IMAGE;
+  if (!file || !SITE_OG_FILE.test(file)) return DEFAULT_SITE_OG_IMAGE;
   return {
     url: `/${SITE_OG_DIRECTORY}/${file}`,
     type: file.endsWith(".png") ? "image/png" : "image/jpeg",
@@ -51,4 +53,22 @@ export function legacySiteOgRedirect(siteSlug: string, pageSlug: string) {
       "Cache-Control": "public, max-age=0, s-maxage=3600",
     },
   });
+}
+
+/**
+ * #262 published PNG covers under a hash of the PNG. Those covers are now served as JPEG under a
+ * new name, so redirect the old URL for as long as the same cover is still exported. Read by
+ * next.config at build time, after the prebuild step has written the file; the CDN answers these
+ * redirects without invoking a function.
+ */
+export function siteOgAliasRedirects(cwd = process.cwd()) {
+  let aliases: Record<string, unknown>;
+  try {
+    aliases = JSON.parse(readFileSync(path.join(cwd, SITE_OG_ALIASES), "utf8"));
+  } catch {
+    return [];
+  }
+  return Object.entries(aliases ?? {})
+    .filter((entry): entry is [string, string] => SITE_OG_FILE.test(entry[0]) && typeof entry[1] === "string" && SITE_OG_FILE.test(entry[1]))
+    .map(([from, to]) => ({ source: `/${SITE_OG_DIRECTORY}/${from}`, destination: `/${SITE_OG_DIRECTORY}/${to}`, permanent: false }));
 }

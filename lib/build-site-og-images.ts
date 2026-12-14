@@ -5,11 +5,9 @@ import sharp from "sharp";
 import { findCollectionItem } from "@/lib/content-roots";
 import { SIGNED_OUT_SITE_VIEWER, sitePageView } from "@/lib/site-access";
 import { safeSiteAssetFilePath } from "@/lib/site-assets";
-import { SITE_OG_DIRECTORY, SITE_OG_MANIFEST, siteOgKey, type SiteOgManifest } from "@/lib/site-og-images";
+import { SITE_OG_ALIASES, SITE_OG_DIRECTORY, SITE_OG_MANIFEST, siteOgKey, type SiteOgManifest } from "@/lib/site-og-images";
 import { listSiteSlugs, loadSite } from "@/lib/sites";
 
-/** Bump when the encoder settings change, so re-encoded covers get new immutable URLs. */
-const JPEG_ENCODING = "jpeg-q82-mozjpeg-white-v1";
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 function imageExtension(bytes: Buffer): "png" | "jpg" | null {
@@ -18,13 +16,18 @@ function imageExtension(bytes: Buffer): "png" | "jpg" | null {
   return null;
 }
 
+function sha256(bytes: Buffer) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
 /**
  * Crawlers fetch covers far more often than people do, and a 1200x630 PNG screenshot is ~400 KB.
  * Re-encode PNG covers as JPEG (transparent areas on white) and keep whichever file is smaller.
- * JPEG covers are already compact and are copied unchanged. The name hashes the source bytes plus
- * the encoder settings, so editing a cover or changing the encoder gives a new URL.
+ * JPEG covers are already compact and are copied unchanged. The name hashes the bytes actually
+ * served, so the immutable URL changes exactly when the file does. `legacyName` is the name #262
+ * gave the unconverted PNG (a hash of the source), which crawlers may still hold.
  */
-export async function siteOgFile(bytes: Buffer): Promise<{ name: string; bytes: Buffer } | null> {
+export async function siteOgFile(bytes: Buffer): Promise<{ name: string; bytes: Buffer; legacyName?: string } | null> {
   const extension = imageExtension(bytes);
   if (!extension) return null;
   if (extension === "png") {
@@ -35,12 +38,10 @@ export async function siteOgFile(bytes: Buffer): Promise<{ name: string; bytes: 
       // An image sharp cannot decode is still served as the original PNG.
     }
     if (jpeg && jpeg.length < bytes.length) {
-      const hash = createHash("sha256").update(JPEG_ENCODING).update("\0").update(bytes).digest("hex");
-      return { name: `${hash}.jpg`, bytes: jpeg };
+      return { name: `${sha256(jpeg)}.jpg`, bytes: jpeg, legacyName: `${sha256(bytes)}.png` };
     }
   }
-  const hash = createHash("sha256").update(bytes).digest("hex");
-  return { name: `${hash}.${extension}`, bytes };
+  return { name: `${sha256(bytes)}.${extension}`, bytes };
 }
 
 /**
@@ -51,10 +52,14 @@ export async function siteOgFile(bytes: Buffer): Promise<{ name: string; bytes: 
 export async function buildSiteOgImages(nowMs = Date.now()): Promise<SiteOgManifest> {
   const output = path.join(process.cwd(), "public", SITE_OG_DIRECTORY);
   const manifestPath = path.join(process.cwd(), SITE_OG_MANIFEST);
+  const aliasesPath = path.join(process.cwd(), SITE_OG_ALIASES);
   fs.rmSync(output, { recursive: true, force: true });
   fs.rmSync(manifestPath, { force: true });
+  fs.rmSync(aliasesPath, { force: true });
   fs.mkdirSync(output, { recursive: true });
   const manifest: SiteOgManifest = Object.create(null);
+  // Old PNG name -> served JPEG name, for covers that are still exported this build (next.config redirects).
+  const aliases: Record<string, string> = Object.create(null);
 
   for (const siteSlug of listSiteSlugs()) {
     const item = findCollectionItem("sites", siteSlug);
@@ -77,9 +82,11 @@ export async function buildSiteOgImages(nowMs = Date.now()): Promise<SiteOgManif
       // No original asset paths or site/page slugs go into the publicly served directory.
       fs.writeFileSync(path.join(output, file.name), file.bytes);
       manifest[siteOgKey(siteSlug, pageSlug)] = file.name;
+      if (file.legacyName) aliases[file.legacyName] = file.name;
     }
   }
   fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest)}\n`);
+  fs.writeFileSync(aliasesPath, `${JSON.stringify(aliases)}\n`);
   return manifest;
 }

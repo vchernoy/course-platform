@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { siteOgAliasRedirects } from "./lib/site-og-images";
 
 const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
@@ -36,6 +37,7 @@ const nextConfig: NextConfig = {
         destination: "/offerings/investing-basics-2026-05/:lesson",
         permanent: false,
       },
+      ...siteOgAliasRedirects(),
     ];
   },
   async headers() {
