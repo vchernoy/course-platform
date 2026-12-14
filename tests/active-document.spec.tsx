@@ -268,6 +268,26 @@ describe("ActiveDocument", () => {
       expect(outputs(html, "looked")).toEqual(["10"]);
     }
   });
+  it("renders ActiveMD 0.27.0 fold, scan and membership inside lesson MDX (#255)", async () => {
+    const active = [
+      '```calc',
+      'input n = 3 in 1..10',
+      'xs = range(1, n)',
+      'total = fold s = 0 for x in xs do s + x',
+      'steps = scan s = 0 for x in xs do s + x',
+      'last_step = steps[len(steps) - 1]',
+      'has_two = 2 in xs',
+      '```',
+      '',
+      ':slider[N]{input=n step=1} :value[total] / :value[last_step] / :value[has_two]',
+    ].join('\n');
+    for (const compile of [compileLessonMdxContent, compileLessonMdxContentForHtmlPreview]) {
+      const html = renderToStaticMarkup(await compile({ offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + active + '\n````', videos: {}, resources: {} }));
+      expect(html).not.toContain('role="alert"');
+      expect(outputs(html, "total")).toEqual(["6"]);
+      expect(outputs(html, "last_step")).toEqual(["6"]);
+    }
+  });
   it("sanitizes inline source and reports failures without enabling MDX JavaScript", async () => {
     const compile = async (body: string) => renderToStaticMarkup(await compileLessonMdxContentForHtmlPreview({
       offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + body + '\n````', videos: {}, resources: {},
