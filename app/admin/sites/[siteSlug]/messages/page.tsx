@@ -7,9 +7,11 @@ import { canAdminMutateSite } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfSite } from "@/lib/content-roots";
 import { liveStore } from "@/lib/live-store";
-import { isQuestionId, QUESTION_STATUSES, type QuestionStatus } from "@/lib/questions";
+import { isQuestionId } from "@/lib/questions";
 import { loadSite } from "@/lib/sites";
 import { isSafeSlug } from "@/lib/slug";
+import { StatusFilter } from "@/components/admin/StatusFilter";
+import { countByStatus, filterByShow, parseShow, type StatusShow } from "@/lib/status-filter";
 import { contactMessagesNow, contactRepliesNow } from "@/lib/threads";
 
 type Props = { params: Promise<{ siteSlug: string }>; searchParams: Promise<{ status?: string; show?: string; reply?: string; to?: string }> };
@@ -32,13 +34,14 @@ export default async function AdminSiteMessagesPage({ params, searchParams }: Pr
   const sp = await searchParams;
   const live = liveStore();
   const all = await contactMessagesNow(customer, { site: siteSlug }, live);
-  const showAll = sp.show === "all";
+  const show = parseShow(sp.show);
+  const href = (v: StatusShow) => `/admin/sites/${siteSlug}/messages${v === "new" ? "" : `?show=${v}`}`;
   // The message just answered or marked stays in view, even when it's no longer new.
   const to = isQuestionId(sp.to) ? sp.to : undefined;
   const replyState = isReplyState(sp.reply) ? sp.reply : undefined;
-  const shown = showAll ? all : all.filter((m) => m.status === "new" || m.id === to);
+  const shown = filterByShow(all, show, to);
   const replies = await contactRepliesNow(customer, [siteSlug], live);
-  const counts = Object.fromEntries(QUESTION_STATUSES.map((s) => [s, all.filter((m) => m.status === s).length])) as Record<QuestionStatus, number>;
+
 
   return (
     <main>
@@ -69,20 +72,9 @@ export default async function AdminSiteMessagesPage({ params, searchParams }: Pr
           Couldn&apos;t save that. Please try again.
         </p>
       ) : null}
-      <p className="mt-4 text-sm text-zinc-700">
-        {counts.new} new · {counts.answered} answered · {counts.closed} closed ·{" "}
-        {showAll ? (
-          <Link href={`/admin/sites/${siteSlug}/messages`} className="underline underline-offset-2">
-            Show new only
-          </Link>
-        ) : (
-          <Link href={`/admin/sites/${siteSlug}/messages?show=all`} className="underline underline-offset-2">
-            Show all
-          </Link>
-        )}
-      </p>
+      <StatusFilter counts={countByStatus(all)} show={show} href={href} />
       {shown.length === 0 ? (
-        <p className="mt-6 text-sm text-zinc-600">{showAll ? "No messages yet." : "No new messages."}</p>
+        <p className="mt-6 text-sm text-zinc-600">{show === "all" ? "No messages yet." : `No ${show} messages.`}</p>
       ) : (
         <ContactMessageList messages={shown} replies={replies} result={to && replyState ? { to, state: replyState } : undefined} />
       )}
