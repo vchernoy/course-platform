@@ -92,7 +92,7 @@ describe("authorization matrix (#7)", () => {
  * here, so review catches it.
  */
 describe("every server action checks authorization", () => {
-  const CHECKS = /\b(canAdmin\w+|canViewOffering|isAnyOfferingOwner|canEditOffering\w*)\(/;
+  const CHECKS = /\b(canAdmin\w+|canViewOffering|isAnyOfferingOwner|canEditOffering\w*|canOwnerActOnContact)\(/;
   const files = fs
     .readdirSync(path.join(process.cwd(), "lib"))
     .filter((f) => f.endsWith(".ts"))
@@ -105,7 +105,7 @@ describe("every server action checks authorization", () => {
     actions.forEach((a, i) => {
       it(`${path.basename(file)} · ${a.name}`, () => {
         const body = src.slice(a.at, actions[i + 1]?.at ?? src.length);
-        assert.match(body, CHECKS, `${a.name} must call a policy check (canAdmin…, canViewOffering, isAnyOfferingOwner)`);
+        assert.match(body, CHECKS, `${a.name} must call a policy check (canAdmin…, canViewOffering, isAnyOfferingOwner, canOwnerActOnContact)`);
       });
     });
   }

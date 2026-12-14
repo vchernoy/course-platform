@@ -9,7 +9,7 @@ import { zoomPayments } from "@/lib/zoom";
 import { isSafeSlug } from "@/lib/slug";
 import { stripeWebhookSecret } from "@/lib/stripe";
 import { emailHasOfferingAccess } from "@/lib/students";
-import { verifiedAccountEmail } from "@/lib/verified-email";
+import { accountEmails, verifiedAccountEmail } from "@/lib/verified-email";
 import { canAdminMutateOffering } from "@/lib/admin-auth";
 import { isPublicOfferingLanding, loadOffering, offeringReleased } from "@/lib/offerings";
 import { offeringForViewer, type ViewerOffering } from "@/lib/offering-release";
@@ -22,6 +22,12 @@ import { VIEW_AS_COOKIE, parseViewAs, type ViewAs } from "@/lib/view-as";
 export async function getCurrentUserEmail(): Promise<string | undefined> {
   const user = await currentUser();
   return user ? verifiedAccountEmail(user) : undefined;
+}
+
+/** Every verified address of the signed-in account (none when signed out). */
+export async function getCurrentUserEmails(): Promise<string[]> {
+  const user = await currentUser();
+  return user ? accountEmails(user) : [];
 }
 
 /** Authorize against config/students.yaml (server-side file read). */

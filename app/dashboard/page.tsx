@@ -287,6 +287,12 @@ export default async function DashboardPage() {
             Share a course
           </Link>
         </p>
+        <p className="mt-2 text-sm text-zinc-600">
+          Wrote to a course team through a site&apos;s form?{" "}
+          <Link href="/dashboard/messages" className="font-medium text-zinc-900 underline underline-offset-2" data-my-messages-link>
+            Your messages
+          </Link>
+        </p>
       </main>
     </>
   );
