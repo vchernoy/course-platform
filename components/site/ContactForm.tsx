@@ -31,7 +31,10 @@ export async function ContactForm({
   titleEn,
   textEn,
   buttonEn,
+  signedOut = false,
 }: {
+  /** Rendered for anyone signed out (a page cached for all of them, app/s-anon): don't ask who's signed in. */
+  signedOut?: boolean;
   siteSlug: string;
   pageSlug: string;
   /** The course the questions are about: its team gets them (the site's owners without one). */
@@ -56,7 +59,7 @@ export async function ContactForm({
     );
   }
   if (!customer || !enrollmentsWritable(customer)) return null;
-  const { userId } = await auth();
+  const { userId } = signedOut ? { userId: null } : await auth();
   const email = userId ? await getCurrentUserEmail() : undefined;
   const here = contactPagePath(siteSlug, pageSlug) ?? `/s/${siteSlug}`;
   // The course's Messenger link, else the site's: another way to reach the team besides email.

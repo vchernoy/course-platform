@@ -18,9 +18,10 @@ export type ViewerSitePage = {
 /**
  * A site page as the current viewer may see it, or null (render 404) when the site or page is
  * missing, invalid, or not open to them (#73). Every page and its metadata call this on their own:
- * Next.js can render a page segment without re-running the layout.
+ * Next.js can render a page segment without re-running the layout. `viewer` defaults to whoever is
+ * signed in; the pages cached for every signed-out reader (app/s-anon) pass SIGNED_OUT_SITE_VIEWER.
  */
-export async function loadSitePageForViewer(siteSlug: string, pageSlug: string): Promise<ViewerSitePage | null> {
+export async function loadSitePageForViewer(siteSlug: string, pageSlug: string, viewer?: SiteViewer): Promise<ViewerSitePage | null> {
   if (!isSafeSlug(siteSlug) || (pageSlug !== "index" && !isSafeSlug(pageSlug))) return null;
   let site: SiteMeta;
   try {
@@ -29,7 +30,7 @@ export async function loadSitePageForViewer(siteSlug: string, pageSlug: string):
     return null;
   }
   const now = Date.now();
-  const hit = sitePageViewFor(siteSlug, site, pageSlug, await currentSiteViewer(siteSlug), now);
+  const hit = sitePageViewFor(siteSlug, site, pageSlug, viewer ?? (await currentSiteViewer(siteSlug)), now);
   if (!hit) return null;
   return { site, ...hit, ownLabel: sitePageOwnLabel(site, hit.view, now) };
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
+import { Suspense } from "react";
 import { Say } from "@/components/Say";
 
 const TEXT_RU: Record<string, { text: string; className: string }> = {
@@ -25,6 +26,15 @@ const TEXT: Record<string, { text: string; className: string }> = {
 
 /** The result of the last "Notify me" submit (?subscribed=ok|invalid|error), read in the browser. */
 export function NotifyMeStatus({ lang = "en" }: { lang?: "en" | "ru" }) {
+  // Suspense: on a page served from the CDN cache (app/s-anon) the query is read in the browser only.
+  return (
+    <Suspense fallback={null}>
+      <NotifyMeStatusText lang={lang} />
+    </Suspense>
+  );
+}
+
+function NotifyMeStatusText({ lang }: { lang: "en" | "ru" }) {
   const state = useSearchParams()?.get("subscribed");
   const t = state && Object.hasOwn(TEXT, state) ? TEXT[state] : undefined;
   const ru = state && Object.hasOwn(TEXT_RU, state) ? TEXT_RU[state] : undefined;

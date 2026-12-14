@@ -40,6 +40,8 @@ export type CompileSitePageMdxParams = {
   pageSlug?: string;
   /** The page's language (sitePageLanguage): the default language of forms' own words. */
   language?: "en" | "ru";
+  /** Render for every signed-out reader at once (app/s-anon, cached by the CDN): forms don't look up the user. */
+  signedOut?: boolean;
 };
 
 /**
@@ -83,7 +85,7 @@ function siteMdxOptions(): NonNullable<MDXRemoteProps["options"]> {
   };
 }
 
-type SitePageContext = { pageSlug?: string; language?: "en" | "ru" };
+type SitePageContext = { pageSlug?: string; language?: "en" | "ru"; signedOut?: boolean };
 
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 
@@ -108,6 +110,7 @@ function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageCon
       ) : (
         <NotifyMe
           site={siteSlug}
+          page={page.pageSlug}
           title={typeof props.title === "string" ? props.title : undefined}
           text={typeof props.text === "string" ? props.text : undefined}
           button={typeof props.button === "string" ? props.button : undefined}
@@ -116,6 +119,7 @@ function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageCon
           titleEn={str(props.titleEn)}
           textEn={str(props.textEn)}
           buttonEn={str(props.buttonEn)}
+          signedOut={page.signedOut}
         />
       ),
     // <ContactForm /> (optional offering, title, text, button, lang): "Write to us", a visitor's question
@@ -138,6 +142,7 @@ function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageCon
           titleEn={str(props.titleEn)}
           textEn={str(props.textEn)}
           buttonEn={str(props.buttonEn)}
+          signedOut={page.signedOut}
         />
       ),
     img: (props: ImgHTMLAttributes<HTMLImageElement>) => (
@@ -153,13 +158,13 @@ function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageCon
 
 /** Compile site page MDX for `/s/*` (uses {@link SiteImage} + asset URL rewrite). */
 export async function compileSitePageMdx(params: CompileSitePageMdxParams): Promise<ReactElement> {
-  const { siteSlug, source, preview = false, pageSlug, language } = params;
+  const { siteSlug, source, preview = false, pageSlug, language, signedOut } = params;
   const mdxSource = prepareSiteMdxSource(source, siteSlug);
 
   const { content } = await compileMDX({
     source: mdxSource,
     options: siteMdxOptions(),
-    components: siteMdxComponents(siteSlug, preview, { pageSlug, language }) as ComponentProps<typeof MDXProvider>["components"],
+    components: siteMdxComponents(siteSlug, preview, { pageSlug, language, signedOut }) as ComponentProps<typeof MDXProvider>["components"],
   });
   return content;
 }

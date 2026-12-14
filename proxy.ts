@@ -14,6 +14,7 @@ import {
   withClick,
 } from "@/lib/referral-attribution";
 import { isCodeLinkOpen } from "@/lib/code-link-via";
+import { isSignedOutSitePath, signedOutSitePath } from "@/lib/site-cache-route";
 
 // Referral links (#24; lib/referral-attribution.ts): /p/<course>?ref=<code> adds the click to the
 // cookie (first and last per course), each click signed with its time so it can't be backdated.
@@ -33,6 +34,9 @@ const isProtectedRoute = createRouteMatcher([
 export default clerkMiddleware(async (auth, req) => {
   if (isProtectedRoute(req)) {
     await auth.protect();
+  }
+  if (isSignedOutSitePath(req.nextUrl.pathname)) {
+    return new NextResponse("Not found", { status: 404 });
   }
   const ref = req.nextUrl.searchParams.get("ref");
   const offering = landingOffering(req.nextUrl.pathname);
@@ -62,6 +66,14 @@ export default clerkMiddleware(async (auth, req) => {
       res.cookies.set(VISITOR_COOKIE, visitor, { httpOnly: true, sameSite: "lax", secure: req.nextUrl.protocol === "https:", path: "/", maxAge: REF_COOKIE_MAX_AGE });
     }
     return res;
+  }
+  // Site pages for signed-out readers (#257): one copy for all of them, kept by the CDN (app/s-anon),
+  // instead of a server render per view. Signed-in readers and the links above render per request.
+  const cachedSitePath = signedOutSitePath(req.method, req.nextUrl.pathname, req.nextUrl.searchParams);
+  if (cachedSitePath && !(await auth()).userId) {
+    const url = req.nextUrl.clone();
+    url.pathname = cachedSitePath;
+    return NextResponse.rewrite(url);
   }
   // Only this proxy sets the anonymous browser id (above): one sent by the client is dropped,
   // so a request can't count as another visitor (lib/referral-visit.ts, lib/code-link-visit.ts).

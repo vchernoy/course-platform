@@ -12,7 +12,11 @@ import { effectiveSiteVisibility, VISIBILITY_RANK, type SiteAccess, type SiteMet
  * page opens at the later of its own and its site's `opensAt`. Everyone else gets 404.
  */
 
-/** The current time for release checks (pages render per request, so a scheduled page opens on its own). */
+/**
+ * The current time for release checks. Signed-in readers' pages render per request; the copy cached for
+ * signed-out readers (app/s-anon) is re-rendered within its `revalidate`, so a scheduled page opens to
+ * them a few minutes late at most.
+ */
 export function siteNowMs(): number {
   return Date.now();
 }
@@ -25,6 +29,9 @@ export type SiteViewer = {
   /** User groups of the site's customer this viewer is in (#47); loaded only for pages that need them. */
   groups?: ReadonlySet<string>;
 };
+
+/** Anyone not signed in: the reader the CDN-cached site pages (app/s-anon) are rendered for. */
+export const SIGNED_OUT_SITE_VIEWER: SiteViewer = Object.freeze({ isTeam: false });
 
 export type SitePageView = {
   visibility: SiteVisibility;
