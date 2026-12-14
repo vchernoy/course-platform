@@ -295,12 +295,16 @@ description comes from the first prose paragraph.
 
 For an already-published public page that anyone can read, set `pages.<slug>.image` to a JPEG or
 PNG in the site's `assets/` directory (1200×630 recommended). At build time, ActivePress copies the
-cover into a static, content-addressed URL; changing the image changes that URL. The public page
+cover into a static, content-addressed URL; changing the image changes that URL. A PNG cover is
+re-encoded as JPEG (transparent areas become white) when that makes the file smaller, because
+link-preview crawlers fetch covers often; a JPEG cover is copied unchanged. The public page
 uses the same cover for Open Graph and Twitter. A page without an eligible cover uses the generic
 ActivePress preview. Private, draft, not-yet-open, unlisted, and members/group-only pages never
 export a cover to the static directory. Local `dir:` sources opt out because permissions can change
 outside a deployment. If a scheduled page opens after the build, its cover appears after the next
-build. Old `/opengraph-image` links redirect to the matching static cover or the generic image.
+build. Old `/opengraph-image` links redirect to the matching static cover or the generic image, and
+an earlier PNG URL of a cover that is now served as JPEG redirects to the JPEG while that cover is
+still exported.
 
 ### `assets/` (sites)
 
