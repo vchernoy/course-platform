@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { ImageResponse } from "next/og";
+import sharp from "sharp";
 import { PLATFORM_DOMAIN, PLATFORM_NAME, PLATFORM_TAGLINE, platformMarkDataUri } from "@/lib/brand";
 import { loadSite, loadSitePageSource } from "@/lib/sites";
 import { sitePageView } from "@/lib/site-access";
@@ -9,10 +10,24 @@ import { isSafeSlug } from "@/lib/slug";
 import { safeSiteAssetFilePath } from "@/lib/site-assets";
 
 export const OG_SIZE = { width: 1200, height: 630 };
+/** Cards are served as JPEG: ImageResponse draws a PNG of ~270 KB, the JPEG is a fraction of that (#257). */
+export const OG_CONTENT_TYPE = "image/jpeg";
 
 const IVORY = "#f7f0e3";
 const INK = "#15151a";
 const COBALT = "#1d4ed8";
+
+/**
+ * The card as a JPEG. Link previews are fetched by every chat and crawler a link is posted to, and
+ * each uncached fetch counts against the Vercel Fast Origin Transfer budget, so size matters here.
+ */
+async function asJpeg(png: ImageResponse): Promise<Response> {
+  const jpeg = await sharp(Buffer.from(await png.arrayBuffer()))
+    .flatten({ background: IVORY })
+    .jpeg({ quality: 82, mozjpeg: true })
+    .toBuffer();
+  return new Response(new Uint8Array(jpeg), { headers: { "content-type": OG_CONTENT_TYPE } });
+}
 
 /** Inter (OFL, brand/fonts/LICENSE-Inter.txt), Latin + Cyrillic, regular and extra-bold. Read once. */
 let fonts: { name: string; data: Buffer; weight: 400 | 800; style: "normal" }[] | null = null;
@@ -89,17 +104,17 @@ function pagePicture(siteSlug: string, image: string | undefined): string | unde
 }
 
 /** The platform's generic card: used whenever a page isn't open to anonymous visitors. */
-export function platformCard() {
-  return card({ kicker: PLATFORM_DOMAIN, title: PLATFORM_NAME, description: PLATFORM_TAGLINE, footer: PLATFORM_NAME });
+export function platformCard(): Promise<Response> {
+  return asJpeg(card({ kicker: PLATFORM_DOMAIN, title: PLATFORM_NAME, description: PLATFORM_TAGLINE, footer: PLATFORM_NAME }));
 }
 
 /**
  * A site page's link preview (#73 follow-up). Crawlers are anonymous, so the card shows a page's
  * title and description only when an anonymous visitor may open it; drafts, scheduled and private
  * pages (and missing ones) get the platform card, revealing nothing. A page with
- * `pages.<slug>.image` in site.yaml gets that picture instead of the text card.
+ * `pages.<slug>.image` in site.yaml gets that picture instead of the text card. Served as JPEG.
  */
-export function sitePageCard(siteSlug: string, pageSlug: string) {
+export function sitePageCard(siteSlug: string, pageSlug: string): Promise<Response> {
   if (!isSafeSlug(siteSlug) || (pageSlug !== "index" && !isSafeSlug(pageSlug))) return platformCard();
   try {
     const site = loadSite(siteSlug);
@@ -113,8 +128,8 @@ export function sitePageCard(siteSlug: string, pageSlug: string) {
     const title = sitePageTitle(site, pageSlug, source);
     const description = sitePageDescription(source);
     const picture = pagePicture(siteSlug, site.pages?.[pageSlug]?.image);
-    if (picture) return pictureCard(picture, site.title);
-    return card({ kicker: site.title, title, description, footer: `Powered by ${PLATFORM_NAME}` });
+    if (picture) return asJpeg(pictureCard(picture, site.title));
+    return asJpeg(card({ kicker: site.title, title, description, footer: `Powered by ${PLATFORM_NAME}` }));
   } catch {
     return platformCard();
   }

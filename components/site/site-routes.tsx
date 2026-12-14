@@ -108,11 +108,11 @@ export async function SiteFrame({ siteSlug, viewer: viewerIn, children }: { site
 /**
  * The link-preview image of a site page: app/s/.../opengraph-image. app/s picks it up by itself;
  * app/s-anon, which has no image routes of its own, names it (only /s/ paths are public). Size as
- * lib/og-card.tsx OG_SIZE (not imported: it would bring next/og into the page).
+ * lib/og-card.tsx OG_SIZE and OG_CONTENT_TYPE (not imported: it would bring next/og into the page).
  */
 export function sitePagePreviewImage(siteSlug: string, pageSlug: string) {
   const path = pageSlug === "index" ? `/s/${siteSlug}` : `/s/${siteSlug}/${pageSlug}`;
-  return { url: `${path}/opengraph-image`, type: "image/png", width: 1200, height: 630, alt: "Page preview" };
+  return { url: `${path}/opengraph-image`, type: "image/jpeg", width: 1200, height: 630, alt: "Page preview" };
 }
 
 /**
