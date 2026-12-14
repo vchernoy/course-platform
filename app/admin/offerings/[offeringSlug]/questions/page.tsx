@@ -8,6 +8,7 @@ import { loadPersonNames, nameOf } from "@/lib/person-names";
 import { MailtoLink } from "@/components/MailtoLink";
 import { ContactMessageList } from "@/components/admin/ContactMessageList";
 import { isReplyState, ReplyThread } from "@/components/admin/ReplyThread";
+import { StatusFilter } from "@/components/admin/StatusFilter";
 import { setQuestionStatusAction } from "@/lib/help-actions";
 import { liveStore } from "@/lib/live-store";
 import { replyToQuestionAction } from "@/lib/reply-actions";
@@ -15,6 +16,7 @@ import { contactMessagesNow, contactRepliesNow, questionRepliesNow, questionsNow
 import { getOrderedLessons, loadOffering } from "@/lib/offerings";
 import { isQuestionId, QUESTION_STATUSES, TOPIC_LABEL, type QuestionStatus } from "@/lib/questions";
 import { isSafeSlug } from "@/lib/slug";
+import { countByStatus, filterByShow, parseShow, type StatusShow } from "@/lib/status-filter";
 
 type Props = { params: Promise<{ offeringSlug: string }>; searchParams: Promise<{ status?: string; show?: string; reply?: string; to?: string }> };
 
@@ -44,18 +46,19 @@ export default async function AdminQuestionsPage({ params, searchParams }: Props
   const live = liveStore();
   const all = await questionsNow(customer, offeringSlug, live);
   const names = loadPersonNames(customer);
-  const showAll = sp.show === "all";
+  const show = parseShow(sp.show);
+  const href = (v: StatusShow) => `/admin/offerings/${offeringSlug}/questions${v === "new" ? "" : `?show=${v}`}`;
   // The message just answered or marked stays in view, even when it's no longer new.
   const to = isQuestionId(sp.to) ? sp.to : undefined;
   const replyState = isReplyState(sp.reply) ? sp.reply : undefined;
-  const shown = showAll ? all : all.filter((q) => q.status === "new" || q.id === to);
+  const shown = filterByShow(all, show, to);
   const replies = await questionRepliesNow(customer, offeringSlug, live);
   const titleOf = new Map(getOrderedLessons(offering).map((l) => [l.lessonSlug, l.title]));
   // Visitors' messages about this course from site contact forms (`<ContactForm offering=...>`).
   const allContact = await contactMessagesNow(customer, { offering: offeringSlug }, live);
-  const shownContact = showAll ? allContact : allContact.filter((m) => m.status === "new" || m.id === to);
+  const shownContact = filterByShow(allContact, show, to);
   const contactReplies = await contactRepliesNow(customer, shownContact.map((m) => m.site), live);
-  const counts = Object.fromEntries(QUESTION_STATUSES.map((s) => [s, all.filter((q) => q.status === s).length])) as Record<QuestionStatus, number>;
+
 
   return (
     <main>
@@ -81,21 +84,11 @@ export default async function AdminQuestionsPage({ params, searchParams }: Props
           Couldn&apos;t save that. Please try again.
         </p>
       ) : null}
-      <p className="mt-4 text-sm text-zinc-700">
-        {counts.new} new · {counts.answered} answered · {counts.closed} closed ·{" "}
-        {showAll ? (
-          <Link href={`/admin/offerings/${offeringSlug}/questions`} className="underline underline-offset-2">
-            Show new only
-          </Link>
-        ) : (
-          <Link href={`/admin/offerings/${offeringSlug}/questions?show=all`} className="underline underline-offset-2">
-            Show all
-          </Link>
-        )}
-      </p>
+      <StatusFilter label="Help questions" counts={countByStatus(all)} show={show} href={href} />
+      <StatusFilter label="Site contact forms" counts={countByStatus(allContact)} show={show} href={href} />
 
       {shown.length === 0 ? (
-        <p className="mt-6 text-sm text-zinc-600">{showAll ? "No questions yet." : "No new questions."}</p>
+        <p className="mt-6 text-sm text-zinc-600">{show === "all" ? "No questions yet." : `No ${show} questions.`}</p>
       ) : (
         <ul className="mt-6 space-y-4" data-admin-questions>
           {shown.map((q) => (
@@ -146,7 +139,7 @@ export default async function AdminQuestionsPage({ params, searchParams }: Props
         Visitors (usually not enrolled) who wrote through a site page&apos;s &quot;Write to us&quot; form about this course (<code>config/contact/</code>).
       </p>
       {shownContact.length === 0 ? (
-        <p className="mt-4 text-sm text-zinc-600">{showAll ? "No messages yet." : "No new messages."}</p>
+        <p className="mt-4 text-sm text-zinc-600">{show === "all" ? "No messages yet." : `No ${show} messages.`}</p>
       ) : (
         <ContactMessageList messages={shownContact} offering={offeringSlug} replies={contactReplies} result={to && replyState ? { to, state: replyState } : undefined} />
       )}

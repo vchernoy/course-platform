@@ -31,7 +31,7 @@ Each entry is `owner`, `editors`, or the email of someone listed in `admins.yaml
 
 ## Inbox and replies
 
-Owners and editors see **Questions** on the admin page of the offering (`/admin/offerings/<slug>/questions`): new questions first, with topic, lesson, the student's email and date. Mark each one answered or closed, or reopen it.
+Owners and editors see **Questions** on the admin page of the offering (`/admin/offerings/<slug>/questions`): new questions first, with topic, lesson, the student's email and date. Mark each one answered or closed, or reopen it. Above the list, the counts (**new · answered · closed · all**) are links that show those items (`?show=`; new by default), one row for Help questions and one for site contact-form messages about the course. The site's **Messages** page has the same row.
 
 Under each question is its conversation and a **Reply** box (owners and editors, the same check as marking it). **Send reply**:
 

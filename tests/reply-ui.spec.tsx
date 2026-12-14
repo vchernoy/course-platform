@@ -14,6 +14,7 @@ import { ReplyThread } from "@/components/admin/ReplyThread";
 import { QuestionThread } from "@/components/help/QuestionThread";
 import { ContactFormClient } from "@/components/site/ContactFormClient";
 import { ContactThreadOwner } from "@/components/messages/ContactThreadOwner";
+import { StatusFilter } from "@/components/admin/StatusFilter";
 
 const action = async () => undefined;
 const QID = "20270302-0123456789ab-1";
@@ -186,5 +187,19 @@ describe("Your messages: a contact conversation for its owner (#266)", () => {
 
   it("shows the result of the last reply", () => {
     expect(render(thread(), "ok")).toContain("Ответ отправлен");
+  });
+});
+
+describe("admin inbox status filter", () => {
+  it("makes every count a link to its list, the current one marked and not a link", () => {
+    const html = renderToStaticMarkup(
+      <StatusFilter label="Site contact forms" counts={{ new: 0, answered: 3, closed: 1 }} show="new" href={(v) => (v === "new" ? "/x" : `/x?show=${v}`)} />
+    );
+    expect(html).toContain('aria-label="Site contact forms: filter by status"');
+    expect(html).toContain('<span aria-current="page"');
+    expect(html).toContain('data-show="answered" href="/x?show=answered">3 answered</a>');
+    expect(html).toContain('href="/x?show=closed"');
+    expect(html).toContain('data-show="all" href="/x?show=all">4 all</a>');
+    expect(html).not.toContain('href="/x"');
   });
 });
