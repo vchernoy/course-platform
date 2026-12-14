@@ -22,7 +22,8 @@ export function signedOutSitePath(method: string, pathname: string, searchParams
   if (!m) return null;
   const [, siteSlug, pageSlug] = m;
   if (!isSafeSlug(siteSlug!)) return null;
-  if (pageSlug !== undefined && (pageSlug === "index" || !isSafeSlug(pageSlug))) return null;
+  // The old home preview URL has the same shape as an article path but is not HTML.
+  if (pageSlug !== undefined && (pageSlug === "index" || pageSlug === "opengraph-image" || !isSafeSlug(pageSlug))) return null;
   if (PER_REQUEST_SITE_PARAMS.some((p) => searchParams.has(p))) return null;
   return `${SIGNED_OUT_SITE_PREFIX}${pathname.slice("/s".length)}`;
 }

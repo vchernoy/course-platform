@@ -15,7 +15,7 @@ type Props = { params: Promise<{ siteSlug: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { siteSlug } = await params;
-  return sitePageMetadata(siteSlug, "index", SIGNED_OUT_SITE_VIEWER, true);
+  return sitePageMetadata(siteSlug, "index", SIGNED_OUT_SITE_VIEWER);
 }
 
 export default async function SignedOutSiteIndexPage({ params }: Props) {

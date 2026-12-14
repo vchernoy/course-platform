@@ -31,8 +31,8 @@ export type SitePageSettings = {
   language?: "en" | "ru";
   /**
    * The picture on this page's link preview card (Facebook, Telegram, …): a .png or .jpg path under
-   * the site's `assets/` folder, such as `previews/compound-interest.png`. Anyone who sees the link
-   * sees it, even when the page itself is for members only.
+   * the site's `assets/` folder, such as `previews/compound-interest.png`. A custom card is
+   * published only for pages that are already open and readable by everyone.
    */
   image?: string;
 };

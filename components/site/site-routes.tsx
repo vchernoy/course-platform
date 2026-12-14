@@ -12,7 +12,8 @@ import { PLATFORM_NAME } from "@/lib/brand";
 import { compileSitePageMdx } from "@/lib/mdx-site-compile";
 import { trackSalesPageReferralVisit } from "@/lib/referral-visit";
 import { hasEnNotes, hasRuNotes } from "@/lib/ru-notes";
-import { canEnterSite, siteNowMs, sitePageOwnLabel, sitePageView, type SiteViewer } from "@/lib/site-access";
+import { canEnterSite, SIGNED_OUT_SITE_VIEWER, siteNowMs, sitePageOwnLabel, sitePageView, type SiteViewer } from "@/lib/site-access";
+import { DEFAULT_SITE_OG_IMAGE, siteOgImage } from "@/lib/site-og-images";
 import { loadSitePageForViewer, sitePageSourceOrNull } from "@/lib/site-page-load";
 import { currentSiteViewer } from "@/lib/site-viewer";
 import { sitePageDescription, sitePageTitle } from "@/lib/site-page-meta";
@@ -105,24 +106,12 @@ export async function SiteFrame({ siteSlug, viewer: viewerIn, children }: { site
   );
 }
 
-/**
- * The link-preview image of a site page: app/s/.../opengraph-image. app/s picks it up by itself;
- * app/s-anon, which has no image routes of its own, names it (only /s/ paths are public). Size as
- * lib/og-card.tsx OG_SIZE (not imported: it would bring next/og into the page).
- */
-export function sitePagePreviewImage(siteSlug: string, pageSlug: string) {
-  const path = pageSlug === "index" ? `/s/${siteSlug}` : `/s/${siteSlug}/${pageSlug}`;
-  return { url: `${path}/opengraph-image`, type: "image/png", width: 1200, height: 630, alt: "Page preview" };
-}
-
-/**
- * The <head> of a site page ("index" for the home page) as this viewer may see it. `withPreviewImage`:
- * name the preview image (app/s-anon).
- */
-export async function sitePageMetadata(siteSlug: string, pageSlug: string, viewer?: SiteViewer, withPreviewImage = false): Promise<Metadata> {
+/** The page metadata can name a specific cover only for a page that anyone may read. */
+export async function sitePageMetadata(siteSlug: string, pageSlug: string, viewer?: SiteViewer): Promise<Metadata> {
   const hit = await loadSitePageForViewer(siteSlug, pageSlug, viewer);
   if (!hit) return { title: "Not found" };
-  const images = withPreviewImage ? [sitePagePreviewImage(siteSlug, pageSlug)] : undefined;
+  const publicView = sitePageView(hit.site, pageSlug, SIGNED_OUT_SITE_VIEWER, siteNowMs());
+  const images = [publicView?.indexable ? siteOgImage(siteSlug, pageSlug) : DEFAULT_SITE_OG_IMAGE];
   const robots = hit.view.indexable ? undefined : ({ index: false, follow: false } satisfies Metadata["robots"]);
   const source = sitePageSourceOrNull(siteSlug, pageSlug);
   const description = sitePageDescription(source);
@@ -131,8 +120,8 @@ export async function sitePageMetadata(siteSlug: string, pageSlug: string, viewe
       title: hit.site.title,
       description,
       robots,
-      openGraph: { title: hit.site.title, description, siteName: hit.site.title, type: "website", ...(images ? { images } : {}) },
-      ...(images ? { twitter: { images } } : {}),
+      openGraph: { title: hit.site.title, description, siteName: hit.site.title, type: "website", images },
+      twitter: { images },
     };
   }
   const pageTitle = sitePageTitle(hit.site, pageSlug, source);
@@ -140,9 +129,9 @@ export async function sitePageMetadata(siteSlug: string, pageSlug: string, viewe
     title: `${pageTitle} · ${hit.site.title}`,
     description,
     robots,
-    // The author's site is the brand here, not the platform (the preview image says "Powered by ActivePress").
-    openGraph: { title: pageTitle, description, siteName: hit.site.title, type: "article", ...(images ? { images } : {}) },
-    ...(images ? { twitter: { images } } : {}),
+    // The author's site is the brand here, not the platform (the site footer credits ActivePress).
+    openGraph: { title: pageTitle, description, siteName: hit.site.title, type: "article", images },
+    twitter: { images },
   };
 }
 
