@@ -15,7 +15,7 @@ describe("site pages: what reaches the server", () => {
   });
 
   it("header, navigation, footer and account links don't prefetch", () => {
-    for (const file of ["app/s/[siteSlug]/layout.tsx", "components/site/SiteAccountLink.tsx"]) {
+    for (const file of ["components/site/site-routes.tsx", "components/site/SiteAccountLink.tsx"]) {
       const source = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
       const links = source.match(/<Link\b[^>]*>/g) ?? [];
       expect(links.length, file).toBeGreaterThan(0);

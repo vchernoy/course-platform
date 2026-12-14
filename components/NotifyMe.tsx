@@ -40,7 +40,10 @@ export async function NotifyMe({
   titleEn,
   textEn,
   buttonEn,
+  signedOut = false,
 }: {
+  /** Rendered for anyone signed out (a page cached for all of them, app/s-anon): don't ask who's signed in. */
+  signedOut?: boolean;
   offering?: string;
   site?: string;
   topic?: string;
@@ -58,7 +61,7 @@ export async function NotifyMe({
   const en = WORDS.en;
   const customer = offering ? customerOfOffering(offering) : site ? customerOfSite(site) : null;
   if (!customer || !kitApiKey(customer)) return null;
-  const { userId } = await auth();
+  const { userId } = signedOut ? { userId: null } : await auth();
   const email = userId ? await getCurrentUserEmail() : undefined;
   const fallback = offering ? `/p/${offering}` : `/s/${site}`;
 

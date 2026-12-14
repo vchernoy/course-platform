@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { CONTACT_STATE_TEXT, CONTACT_WORDS } from "@/components/site/contact-words";
 import { isContactState, MAX_CONTACT_MESSAGE, MAX_EMAIL, MAX_NAME, type ContactState } from "@/lib/contact-shared";
 import { HONEYPOT_FIELD } from "@/lib/subscribe";
@@ -13,15 +13,7 @@ import { Say } from "@/components/Say";
  * sent" panel (the sent text quoted back with JavaScript, the reply address, "Write another"), which
  * takes the focus; an error shows in a red box by the button and keeps what was typed.
  */
-export function ContactFormClient({
-  site,
-  page,
-  offering,
-  lang,
-  email,
-  button,
-  buttonEn,
-}: {
+type ContactFormClientProps = {
   site: string;
   page: string;
   offering?: string;
@@ -30,7 +22,32 @@ export function ContactFormClient({
   email?: string;
   button?: string;
   buttonEn?: string;
-}) {
+};
+
+export function ContactFormClient(props: ContactFormClientProps) {
+  // On a page served from the CDN cache (app/s-anon) the query isn't known when it renders: the form
+  // renders without a ?contact= answer, and the browser renders it again with the real query.
+  return (
+    <Suspense fallback={<ContactFormFields {...props} fromUrl={null} />}>
+      <ContactFormFromUrl {...props} />
+    </Suspense>
+  );
+}
+
+function ContactFormFromUrl(props: ContactFormClientProps) {
+  return <ContactFormFields {...props} fromUrl={useSearchParams()?.get("contact") ?? null} />;
+}
+
+function ContactFormFields({
+  site,
+  page,
+  offering,
+  lang,
+  email,
+  button,
+  buttonEn,
+  fromUrl,
+}: ContactFormClientProps & { fromUrl: string | null }) {
   // Each of the form's words, in both languages on a Russian page (components/Say.tsx).
   const w = Object.fromEntries(
     Object.keys(CONTACT_WORDS.en).map((k) => {
@@ -38,7 +55,6 @@ export function ContactFormClient({
       return [key, <Say key={key} lang={lang} ru={CONTACT_WORDS[lang][key]} en={CONTACT_WORDS.en[key]} />];
     })
   ) as Record<keyof (typeof CONTACT_WORDS)["en"], ReactNode>;
-  const fromUrl = useSearchParams()?.get("contact");
   const [state, setState] = useState<ContactState | null>(isContactState(fromUrl) ? fromUrl : null);
   const [sent, setSent] = useState<{ message: string; email?: string } | null>(null);
   const [busy, setBusy] = useState(false);
