@@ -25,9 +25,9 @@ const nextConfig: NextConfig = {
   experimental: { authInterrupts: true },
   // Content and config are read with fs at request time; make sure server bundles include them,
   // including GitHub sources cloned into external-content/ before the build (docs/content-sources.md)
-  // and the asset index the prebuild step writes (scripts/build-asset-index.ts).
+  // and the asset and preview indexes the prebuild step writes.
   outputFileTracingIncludes: {
-    "/**": ["./content/**/*", "./config/**/*", "./external-content/**/*", "./generated/asset-index.json", "./brand/fonts/*"],
+    "/**": ["./content/**/*", "./config/**/*", "./external-content/**/*", "./generated/asset-index.json", "./generated/site-og-images.json"],
   },
   async redirects() {
     return [
@@ -43,6 +43,10 @@ const nextConfig: NextConfig = {
       {
         source: "/:path*",
         headers: securityHeaders,
+      },
+      {
+        source: "/site-og/:file",
+        headers: [{ key: "Cache-Control", value: "public, max-age=3600, s-maxage=86400" }],
       },
       {
         source: OWN_CSP_ROUTES,

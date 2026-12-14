@@ -289,12 +289,18 @@ Rules:
 
 The platform is **ActivePress** ([`lib/brand.ts`](../lib/brand.ts)): its icons (`app/icon.svg`, `app/favicon.ico`, `app/apple-icon.png`, `public/icon-*.png`, sources in `brand/`) and its default link preview (`app/opengraph-image.png`) apply to the home page, sign-in, dashboard and course pages.
 
-A site is the author's brand. Each public site page gets its own preview image ([`lib/og-card.tsx`](../lib/og-card.tsx)) with the site title, the page title and a short description, and "Powered by ActivePress":
+A site is the author's brand. A preview includes its name, the page title and a short description:
+the home page uses the site title; other pages use their menu title, first heading or slug. The
+description comes from the first prose paragraph.
 
-- **Title:** the home page uses the site title; other pages use their menu title, else their first `#` heading, else the slug.
-- **Description:** the page's first prose paragraph, about 160 characters.
-- Pages a visitor can't open (draft, scheduled, private, missing) get the generic ActivePress card, so a preview never reveals them.
-- Site pages also carry `og:title`, `og:description` and `og:site_name` (the site title), and a "Powered by ActivePress" footer.
+For an already-published public page that anyone can read, set `pages.<slug>.image` to a JPEG or
+PNG in the site's `assets/` directory (1200×630 recommended). At build time, ActivePress copies the
+cover into a static, content-addressed URL; changing the image changes that URL. The public page
+uses the same cover for Open Graph and Twitter. A page without an eligible cover uses the generic
+ActivePress preview. Private, draft, not-yet-open, unlisted, and members/group-only pages never
+export a cover to the static directory. Local `dir:` sources opt out because permissions can change
+outside a deployment. If a scheduled page opens after the build, its cover appears after the next
+build. Old `/opengraph-image` links redirect to the matching static cover or the generic image.
 
 ### `assets/` (sites)
 

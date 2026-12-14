@@ -50,3 +50,6 @@ yarn-error.log*
 
 # written by scripts/build-asset-index.ts at build time
 /generated/
+
+# Public, content-addressed covers generated after syncing content sources
+/public/site-og/

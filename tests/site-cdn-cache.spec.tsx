@@ -44,6 +44,8 @@ describe("which requests get the cached copy", () => {
       expect(rewrite(`/s/site/page?${q}`), q).toBeNull();
     }
     expect(rewrite("/s/site/index")).toBeNull();
+    expect(rewrite("/s/site/opengraph-image")).toBeNull();
+    expect(rewrite("/s/site/page/opengraph-image")).toBeNull();
     expect(rewrite("/s/site/page", "POST")).toBeNull();
     for (const p of ["/s", "/s/", "/s/site/page/more", "/p/course", "/s/Site", "/s/site/pa%2Fge", "/s/..", "/s-anon/site", "/dashboard"]) {
       expect(rewrite(p), p).toBeNull();
