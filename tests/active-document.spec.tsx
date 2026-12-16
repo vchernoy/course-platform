@@ -268,6 +268,27 @@ describe("ActiveDocument", () => {
       expect(outputs(html, "looked")).toEqual(["10"]);
     }
   });
+  it("renders ActiveMD 0.28.0 arrays of records inside lesson MDX", async () => {
+    const active = [
+      '```calc',
+      'input gb = 8 in 0..40',
+      'plans = [{ fee: 10, included: 2, extra: 4 }, { fee: 20, included: 10, extra: 2 }]',
+      'bills = for p in plans do p.fee + max(gb - p.included, 0) * p.extra',
+      'cheapest = min(bills)',
+      'same = bills == [34, 20]',
+      '```',
+      '',
+      ':slider[GB]{input=gb step=1} :value[plans[1].included] / :value[cheapest] / :value[same]',
+    ].join('\n');
+    for (const compile of [compileLessonMdxContent, compileLessonMdxContentForHtmlPreview]) {
+      const html = renderToStaticMarkup(await compile({ offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + active + '\n````', videos: {}, resources: {} }));
+      expect(html).not.toContain('role="alert"');
+      expect(outputs(html, "plans[1].included")).toEqual(["10"]);
+      expect(outputs(html, "cheapest")).toEqual(["20"]);
+      expect(outputs(html, "same")).toEqual(["1"]);
+    }
+  });
+
   it("renders ActiveMD 0.27.0 fold, scan and membership inside lesson MDX (#255)", async () => {
     const active = [
       '```calc',
