@@ -268,6 +268,28 @@ describe("ActiveDocument", () => {
       expect(outputs(html, "looked")).toEqual(["10"]);
     }
   });
+  it("renders ActiveMD 0.29.0 record-state fold and scan inside lesson MDX", async () => {
+    const active = [
+      '```calc',
+      'input rate = 12 in 0..24',
+      'fn month(s) { bal: s.bal * (1 + rate / 1200) - 100, paid: s.paid + 100 }',
+      'start = { bal: 1000, paid: 0 }',
+      'last = fold s = start for i in range(1, 3) do month(s)',
+      'path = scan s = start for i in range(1, 3) do month(s)',
+      '```',
+      '',
+      ':slider[Rate]{input=rate step=1} :value[last.bal]{format=fixed:0} / :value[last.paid] / :value[path[0].bal] / :value[len(path)]',
+    ].join('\n');
+    for (const compile of [compileLessonMdxContent, compileLessonMdxContentForHtmlPreview]) {
+      const html = renderToStaticMarkup(await compile({ offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + active + '\n````', videos: {}, resources: {} }));
+      expect(html).not.toContain('role="alert"');
+      expect(outputs(html, "last.bal")).toEqual(["727"]);
+      expect(outputs(html, "last.paid")).toEqual(["300"]);
+      expect(outputs(html, "path[0].bal")).toEqual(["910"]);
+      expect(outputs(html, "len(path)")).toEqual(["3"]);
+    }
+  });
+
   it("renders ActiveMD 0.28.0 arrays of records inside lesson MDX", async () => {
     const active = [
       '```calc',

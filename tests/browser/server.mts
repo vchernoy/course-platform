@@ -91,6 +91,18 @@ const recordArrays = renderActive([
   "",
   ":edit[GB]{input=gb format=int} Included :value[plans[1].included]{format=int} Cheapest :value[cheapest]{format=int} Same :value[same]{format=int}",
 ].join("\n"), { locale: "en-US" }).html;
+// ActiveMD 0.29.0: fold and scan with a record state follow an input.
+const recordLoops = renderActive([
+  "```calc",
+  "input rate = 0 in 0..24",
+  "fn month(s) { bal: s.bal * (1 + rate / 1200) - 100, paid: s.paid + 100 }",
+  "start = { bal: 1000, paid: 0 }",
+  "last = fold s = start for i in range(1, 3) do month(s)",
+  "path = scan s = start for i in range(1, 3) do month(s)",
+  "```",
+  "",
+  ":edit[Rate]{input=rate format=int} Left :value[last.bal]{format=fixed:0} Paid :value[last.paid]{format=int} First :value[path[0].bal]{format=fixed:0}",
+].join("\n"), { locale: "en-US" }).html;
 // ActiveMD 0.27.0 (#255): fold and scan over an input-sized array follow the input.
 const foldScan = renderActive([
   "```calc",
@@ -175,6 +187,11 @@ createServer((req, res) => {
   if (req.url === "/record-arrays") {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{margin:0;padding:16px;font:16px sans-serif}' + generatedCss + '</style><main style="max-width:640px"><div id="root"></div></main><script type="application/json" id="payload">' + JSON.stringify(recordArrays).replace(/</g, "\\u003c") + '</script><script type="module" src="/generated.js"></script>');
+    return;
+  }
+  if (req.url === "/record-loops") {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{margin:0;padding:16px;font:16px sans-serif}' + generatedCss + '</style><main style="max-width:640px"><div id="root"></div></main><script type="application/json" id="payload">' + JSON.stringify(recordLoops).replace(/</g, "\\u003c") + '</script><script type="module" src="/generated.js"></script>');
     return;
   }
   if (req.url === "/fold-scan") {
