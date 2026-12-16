@@ -79,6 +79,18 @@ const arrayIndex = renderActive([
   "",
   ":edit[Index]{input=index format=int} Picked :value[picked]{format=int} Looked up :value[looked]{format=int}",
 ].join("\n"), { locale: "en-US" }).html;
+// ActiveMD 0.28.0: an array of records, read by index and by a for loop, follows an input.
+const recordArrays = renderActive([
+  "```calc",
+  "input gb = 8 in 0..40",
+  "plans = [{ fee: 10, included: 2, extra: 4 }, { fee: 20, included: 10, extra: 2 }, { fee: 45, included: 40, extra: 0 }]",
+  "bills = for p in plans do p.fee + max(gb - p.included, 0) * p.extra",
+  "cheapest = min(bills)",
+  "same = bills == [34, 20, 45]",
+  "```",
+  "",
+  ":edit[GB]{input=gb format=int} Included :value[plans[1].included]{format=int} Cheapest :value[cheapest]{format=int} Same :value[same]{format=int}",
+].join("\n"), { locale: "en-US" }).html;
 // ActiveMD 0.27.0 (#255): fold and scan over an input-sized array follow the input.
 const foldScan = renderActive([
   "```calc",
@@ -160,6 +172,11 @@ createServer((req, res) => {
     return;
   }
   if (req.url === "/generated.js") { res.setHeader("Content-Type", "text/javascript"); res.end(generatedBundle.outputFiles[0].text); return; }
+  if (req.url === "/record-arrays") {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{margin:0;padding:16px;font:16px sans-serif}' + generatedCss + '</style><main style="max-width:640px"><div id="root"></div></main><script type="application/json" id="payload">' + JSON.stringify(recordArrays).replace(/</g, "\\u003c") + '</script><script type="module" src="/generated.js"></script>');
+    return;
+  }
   if (req.url === "/fold-scan") {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{margin:0;padding:16px;font:16px sans-serif}' + generatedCss + '</style><main style="max-width:640px"><div id="root"></div></main><script type="application/json" id="payload">' + JSON.stringify(foldScan).replace(/</g, "\\u003c") + '</script><script type="module" src="/generated.js"></script>');
