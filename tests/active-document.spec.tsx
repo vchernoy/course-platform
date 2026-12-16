@@ -268,6 +268,30 @@ describe("ActiveDocument", () => {
       expect(outputs(html, "looked")).toEqual(["10"]);
     }
   });
+  it("renders an ActiveMD 0.30.0 table from computed rows inside lesson MDX", async () => {
+    const active = [
+      '```calc',
+      'input stop = 2 in 0..10',
+      'fn month(s) { n: s.n + 1, bal: s.bal - 100 }',
+      'start = { n: 0, bal: 1000 }',
+      'path = scan s = start for i in range(1, 5) do month(s)',
+      '```',
+      '',
+      ':::table[Months]{from=start rows=path until="row.n >= stop" limit=10 format=int}',
+      '::col[Month]{value=row.n}',
+      '::col[Balance]{value=row.bal}',
+      ':::',
+    ].join('\n');
+    for (const compile of [compileLessonMdxContent, compileLessonMdxContentForHtmlPreview]) {
+      const html = renderToStaticMarkup(await compile({ offeringSlug: "investing-basics-2026-05", source: '````active-md\n' + active + '\n````', videos: {}, resources: {} }));
+      expect(html).not.toContain('role="alert"');
+      expect(html).toContain('data-active-row-rows="path"');
+      const body = html.slice(html.indexOf("<tbody>"), html.indexOf("</tbody>"));
+      expect(body.match(/<tr>/g)).toHaveLength(3);
+      expect(body).toContain(">800<");
+    }
+  });
+
   it("renders ActiveMD 0.29.0 record-state fold and scan inside lesson MDX", async () => {
     const active = [
       '```calc',
