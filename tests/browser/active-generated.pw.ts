@@ -151,3 +151,19 @@ test("an array of records follows an input", async ({ page }) => {
   await expect(page.locator(".active-error")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+// ActiveMD 0.29.0: fold and scan with a record state follow an input.
+test("record-state fold and scan follow an input", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  await page.goto("/record-loops");
+  await expect(page.locator('[data-active-value="last.bal"]')).toHaveText("700");
+  await expect(page.locator('[data-active-value="path[0].bal"]')).toHaveText("900");
+  await page.getByRole("spinbutton", { name: "Rate" }).fill("12");
+  await expect(page.locator('[data-active-value="last.bal"]')).toHaveText("727");
+  await expect(page.locator('[data-active-value="path[0].bal"]')).toHaveText("910");
+  await expect(page.locator('[data-active-value="last.paid"]')).toHaveText("300");
+  await expect(page.locator(".active-error")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
