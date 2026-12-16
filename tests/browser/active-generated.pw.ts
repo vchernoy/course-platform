@@ -167,3 +167,18 @@ test("record-state fold and scan follow an input", async ({ page }) => {
   await expect(page.locator(".active-error")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+// ActiveMD 0.30.0: a table from computed rows follows an input.
+test("a rows= table follows an input", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  await page.goto("/table-rows");
+  const rows = page.locator(".active-table tbody tr");
+  await expect(rows).toHaveCount(3);
+  await page.getByRole("spinbutton", { name: "Stop" }).fill("10");
+  await expect(rows).toHaveCount(6);
+  await expect(rows.last()).toContainText("500");
+  await expect(page.locator(".active-error")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
