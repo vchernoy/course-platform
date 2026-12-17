@@ -39,6 +39,7 @@ export function liveCheckMode(value: string | null | undefined): LiveCheckMode {
   return value === "frequent" ? "frequent" : "daily";
 }
 const MAX_READS = 20;
+const CONTENTS_LIMIT = 1000;
 const FILE_RE = /^(cs_(?:test|live)_[A-Za-z0-9]{10,200})\.yaml$/;
 
 export type LiveCheckDeps = {
@@ -65,6 +66,8 @@ export type CustomerLiveCheck =
       overdue: Overdue[];
       /** Records missing here beyond the read cap (not checked this run); always alerted. */
       unchecked?: number;
+      /** GitHub may omit further entries at the Contents limit. Their count is unknown. */
+      incompleteMonths?: string[];
       error?: string;
     };
 
@@ -111,6 +114,7 @@ export async function checkCustomerEnrollmentsLive(customer: string, deps: LiveC
 
   const local = new Set(deps.localSessions(customer));
   const missing: { session: string; file: string }[] = [];
+  const incompleteMonths: string[] = [];
   let listed = 0;
   try {
     for (const month of recentMonths(now)) {
@@ -119,6 +123,8 @@ export async function checkCustomerEnrollmentsLive(customer: string, deps: LiveC
       if (res.status === 404) continue;
       if (!res.ok) throw new Error(`GitHub listing of ${month} failed (HTTP ${res.status})`);
       const entries = (await res.json()) as { name?: string; type?: string }[];
+      // The cap applies to all entries, including unrelated files and folders.
+      if (Array.isArray(entries) && entries.length >= CONTENTS_LIMIT) incompleteMonths.push(month);
       for (const e of Array.isArray(entries) ? entries : []) {
         const m = e.type === "file" && e.name ? FILE_RE.exec(e.name) : null;
         if (!m) continue;
@@ -127,7 +133,7 @@ export async function checkCustomerEnrollmentsLive(customer: string, deps: LiveC
       }
     }
   } catch (e) {
-    return { customer, listed, pending: 0, overdue: [], error: e instanceof Error ? e.message : String(e) };
+    return { customer, listed, ...(incompleteMonths.length ? { incompleteMonths } : {}), pending: 0, overdue: [], error: e instanceof Error ? e.message : String(e) };
   }
 
   const overdue: Overdue[] = [];
@@ -161,7 +167,7 @@ export async function checkCustomerEnrollmentsLive(customer: string, deps: LiveC
     }
   }
   const unchecked = Math.max(0, missing.length - MAX_READS);
-  return { customer, listed, pending, overdue, ...(unchecked ? { unchecked } : {}), ...(error ? { error } : {}) };
+  return { customer, listed, ...(incompleteMonths.length ? { incompleteMonths } : {}), pending, overdue, ...(unchecked ? { unchecked } : {}), ...(error ? { error } : {}) };
 }
 
 /** Checks every customer in sources.yaml (sequentially; usually one). */
@@ -181,13 +187,20 @@ export function liveCheckAlert(results: readonly CustomerLiveCheck[], mode: Live
   const overflow = results.flatMap((r) => ("unchecked" in r && r.unchecked ? [{ customer: r.customer, missing: r.unchecked + MAX_READS }] : []));
   const due =
     overflow.length > 0 || (mode === "daily" ? overdue.length > 0 : overdue.some((o) => !o.uncertain && o.minutes * 60_000 < FREQUENT_WINDOW_END_MS));
-  if (!due) return null;
+  const capped = results.flatMap((r) =>
+    "incompleteMonths" in r ? (r.incompleteMonths ?? []).map((month) => `${r.customer}/${month}`) : []
+  );
+  const coverage = capped.length
+    ? { "Incomplete check": `GitHub reached its ${CONTENTS_LIMIT}-entry listing limit for ${capped.join(", ")}. Compare the full month folders with the deployment.` }
+    : {};
+  if (!due) return capped.length ? { title: "Enrollment check incomplete", details: coverage } : null;
   overdue.sort((a, b) => b.minutes - a.minutes);
   const shown = overdue.slice(0, 10).map((o) => `${o.customer}/${o.session} (${o.uncertain ? "paid" : "recorded"} ${o.minutes} min ago)`);
   if (overdue.length > shown.length) shown.push(`+${overdue.length - shown.length} more`);
   return {
     title: "Paid enrollment not live yet",
     details: {
+      ...coverage,
       "Missing on the site": String(overdue.length),
       Checkouts: shown.join(", "),
       "Not checked": overflow.length
