@@ -98,7 +98,7 @@ function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageCon
     ActiveDocumentInline: createInlineActiveDocument(preview),
     AnchorBlock,
     // <Buttons><Button href="#notify-me">…</Button><Button href="/s/…" secondary>…</Button></Buttons>: call-to-action links.
-    Button,
+    Button: (props: ComponentProps<typeof Button>) => <Button {...props} preview={preview} />,
     Buttons,
     Callout,
     Details,
