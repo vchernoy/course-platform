@@ -139,10 +139,11 @@ const numericChecks = renderActive([
   ":checkbox[Gift wrap]{input=wrap}", "",
   ":::checkboxes[Delivery]", "::checkbox[Ship to my address]{input=ship}", ":::",
 ].join("\n"), { locale: "en-US" }).html;
-const checkboxFixture = (mixed: boolean) => renderActive([
-  "```calc", "input extras = [10]", ...(mixed ? ["input qty = 2"] : []), "```", "",
+const checkboxFixture = (extra?: "qty" | "wrap") => renderActive([
+  "```calc", "input extras = [10]", ...(extra ? [extra === "qty" ? "input qty = 2" : "input wrap = 0"] : []), "```", "",
+  ...(extra === "wrap" ? [":checkbox[Gift wrap]{input=wrap}", ""] : []),
   ":::checkbox[Extras]{input=extras}", "::option[Delivery]{value=10}", "::option[Insurance]{value=20}", ":::",
-  ...(mixed ? ["", ":edit[Quantity]{input=qty}"] : []),
+  ...(extra === "qty" ? ["", ":edit[Quantity]{input=qty}"] : []),
 ].join("\n"), { locale: "en-US" }).html;
 const persistBundle = await build({ entryPoints: ["tests/browser/persist-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
 // The admin editor with every server action throwing; esbuild swaps the action modules for stubs.
@@ -177,8 +178,9 @@ createServer((req, res) => {
   if (req.url === "/persist.js") { res.setHeader("Content-Type", "text/javascript"); res.end(persistBundle.outputFiles[0].text); return; }
   if (req.url?.startsWith("/persist")) {
     const payload = req.url === "/persist-numeric-checks" ? numericChecks
-      : req.url === "/persist-checks" ? checkboxFixture(false)
-      : req.url === "/persist-mixed" ? checkboxFixture(true) : html;
+      : req.url === "/persist-checks" ? checkboxFixture()
+      : req.url === "/persist-mixed" ? checkboxFixture("qty")
+      : req.url === "/persist-mixed-checks" ? checkboxFixture("wrap") : html;
     res.setHeader("Content-Type", "text/html");
     res.end('<!doctype html><meta name="viewport" content="width=device-width"><div id="root"></div><script type="application/json" id="payload">' + JSON.stringify(payload).replace(/</g, "\\u003c") + '</script><script type="module" src="/persist.js"></script>');
     return;

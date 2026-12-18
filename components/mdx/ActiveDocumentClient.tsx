@@ -5,6 +5,7 @@ import { mount, type Mounted } from "@vchernoy/active-runtime";
 import { inputsKey, parseSnapshot, sameInputs, serializeSnapshot } from "../../lib/active-inputs";
 
 const SAVE_DELAY_MS = 500;
+let nextNoticeId = 0;
 /** Roots whose blocks remember reader inputs; their order on the page numbers the blocks. */
 const PERSIST_ATTR = "data-active-persist";
 
@@ -63,10 +64,18 @@ function remember(doc: HTMLElement, key: string): () => void {
   reset.textContent = "Reset values";
   reset.setAttribute("data-active-reset", "");
   doc.after(reset);
-  const notice = all.size > defaults.size ? document.createElement("p") : null;
-  if (notice) {
-    notice.textContent = "Checkbox selections are not saved.";
-    reset.before(notice);
+  // Numeric checkboxes persist. Only fieldsets bound to array inputs need a warning.
+  const hasArrays = all.size > defaults.size;
+  if (hasArrays) {
+    for (const group of doc.querySelectorAll<HTMLFieldSetElement>("fieldset[data-active-input]")) {
+      if (!Array.isArray(all.get(group.dataset.activeInput!))) continue;
+      const notice = document.createElement("small");
+      notice.id = `active-array-notice-${++nextNoticeId}`;
+      notice.textContent = "Selections in this group reset on reload.";
+      group.append(notice);
+      const description = group.getAttribute("aria-describedby");
+      group.setAttribute("aria-describedby", [description, notice.id].filter(Boolean).join(" "));
+    }
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -115,7 +124,7 @@ function remember(doc: HTMLElement, key: string): () => void {
     applying = true;
     try {
       // Other tabs only own numeric values. Clearing their storage must leave local selections intact.
-      if (!next && !notice) live.resetInputs();
+      if (!next && !hasArrays) live.resetInputs();
       else for (const [name, value] of next ?? defaults) live.session.set(name, value);
     } finally {
       applying = false;
@@ -133,7 +142,6 @@ function remember(doc: HTMLElement, key: string): () => void {
     document.removeEventListener("visibilitychange", onHidden);
     window.removeEventListener("pagehide", flush);
     window.removeEventListener("storage", onStorage);
-    notice?.remove();
     reset.remove();
     live.destroy();
   };

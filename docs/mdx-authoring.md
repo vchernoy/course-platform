@@ -625,9 +625,10 @@ The full syntax, with which attributes are constants and which are live, is Acti
 [docs/CONTROLS.md](https://github.com/vchernoy/active-md/blob/main/docs/CONTROLS.md).
 
 **Numeric inputs are remembered.** On lesson and site pages, what a reader enters in a block
-(numbers, sliders, selects) is kept in their browser, per page and block, and comes back after a
-reload or the next visit. Checkbox selections stay on the current page and return to the author's defaults on reload.
-A **Reset values** button under the block restores both numeric inputs and checkbox selections.
+(numbers, sliders, selects, radios and numeric checkboxes) is kept in their browser, per page and
+block, and comes back after a reload or the next visit. This includes independent 0/1 checkboxes
+inside `:::checkboxes`. A `:::checkbox` group bound to an array shows a notice because its selections
+return to the author's defaults on reload. **Reset values** restores both kinds of input.
 Values that no longer fit after you edit a block (a removed input, a narrower range) are dropped, so
 editing is safe. Nothing is sent to the server, and admin previews don't remember values.
 
