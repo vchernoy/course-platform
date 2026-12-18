@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+const ARRAY_NOTICE = "Selections in this group reset on reload.";
 const DEPOSIT = { name: "Deposit (starts at 10,000.00)", exact: true } as const;
 
 test("remembers reader inputs per block across reloads, and Reset brings the author's values back", async ({ page }) => {
@@ -72,7 +73,7 @@ test("numeric checkboxes persist across reloads and reset to their authored defa
   await wrap.check();
   await ship.uncheck();
   await expect(reset).toBeVisible();
-  await expect(block.getByText("Checkbox selections are not saved.")).toHaveCount(0);
+  await expect(block.getByText(ARRAY_NOTICE)).toHaveCount(0);
   const key = "active-inputs:v1:/persist-numeric-checks:0";
   await expect.poll(() => page.evaluate((k) => {
     const saved = localStorage.getItem(k);
@@ -88,6 +89,33 @@ test("numeric checkboxes persist across reloads and reset to their authored defa
   expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBeNull();
 });
 
+test("a mixed block describes only array selections as temporary", async ({ page }) => {
+  await page.goto("/persist-mixed-checks");
+  const block = page.getByTestId("a");
+  const wrap = block.getByRole("checkbox", { name: "Gift wrap" });
+  const extras = block.getByRole("group", { name: "Extras" });
+  const delivery = extras.getByRole("checkbox", { name: "Delivery" });
+  const insurance = extras.getByRole("checkbox", { name: "Insurance" });
+  await expect(extras).toHaveAccessibleDescription(ARRAY_NOTICE);
+  await expect(extras.getByText(ARRAY_NOTICE)).toBeVisible();
+  await expect(wrap).toHaveAccessibleDescription("");
+  await wrap.check();
+  await insurance.check();
+  const key = "active-inputs:v1:/persist-mixed-checks:0";
+  await expect.poll(() => page.evaluate(k => localStorage.getItem(k), key))
+    .toBe(JSON.stringify({ version: 1, values: [["wrap", 1]] }));
+  await page.reload();
+  await expect(block.getByText(ARRAY_NOTICE)).toHaveCount(1);
+  await expect(wrap).toBeChecked();
+  await expect(delivery).toBeChecked();
+  await expect(insurance).not.toBeChecked();
+  await block.getByRole("button", { name: "Reset values" }).click();
+  await expect(wrap).not.toBeChecked();
+  await expect(delivery).toBeChecked();
+  await expect(insurance).not.toBeChecked();
+  expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+});
+
 test("checkbox-only edits expose Reset and restore the authored selection", async ({ page }) => {
   await page.goto("/persist-checks");
   const block = page.getByTestId("a");
@@ -97,7 +125,7 @@ test("checkbox-only edits expose Reset and restore the authored selection", asyn
   await expect(reset).toBeHidden();
   await delivery.uncheck();
   await expect(reset).toBeVisible();
-  await expect(block.getByText("Checkbox selections are not saved.")).toBeVisible();
+  await expect(block.getByText(ARRAY_NOTICE)).toBeVisible();
   await reset.click();
   await expect(delivery).toBeChecked();
   await expect(reset).toBeHidden();
@@ -113,7 +141,7 @@ test("mixed blocks remember only numbers and discard a stale number for an array
   const insurance = block.getByRole("checkbox", { name: "Insurance" });
   await expect(qty).toHaveValue("3");
   await expect(insurance).not.toBeChecked();
-  await expect(block.getByText("Checkbox selections are not saved.")).toBeVisible();
+  await expect(block.getByText(ARRAY_NOTICE)).toBeVisible();
   await insurance.check();
   await qty.fill("7");
   await expect.poll(() => page.evaluate((k) => localStorage.getItem(k), key)).toBe(JSON.stringify({ version: 1, values: [["qty", 7]] }));
