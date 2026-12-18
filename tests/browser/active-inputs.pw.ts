@@ -116,6 +116,39 @@ test("a mixed block describes only array selections as temporary", async ({ page
   expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
 });
 
+test("multiple selections are temporary while apply saves both scalar inputs", async ({ page }) => {
+  await page.goto("/persist-lists");
+  const block = page.getByTestId("a");
+  const extras = block.getByRole("listbox", { name: "Extras", exact: true });
+  const qty = block.getByRole("listbox", { name: "Quantity", exact: true });
+  const reset = block.getByRole("button", { name: "Reset values" });
+  const total = block.locator("output");
+  await expect(extras).toHaveAccessibleDescription(ARRAY_NOTICE);
+  await expect(qty).toHaveAccessibleDescription("");
+  await expect(block.getByText(ARRAY_NOTICE)).toBeVisible();
+  await expect(extras.getByText(ARRAY_NOTICE)).toHaveCount(0);
+  await extras.selectOption(["10", "20"]);
+  await expect(total).toHaveText("132");
+  await expect(reset).toBeVisible();
+  await block.getByRole("button", { name: "Swap" }).click();
+  await expect(qty).toHaveValue("2");
+  await expect(total).toHaveText("231");
+  await expect.poll(() => page.evaluate(() => {
+    const saved = localStorage.getItem("active-inputs:v1:/persist-lists:0");
+    return saved && Object.fromEntries(JSON.parse(saved).values);
+  })).toEqual({ qty: 2, fee: 1 });
+  await page.reload();
+  await expect(qty).toHaveValue("2");
+  await expect(extras).toHaveValues(["10"]);
+  await expect(total).toHaveText("211");
+  await extras.selectOption(["20"]);
+  await reset.click();
+  await expect(qty).toHaveValue("1");
+  await expect(extras).toHaveValues(["10"]);
+  await expect(total).toHaveText("112");
+  await expect(reset).toBeHidden();
+});
+
 test("checkbox-only edits expose Reset and restore the authored selection", async ({ page }) => {
   await page.goto("/persist-checks");
   const block = page.getByTestId("a");
