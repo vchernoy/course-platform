@@ -37,11 +37,11 @@ function write(key: string, values: ReadonlyMap<string, number> | null): void {
 }
 
 /** Authored defaults, read from a detached copy so the visible block is mounted only once. */
-function authoredDefaults(doc: HTMLElement): ReadonlyMap<string, number> {
+function authoredDefaults(doc: HTMLElement) {
   const copy = doc.cloneNode(true) as HTMLElement;
   const probe = mount(copy, { locale: "en-US" });
   try {
-    return new Map(probe.session.inputValues());
+    return { numeric: probe.session.inputValues(), all: probe.session.allInputValues() };
   } finally {
     probe.destroy();
   }
@@ -52,10 +52,10 @@ function authoredDefaults(doc: HTMLElement): ReadonlyMap<string, number> {
  * hidden), follows other tabs, and adds a Reset button while the values differ from the author's.
  */
 function remember(doc: HTMLElement, key: string): () => void {
-  const defaults = authoredDefaults(doc);
+  const { numeric: defaults, all } = authoredDefaults(doc);
   const saved = read(key);
   const live: Mounted = mount(doc, { locale: "en-US", ...(saved ? { initialInputs: saved } : {}) });
-  if (defaults.size === 0) return () => live.destroy();
+  if (all.size === 0) return () => live.destroy();
 
   const reset = document.createElement("button");
   reset.type = "button";
@@ -63,12 +63,17 @@ function remember(doc: HTMLElement, key: string): () => void {
   reset.textContent = "Reset values";
   reset.setAttribute("data-active-reset", "");
   doc.after(reset);
+  const notice = all.size > defaults.size ? document.createElement("p") : null;
+  if (notice) {
+    notice.textContent = "Checkbox selections are not saved.";
+    reset.before(notice);
+  }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let applying = false;
   const current = () => new Map(live.session.inputValues());
   const sync = () => {
-    reset.hidden = sameInputs(current(), defaults);
+    reset.hidden = sameInputs(live.session.allInputValues(), all);
   };
   const flush = () => {
     if (timer === undefined) return;
@@ -81,9 +86,9 @@ function remember(doc: HTMLElement, key: string): () => void {
   // What was saved but rejected by the runtime is dropped from storage too.
   if (saved && !sameInputs(saved, current())) write(key, sameInputs(current(), defaults) ? null : current());
 
-  const unsubscribe = live.session.subscribe(() => {
+  const unsubscribe = live.session.subscribe((changed) => {
     sync();
-    if (applying) return;
+    if (applying || ![...changed].some((name) => defaults.has(name))) return;
     if (timer !== undefined) clearTimeout(timer);
     timer = setTimeout(flush, SAVE_DELAY_MS);
     // Keep the pending write armed for flush().
@@ -109,8 +114,9 @@ function remember(doc: HTMLElement, key: string): () => void {
     const next = e.key === null ? null : parseSnapshot(e.newValue);
     applying = true;
     try {
-      if (!next) live.resetInputs();
-      else for (const [name, value] of next) live.session.set(name, value);
+      // Other tabs only own numeric values. Clearing their storage must leave local selections intact.
+      if (!next && !notice) live.resetInputs();
+      else for (const [name, value] of next ?? defaults) live.session.set(name, value);
     } finally {
       applying = false;
     }
@@ -127,6 +133,7 @@ function remember(doc: HTMLElement, key: string): () => void {
     document.removeEventListener("visibilitychange", onHidden);
     window.removeEventListener("pagehide", flush);
     window.removeEventListener("storage", onStorage);
+    notice?.remove();
     reset.remove();
     live.destroy();
   };
