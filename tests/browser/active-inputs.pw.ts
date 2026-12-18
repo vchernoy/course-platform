@@ -62,3 +62,67 @@ test("another tab of the same page follows the saved values", async ({ context }
   await expect(two.getByTestId("a").getByRole("spinbutton", DEPOSIT)).toHaveValue("30000");
   await expect(two.getByTestId("b").getByRole("spinbutton", DEPOSIT)).toHaveValue("10000");
 });
+
+test("checkbox-only edits expose Reset and restore the authored selection", async ({ page }) => {
+  await page.goto("/persist-checks");
+  const block = page.getByTestId("a");
+  const reset = block.getByRole("button", { name: "Reset values" });
+  const delivery = block.getByRole("checkbox", { name: "Delivery" });
+  await expect(delivery).toBeChecked();
+  await expect(reset).toBeHidden();
+  await delivery.uncheck();
+  await expect(reset).toBeVisible();
+  await expect(block.getByText("Checkbox selections are not saved.")).toBeVisible();
+  await reset.click();
+  await expect(delivery).toBeChecked();
+  await expect(reset).toBeHidden();
+});
+
+test("mixed blocks remember only numbers and discard a stale number for an array", async ({ page }) => {
+  await page.goto("/persist-mixed");
+  const key = "active-inputs:v1:/persist-mixed:0";
+  await page.evaluate((k) => localStorage.setItem(k, JSON.stringify({ version: 1, values: [["qty", 3], ["extras", 20]] })), key);
+  await page.reload();
+  const block = page.getByTestId("a");
+  const qty = block.getByRole("spinbutton", { name: "Quantity" });
+  const insurance = block.getByRole("checkbox", { name: "Insurance" });
+  await expect(qty).toHaveValue("3");
+  await expect(insurance).not.toBeChecked();
+  await expect(block.getByText("Checkbox selections are not saved.")).toBeVisible();
+  await insurance.check();
+  await qty.fill("7");
+  await expect.poll(() => page.evaluate((k) => localStorage.getItem(k), key)).toBe(JSON.stringify({ version: 1, values: [["qty", 7]] }));
+  await page.reload();
+  await expect(qty).toHaveValue("7");
+  await expect(insurance).not.toBeChecked();
+});
+
+test("reset in another tab restores only numeric inputs", async ({ context }) => {
+  const one = await context.newPage(), two = await context.newPage();
+  await one.goto("/persist-mixed");
+  await two.goto("/persist-mixed");
+  const remote = one.getByTestId("a"), local = two.getByTestId("a");
+  const qty = local.getByRole("spinbutton", { name: "Quantity" });
+  await remote.getByRole("spinbutton", { name: "Quantity" }).fill("9");
+  await expect(qty).toHaveValue("9");
+  const insurance = local.getByRole("checkbox", { name: "Insurance" });
+  await insurance.check();
+  await insurance.blur();
+  await remote.getByRole("button", { name: "Reset values" }).click();
+  await expect(qty).toHaveValue("2");
+  await expect(insurance).toBeChecked();
+  await expect(local.getByRole("button", { name: "Reset values" })).toBeVisible();
+});
+
+test("a checkbox-only edit cannot flush a stale number over a newer snapshot", async ({ page }) => {
+  await page.goto("/persist-mixed");
+  const insurance = page.getByTestId("a").getByRole("checkbox", { name: "Insurance" });
+  await expect(insurance).toBeVisible();
+  // A newer value exists in storage while this tab still shows the default quantity.
+  const key = "active-inputs:v1:/persist-mixed:0";
+  const latest = JSON.stringify({ version: 1, values: [["qty", 9]] });
+  await page.evaluate(([k, v]) => localStorage.setItem(k, v), [key, latest]);
+  await insurance.check();
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBe(latest);
+});

@@ -624,9 +624,10 @@ taxed = for p in prices {
 The full syntax, with which attributes are constants and which are live, is ActiveMD's
 [docs/CONTROLS.md](https://github.com/vchernoy/active-md/blob/main/docs/CONTROLS.md).
 
-**Readers' values are remembered.** On lesson and site pages, what a reader enters in a block
+**Numeric inputs are remembered.** On lesson and site pages, what a reader enters in a block
 (numbers, sliders, selects) is kept in their browser, per page and block, and comes back after a
-reload or the next visit. A **Reset values** button under the block brings the author's values back.
+reload or the next visit. Checkbox selections stay on the current page and return to the author's defaults on reload.
+A **Reset values** button under the block restores both numeric inputs and checkbox selections.
 Values that no longer fit after you edit a block (a removed input, a narrower range) are dropped, so
 editing is safe. Nothing is sent to the server, and admin previews don't remember values.
 

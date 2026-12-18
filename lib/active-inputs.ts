@@ -48,9 +48,14 @@ export function serializeSnapshot(values: ReadonlyMap<string, number>): string |
   return text.length > MAX_SNAPSHOT_BYTES ? null : text;
 }
 
-/** True when two input maps hold the same values. */
-export function sameInputs(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>): boolean {
+type InputMap = ReadonlyMap<string, number | readonly number[]>;
+/** Runtime checkbox values are canonical sorted arrays. Compare by value, including after Reset. */
+export function sameInputs(a: InputMap, b: InputMap): boolean {
   if (a.size !== b.size) return false;
-  for (const [k, v] of a) if (!Object.is(b.get(k), v)) return false;
+  for (const [k, v] of a) {
+    const other = b.get(k);
+    if (Object.is(other, v)) continue;
+    if (typeof v === "number" || !Array.isArray(other) || v.length !== other.length || v.some((n, i) => n !== other[i])) return false;
+  }
   return true;
 }
