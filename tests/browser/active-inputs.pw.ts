@@ -63,6 +63,31 @@ test("another tab of the same page follows the saved values", async ({ context }
   await expect(two.getByTestId("b").getByRole("spinbutton", DEPOSIT)).toHaveValue("10000");
 });
 
+test("numeric checkboxes persist across reloads and reset to their authored defaults", async ({ page }) => {
+  await page.goto("/persist-numeric-checks");
+  const block = page.getByTestId("a");
+  const wrap = block.getByRole("checkbox", { name: "Gift wrap" });
+  const ship = block.getByRole("checkbox", { name: "Ship to my address" });
+  const reset = block.getByRole("button", { name: "Reset values" });
+  await wrap.check();
+  await ship.uncheck();
+  await expect(reset).toBeVisible();
+  await expect(block.getByText("Checkbox selections are not saved.")).toHaveCount(0);
+  const key = "active-inputs:v1:/persist-numeric-checks:0";
+  await expect.poll(() => page.evaluate((k) => {
+    const saved = localStorage.getItem(k);
+    return saved && Object.fromEntries(JSON.parse(saved).values);
+  }, key)).toEqual({ wrap: 1, ship: 0 });
+  await page.reload();
+  await expect(wrap).toBeChecked();
+  await expect(ship).not.toBeChecked();
+  await reset.click();
+  await expect(wrap).not.toBeChecked();
+  await expect(ship).toBeChecked();
+  await expect(reset).toBeHidden();
+  expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBeNull();
+});
+
 test("checkbox-only edits expose Reset and restore the authored selection", async ({ page }) => {
   await page.goto("/persist-checks");
   const block = page.getByTestId("a");

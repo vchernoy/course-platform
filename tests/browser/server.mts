@@ -134,6 +134,11 @@ const foldScan = renderActive([
 const generatedCss = activeCss + "\n" + readFileSync("node_modules/@vchernoy/active-runtime/style.css", "utf8");
 async function start() {
 const bundle = await build({ entryPoints: ["tests/browser/entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
+const numericChecks = renderActive([
+  "```calc", "input wrap = 0", "input ship = 1", "```", "",
+  ":checkbox[Gift wrap]{input=wrap}", "",
+  ":::checkboxes[Delivery]", "::checkbox[Ship to my address]{input=ship}", ":::",
+].join("\n"), { locale: "en-US" }).html;
 const checkboxFixture = (mixed: boolean) => renderActive([
   "```calc", "input extras = [10]", ...(mixed ? ["input qty = 2"] : []), "```", "",
   ":::checkbox[Extras]{input=extras}", "::option[Delivery]{value=10}", "::option[Insurance]{value=20}", ":::",
@@ -171,7 +176,9 @@ createServer((req, res) => {
   }
   if (req.url === "/persist.js") { res.setHeader("Content-Type", "text/javascript"); res.end(persistBundle.outputFiles[0].text); return; }
   if (req.url?.startsWith("/persist")) {
-    const payload = req.url === "/persist-checks" ? checkboxFixture(false) : req.url === "/persist-mixed" ? checkboxFixture(true) : html;
+    const payload = req.url === "/persist-numeric-checks" ? numericChecks
+      : req.url === "/persist-checks" ? checkboxFixture(false)
+      : req.url === "/persist-mixed" ? checkboxFixture(true) : html;
     res.setHeader("Content-Type", "text/html");
     res.end('<!doctype html><meta name="viewport" content="width=device-width"><div id="root"></div><script type="application/json" id="payload">' + JSON.stringify(payload).replace(/</g, "\\u003c") + '</script><script type="module" src="/persist.js"></script>');
     return;
