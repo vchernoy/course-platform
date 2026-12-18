@@ -189,7 +189,7 @@ createServer((req, res) => {
       : req.url === "/persist-checks" ? checkboxFixture()
       : req.url === "/persist-mixed" ? checkboxFixture("qty")
       : req.url === "/persist-mixed-checks" ? checkboxFixture("wrap") : html;
-    res.setHeader("Content-Type", "text/html");
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.end('<!doctype html><meta name="viewport" content="width=device-width"><style>' + generatedCss + '</style><div id="root"></div><script type="application/json" id="payload">' + JSON.stringify(payload).replace(/</g, "\\u003c") + '</script><script type="module" src="/persist.js"></script>');
     return;
   }
