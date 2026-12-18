@@ -30,6 +30,8 @@ Related: [Content layout](./content-layout.md), [Auth and visibility](./auth-and
    - **Every 15 minutes**, the redeploy workflow calls it as its last step, if this repository has a `CRON_SECRET` Actions secret (Settings → Secrets and variables → Actions) with **the same value as `CRON_SECRET` in Vercel**. It alerts while a stuck payment is 45–75 minutes old, so about twice.
    - **Once a day** (07:15 UTC), the `enrollments-live` Vercel schedule (`vercel.json`): the backstop that still runs when GitHub has disabled the workflow, or without the GitHub secret. It alerts for every payment overdue and paid in the last 48 hours, so about once a day for up to 2 days.
 
+   GitHub lists at most 1,000 entries per folder. At that limit both schedules alert on every run and report `incompleteMonths` even if all visible records are live. Compare those full folders with the deployment. The warning alone does not establish that a payment is missing.
+
    A run reads at most 20 missing records (this month's first). If more are missing, every run alerts with that count: the deploy pipeline is clearly broken.
 
    It needs `CRON_SECRET` in Vercel (as the other schedules) and does nothing for folder-backed sources or when the enrollments token isn't set. Each run logs counts as `[enrollments-live]`.

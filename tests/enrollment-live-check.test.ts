@@ -105,6 +105,39 @@ describe("enrollment live check", () => {
     assert.match(liveCheckAlert(results, "daily")!.details!.Checkouts!, new RegExp(`acme/${OLD} \\(paid 50 min ago\\)`));
   });
 
+  it("alerts on a capped listing even if every visible checkout is live", async () => {
+    const visible = Array.from({ length: 1000 }, (_, i) => `cs_live_${String(i).padStart(10, "0")}`);
+    const folder = [...visible, OLD]; // the overdue record is outside GitHub's response
+    const calls: string[] = [];
+    const fetchImpl: typeof fetch = async (url) => {
+      calls.push(String(url));
+      const names = String(url).includes("2027-03") ? folder.slice(0, 1000) : visible.slice(0, 999);
+      return Response.json(names.map((session) => ({ name: `${session}.yaml`, type: "file" })));
+    };
+    const results = await checkEnrollmentsLive({ projectRoot: tmp, env, fetch: fetchImpl, now: NOW, localSessions: () => visible });
+    assert.deepEqual(calls, [`${BASE}/2027-03?ref=main`, `${BASE}/2027-02?ref=main`]);
+    assert.deepEqual(results, [{ customer: "acme", listed: 1999, pending: 0, overdue: [], incompleteMonths: ["2027-03"] }]);
+    for (const mode of ["frequent", "daily"] as const) {
+      const alert = liveCheckAlert(results, mode);
+      assert.equal(alert?.title, "Enrollment check incomplete");
+      assert.match(alert.details!["Incomplete check"]!, /1000.*acme\/2027-03/);
+      assert.doesNotMatch(JSON.stringify(alert), /@|cs_live_|2027-02|Missing on the site|buyer/i);
+    }
+  });
+
+  it("counts non-checkout entries toward the monthly limit and preserves real overdue alerts", async () => {
+    const ids = Array.from({ length: 999 }, (_, i) => `cs_live_${String(i).padStart(10, "0")}`);
+    const gh = github({ "2027-03": [OLD], "2027-02": ids }); // helper adds a notes directory
+    const results = await checkEnrollmentsLive({ projectRoot: tmp, env, fetch: gh.f, now: NOW, localSessions: () => ids });
+    assert.equal(gh.calls.length, 4);
+    for (const mode of ["frequent", "daily"] as const) {
+      const alert = liveCheckAlert(results, mode);
+      assert.match(alert!.details!["Incomplete check"]!, /acme\/2027-02/);
+      assert.match(alert!.details!.Checkouts!, new RegExp(OLD));
+      assert.ok(!JSON.stringify(alert).includes("@"));
+    }
+  });
+
   it("more missing records than the read cap: reads the current month first, at most 20, and alerts in both modes", async () => {
     const many = Array.from({ length: 22 }, (_, i) => `cs_live_d${String(i).padStart(19, "0")}`);
     for (const s of many) paidAt[s] = new Date(NOW - 10 * 60_000).toISOString(); // all still pending
