@@ -131,6 +131,7 @@
 .active-document input[type="number"], .active-document input[data-active-format] { width: 8rem; max-width: 100%; border: 1px solid #a1a1aa; border-radius: .25rem; padding: .2rem .4rem; }
 .active-document input[type="range"] { max-width: 100%; vertical-align: middle; }
 .active-document .active-math-scroll { max-width: 100%; overflow-x: auto; }
+.active-document .active-array-notice { display: block; grid-column: 1 / -1; }
 .active-document .active-inputs-reset { margin-top: .5rem; font-size: .8125rem; color: inherit; opacity: .75; border: 1px solid currentColor; border-radius: .375rem; padding: .15rem .6rem; background: transparent; cursor: pointer; }
 .active-document .active-inputs-reset:hover { opacity: 1; }
 .active-document .active-inputs-reset:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; opacity: 1; }

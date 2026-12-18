@@ -139,6 +139,13 @@ const numericChecks = renderActive([
   ":checkbox[Gift wrap]{input=wrap}", "",
   ":::checkboxes[Delivery]", "::checkbox[Ship to my address]{input=ship}", ":::",
 ].join("\n"), { locale: "en-US" }).html;
+const listBoxes = renderActive([
+  "```calc", "input extras = [10]", "input qty = 1", "input fee = 2", "```", "",
+  ":::select[Extras]{input=extras multiple size=2}", "::option[Delivery]{value=10}", "::option[Insurance]{value=20}", ":::", "",
+  ":::select[Quantity]{input=qty size=2}", "::option[One]{value=1}", "::option[Two]{value=2}", ":::", "",
+  '::button[Swap]{apply="{qty: fee, fee: qty}"}', "",
+  "Total :value[sum(extras) + qty * 100 + fee]{format=int}",
+].join("\n"), { locale: "en-US" }).html;
 const checkboxFixture = (extra?: "qty" | "wrap") => renderActive([
   "```calc", "input extras = [10]", ...(extra ? [extra === "qty" ? "input qty = 2" : "input wrap = 0"] : []), "```", "",
   ...(extra === "wrap" ? [":checkbox[Gift wrap]{input=wrap}", ""] : []),
@@ -178,11 +185,12 @@ createServer((req, res) => {
   if (req.url === "/persist.js") { res.setHeader("Content-Type", "text/javascript"); res.end(persistBundle.outputFiles[0].text); return; }
   if (req.url?.startsWith("/persist")) {
     const payload = req.url === "/persist-numeric-checks" ? numericChecks
+      : req.url === "/persist-lists" ? listBoxes
       : req.url === "/persist-checks" ? checkboxFixture()
       : req.url === "/persist-mixed" ? checkboxFixture("qty")
       : req.url === "/persist-mixed-checks" ? checkboxFixture("wrap") : html;
     res.setHeader("Content-Type", "text/html");
-    res.end('<!doctype html><meta name="viewport" content="width=device-width"><div id="root"></div><script type="application/json" id="payload">' + JSON.stringify(payload).replace(/</g, "\\u003c") + '</script><script type="module" src="/persist.js"></script>');
+    res.end('<!doctype html><meta name="viewport" content="width=device-width"><style>' + generatedCss + '</style><div id="root"></div><script type="application/json" id="payload">' + JSON.stringify(payload).replace(/</g, "\\u003c") + '</script><script type="module" src="/persist.js"></script>');
     return;
   }
   if (req.url === "/students.js") { res.setHeader("Content-Type", "text/javascript"); res.end(studentsBundle.outputFiles[0].text); return; }

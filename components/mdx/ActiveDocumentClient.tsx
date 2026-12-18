@@ -64,15 +64,21 @@ function remember(doc: HTMLElement, key: string): () => void {
   reset.textContent = "Reset values";
   reset.setAttribute("data-active-reset", "");
   doc.after(reset);
-  // Numeric checkboxes persist. Only fieldsets bound to array inputs need a warning.
+  // Only array selections are temporary. Numeric checkboxes and single selects persist.
   const hasArrays = all.size > defaults.size;
   if (hasArrays) {
-    for (const group of doc.querySelectorAll<HTMLFieldSetElement>("fieldset[data-active-input]")) {
+    const groups = doc.querySelectorAll<HTMLFieldSetElement | HTMLSelectElement>(
+      "fieldset[data-active-input], select[multiple][data-active-input]",
+    );
+    for (const group of groups) {
       if (!Array.isArray(all.get(group.dataset.activeInput!))) continue;
       const notice = document.createElement("small");
+      notice.className = "active-array-notice";
       notice.id = `active-array-notice-${++nextNoticeId}`;
       notice.textContent = "Selections in this group reset on reload.";
-      group.append(notice);
+      // Keep the notice out of both the option list and the select's accessible name.
+      if (group instanceof HTMLSelectElement) (group.closest("label") ?? group).after(notice);
+      else group.append(notice);
       const description = group.getAttribute("aria-describedby");
       group.setAttribute("aria-describedby", [description, notice.id].filter(Boolean).join(" "));
     }

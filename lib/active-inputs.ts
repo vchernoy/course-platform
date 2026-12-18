@@ -49,7 +49,7 @@ export function serializeSnapshot(values: ReadonlyMap<string, number>): string |
 }
 
 type InputMap = ReadonlyMap<string, number | readonly number[]>;
-/** Runtime checkbox values are canonical sorted arrays. Compare by value, including after Reset. */
+/** Checkbox groups and multiple selects return canonical sorted arrays. Compare by value, including after Reset. */
 export function sameInputs(a: InputMap, b: InputMap): boolean {
   if (a.size !== b.size) return false;
   for (const [k, v] of a) {
