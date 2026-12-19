@@ -1,3 +1,4 @@
+import { siteHomePage } from "@/lib/site-mount";
 import type { SiteMeta } from "@/lib/sites";
 
 /** Plain text of a Markdown line: links, emphasis, code and directive braces removed. */
@@ -21,7 +22,7 @@ function plain(line: string): string {
  * its menu title, else the page's first `#` heading, else the slug.
  */
 export function sitePageTitle(site: SiteMeta, pageSlug: string, source?: string | null): string {
-  if (pageSlug === "index") return site.title;
+  if (pageSlug === siteHomePage(site)) return site.title;
   const nav = site.navigation.find((n) => n.page === pageSlug)?.title?.trim();
   return nav || (source ? firstHeading(source) : null) || pageSlug;
 }

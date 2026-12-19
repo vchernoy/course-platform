@@ -1,3 +1,4 @@
+import { publicSitePath } from "@/lib/site-mount";
 import { auth } from "@clerk/nextjs/server";
 import { CurrentPathInput } from "@/components/CurrentPathInput";
 import { NotifyMeStatus } from "@/components/NotifyMeStatus";
@@ -66,7 +67,7 @@ export async function NotifyMe({
   if (!customer || !kitApiKey(customer)) return null;
   const { userId } = signedOut ? { userId: null } : await auth();
   const email = userId ? await getCurrentUserEmail() : undefined;
-  const fallback = offering ? `/p/${offering}` : page && page !== "index" ? `/s/${site}/${page}` : `/s/${site}`;
+  const fallback = offering ? `/p/${offering}` : publicSitePath(site!, page);
 
   return (
     <section aria-labelledby="notify-me" className="not-prose my-8 rounded-xl border border-zinc-200 bg-white p-5" data-notify-me>

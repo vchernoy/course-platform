@@ -1,3 +1,4 @@
+import { parseSiteMount, type SiteMount } from "@/lib/site-mount";
 import fs from "fs";
 import { MESSENGER_ERROR, parseMessengerLink } from "@/lib/messenger";
 import path from "path";
@@ -46,7 +47,7 @@ export type SitePageSettings = {
 export type SiteAccess = { kind: "public" } | { kind: "members" } | { kind: "groups"; groups: string[] };
 
 /** Parsed `site.yaml` (filesystem checks happen in {@link loadSite}). */
-export type SiteMeta = {
+export type SiteMeta = SiteMount & {
   title: string;
   visibility?: SiteVisibility;
   navigation: SiteNavItem[];
@@ -162,6 +163,7 @@ export function validateSiteContent(raw: unknown): SiteMeta {
   }
 
   const out: SiteMeta = {
+    ...parseSiteMount(o),
     title: o.title.trim(),
     navigation,
   };

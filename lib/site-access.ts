@@ -1,3 +1,4 @@
+import { publicSitePath, siteHomePage } from "@/lib/site-mount";
 import { releaseState, type ReleaseState } from "@/lib/offering-release";
 import { effectiveSiteVisibility, VISIBILITY_RANK, type SiteAccess, type SiteMeta, type SiteVisibility } from "@/lib/sites";
 
@@ -141,15 +142,16 @@ export function siteEntryPage(site: SiteMeta, nowMs: number): string | null {
     const view = sitePageView(site, page, { isTeam: false }, nowMs);
     return Boolean(view && view.listed && view.indexable);
   };
-  if (findable("index")) return "index";
-  for (const item of site.navigation) if (item.page !== "index" && findable(item.page)) return item.page;
+  const home = siteHomePage(site);
+  if (findable(home)) return home;
+  for (const item of site.navigation) if (item.page !== home && findable(item.page)) return item.page;
   return null;
 }
 
 /** The link to a site on public listings (lib/site-access.ts siteEntryPage). */
 export function siteEntryHref(slug: string, site: SiteMeta, nowMs: number): string {
   const page = siteEntryPage(site, nowMs);
-  return !page || page === "index" ? `/s/${slug}` : `/s/${slug}/${page}`;
+  return publicSitePath(slug, page ?? siteHomePage(site));
 }
 
 /**

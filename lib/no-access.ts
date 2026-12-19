@@ -1,3 +1,4 @@
+import { publicSitePath } from "@/lib/site-mount";
 import {
   isPublicOfferingLanding,
   offeringReleased,
@@ -48,7 +49,7 @@ export function offeringNextStep(
 
 /** The address of a site page: `/s/<site>` for its home page, else `/s/<site>/<page>`. */
 export function sitePageHref({ site, page }: OfferingSalesPage): string {
-  return page === "index" ? `/s/${site}` : `/s/${site}/${page}`;
+  return publicSitePath(site, page);
 }
 
 /**

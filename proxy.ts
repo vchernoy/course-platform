@@ -1,3 +1,4 @@
+import { logicalRequestPath } from "@/lib/site-mount";
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import {
@@ -38,16 +39,26 @@ export default clerkMiddleware(async (auth, req) => {
   if (isSignedOutSitePath(req.nextUrl.pathname)) {
     return new NextResponse("Not found", { status: 404 });
   }
+  // Use the original site/page identity for access, referrals, and the signed-out cache.
+  // The browser stays on the public URL. Keep visitor header sanitization on every rewrite.
+  const logicalPath = logicalRequestPath(req.nextUrl.pathname);
+  const forward = (headers?: Headers) => {
+    const init = headers ? { request: { headers } } : undefined;
+    if (logicalPath === req.nextUrl.pathname) return NextResponse.next(init);
+    const url = req.nextUrl.clone();
+    url.pathname = logicalPath;
+    return NextResponse.rewrite(url, init);
+  };
   const ref = req.nextUrl.searchParams.get("ref");
   const offering = landingOffering(req.nextUrl.pathname);
-  const clickKey = ref ? referralLandingKey(req.nextUrl.pathname, req.nextUrl.searchParams.get("c")) : null;
+  const clickKey = ref ? referralLandingKey(logicalPath, req.nextUrl.searchParams.get("c")) : null;
   const secret = referralSecret();
   if (ref && clickKey && secret && REF_CODE_RE.test(ref)) {
     const vid = req.cookies.get(VISITOR_COOKIE)?.value;
     const visitor = vid && /^[0-9a-f-]{36}$/.test(vid) ? vid : crypto.randomUUID();
     const headers = new Headers(req.headers);
     headers.set("x-cp-visitor", visitor);
-    const res = NextResponse.next({ request: { headers } });
+    const res = forward(headers);
     const opts = { httpOnly: true, sameSite: "lax" as const, secure: req.nextUrl.protocol === "https:", path: "/", maxAge: REF_COOKIE_MAX_AGE };
     const touch = await signedTouch(secret, clickKey, ref, Math.floor(Date.now() / 1000));
     const entries = withClick(parseRefCookie(req.cookies.get(REF_COOKIE)?.value), clickKey, touch);
@@ -61,7 +72,7 @@ export default clerkMiddleware(async (auth, req) => {
     const visitor = vid && /^[0-9a-f-]{36}$/.test(vid) ? vid : crypto.randomUUID();
     const headers = new Headers(req.headers);
     headers.set("x-cp-visitor", visitor);
-    const res = NextResponse.next({ request: { headers } });
+    const res = forward(headers);
     if (visitor !== vid) {
       res.cookies.set(VISITOR_COOKIE, visitor, { httpOnly: true, sameSite: "lax", secure: req.nextUrl.protocol === "https:", path: "/", maxAge: REF_COOKIE_MAX_AGE });
     }
@@ -69,7 +80,7 @@ export default clerkMiddleware(async (auth, req) => {
   }
   // Site pages for signed-out readers (#257): one copy for all of them, kept by the CDN (app/s-anon),
   // instead of a server render per view. Signed-in readers and the links above render per request.
-  const cachedSitePath = signedOutSitePath(req.method, req.nextUrl.pathname, req.nextUrl.searchParams);
+  const cachedSitePath = signedOutSitePath(req.method, logicalPath, req.nextUrl.searchParams);
   if (cachedSitePath && !(await auth()).userId) {
     const url = req.nextUrl.clone();
     url.pathname = cachedSitePath;
@@ -80,8 +91,9 @@ export default clerkMiddleware(async (auth, req) => {
   if (req.headers.has("x-cp-visitor")) {
     const headers = new Headers(req.headers);
     headers.delete("x-cp-visitor");
-    return NextResponse.next({ request: { headers } });
+    return forward(headers);
   }
+  if (logicalPath !== req.nextUrl.pathname) return forward();
 });
 
 export const config = {

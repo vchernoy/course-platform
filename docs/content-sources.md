@@ -266,3 +266,32 @@ The build emits temporary 307 redirects ahead of the authentication and CDN prox
 Verify both links and their previews before promoting redirects. To roll back, revert
 the content commit and rebuild. Inputs already migrated in the browser stay under
 the new path.
+
+### Publishing a language section
+
+An existing site can publish its public pages under one section of another public
+site of the same customer. Keep the site's folder, page IDs, asset URLs, team and
+offering references unchanged. For example, in the Russian site's site.yaml:
+
+```yaml
+mount: investing/ru
+mountPages:
+  home: index
+  index: course
+  ru-fees: fees
+mountTranslations: [ru-fees]
+```
+
+Here `home.mdx` opens at `/s/investing/ru`, `index.mdx` stays the sales page
+at `/s/investing/ru/course` and `ru-fees.mdx` opens at `/s/investing/ru/fees`.
+Other pages keep their basenames. Navigation, ArticleRow and salesPage continue
+to use file IDs. Explicitly listed translations produce reciprocal language links
+in metadata when the public parent page of the same basename exists in the
+other language. The parent site must leave the section name free.
+
+Run `npm run check:content` and `npm run prebuild`, then restart Next. The
+generated manifest maps exact public pages in both directions. Legacy links
+redirect temporarily, including the former home and its /index alias. Draft,
+restricted, unlisted and scheduled pages stay on their original paths until
+public at build time. Rebuild after publishing new pages or changing visibility.
+A section can be rolled back by reverting the content change and rebuilding.

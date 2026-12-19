@@ -1,3 +1,4 @@
+import { logicalRequestPath } from "@/lib/site-mount";
 import { NextResponse, type NextRequest } from "next/server";
 import { contactPagePath } from "@/lib/contact";
 import { submitContactForm } from "@/lib/contact-submit";
@@ -45,7 +46,7 @@ function refererPagePath(request: NextRequest): string | null {
     return null;
   }
   if (url.origin !== request.nextUrl.origin) return null;
-  const m = /^\/s\/([^/]+)(?:\/([^/]+))?\/?$/.exec(url.pathname);
+  const m = /^\/s\/([^/]+)(?:\/([^/]+))?\/?$/.exec(logicalRequestPath(url.pathname));
   return m ? contactPagePath(m[1], m[2] ?? "index") : null;
 }
 

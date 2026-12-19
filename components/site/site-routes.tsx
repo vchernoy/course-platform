@@ -1,3 +1,4 @@
+import { logicalSitePath, mountedPageSlug, publicSitePath, siteAlternates, siteHomePage } from "@/lib/site-mount";
 import { LegacyInputsProvider } from "@/components/mdx/LegacyInputsProvider";
 import { legacyInputPath } from "@/lib/site-redirect-manifest";
 import type { Metadata } from "next";
@@ -57,7 +58,7 @@ export async function SiteFrame({ siteSlug, viewer: viewerIn, children }: { site
   });
   // The header's account link speaks the language of the page it's on.
   const pageSlugs = new Set(["index", ...Object.keys(site.pages ?? {}), ...site.navigation.map((i) => i.page)]);
-  const languages = Object.fromEntries([...pageSlugs].map((p) => [p, sitePageLanguage(site, p)]));
+  const languages = Object.fromEntries([...pageSlugs].map((p) => [mountedPageSlug(p, site), sitePageLanguage(site, p)]));
 
   // Links here don't prefetch: each prefetch of a dynamic page is a server render, on every view of
   // every page, and most visitors never follow the header or footer links.
@@ -65,15 +66,14 @@ export async function SiteFrame({ siteSlug, viewer: viewerIn, children }: { site
     <div className="min-h-screen bg-zinc-50">
       <header className="border-b border-zinc-200 bg-white">
         <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <Link prefetch={false} href={`/s/${siteSlug}`} className="text-lg font-semibold text-zinc-900 hover:underline">
+          <Link prefetch={false} href={publicSitePath(siteSlug, siteHomePage(site))} className="text-lg font-semibold text-zinc-900 hover:underline">
             {site.title}
           </Link>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             {navigation.length > 0 ? (
               <nav className="flex flex-wrap gap-x-4 gap-y-2 text-sm text-zinc-600">
                 {navigation.map((item) => {
-                  const href =
-                    item.page === "index" ? `/s/${siteSlug}` : `/s/${siteSlug}/${item.page}`;
+                  const href = publicSitePath(siteSlug, item.page);
                   return (
                     <Link prefetch={false} key={`${item.page}:${item.title}`} href={href} className="hover:text-zinc-900">
                       {item.title}
@@ -88,7 +88,7 @@ export async function SiteFrame({ siteSlug, viewer: viewerIn, children }: { site
               </nav>
             ) : null}
             <Suspense fallback={null}>
-              <SiteAccountLink siteSlug={siteSlug} signedIn={Boolean(viewer.email)} languages={languages} fallback={site.language ?? "en"} />
+              <SiteAccountLink siteSlug={site.mount ?? siteSlug} signedIn={Boolean(viewer.email)} languages={languages} fallback={site.language ?? "en"} />
             </Suspense>
           </div>
         </div>
@@ -117,10 +117,12 @@ export async function sitePageMetadata(siteSlug: string, pageSlug: string, viewe
   const robots = hit.view.indexable ? undefined : ({ index: false, follow: false } satisfies Metadata["robots"]);
   const source = sitePageSourceOrNull(siteSlug, pageSlug);
   const description = sitePageDescription(source);
-  if (pageSlug === "index") {
+  const alternates = publicView?.indexable ? siteAlternates(siteSlug, pageSlug) : undefined;
+  if (pageSlug === siteHomePage(hit.site)) {
     return {
       title: hit.site.title,
       description,
+      alternates,
       robots,
       openGraph: { title: hit.site.title, description, siteName: hit.site.title, type: "website", images },
       twitter: { images },
@@ -130,6 +132,7 @@ export async function sitePageMetadata(siteSlug: string, pageSlug: string, viewe
   return {
     title: `${pageTitle} · ${hit.site.title}`,
     description,
+    alternates,
     robots,
     // The author's site is the brand here, not the platform (the site footer credits ActivePress).
     openGraph: { title: pageTitle, description, siteName: hit.site.title, type: "article", images },
@@ -159,7 +162,8 @@ export async function SitePageArticle({
   if (!hit) notFound();
   const source = sitePageSourceOrNull(siteSlug, pageSlug);
   if (source === null) notFound();
-  const path = pageSlug === "index" ? `/s/${siteSlug}` : `/s/${siteSlug}/${pageSlug}`;
+  const path = publicSitePath(siteSlug, pageSlug);
+  const previous = logicalSitePath(siteSlug, pageSlug);
 
   if (hit.view.locked) {
     return (
@@ -187,7 +191,7 @@ export async function SitePageArticle({
       <SitePageStateNote view={hit.view} isTeam={hit.viewer.isTeam} ownLabel={hit.ownLabel} />
       {hasRuNotes(source) ? <RuNotesToggle className="mb-4" /> : null}
       {hasEnNotes(source) ? <EnNotesToggle className="mb-4" /> : null}
-      <LegacyInputsProvider legacyPath={legacyInputPath(path)}>{content}</LegacyInputsProvider>
+      <LegacyInputsProvider legacyPath={path === previous ? legacyInputPath(path) : previous}>{content}</LegacyInputsProvider>
     </article>
   );
 }

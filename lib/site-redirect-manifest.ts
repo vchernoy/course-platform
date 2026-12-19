@@ -22,3 +22,18 @@ export function legacyInputPath(pathname: string, moves = readMoves()) {
   // Multiple aliases can have incompatible input schemas. Never guess which one to import.
   return candidates.length === 1 ? candidates[0]!.source : undefined;
 }
+
+export const SITE_MOUNTS = "generated/site-mounts.json";
+
+export function readSiteMounts(): { routes: Record<string, string>; languages: Record<string, Record<string, string>> } {
+  const file = path.join(/*turbopackIgnore: true*/ process.cwd(), SITE_MOUNTS);
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { routes: {}, languages: {} };
+}
+
+/** Keep the existing OG endpoints. Only redirect the mounted pages and the old /index alias. */
+export function siteMountRedirects(routes: Record<string, string>) {
+  return Object.entries(routes).flatMap(([source, destination]) => {
+    const aliases = source.split("/").length === 3 ? [source, source + "/index"] : [source];
+    return aliases.map((source) => ({ source, destination, permanent: false }));
+  });
+}

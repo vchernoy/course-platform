@@ -1,3 +1,4 @@
+import { publicSitePath } from "@/lib/site-mount";
 /**
  * "Write to us" from a site page (`<ContactForm />`): a would-be student who is not enrolled asks the
  * course team a question. The sibling of Help-page questions (lib/questions.ts), stored apart so the
@@ -191,8 +192,8 @@ export function siteRecipients(admins: AdminsConfig, siteSlug: string): string[]
 /** The page a form is on, from the submitted `site` and `page`, or null when they aren't slugs. */
 export function contactPagePath(site: unknown, page: unknown): string | null {
   if (typeof site !== "string" || !isSafeSlug(site)) return null;
-  if (page === "index" || page === "" || page === undefined || page === null) return `/s/${site}`;
-  return typeof page === "string" && isSafeSlug(page) ? `/s/${site}/${page}` : null;
+  if (page === "index" || page === "" || page === undefined || page === null) return publicSitePath(site);
+  return typeof page === "string" && isSafeSlug(page) ? publicSitePath(site, page) : null;
 }
 
 /**
@@ -221,7 +222,7 @@ export function composeContactEmail(
   const firstLine = m.message.split("\n")[0]!.slice(0, 60);
   const subject = `[${ctx.offeringTitle ?? ctx.siteTitle}] Contact form: ${firstLine}${m.message.length > firstLine.length ? "…" : ""}`;
   const inbox = contactAdminUrl(ctx.siteOrigin, m);
-  const pageUrl = `${ctx.siteOrigin}/s/${m.site}${m.page === "index" ? "" : `/${m.page}`}`;
+  const pageUrl = `${ctx.siteOrigin}${publicSitePath(m.site, m.page)}`;
   const head = [
     `From: ${m.name ? `${m.name} <${m.email}>` : m.email}`,
     m.verified ? "Email: verified (signed in)" : "Email: typed by the visitor, not verified",
