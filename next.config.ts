@@ -1,4 +1,4 @@
-import { sitePageRedirects } from "./lib/site-redirect-manifest";
+import { readSiteMounts, siteMountRedirects, sitePageRedirects } from "./lib/site-redirect-manifest";
 import type { NextConfig } from "next";
 import { siteOgAliasRedirects } from "./lib/site-og-images";
 
@@ -22,14 +22,16 @@ const securityHeaders = [
 const frameAncestors = { key: "Content-Security-Policy", value: "frame-ancestors 'self'" };
 const OWN_CSP_ROUTES = "/((?!api/site-assets/|api/offering-assets/).*)";
 
+const mounts = readSiteMounts();
 const nextConfig: NextConfig = {
+  env: { CP_SITE_MOUNTS: JSON.stringify(mounts.routes), CP_SITE_TRANSLATIONS: JSON.stringify(mounts.languages) },
   // Route and action authorization uses forbidden() and app/forbidden.tsx.
   experimental: { authInterrupts: true },
   // Content and config are read with fs at request time; make sure server bundles include them,
   // including GitHub sources cloned into external-content/ before the build (docs/content-sources.md)
   // and the asset and preview indexes the prebuild step writes.
   outputFileTracingIncludes: {
-    "/**": ["./content/**/*", "./config/**/*", "./external-content/**/*", "./generated/asset-index.json", "./generated/site-og-images.json", "./generated/site-redirects.json"],
+    "/**": ["./content/**/*", "./config/**/*", "./external-content/**/*", "./generated/asset-index.json", "./generated/site-og-images.json", "./generated/site-redirects.json", "./generated/site-mounts.json"],
   },
   async redirects() {
     return [
@@ -40,6 +42,7 @@ const nextConfig: NextConfig = {
       },
       ...siteOgAliasRedirects(),
       ...sitePageRedirects(),
+      ...siteMountRedirects(mounts.routes),
     ];
   },
   async headers() {

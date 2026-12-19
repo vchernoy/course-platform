@@ -1,3 +1,4 @@
+import { mountedPageSlug, publicSitePath, siteHomePage } from "@/lib/site-mount";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
@@ -105,15 +106,15 @@ export default async function AdminSiteDetailPage({ params }: Props) {
           <dd className="font-medium text-zinc-800">
             {publicOk ? (
               <span className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
-                <code className="text-xs text-zinc-700">/s/{siteSlug}</code>
-                <Link href={`/s/${siteSlug}`} className="text-sm text-emerald-700 underline-offset-2 hover:underline">
+                <code className="text-xs text-zinc-700">{publicSitePath(siteSlug, siteHomePage(site))}</code>
+                <Link href={publicSitePath(siteSlug, siteHomePage(site))} className="text-sm text-emerald-700 underline-offset-2 hover:underline">
                   Open public page
                 </Link>
               </span>
             ) : (
               <span className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
                 <span className="text-zinc-500">{siteLabel ?? "Private"}: not open to visitors</span>
-                <Link href={`/s/${siteSlug}`} className="text-sm text-emerald-700 underline-offset-2 hover:underline">
+                <Link href={publicSitePath(siteSlug, siteHomePage(site))} className="text-sm text-emerald-700 underline-offset-2 hover:underline">
                   Open as team
                 </Link>
               </span>
@@ -133,16 +134,16 @@ export default async function AdminSiteDetailPage({ params }: Props) {
                 <span className="font-medium">{item.title}</span>{" "}
                 <span className="text-zinc-500">
                   (
-                  {item.page === "index" ? (
-                    <Link href={`/s/${siteSlug}`} className="text-emerald-700 hover:underline">
+                  {item.page === siteHomePage(site) ? (
+                    <Link href={publicSitePath(siteSlug, siteHomePage(site))} className="text-emerald-700 hover:underline">
                       /
                     </Link>
                   ) : (
                     <Link
-                      href={`/s/${siteSlug}/${item.page}`}
+                      href={publicSitePath(siteSlug, item.page)}
                       className="text-emerald-700 hover:underline"
                     >
-                      /{item.page}
+                      /{mountedPageSlug(item.page, site)}
                     </Link>
                   )}
                   )
@@ -173,7 +174,7 @@ export default async function AdminSiteDetailPage({ params }: Props) {
         <ul className="mt-3 space-y-3 text-sm text-zinc-800">
           {pages.map((p) => {
             const displayTitle = getSitePageDisplayTitle(site, p);
-            const href = p === "index" ? `/s/${siteSlug}` : `/s/${siteSlug}/${p}`;
+            const href = publicSitePath(siteSlug, p);
             const view = sitePageView(site, p, team, now);
             const stateLabel = view ? sitePageOwnLabel(site, view, now) : null;
             return (

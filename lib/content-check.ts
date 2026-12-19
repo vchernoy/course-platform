@@ -1,3 +1,4 @@
+import { buildSiteMounts } from "@/lib/build-site-mounts";
 import { siteRedirectsFor } from "@/lib/site-redirects";
 /**
  * Content check: every offering and site of every customer, loaded and compiled the way their pages
@@ -460,6 +461,7 @@ async function checkSite(customer: string, slug: string, nowMs: number, out: Col
   try {
     site = loadSite(slug);
     siteRedirectsFor(slug, site);
+    if (site.mount) buildSiteMounts(nowMs);
   } catch (e) {
     out.add("error", customer, slug, "site.yaml", e);
     return;

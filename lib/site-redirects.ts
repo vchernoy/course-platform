@@ -11,7 +11,7 @@ export function resolveSiteRedirect(siteSlug: string, site: SiteMeta, page: stri
   if (!owner || owner !== customerOfSite(target)) throw new Error("Page redirects must stay within one customer");
   if (fs.existsSync(sitePageFilePath(siteSlug, page))) throw new Error(`Redirect shadows existing page: ${page}`);
   const dest = loadSite(target);
-  if (dest.redirects && Object.hasOwn(dest.redirects, slug)) throw new Error("Chained page redirects are not supported");
+  if (dest.mount || (dest.redirects && Object.hasOwn(dest.redirects, slug))) throw new Error("Chained page redirects are not supported");
   if (!fs.existsSync(sitePageFilePath(target, slug)) ||
       !sitePageView(dest, slug, SIGNED_OUT_SITE_VIEWER, Date.now())?.indexable) {
     throw new Error(`Redirect requires an existing public page: ${target}/${slug}`);

@@ -1,3 +1,4 @@
+import { publicSitePath } from "@/lib/site-mount";
 import { effectiveOfferingVisibility, isPublicOfferingLanding, listOfferingSlugs, loadOffering, type OfferingMeta } from "@/lib/offerings";
 import { sitePageView } from "@/lib/site-access";
 import { listSiteSlugs, loadSite, sitePageSlugsOnDisk, type SiteMeta } from "@/lib/sites";
@@ -21,7 +22,7 @@ export function indexablePaths(
   for (const { slug, meta, pages } of sources.sites) {
     for (const page of pages) {
       const view = sitePageView(meta, page, { isTeam: false }, nowMs);
-      if (view?.indexable) out.push(page === "index" ? `/s/${slug}` : `/s/${slug}/${page}`);
+      if (view?.indexable) out.push(publicSitePath(slug, page));
     }
   }
   return out;

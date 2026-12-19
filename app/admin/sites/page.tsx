@@ -1,3 +1,4 @@
+import { publicSitePath, siteHomePage } from "@/lib/site-mount";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { listAdminAllowedSiteSlugs } from "@/lib/admin-auth";
@@ -57,7 +58,7 @@ export default async function AdminSitesPage() {
               <div className="mt-4 flex flex-wrap gap-3 border-t border-zinc-100 pt-4 text-sm">
                 {publicOk ? (
                   <Link
-                    href={`/s/${slug}`}
+                    href={publicSitePath(slug, siteHomePage(s))}
                     className="text-zinc-700 underline-offset-2 hover:text-zinc-900 hover:underline"
                   >
                     Open public page

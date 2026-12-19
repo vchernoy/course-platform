@@ -1,3 +1,4 @@
+import { publicSitePath } from "@/lib/site-mount";
 import Link from "next/link";
 import { buildSiteAssetHref, safeSiteAssetFilePath, siteCoverThumbnailPath } from "@/lib/site-assets";
 import { sitePageView } from "@/lib/site-access";
@@ -64,7 +65,7 @@ export function createSiteArticlePreviews(siteSlug: string, pageSlug?: string) {
       const image = target.site.pages?.[target.page]?.image;
       const smaller = image && siteCoverThumbnailPath(image);
       const thumb = smaller && safeSiteAssetFilePath(target.siteSlug, smaller.split("/")) ? smaller : image;
-      const href = target.page === "index" ? `/s/${target.siteSlug}` : `/s/${target.siteSlug}/${target.page}`;
+      const href = publicSitePath(target.siteSlug, target.page);
       return (
         <Link
           href={href}
