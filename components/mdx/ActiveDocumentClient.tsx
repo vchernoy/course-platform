@@ -29,9 +29,10 @@ function write(key: string, values: InputMap | null, defaults: InputMap): boolea
     const s = storage();
     if (!s) return false;
     const text = values ? serializeSnapshot(values, defaults) : null;
+    if (values && !text) return false; // Keep the last good snapshot and avoid a remote reset.
     if (text) s.setItem(key, text);
     else s.removeItem(key);
-    return !values || !!text;
+    return true;
   } catch {
     // Private mode, quota, blocked storage: the values stay usable in this page.
     return false;
