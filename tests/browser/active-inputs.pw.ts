@@ -231,3 +231,24 @@ test("a nested record changed by apply survives cross-tab sync and reload", asyn
   await expect(b.locator("output")).toHaveText("3");
   await expect(b.getByRole("button", { name: "Reset values" })).toBeHidden();
 });
+
+test("a failed save retains the previous edit for the next successful write", async ({ page }) => {
+  await page.goto("/persist-mixed");
+  const block = page.getByTestId("a");
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (!key.startsWith("active-inputs:")) return original.call(this, key, value);
+      Storage.prototype.setItem = original;
+      throw new DOMException("Full", "QuotaExceededError");
+    };
+  });
+  await block.getByRole("spinbutton", { name: "Quantity" }).fill("5");
+  const notice = block.getByText("Could not save this block.", { exact: false });
+  await expect(notice).toBeVisible();
+  await block.getByRole("checkbox", { name: "Insurance" }).check();
+  await expect(notice).toHaveCount(0);
+  await page.reload();
+  await expect(block.getByRole("spinbutton", { name: "Quantity" })).toHaveValue("5");
+  await expect(block.getByRole("checkbox", { name: "Insurance" })).toBeChecked();
+});

@@ -90,7 +90,9 @@ function remember(doc: HTMLElement, key: string): () => void {
     dirty.clear();
   };
   const flush = () => {
-    if (timer === undefined) return;
+    if (!dirty.size) return;
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
     // A focused tab may have skipped a storage event. Preserve other tabs' untouched
     // values rather than overwriting them with a stale local copy.
     const latest = read(key);
@@ -100,8 +102,10 @@ function remember(doc: HTMLElement, key: string): () => void {
       if (defaults.has(name)) merged.set(name, value);
     }
     for (const name of dirty) merged.set(name, values.get(name)!);
-    cancel();
-    return save(sameInputs(merged, defaults) ? null : merged);
+    // A quota error can be temporary. Retry *all* unsaved edits on the next flush.
+    const ok = save(sameInputs(merged, defaults) ? null : merged);
+    if (ok) dirty.clear();
+    return ok;
   };
   sync();
   // Drop rejected or removed fields. Legacy numeric snapshots omit structured defaults.
@@ -121,7 +125,7 @@ function remember(doc: HTMLElement, key: string): () => void {
   const onReset = () => {
     live.resetInputs();
     cancel();
-    save(null);
+    if (!save(null)) for (const name of defaults.keys()) dirty.add(name);
     sync();
   };
   reset.addEventListener("click", onReset);
@@ -143,6 +147,7 @@ function remember(doc: HTMLElement, key: string): () => void {
     // Reuse the same model and control validation as reload, including combined
     // array budgets. The replacement DOM comes exclusively from the authored copy.
     cancel();
+    notice.textContent = "";
     unsubscribe();
     if (next) {
       live.destroy();
