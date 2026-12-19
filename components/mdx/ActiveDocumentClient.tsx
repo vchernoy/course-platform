@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useContext, useEffect, useRef } from "react";
+import { LegacyInputsPath } from "./LegacyInputsProvider";
 import { mount, type Mounted } from "@vchernoy/active-runtime";
 import { inputsKey, parseSnapshot, sameInputs, sameValue, serializeSnapshot, type InputMap, type InputValue } from "../../lib/active-inputs";
 
@@ -24,14 +25,17 @@ function read(key: string): InputMap | null {
   }
 }
 
-function write(key: string, values: InputMap | null, defaults: InputMap): boolean {
+function write(key: string, values: InputMap | null, defaults: InputMap, legacyKey?: string): boolean {
   try {
     const s = storage();
     if (!s) return false;
     const text = values ? serializeSnapshot(values, defaults) : null;
     if (values && !text) return false; // Keep the last good snapshot and avoid a remote reset.
     if (text) s.setItem(key, text);
-    else s.removeItem(key);
+    // Keep the original until the replacement is safe. On Reset clear it first
+    // so that reloading a now-empty canonical key cannot resurrect old inputs.
+    if (legacyKey) s.removeItem(legacyKey);
+    if (!text) s.removeItem(key);
     return true;
   } catch {
     // Private mode, quota, blocked storage: the values stay usable in this page.
@@ -54,7 +58,7 @@ function authoredDefaults(doc: HTMLElement) {
  * One remembered block: restores saved values, saves changes (debounced, and at once when the page is
  * hidden), follows other tabs, and adds a Reset button while the values differ from the author's.
  */
-function remember(doc: HTMLElement, key: string): () => void {
+function remember(doc: HTMLElement, key: string, legacyKey?: string): () => void {
   const defaults = authoredDefaults(doc);
   const original = doc.cloneNode(true);
   // Stored arrays may be heterogeneous. The runtime checks every value against
@@ -62,7 +66,8 @@ function remember(doc: HTMLElement, key: string): () => void {
   type RuntimeInputs = ReturnType<Mounted["session"]["allInputValues"]>;
   const start = (values: InputMap | null) =>
     mount(doc, { locale: "en-US", ...(values ? { initialInputs: values as RuntimeInputs } : {}) });
-  const saved = read(key);
+  const canonical = read(key);
+  const saved = canonical ?? (legacyKey ? read(legacyKey) : null);
   let live = start(saved);
   if (defaults.size === 0) return () => live.destroy();
 
@@ -75,7 +80,7 @@ function remember(doc: HTMLElement, key: string): () => void {
   notice.setAttribute("role", "status");
   doc.after(reset, notice);
   const save = (values: InputMap | null) => {
-    const ok = write(key, values, defaults);
+    const ok = write(key, values, defaults, legacyKey);
     notice.textContent = ok ? "" : "Could not save this block. Changes may be lost on reload.";
     return ok;
   };
@@ -110,8 +115,12 @@ function remember(doc: HTMLElement, key: string): () => void {
   sync();
   // Drop rejected or removed fields. Legacy numeric snapshots omit structured defaults.
   const restored = current();
-  if (saved && [...saved].some(([name, value]) => !sameValue(value, restored.get(name)))) {
-    save(sameInputs(restored, defaults) ? null : restored);
+  if (saved && (!canonical || [...saved].some(([name, value]) => !sameValue(value, restored.get(name))))) {
+    // Migrate only values accepted by the current block. Retry the full migration
+    // on the next edit if the first write failed (e.g. temporary storage quota).
+    if (!save(sameInputs(restored, defaults) ? null : restored) && !canonical) {
+      for (const name of restored.keys()) dirty.add(name);
+    }
   }
 
   const subscribe = () => live.session.subscribe((changed) => {
@@ -182,6 +191,7 @@ function remember(doc: HTMLElement, key: string): () => void {
  */
 export function ActiveDocumentClient({ html, className = "active-document", persist = false }: { html: string; className?: string; persist?: boolean }) {
   const root = useRef<HTMLDivElement>(null);
+  const legacyPath = useContext(LegacyInputsPath);
   useEffect(() => {
     const element = root.current;
     if (!element) return;
@@ -190,7 +200,12 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
     let cleanups: (() => void)[];
     if (persist) {
       const all = [...document.querySelectorAll<HTMLElement>(`[${PERSIST_ATTR}] .active-doc`)];
-      cleanups = docs.map((doc) => remember(doc, inputsKey(window.location.pathname, all.indexOf(doc))));
+      cleanups = docs.map((doc) => {
+        const index = all.indexOf(doc);
+        const key = inputsKey(window.location.pathname, index);
+        const legacyKey = legacyPath ? inputsKey(legacyPath, index) : undefined;
+        return remember(doc, key, legacyKey === key ? undefined : legacyKey);
+      });
     } else {
       cleanups = docs.map((doc) => {
         const live = mount(doc, { locale: "en-US" });
@@ -201,6 +216,6 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
       cleanups.forEach((done) => done());
       element.innerHTML = html;
     };
-  }, [html, persist]);
+  }, [html, persist, legacyPath]);
   return <div className={className} ref={root} {...(persist ? { [PERSIST_ATTR]: "" } : {})} dangerouslySetInnerHTML={{ __html: html }} />;
 }

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { buildSiteAssetHref, safeSiteAssetFilePath, siteCoverThumbnailPath } from "@/lib/site-assets";
 import { sitePageView } from "@/lib/site-access";
 import { sitePageDescription, sitePageTitle } from "@/lib/site-page-meta";
+import { resolveSiteRedirect } from "@/lib/site-redirects";
 import { isSafeSlug } from "@/lib/slug";
 import { loadSite, loadSitePageSource, type SiteMeta } from "@/lib/sites";
 
@@ -45,22 +46,25 @@ export function createSiteArticlePreviews(siteSlug: string, pageSlug?: string) {
 
     ArticleRow({ page, title, summary, note }: ArticleRowProps) {
       if (typeof page !== "string" || !isSafeSlug(page)) return null;
-      const site = getSite();
-      // This is a public discovery row, not a way to read an unlisted or restricted page.
-      if (!site || !sitePageView(site, page, { isTeam: false }, Date.now())?.indexable) return null;
+      const origin = getSite();
+      if (!origin) return null;
+      let target;
       let source: string;
       try {
-        source = loadSitePageSource(siteSlug, page);
+        target = resolveSiteRedirect(siteSlug, origin, page) ?? { siteSlug, site: origin, page };
+        // Check the destination even when the old index is public.
+        if (!sitePageView(target.site, target.page, { isTeam: false }, Date.now())?.indexable) return null;
+        source = loadSitePageSource(target.siteSlug, target.page);
       } catch {
         return null;
       }
-      const label = copy(title) || sitePageTitle(site, page, source);
+      const label = copy(title) || sitePageTitle(target.site, target.page, source);
       const description = copy(summary) || sitePageDescription(source);
       const context = copy(note);
-      const image = site.pages?.[page]?.image;
+      const image = target.site.pages?.[target.page]?.image;
       const smaller = image && siteCoverThumbnailPath(image);
-      const thumb = smaller && safeSiteAssetFilePath(siteSlug, smaller.split("/")) ? smaller : image;
-      const href = page === "index" ? `/s/${siteSlug}` : `/s/${siteSlug}/${page}`;
+      const thumb = smaller && safeSiteAssetFilePath(target.siteSlug, smaller.split("/")) ? smaller : image;
+      const href = target.page === "index" ? `/s/${target.siteSlug}` : `/s/${target.siteSlug}/${target.page}`;
       return (
         <Link
           href={href}
@@ -72,7 +76,7 @@ export function createSiteArticlePreviews(siteSlug: string, pageSlug?: string) {
           {thumb ? (
             // eslint-disable-next-line @next/next/no-img-element -- public site assets; optional local thumbnail
             <img
-              src={buildSiteAssetHref(siteSlug, thumb)}
+              src={buildSiteAssetHref(target.siteSlug, thumb)}
               alt=""
               width={144}
               height={76}

@@ -269,3 +269,54 @@ test("text and ordered records survive a reload and reset together", async ({ pa
   await expect(a.locator("tbody tr")).toHaveCount(0);
   expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
 });
+
+test("a moved page migrates accepted values per block, prefers canonical values and resets both keys", async ({ page }) => {
+  await page.goto("/persist");
+  await page.evaluate(() => {
+    const snapshot = (principal: number) => JSON.stringify({ version: 1, values: [["principal", principal]] });
+    localStorage.setItem("active-inputs:v1:/persist:0", JSON.stringify({
+      version: 1, values: [["principal", 19000], ["rate", -1], ["obsolete", 8]],
+    }));
+    localStorage.setItem("active-inputs:v1:/persist:1", snapshot(21000));
+    localStorage.setItem("active-inputs:v1:/persist-moved:1", snapshot(31000));
+  });
+  await page.goto("/persist-moved?ref=abc#section");
+  const a = page.getByTestId("a"), b = page.getByTestId("b");
+  await expect(a.getByRole("spinbutton", DEPOSIT)).toHaveValue("19000");
+  await expect(b.getByRole("spinbutton", DEPOSIT)).toHaveValue("31000");
+  const migrated = await page.evaluate(() => JSON.parse(localStorage.getItem("active-inputs:v1:/persist-moved:0")!));
+  expect(Object.fromEntries(migrated.values)).toEqual({ principal: 19000, rate: 8, years: 10 });
+  expect(await page.evaluate(() => localStorage.getItem("active-inputs:v1:/persist:0"))).toBeNull();
+
+  await b.getByRole("button", { name: "Reset values" }).click();
+  await page.reload();
+  await expect(a.getByRole("spinbutton", DEPOSIT)).toHaveValue("19000");
+  await expect(b.getByRole("spinbutton", DEPOSIT)).toHaveValue("10000");
+  expect(await page.evaluate(() => localStorage.getItem("active-inputs:v1:/persist:1"))).toBeNull();
+});
+
+test("a failed migration keeps the source and retries untouched values on the next edit", async ({ page }) => {
+  await page.goto("/persist");
+  await page.evaluate(() => localStorage.setItem("active-inputs:v1:/persist:0",
+    JSON.stringify({ version: 1, values: [["principal", 22000], ["years", 12]] })));
+  await page.addInitScript(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "active-inputs:v1:/persist-moved:0" && !sessionStorage.getItem("allow-writes")) {
+        throw new DOMException("Full", "QuotaExceededError");
+      }
+      original.call(this, key, value);
+    };
+  });
+  await page.goto("/persist-moved");
+  const a = page.getByTestId("a");
+  await expect(a.getByRole("spinbutton", DEPOSIT)).toHaveValue("22000");
+  await expect(a.getByText("Could not save this block.", { exact: false })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("active-inputs:v1:/persist:0"))).toContain("22000");
+  await page.evaluate(() => sessionStorage.setItem("allow-writes", "1"));
+  await a.getByRole("spinbutton", DEPOSIT).fill("23000");
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("active-inputs:v1:/persist-moved:0"))).toContain("23000");
+  await page.reload();
+  await expect(a.getByRole("spinbutton", { name: "Years" })).toHaveValue("12");
+  expect(await page.evaluate(() => localStorage.getItem("active-inputs:v1:/persist:0"))).toBeNull();
+});

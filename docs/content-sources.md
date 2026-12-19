@@ -246,3 +246,23 @@ Or point a `dir:` source at a checkout you already have (for example `dir: ../in
 ## Admin editing
 
 **Local publish** in `/admin` writes into whichever source holds the offering or site. For a cloned GitHub source that's the throw-away copy in `external-content/`, so use a `dir:` source pointing at a real checkout when editing locally. On Vercel, local publish is disabled; a source with `publish.tokenEnv` publishes as commits instead ([admin authoring](admin-authoring.md)).
+
+### Moving public articles
+
+After the platform supports redirects, move the page and its metadata in one content
+commit. Keep old public assets available. In the original site's site.yaml add
+
+```yaml
+redirects:
+  old-name: new-site/new-name
+```
+
+Use exact page names within the same customer. The destination must be a published
+public page. The old file must be removed. Chains and reserved paths are rejected.
+Keep calculator block order, input IDs and types stable for saved settings. ArticleRow
+can keep referring to the old name. Run npm run check:content and npm run prebuild
+before testing the production build. Restart Next after regenerating the redirects.
+The build emits temporary 307 redirects ahead of the authentication and CDN proxy.
+Verify both links and their previews before promoting redirects. To roll back, revert
+the content commit and rebuild. Inputs already migrated in the browser stay under
+the new path.
