@@ -34,5 +34,12 @@ describe("active inputs (remembered reader values)", () => {
     assert.ok(sameInputs(new Map([["a", 1]]), new Map([["a", 1]])));
     assert.ok(!sameInputs(new Map([["a", 1]]), new Map([["a", 2]])));
     assert.ok(!sameInputs(new Map([["a", 1]]), new Map([["a", 1], ["b", 2]])));
+    assert.ok(sameInputs(new Map([["xs", [1, 2]]]), new Map([["xs", [1, 2]]])));
+    assert.ok(!sameInputs(new Map([["xs", [1, 2]]]), new Map([["xs", [2, 1]]])));
+    // Nested numeric record inputs (ActiveMD 0.35.0) compare field by field.
+    assert.ok(sameInputs(new Map([["r", { a: 1, b: { c: 2 } }]]), new Map([["r", { b: { c: 2 }, a: 1 }]])));
+    assert.ok(!sameInputs(new Map([["r", { a: 1, b: { c: 2 } }]]), new Map([["r", { a: 1, b: { c: 3 } }]])));
+    assert.ok(!sameInputs(new Map([["r", { a: 1 }]]), new Map([["r", { a: 1, b: 2 }]])));
+    assert.ok(!sameInputs(new Map([["r", { a: 1 }]]), new Map([["r", 1]])));
   });
 });

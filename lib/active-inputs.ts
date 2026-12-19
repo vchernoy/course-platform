@@ -48,14 +48,30 @@ export function serializeSnapshot(values: ReadonlyMap<string, number>): string |
   return text.length > MAX_SNAPSHOT_BYTES ? null : text;
 }
 
-type InputMap = ReadonlyMap<string, number | readonly number[]>;
+type InputRecord = { readonly [field: string]: number | InputRecord };
+type InputValue = number | readonly number[] | InputRecord;
+type InputMap = ReadonlyMap<string, InputValue>;
+
+/** Numbers by value, arrays element by element, nested numeric records (ActiveMD 0.35.0, #580) field by field. */
+function sameValue(a: InputValue | undefined, b: InputValue | undefined): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a === "number" || typeof b === "number" || a === undefined || b === undefined) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((n, i) => Object.is(n, b[i]) || n === b[i]);
+  }
+  const ra = a as InputRecord;
+  const rb = b as InputRecord;
+  const keys = Object.keys(ra);
+  if (keys.length !== Object.keys(rb).length) return false;
+  return keys.every((k) => Object.prototype.hasOwnProperty.call(rb, k) && sameValue(ra[k], rb[k]));
+}
+
 /** Checkbox groups and multiple selects return canonical sorted arrays. Compare by value, including after Reset. */
 export function sameInputs(a: InputMap, b: InputMap): boolean {
   if (a.size !== b.size) return false;
   for (const [k, v] of a) {
-    const other = b.get(k);
-    if (Object.is(other, v)) continue;
-    if (typeof v === "number" || !Array.isArray(other) || v.length !== other.length || v.some((n, i) => n !== other[i])) return false;
+    if (!b.has(k) || !sameValue(v, b.get(k))) return false;
   }
   return true;
 }
