@@ -631,8 +631,10 @@ saved block. Other tabs follow changes when the reader isn't editing that block.
 ActiveMD validates saved values against the current model and control options on restore.
 Nothing is sent to the server. Admin previews never save reader inputs.
 
-Existing numeric snapshots stay readable. Blocks with structured values use a version 2
-snapshot under the same browser key, preserving array order and duplicates. Snapshots
+Existing numeric snapshots stay readable. Nested numbers use version 2. Text inputs
+and records or arrays containing text use version 3. All versions share the same browser
+key and preserve array order and duplicates. Use only non-sensitive data in remembered
+blocks. A browser profile can be shared by multiple people. Snapshots
 are limited to 8 KiB and 200 named inputs. Large unchanged defaults are omitted if needed.
 If the remaining edits exceed the limit or storage is disabled, a notice explains that
 changes may be lost on reload.

@@ -252,3 +252,20 @@ test("a failed save retains the previous edit for the next successful write", as
   await expect(block.getByRole("spinbutton", { name: "Quantity" })).toHaveValue("5");
   await expect(block.getByRole("checkbox", { name: "Insurance" })).toBeChecked();
 });
+
+test("text and ordered records survive a reload and reset together", async ({ page }) => {
+  await page.goto("/persist-text");
+  const a = page.getByTestId("a");
+  const key = "active-inputs:v1:/persist-text:0";
+  await a.getByRole("button", { name: "Add", exact: true }).click();
+  await expect.poll(() => page.evaluate(k => localStorage.getItem(k), key)).toContain('"version":3');
+  await page.reload();
+  await expect(a.locator("output")).toHaveText(["SPY", "2"]);
+  await expect(a.locator("tbody th")).toHaveText(["Фонд 😀", "Фонд 😀"]);
+  await expect(a.locator("tbody td")).toHaveText(["2", "3"]);
+  await expect(page.getByTestId("b").locator("output")).toHaveText(["VOO", "0"]);
+  await a.getByRole("button", { name: "Reset values" }).click();
+  await expect(a.locator("output")).toHaveText(["VOO", "0"]);
+  await expect(a.locator("tbody tr")).toHaveCount(0);
+  expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+});
