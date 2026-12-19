@@ -16,6 +16,30 @@ describe("active inputs (remembered reader values)", () => {
     assert.ok(sameInputs(parseSnapshot(text)!, values));
   });
 
+  it("saves strings and nested labels only in version 3", () => {
+    const values = new Map<string, import("../lib/active-inputs").InputValue>([
+      ["ticker", "SPY"], ["rows", [{ label: "Привет 😀" }]],
+    ]);
+    const encoded = serializeSnapshot(values)!;
+    assert.equal(JSON.parse(encoded).version, 3);
+    assert.ok(sameInputs(parseSnapshot(encoded)!, values));
+    assert.ok(!sameInputs(values, new Map([...values, ["ticker", "VOO"]])));
+    assert.equal(serializeSnapshot(new Map([["a", "😀".repeat(1025)]])), null);
+  });
+
+  it("checks UTF-8 size symmetrically and omits large unchanged text defaults", () => {
+    const full = "😀".repeat(1024);
+    const values = new Map([["a", full], ["b", full]]);
+    assert.equal(serializeSnapshot(values), null);
+    assert.equal(parseSnapshot(JSON.stringify({ version: 3, values: [...values] })), null);
+    const sparse = serializeSnapshot(values, new Map([["a", full]]));
+    assert.deepEqual(parseSnapshot(sparse), new Map([["b", full]]));
+    for (const version of [1, 2, 3]) {
+      assert.equal(parseSnapshot(JSON.stringify({ version, values: [["a", "\ud800"]] })), null);
+      if (version < 3) assert.equal(parseSnapshot(JSON.stringify({ version, values: [["a", ["abc"]]] })), null);
+    }
+  });
+
   it("rejects what isn't a snapshot", () => {
     for (const raw of [null, "", "x", "[]", '{"version":2,"values":[]}', '{"version":1,"values":[["a b",1]]}', '{"version":1,"values":[["a","1"]]}', '{"version":1,"values":[["a",null]]}', '{"version":1,"values":[["a"]]}']) {
       assert.equal(parseSnapshot(raw), null, String(raw));
@@ -71,7 +95,7 @@ describe("structured reader snapshots", () => {
   });
 
   it("rejects malformed and oversized structures in both directions", () => {
-    for (const value of [Array(257).fill(1), "x", null, [false], { x: null }, { constructor: 1 }, { "a b": 1 },
+    for (const value of [Array(257).fill(1), "x".repeat(4097), null, [false], { x: null }, { constructor: 1 }, { "a b": 1 },
       Array(9).fill(Array(225).fill(0)), Array(256).fill({ abcdefghijklmnopqrstuvwxyz: 123456789 }),
       Array(40).fill(0).reduce(a => [a], 0)]) {
       assert.equal(serializeSnapshot(new Map([["x", value]])), null);

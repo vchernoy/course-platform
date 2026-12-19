@@ -1,5 +1,5 @@
 /**
- * Local reader state (#95). Keep numeric snapshots in v1 and use v2 for nested values.
+ * Local reader state (#95). Keep numeric snapshots in v1 and use v2 for nested numbers and v3 for text.
  * Storage is untrusted. Check the wire format here and let ActiveMD validate against
  * the current declarations and controls at mount.
  */
@@ -16,21 +16,27 @@ export function inputsKey(pathname: string, index: number): string {
 }
 
 type InputRecord = { readonly [field: string]: InputValue };
-export type InputValue = number | readonly InputValue[] | InputRecord;
+export type InputValue = string | number | readonly InputValue[] | InputRecord;
 export type InputMap = ReadonlyMap<string, InputValue>;
 
 // Bound traversal before stringifying, even if a host supplies a cyclic or shared graph.
-// Only ASCII identifiers, punctuation and finite numbers reach the JSON writer, so the
-// encoded length is also the UTF-8 size.
-function validEntries(values: unknown, structured: boolean): values is [string, InputValue][] {
+const bytes = (s: string) => new TextEncoder().encode(s).length;
+function validEntries(values: unknown, version: number): values is [string, InputValue][] {
   if (!Array.isArray(values) || !values.length || values.length > MAX_INPUTS) return false;
   const seen = new Set<string>();
   let remaining = 4096;
   let slots = 2000;
+  let textBytes = 0;
   function valid(value: unknown, depth: number): boolean {
     if (--remaining < 0 || depth > 32) return false;
     if (typeof value === "number") return Number.isFinite(value);
-    if (!structured || !value || typeof value !== "object") return false;
+    if (typeof value === "string") {
+      if (version !== 3 || value.length > 4096 || /[\uD800-\uDFFF]/u.test(value)) return false;
+      const size = bytes(value);
+      textBytes += size;
+      return size <= 4096 && textBytes <= MAX_SNAPSHOT_BYTES;
+    }
+    if (version === 1 || !value || typeof value !== "object") return false;
     if (Array.isArray(value)) {
       if (value.length > 256 || (slots -= value.length) < 0) return false;
       for (const item of value) if (!valid(item, depth + 1)) return false;
@@ -51,10 +57,10 @@ function validEntries(values: unknown, structured: boolean): values is [string, 
 }
 
 export function parseSnapshot(raw: string | null | undefined): Map<string, InputValue> | null {
-  if (!raw || raw.length > MAX_SNAPSHOT_BYTES || /[^ -~]/.test(raw)) return null;
+  if (!raw || raw.length > MAX_SNAPSHOT_BYTES || bytes(raw) > MAX_SNAPSHOT_BYTES) return null;
   try {
     const { version, values } = JSON.parse(raw);
-    if ((version !== 1 && version !== 2) || !validEntries(values, version === 2)) return null;
+    if (![1, 2, 3].includes(version) || !validEntries(values, version)) return null;
     return new Map(values);
   } catch {
     return null;
@@ -71,16 +77,16 @@ export function serializeSnapshot(values: InputMap, defaults?: InputMap): string
 function encode(values: InputMap): string | null {
   if (values.size > MAX_INPUTS) return null;
   const entries = [...values];
-  if (!validEntries(entries, true)) return null;
-  const version = entries.some(([, value]) => typeof value !== "number") ? 2 : 1;
+  if (!validEntries(entries, 3)) return null;
+  const version = !validEntries(entries, 2) ? 3 : entries.some(([, value]) => typeof value !== "number") ? 2 : 1;
   const text = JSON.stringify({ version, values: entries });
-  return text.length > MAX_SNAPSHOT_BYTES ? null : text;
+  return text.length > MAX_SNAPSHOT_BYTES || bytes(text) > MAX_SNAPSHOT_BYTES ? null : text;
 }
 
 /** Compare nested arrays in order and records by field, regardless of field order. */
 export function sameValue(a: InputValue | undefined, b: InputValue | undefined): boolean {
   if (Object.is(a, b)) return true;
-  if (typeof a === "number" || typeof b === "number" || a === undefined || b === undefined) return false;
+  if (typeof a !== "object" || typeof b !== "object") return false;
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
     return a.every((n, i) => n === b[i] || sameValue(n, b[i]));

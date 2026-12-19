@@ -144,6 +144,14 @@ const recordFixture = renderActive([
   '::button[Move]{apply="{p: {x: 4, point: {y: 8}}}"}', "",
   "Total :value[p.x + p.point.y]{format=int}",
 ].join("\n"), { locale: "en-US" }).html;
+const textFixture = renderActive([
+  "```calc", 'input fund = "VOO" in ["VOO", "SPY"]',
+  'input lots = [] in array[..3] of {label:string, qty:1..}',
+  'symbol = "SPY"', 'name = "Фонд 😀"', "```", "",
+  '::button[Add]{apply="{fund: symbol, lots: [{label:name, qty:2}, {label:name, qty:3}]}"}', "",
+  ":value[fund] :value[len(lots)]", "",
+  ":::table[Lots]{rows=lots limit=3}", "::col[Name]{value=row.label}", "::col[Units]{value=row.qty}", ":::",
+].join("\n"), { locale: "en-US" }).html;
 const listBoxes = renderActive([
   "```calc", "input extras = [10]", "input qty = 1", "input fee = 2", "```", "",
   ":::select[Extras]{input=extras multiple size=2}", "::option[Delivery]{value=10}", "::option[Insurance]{value=20}", ":::", "",
@@ -190,6 +198,7 @@ createServer((req, res) => {
   if (req.url === "/persist.js") { res.setHeader("Content-Type", "text/javascript"); res.end(persistBundle.outputFiles[0].text); return; }
   if (req.url?.startsWith("/persist")) {
     const payload = req.url === "/persist-numeric-checks" ? numericChecks
+      : req.url === "/persist-text" ? textFixture
       : req.url === "/persist-record" ? recordFixture
       : req.url === "/persist-lists" ? listBoxes
       : req.url === "/persist-checks" ? checkboxFixture()

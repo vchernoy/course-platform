@@ -57,8 +57,8 @@ function authoredDefaults(doc: HTMLElement) {
 function remember(doc: HTMLElement, key: string): () => void {
   const defaults = authoredDefaults(doc);
   const original = doc.cloneNode(true);
-  // 0.35's type covers flat arrays and numeric records. New runtimes also accept
-  // nested arrays. Both validate untrusted initial values before accepting them.
+  // Stored arrays may be heterogeneous. The runtime checks every value against
+  // its declared shape, domain and size before accepting a saved input.
   type RuntimeInputs = ReturnType<Mounted["session"]["allInputValues"]>;
   const start = (values: InputMap | null) =>
     mount(doc, { locale: "en-US", ...(values ? { initialInputs: values as RuntimeInputs } : {}) });
