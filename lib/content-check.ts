@@ -1,3 +1,4 @@
+import { siteRedirectsFor } from "@/lib/site-redirects";
 /**
  * Content check: every offering and site of every customer, loaded and compiled the way their pages
  * load and compile them (scripts/check-content.ts, `npm run check:content`).
@@ -458,6 +459,7 @@ async function checkSite(customer: string, slug: string, nowMs: number, out: Col
   let site: SiteMeta;
   try {
     site = loadSite(slug);
+    siteRedirectsFor(slug, site);
   } catch (e) {
     out.add("error", customer, slug, "site.yaml", e);
     return;

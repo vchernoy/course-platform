@@ -5,7 +5,7 @@ import { isSafeSlug } from "@/lib/slug";
 
 type Props = {
   params: Promise<{ siteSlug: string; pageSlug: string }>;
-  searchParams: Promise<{ ref?: string | string[]; c?: string | string[] }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -22,7 +22,11 @@ export default async function SitePage({ params, searchParams }: Props) {
   }
 
   if (pageSlug === "index") {
-    redirect(`/s/${siteSlug}`);
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(await searchParams)) {
+      if (value !== undefined) for (const item of [value].flat()) query.append(key, item);
+    }
+    redirect(`/s/${siteSlug}${query.size ? "?" + query : ""}`);
   }
 
   return <SitePageArticle siteSlug={siteSlug} pageSlug={pageSlug} searchParams={searchParams} />;

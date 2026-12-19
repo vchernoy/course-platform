@@ -1,3 +1,5 @@
+import { LegacyInputsProvider } from "@/components/mdx/LegacyInputsProvider";
+import { legacyInputPath } from "@/lib/site-redirect-manifest";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -185,7 +187,7 @@ export async function SitePageArticle({
       <SitePageStateNote view={hit.view} isTeam={hit.viewer.isTeam} ownLabel={hit.ownLabel} />
       {hasRuNotes(source) ? <RuNotesToggle className="mb-4" /> : null}
       {hasEnNotes(source) ? <EnNotesToggle className="mb-4" /> : null}
-      {content}
+      <LegacyInputsProvider legacyPath={legacyInputPath(path)}>{content}</LegacyInputsProvider>
     </article>
   );
 }

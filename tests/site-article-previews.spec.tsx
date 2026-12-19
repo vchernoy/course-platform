@@ -91,6 +91,41 @@ describe("site article previews", () => {
     expect(plain).not.toContain("<img");
   });
 
+  it("follows a moved article's title, image and canonical URL without changing adjacent local rows", async () => {
+    const destination = "remote/content/sites/magazine";
+    fs.appendFileSync(path.join(root, site, "site.yaml"), "redirects:\n  original: magazine/new-name\n");
+    put(`${destination}/site.yaml`, [
+      "title: Magazine", "visibility: public", "navigation: []", "pages:",
+      "  new-name: { image: previews/cover.png }",
+    ].join("\n"));
+    put(`${destination}/pages/index.mdx`, "# Magazine");
+    put(`${destination}/pages/new-name.mdx`, "# Updated title\n\nNew description.");
+    put(`${destination}/assets/previews/cover.png`, "cover");
+    put(`${destination}/assets/previews/cover.thumb.jpg`, "thumbnail");
+    const rows = '<ArticleRow page="original" note="In English" />\n\n<ArticleRow page="post" />';
+    for (const preview of [false, true]) {
+      const html = await render(rows, "index", preview);
+      expect(html).toContain('href="/s/magazine/new-name"');
+      expect(html).toContain('aria-label="Updated title"');
+      expect(html).toContain('src="/api/site-assets/magazine/previews/cover.thumb.jpg"');
+      expect(html).toContain("New description.");
+      expect(html).toContain("In English");
+      expect(html).toContain('href="/s/blog/post"');
+      expect(html).not.toContain("/s/blog/original");
+    }
+  });
+
+  it("does not expose a moved article when its destination becomes restricted", async () => {
+    const destination = "remote/content/sites/magazine";
+    fs.appendFileSync(path.join(root, site, "site.yaml"), "redirects:\n  original: magazine/closed\n");
+    put(`${destination}/site.yaml`, "title: Magazine\nvisibility: public\nnavigation: []\npages:\n  closed: { access: members }\n");
+    put(`${destination}/pages/index.mdx`, "# Magazine");
+    put(`${destination}/pages/closed.mdx`, "# Members only");
+    const html = await render('<ArticleRow page="original" title="Hidden" />', "index");
+    expect(html).not.toContain("data-site-article-row");
+    expect(html).not.toContain("Hidden");
+  });
+
   it("does not render rows for missing or non-public pages", async () => {
     const source = ["draft", "unlisted", "members", "missing", "../elsewhere"].map((slug) =>
       `<ArticleRow page="${slug}" title="Do not list" />`

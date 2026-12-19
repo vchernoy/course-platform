@@ -1,3 +1,4 @@
+import { sitePageRedirects } from "./lib/site-redirect-manifest";
 import type { NextConfig } from "next";
 import { siteOgAliasRedirects } from "./lib/site-og-images";
 
@@ -28,7 +29,7 @@ const nextConfig: NextConfig = {
   // including GitHub sources cloned into external-content/ before the build (docs/content-sources.md)
   // and the asset and preview indexes the prebuild step writes.
   outputFileTracingIncludes: {
-    "/**": ["./content/**/*", "./config/**/*", "./external-content/**/*", "./generated/asset-index.json", "./generated/site-og-images.json"],
+    "/**": ["./content/**/*", "./config/**/*", "./external-content/**/*", "./generated/asset-index.json", "./generated/site-og-images.json", "./generated/site-redirects.json"],
   },
   async redirects() {
     return [
@@ -38,6 +39,7 @@ const nextConfig: NextConfig = {
         permanent: false,
       },
       ...siteOgAliasRedirects(),
+      ...sitePageRedirects(),
     ];
   },
   async headers() {

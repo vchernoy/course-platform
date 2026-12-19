@@ -50,6 +50,7 @@ export type SiteMeta = {
   title: string;
   visibility?: SiteVisibility;
   navigation: SiteNavItem[];
+  redirects?: Record<string, string>;
   draft?: boolean;
   opensAt?: string;
   /** Emails (normalized) who may open the private site, besides its team. */
@@ -183,6 +184,21 @@ export function validateSiteContent(raw: unknown): SiteMeta {
   if (sharedWith) {
     if (effective !== "private") throw new Error(prefix('"sharedWith" only applies to a private site (visibility: private)'));
     out.sharedWith = sharedWith;
+  }
+
+  if (o.redirects !== undefined) {
+    if (!o.redirects || typeof o.redirects !== "object" || Array.isArray(o.redirects)) {
+      throw new Error(prefix("redirects must map page slugs to site/page"));
+    }
+    const valid = (s: string) => isSafeSlug(s) && s !== "index" && s !== "opengraph-image";
+    out.redirects = {};
+    for (const [page, target] of Object.entries(o.redirects)) {
+      const parts = typeof target === "string" ? target.split("/") : [];
+      if (!valid(page) || parts.length !== 2 || !parts.every(valid)) {
+        throw new Error(prefix("redirects must map safe page slugs to site/page"));
+      }
+      out.redirects[page] = target;
+    }
   }
 
   if (o.pages !== undefined) {
