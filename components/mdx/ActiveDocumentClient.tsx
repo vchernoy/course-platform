@@ -133,7 +133,7 @@ function remember(doc: HTMLElement, key: string): () => void {
     if (e.key !== key && e.key !== null) return;
     // Don't rewrite a block the reader is typing in.
     if (doc.contains(document.activeElement)) return;
-    let next = e.key === null ? null : parseSnapshot(e.newValue);
+    let next: InputMap | null = e.key === null ? null : parseSnapshot(e.newValue);
     if (e.key !== null && e.newValue !== null && !next) return;
     if (next && dirty.size) {
       // Keep pending edits to disjoint fields. An explicit remote reset wins.
