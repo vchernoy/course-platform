@@ -624,14 +624,18 @@ taxed = for p in prices {
 The full syntax, with which attributes are constants and which are live, is ActiveMD's
 [docs/CONTROLS.md](https://github.com/vchernoy/active-md/blob/main/docs/CONTROLS.md).
 
-**Numeric inputs are remembered.** On lesson and site pages, what a reader enters in a block
-(numbers, sliders, single selects, radios and numeric checkboxes) is kept in their browser, per page and
-block, and comes back after a reload or the next visit. This includes independent 0/1 checkboxes
-inside `:::checkboxes` and numeric values set by an `apply` action. An array input edited with
-`:::checkbox` or `:::select[Extras]{input=extras multiple size=3}` shows a notice because its
-selections return to the author's defaults on reload. **Reset values** restores both kinds of input.
-Values that no longer fit after you edit a block (a removed input, a narrower range) are dropped, so
-editing is safe. Nothing is sent to the server, and admin previews don't remember values.
+**Reader inputs are remembered.** On lesson and site pages, numbers, checkbox groups,
+multiple selections and records (including changes made by `apply`) are saved in the reader's
+browser per page and block. **Reset values** restores the authored defaults and clears the
+saved block. Other tabs follow changes when the reader isn't editing that block.
+ActiveMD validates saved values against the current model and control options on restore.
+Nothing is sent to the server. Admin previews never save reader inputs.
+
+Existing numeric snapshots stay readable. Blocks with structured values use a version 2
+snapshot under the same browser key, preserving array order and duplicates. Snapshots
+are limited to 8 KiB and 200 named inputs. Large unchanged defaults are omitted if needed.
+If the remaining edits exceed the limit or storage is disabled, a notice explains that
+changes may be lost on reload.
 
 Each fence is an independent ActiveMD document. Variables do not flow between
 fences, asset-backed documents or surrounding MDX. Inside it, write ActiveMD

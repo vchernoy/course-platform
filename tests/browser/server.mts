@@ -139,6 +139,11 @@ const numericChecks = renderActive([
   ":checkbox[Gift wrap]{input=wrap}", "",
   ":::checkboxes[Delivery]", "::checkbox[Ship to my address]{input=ship}", ":::",
 ].join("\n"), { locale: "en-US" }).html;
+const recordFixture = renderActive([
+  "```calc", "input p = {x: 1, point: {y: 2}}", "```", "",
+  '::button[Move]{apply="{p: {x: 4, point: {y: 8}}}"}', "",
+  "Total :value[p.x + p.point.y]{format=int}",
+].join("\n"), { locale: "en-US" }).html;
 const listBoxes = renderActive([
   "```calc", "input extras = [10]", "input qty = 1", "input fee = 2", "```", "",
   ":::select[Extras]{input=extras multiple size=2}", "::option[Delivery]{value=10}", "::option[Insurance]{value=20}", ":::", "",
@@ -185,6 +190,7 @@ createServer((req, res) => {
   if (req.url === "/persist.js") { res.setHeader("Content-Type", "text/javascript"); res.end(persistBundle.outputFiles[0].text); return; }
   if (req.url?.startsWith("/persist")) {
     const payload = req.url === "/persist-numeric-checks" ? numericChecks
+      : req.url === "/persist-record" ? recordFixture
       : req.url === "/persist-lists" ? listBoxes
       : req.url === "/persist-checks" ? checkboxFixture()
       : req.url === "/persist-mixed" ? checkboxFixture("qty")

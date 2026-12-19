@@ -1,10 +1,7 @@
 /**
- * Reader inputs of ActiveMD blocks, remembered in this browser (#95). The same snapshot format as
- * TypeBridge: `{ version: 1, values: [[name, number], …] }`. Values are only a hint: the runtime's
- * `mount(…, { initialInputs })` validates each one against the model and the controls' bounds and
- * drops what no longer fits, so an author's edit never breaks a page.
- *
- * Pure helpers; the browser side is in components/mdx/ActiveDocumentClient.tsx.
+ * Local reader state (#95). Keep numeric snapshots in v1 and use v2 for nested values.
+ * Storage is untrusted. Check the wire format here and let ActiveMD validate against
+ * the current declarations and controls at mount.
  */
 
 export const INPUTS_KEY_PREFIX = "active-inputs:v1:";
@@ -18,47 +15,75 @@ export function inputsKey(pathname: string, index: number): string {
   return `${INPUTS_KEY_PREFIX}${path}:${Math.max(0, Math.floor(index))}`;
 }
 
-/** A stored snapshot as a map, or null when it isn't one (wrong version, bad names or numbers, too big). */
-export function parseSnapshot(raw: string | null | undefined): Map<string, number> | null {
-  if (!raw || raw.length > MAX_SNAPSHOT_BYTES) return null;
-  let value: unknown;
+type InputRecord = { readonly [field: string]: InputValue };
+export type InputValue = number | readonly InputValue[] | InputRecord;
+export type InputMap = ReadonlyMap<string, InputValue>;
+
+// Bound traversal before stringifying, even if a host supplies a cyclic or shared graph.
+// Only ASCII identifiers, punctuation and finite numbers reach the JSON writer, so the
+// encoded length is also the UTF-8 size.
+function validEntries(values: unknown, structured: boolean): values is [string, InputValue][] {
+  if (!Array.isArray(values) || !values.length || values.length > MAX_INPUTS) return false;
+  const seen = new Set<string>();
+  let remaining = 4096;
+  let slots = 2000;
+  function valid(value: unknown, depth: number): boolean {
+    if (--remaining < 0 || depth > 32) return false;
+    if (typeof value === "number") return Number.isFinite(value);
+    if (!structured || !value || typeof value !== "object") return false;
+    if (Array.isArray(value)) {
+      if (value.length > 256 || (slots -= value.length) < 0) return false;
+      for (const item of value) if (!valid(item, depth + 1)) return false;
+      return true;
+    }
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return Object.entries(value).every(([key, item]) =>
+      NAME.test(key) && key !== "__proto__" && key !== "prototype" && key !== "constructor" && valid(item, depth + 1));
+  }
+  for (const entry of values) {
+    if (!Array.isArray(entry) || entry.length !== 2) return false;
+    const [name, value] = entry;
+    if (typeof name !== "string" || !NAME.test(name) || seen.has(name) || !valid(value, 0)) return false;
+    seen.add(name);
+  }
+  return true;
+}
+
+export function parseSnapshot(raw: string | null | undefined): Map<string, InputValue> | null {
+  if (!raw || raw.length > MAX_SNAPSHOT_BYTES || /[^ -~]/.test(raw)) return null;
   try {
-    value = JSON.parse(raw);
+    const { version, values } = JSON.parse(raw);
+    if ((version !== 1 && version !== 2) || !validEntries(values, version === 2)) return null;
+    return new Map(values);
   } catch {
     return null;
   }
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { version, values } = value as { version?: unknown; values?: unknown };
-  if (version !== 1 || !Array.isArray(values) || values.length > MAX_INPUTS) return null;
-  const out = new Map<string, number>();
-  for (const entry of values) {
-    if (!Array.isArray(entry) || entry.length !== 2) return null;
-    const [name, n] = entry as [unknown, unknown];
-    if (typeof name !== "string" || !NAME.test(name) || typeof n !== "number" || !Number.isFinite(n)) return null;
-    out.set(name, n);
-  }
-  return out;
 }
 
-/** The snapshot to store, or null when there is nothing worth keeping or it would be too big. */
-export function serializeSnapshot(values: ReadonlyMap<string, number>): string | null {
-  const entries = [...values].filter(([name, n]) => NAME.test(name) && Number.isFinite(n));
-  if (!entries.length || entries.length > MAX_INPUTS) return null;
-  const text = JSON.stringify({ version: 1, values: entries });
+/** Prefer full snapshots. Large authored defaults can be reconstructed at mount. */
+export function serializeSnapshot(values: InputMap, defaults?: InputMap): string | null {
+  const full = encode(values);
+  if (full || !defaults) return full;
+  return encode(new Map([...values].filter(([name, value]) => !sameValue(value, defaults.get(name)))));
+}
+
+function encode(values: InputMap): string | null {
+  if (values.size > MAX_INPUTS) return null;
+  const entries = [...values];
+  if (!validEntries(entries, true)) return null;
+  const version = entries.some(([, value]) => typeof value !== "number") ? 2 : 1;
+  const text = JSON.stringify({ version, values: entries });
   return text.length > MAX_SNAPSHOT_BYTES ? null : text;
 }
 
-type InputRecord = { readonly [field: string]: number | InputRecord };
-type InputValue = number | readonly number[] | InputRecord;
-type InputMap = ReadonlyMap<string, InputValue>;
-
-/** Numbers by value, arrays element by element, nested numeric records (ActiveMD 0.35.0, #580) field by field. */
-function sameValue(a: InputValue | undefined, b: InputValue | undefined): boolean {
+/** Compare nested arrays in order and records by field, regardless of field order. */
+export function sameValue(a: InputValue | undefined, b: InputValue | undefined): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a === "number" || typeof b === "number" || a === undefined || b === undefined) return false;
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-    return a.every((n, i) => Object.is(n, b[i]) || n === b[i]);
+    return a.every((n, i) => n === b[i] || sameValue(n, b[i]));
   }
   const ra = a as InputRecord;
   const rb = b as InputRecord;
@@ -67,7 +92,7 @@ function sameValue(a: InputValue | undefined, b: InputValue | undefined): boolea
   return keys.every((k) => Object.prototype.hasOwnProperty.call(rb, k) && sameValue(ra[k], rb[k]));
 }
 
-/** Checkbox groups and multiple selects return canonical sorted arrays. Compare by value, including after Reset. */
+/** Compare all input values, including newly allocated structured defaults after Reset. */
 export function sameInputs(a: InputMap, b: InputMap): boolean {
   if (a.size !== b.size) return false;
   for (const [k, v] of a) {

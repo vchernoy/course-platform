@@ -2,10 +2,9 @@
 
 import { useEffect, useRef } from "react";
 import { mount, type Mounted } from "@vchernoy/active-runtime";
-import { inputsKey, parseSnapshot, sameInputs, serializeSnapshot } from "../../lib/active-inputs";
+import { inputsKey, parseSnapshot, sameInputs, sameValue, serializeSnapshot, type InputMap, type InputValue } from "../../lib/active-inputs";
 
 const SAVE_DELAY_MS = 500;
-let nextNoticeId = 0;
 /** Roots whose blocks remember reader inputs; their order on the page numbers the blocks. */
 const PERSIST_ATTR = "data-active-persist";
 
@@ -17,7 +16,7 @@ function storage(): Storage | null {
   }
 }
 
-function read(key: string): Map<string, number> | null {
+function read(key: string): InputMap | null {
   try {
     return parseSnapshot(storage()?.getItem(key));
   } catch {
@@ -25,15 +24,18 @@ function read(key: string): Map<string, number> | null {
   }
 }
 
-function write(key: string, values: ReadonlyMap<string, number> | null): void {
+function write(key: string, values: InputMap | null, defaults: InputMap): boolean {
   try {
     const s = storage();
-    if (!s) return;
-    const text = values ? serializeSnapshot(values) : null;
+    if (!s) return false;
+    const text = values ? serializeSnapshot(values, defaults) : null;
+    if (values && !text) return false; // Keep the last good snapshot and avoid a remote reset.
     if (text) s.setItem(key, text);
     else s.removeItem(key);
+    return true;
   } catch {
     // Private mode, quota, blocked storage: the values stay usable in this page.
+    return false;
   }
 }
 
@@ -42,7 +44,7 @@ function authoredDefaults(doc: HTMLElement) {
   const copy = doc.cloneNode(true) as HTMLElement;
   const probe = mount(copy, { locale: "en-US" });
   try {
-    return { numeric: probe.session.inputValues(), all: probe.session.allInputValues() };
+    return probe.session.allInputValues();
   } finally {
     probe.destroy();
   }
@@ -53,68 +55,77 @@ function authoredDefaults(doc: HTMLElement) {
  * hidden), follows other tabs, and adds a Reset button while the values differ from the author's.
  */
 function remember(doc: HTMLElement, key: string): () => void {
-  const { numeric: defaults, all } = authoredDefaults(doc);
+  const defaults = authoredDefaults(doc);
+  const original = doc.cloneNode(true);
+  // 0.35's type covers flat arrays and numeric records. New runtimes also accept
+  // nested arrays. Both validate untrusted initial values before accepting them.
+  type RuntimeInputs = ReturnType<Mounted["session"]["allInputValues"]>;
+  const start = (values: InputMap | null) =>
+    mount(doc, { locale: "en-US", ...(values ? { initialInputs: values as RuntimeInputs } : {}) });
   const saved = read(key);
-  const live: Mounted = mount(doc, { locale: "en-US", ...(saved ? { initialInputs: saved } : {}) });
-  if (all.size === 0) return () => live.destroy();
+  let live = start(saved);
+  if (defaults.size === 0) return () => live.destroy();
 
   const reset = document.createElement("button");
   reset.type = "button";
   reset.className = "active-inputs-reset";
   reset.textContent = "Reset values";
   reset.setAttribute("data-active-reset", "");
-  doc.after(reset);
-  // Only array selections are temporary. Numeric checkboxes and single selects persist.
-  const hasArrays = all.size > defaults.size;
-  if (hasArrays) {
-    const groups = doc.querySelectorAll<HTMLFieldSetElement | HTMLSelectElement>(
-      "fieldset[data-active-input], select[multiple][data-active-input]",
-    );
-    for (const group of groups) {
-      if (!Array.isArray(all.get(group.dataset.activeInput!))) continue;
-      const notice = document.createElement("small");
-      notice.className = "active-array-notice";
-      notice.id = `active-array-notice-${++nextNoticeId}`;
-      notice.textContent = "Selections in this group reset on reload.";
-      // Keep the notice out of both the option list and the select's accessible name.
-      if (group instanceof HTMLSelectElement) (group.closest("label") ?? group).after(notice);
-      else group.append(notice);
-      const description = group.getAttribute("aria-describedby");
-      group.setAttribute("aria-describedby", [description, notice.id].filter(Boolean).join(" "));
-    }
-  }
+  const notice = document.createElement("small");
+  notice.setAttribute("role", "status");
+  doc.after(reset, notice);
+  const save = (values: InputMap | null) => {
+    const ok = write(key, values, defaults);
+    notice.textContent = ok ? "" : "Could not save this block. Changes may be lost on reload.";
+    return ok;
+  };
 
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let applying = false;
-  const current = () => new Map(live.session.inputValues());
-  const sync = () => {
-    reset.hidden = sameInputs(live.session.allInputValues(), all);
+  const dirty = new Set<string>();
+  const current = () => live.session.allInputValues();
+  const sync = () => { reset.hidden = sameInputs(current(), defaults); };
+  const cancel = () => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    dirty.clear();
   };
   const flush = () => {
-    if (timer === undefined) return;
-    clearTimeout(timer);
+    if (!dirty.size) return;
+    if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
+    // A focused tab may have skipped a storage event. Preserve other tabs' untouched
+    // values rather than overwriting them with a stale local copy.
+    const latest = read(key);
     const values = current();
-    write(key, sameInputs(values, defaults) ? null : values);
+    const merged = new Map<string, InputValue>(defaults);
+    for (const [name, value] of latest ?? []) {
+      if (defaults.has(name)) merged.set(name, value);
+    }
+    for (const name of dirty) merged.set(name, values.get(name)!);
+    // A quota error can be temporary. Retry *all* unsaved edits on the next flush.
+    const ok = save(sameInputs(merged, defaults) ? null : merged);
+    if (ok) dirty.clear();
+    return ok;
   };
   sync();
-  // What was saved but rejected by the runtime is dropped from storage too.
-  if (saved && !sameInputs(saved, current())) write(key, sameInputs(current(), defaults) ? null : current());
+  // Drop rejected or removed fields. Legacy numeric snapshots omit structured defaults.
+  const restored = current();
+  if (saved && [...saved].some(([name, value]) => !sameValue(value, restored.get(name)))) {
+    save(sameInputs(restored, defaults) ? null : restored);
+  }
 
-  const unsubscribe = live.session.subscribe((changed) => {
+  const subscribe = () => live.session.subscribe((changed) => {
     sync();
-    if (applying || ![...changed].some((name) => defaults.has(name))) return;
+    for (const name of changed) if (defaults.has(name)) dirty.add(name);
+    if (!dirty.size) return;
     if (timer !== undefined) clearTimeout(timer);
     timer = setTimeout(flush, SAVE_DELAY_MS);
-    // Keep the pending write armed for flush().
   });
+  let unsubscribe = subscribe();
   const onReset = () => {
-    if (timer !== undefined) clearTimeout(timer);
-    timer = undefined;
-    applying = true;
     live.resetInputs();
-    applying = false;
-    write(key, null);
+    cancel();
+    if (!save(null)) for (const name of defaults.keys()) dirty.add(name);
     sync();
   };
   reset.addEventListener("click", onReset);
@@ -126,15 +137,26 @@ function remember(doc: HTMLElement, key: string): () => void {
     if (e.key !== key && e.key !== null) return;
     // Don't rewrite a block the reader is typing in.
     if (doc.contains(document.activeElement)) return;
-    const next = e.key === null ? null : parseSnapshot(e.newValue);
-    applying = true;
-    try {
-      // Other tabs only own numeric values. Clearing their storage must leave local selections intact.
-      if (!next && !hasArrays) live.resetInputs();
-      else for (const [name, value] of next ?? defaults) live.session.set(name, value);
-    } finally {
-      applying = false;
+    let next: InputMap | null = e.key === null ? null : parseSnapshot(e.newValue);
+    if (e.key !== null && e.newValue !== null && !next) return;
+    if (next && dirty.size) {
+      // Keep pending edits to disjoint fields. An explicit remote reset wins.
+      if (!flush()) return;
+      next = read(key);
     }
+    // Reuse the same model and control validation as reload, including combined
+    // array budgets. The replacement DOM comes exclusively from the authored copy.
+    cancel();
+    notice.textContent = "";
+    unsubscribe();
+    if (next) {
+      live.destroy();
+      doc.replaceChildren(...Array.from(original.cloneNode(true).childNodes));
+      live = start(next);
+    } else {
+      live.resetInputs();
+    }
+    unsubscribe = subscribe();
     sync();
   };
   document.addEventListener("visibilitychange", onHidden);
@@ -149,6 +171,7 @@ function remember(doc: HTMLElement, key: string): () => void {
     window.removeEventListener("pagehide", flush);
     window.removeEventListener("storage", onStorage);
     reset.remove();
+    notice.remove();
     live.destroy();
   };
 }

@@ -89,26 +89,26 @@ test("numeric checkboxes persist across reloads and reset to their authored defa
   expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBeNull();
 });
 
-test("a mixed block describes only array selections as temporary", async ({ page }) => {
+test("a mixed block restores numeric and array checkboxes", async ({ page }) => {
   await page.goto("/persist-mixed-checks");
   const block = page.getByTestId("a");
   const wrap = block.getByRole("checkbox", { name: "Gift wrap" });
   const extras = block.getByRole("group", { name: "Extras" });
   const delivery = extras.getByRole("checkbox", { name: "Delivery" });
   const insurance = extras.getByRole("checkbox", { name: "Insurance" });
-  await expect(extras).toHaveAccessibleDescription(ARRAY_NOTICE);
-  await expect(extras.getByText(ARRAY_NOTICE)).toBeVisible();
+  await expect(extras).toHaveAccessibleDescription("");
+  await expect(extras.getByText(ARRAY_NOTICE)).toHaveCount(0);
   await expect(wrap).toHaveAccessibleDescription("");
   await wrap.check();
   await insurance.check();
   const key = "active-inputs:v1:/persist-mixed-checks:0";
   await expect.poll(() => page.evaluate(k => localStorage.getItem(k), key))
-    .toBe(JSON.stringify({ version: 1, values: [["wrap", 1]] }));
+    .toContain("[10,20]");
   await page.reload();
-  await expect(block.getByText(ARRAY_NOTICE)).toHaveCount(1);
+  await expect(block.getByText(ARRAY_NOTICE)).toHaveCount(0);
   await expect(wrap).toBeChecked();
   await expect(delivery).toBeChecked();
-  await expect(insurance).not.toBeChecked();
+  await expect(insurance).toBeChecked();
   await block.getByRole("button", { name: "Reset values" }).click();
   await expect(wrap).not.toBeChecked();
   await expect(delivery).toBeChecked();
@@ -116,16 +116,16 @@ test("a mixed block describes only array selections as temporary", async ({ page
   expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
 });
 
-test("multiple selections are temporary while apply saves both scalar inputs", async ({ page }) => {
+test("multiple selections persist alongside both scalar inputs", async ({ page }) => {
   await page.goto("/persist-lists");
   const block = page.getByTestId("a");
   const extras = block.getByRole("listbox", { name: "Extras", exact: true });
   const qty = block.getByRole("listbox", { name: "Quantity", exact: true });
   const reset = block.getByRole("button", { name: "Reset values" });
   const total = block.locator("output");
-  await expect(extras).toHaveAccessibleDescription(ARRAY_NOTICE);
+  await expect(extras).toHaveAccessibleDescription("");
   await expect(qty).toHaveAccessibleDescription("");
-  await expect(block.getByText(ARRAY_NOTICE)).toBeVisible();
+  await expect(block.getByText(ARRAY_NOTICE)).toHaveCount(0);
   await expect(extras.getByText(ARRAY_NOTICE)).toHaveCount(0);
   await extras.selectOption(["10", "20"]);
   await expect(total).toHaveText("132");
@@ -136,11 +136,11 @@ test("multiple selections are temporary while apply saves both scalar inputs", a
   await expect.poll(() => page.evaluate(() => {
     const saved = localStorage.getItem("active-inputs:v1:/persist-lists:0");
     return saved && Object.fromEntries(JSON.parse(saved).values);
-  })).toEqual({ qty: 2, fee: 1 });
+  })).toEqual({ qty: 2, fee: 1, extras: [10, 20] });
   await page.reload();
   await expect(qty).toHaveValue("2");
-  await expect(extras).toHaveValues(["10"]);
-  await expect(total).toHaveText("211");
+  await expect(extras).toHaveValues(["10", "20"]);
+  await expect(total).toHaveText("231");
   await extras.selectOption(["20"]);
   await reset.click();
   await expect(qty).toHaveValue("1");
@@ -157,14 +157,17 @@ test("checkbox-only edits expose Reset and restore the authored selection", asyn
   await expect(delivery).toBeChecked();
   await expect(reset).toBeHidden();
   await delivery.uncheck();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("active-inputs:v1:/persist-checks:0"))).toContain("[]");
+  await page.reload();
+  await expect(delivery).not.toBeChecked();
   await expect(reset).toBeVisible();
-  await expect(block.getByText(ARRAY_NOTICE)).toBeVisible();
+  await expect(block.getByText(ARRAY_NOTICE)).toHaveCount(0);
   await reset.click();
   await expect(delivery).toBeChecked();
   await expect(reset).toBeHidden();
 });
 
-test("mixed blocks remember only numbers and discard a stale number for an array", async ({ page }) => {
+test("legacy snapshots discard a stale number for an array", async ({ page }) => {
   await page.goto("/persist-mixed");
   const key = "active-inputs:v1:/persist-mixed:0";
   await page.evaluate((k) => localStorage.setItem(k, JSON.stringify({ version: 1, values: [["qty", 3], ["extras", 20]] })), key);
@@ -174,16 +177,16 @@ test("mixed blocks remember only numbers and discard a stale number for an array
   const insurance = block.getByRole("checkbox", { name: "Insurance" });
   await expect(qty).toHaveValue("3");
   await expect(insurance).not.toBeChecked();
-  await expect(block.getByText(ARRAY_NOTICE)).toBeVisible();
+  await expect(block.getByText(ARRAY_NOTICE)).toHaveCount(0);
   await insurance.check();
   await qty.fill("7");
-  await expect.poll(() => page.evaluate((k) => localStorage.getItem(k), key)).toBe(JSON.stringify({ version: 1, values: [["qty", 7]] }));
+  await expect.poll(() => page.evaluate((k) => localStorage.getItem(k), key)).toContain("[10,20]");
   await page.reload();
   await expect(qty).toHaveValue("7");
-  await expect(insurance).not.toBeChecked();
+  await expect(insurance).toBeChecked();
 });
 
-test("reset in another tab restores only numeric inputs", async ({ context }) => {
+test("reset in another tab restores numeric and array inputs", async ({ context }) => {
   const one = await context.newPage(), two = await context.newPage();
   await one.goto("/persist-mixed");
   await two.goto("/persist-mixed");
@@ -196,8 +199,8 @@ test("reset in another tab restores only numeric inputs", async ({ context }) =>
   await insurance.blur();
   await remote.getByRole("button", { name: "Reset values" }).click();
   await expect(qty).toHaveValue("2");
-  await expect(insurance).toBeChecked();
-  await expect(local.getByRole("button", { name: "Reset values" })).toBeVisible();
+  await expect(insurance).not.toBeChecked();
+  await expect(local.getByRole("button", { name: "Reset values" })).toBeHidden();
 });
 
 test("a checkbox-only edit cannot flush a stale number over a newer snapshot", async ({ page }) => {
@@ -210,5 +213,42 @@ test("a checkbox-only edit cannot flush a stale number over a newer snapshot", a
   await page.evaluate(([k, v]) => localStorage.setItem(k, v), [key, latest]);
   await insurance.check();
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
-  expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBe(latest);
+  expect(await page.evaluate((k) => Object.fromEntries(JSON.parse(localStorage.getItem(k)!).values), key))
+    .toEqual({ qty: 9, extras: [10, 20] });
+});
+
+test("a nested record changed by apply survives cross-tab sync and reload", async ({ context }) => {
+  const one = await context.newPage(), two = await context.newPage();
+  await one.goto("/persist-record");
+  await two.goto("/persist-record");
+  const a = one.getByTestId("a"), b = two.getByTestId("a");
+  await expect(b.locator("output")).toHaveText("3");
+  await a.getByRole("button", { name: "Move" }).click();
+  await expect(b.locator("output")).toHaveText("12");
+  await two.reload();
+  await expect(b.locator("output")).toHaveText("12");
+  await b.getByRole("button", { name: "Reset values" }).click();
+  await expect(b.locator("output")).toHaveText("3");
+  await expect(b.getByRole("button", { name: "Reset values" })).toBeHidden();
+});
+
+test("a failed save retains the previous edit for the next successful write", async ({ page }) => {
+  await page.goto("/persist-mixed");
+  const block = page.getByTestId("a");
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (!key.startsWith("active-inputs:")) return original.call(this, key, value);
+      Storage.prototype.setItem = original;
+      throw new DOMException("Full", "QuotaExceededError");
+    };
+  });
+  await block.getByRole("spinbutton", { name: "Quantity" }).fill("5");
+  const notice = block.getByText("Could not save this block.", { exact: false });
+  await expect(notice).toBeVisible();
+  await block.getByRole("checkbox", { name: "Insurance" }).check();
+  await expect(notice).toHaveCount(0);
+  await page.reload();
+  await expect(block.getByRole("spinbutton", { name: "Quantity" })).toHaveValue("5");
+  await expect(block.getByRole("checkbox", { name: "Insurance" })).toBeChecked();
 });
