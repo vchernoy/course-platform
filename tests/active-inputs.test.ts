@@ -42,4 +42,45 @@ describe("active inputs (remembered reader values)", () => {
     assert.ok(!sameInputs(new Map([["r", { a: 1 }]]), new Map([["r", { a: 1, b: 2 }]])));
     assert.ok(!sameInputs(new Map([["r", { a: 1 }]]), new Map([["r", 1]])));
   });
+
+  it("compares arrays of records and arrays nested inside records by value", () => {
+    const defaults = new Map([["rows", [{ x: 1, y: [[3], [4]] }, { x: 2, y: [] }]]]);
+    assert.ok(sameInputs(defaults, new Map([["rows", [{ y: [[3], [4]], x: 1 }, { y: [], x: 2 }]]])));
+    assert.ok(!sameInputs(defaults, new Map([["rows", [{ x: 1, y: [[4], [3]] }, { x: 2, y: [] }]]])));
+    assert.ok(!sameInputs(defaults, new Map([["rows", [{ x: 2, y: [] }, { x: 1, y: [[3], [4]] }]]])));
+  });
+});
+
+describe("structured reader snapshots", () => {
+  it("round-trips records, empty arrays, ordered duplicate lots and numeric inputs together", () => {
+    const lot = { fund: 9, qty: 2 };
+    const entries = new Map<string, import("../lib/active-inputs").InputValue>([
+      ["qty", 1], ["lots", [lot, { fund: 4, qty: 2 }, lot]], ["p", { points: [[1], [2]], extras: [] }],
+    ]);
+    const raw = serializeSnapshot(entries)!;
+    assert.equal(JSON.parse(raw).version, 2);
+    assert.deepEqual(parseSnapshot(raw), entries);
+  });
+
+  it("keeps scalar edits when unchanged structured defaults exceed the storage limit", () => {
+    const big = Array(256).fill(123456789012345);
+    const defaults = new Map<string, number | number[]>([["funding", 40], ["a", big], ["b", big], ["c", big]]);
+    const changed = new Map(defaults).set("funding", 50);
+    assert.equal(serializeSnapshot(changed), null);
+    assert.deepEqual(parseSnapshot(serializeSnapshot(changed, defaults)), new Map([["funding", 50]]));
+  });
+
+  it("rejects malformed and oversized structures in both directions", () => {
+    for (const value of [Array(257).fill(1), "x", null, [false], { x: null }, { constructor: 1 }, { "a b": 1 },
+      Array(9).fill(Array(225).fill(0)), Array(256).fill({ abcdefghijklmnopqrstuvwxyz: 123456789 }),
+      Array(40).fill(0).reduce(a => [a], 0)]) {
+      assert.equal(serializeSnapshot(new Map([["x", value]])), null);
+      assert.equal(parseSnapshot(JSON.stringify({ version: 2, values: [["x", value]] })), null);
+    }
+    assert.equal(parseSnapshot('{"version":1,"values":[["x",[1]]]}'), null);
+    assert.equal(parseSnapshot('{"version":2,"values":[["x",1],["x",2]]}'), null);
+    assert.equal(parseSnapshot('{"version":2,"values":[["x",{"__proto__":2}]]}'), null);
+    assert.equal(parseSnapshot('{"version":2,"values":[["x",[1e999]]]}'), null);
+    assert.equal(serializeSnapshot(new Map([["x", { y: Number.NaN }]])), null);
+  });
 });
