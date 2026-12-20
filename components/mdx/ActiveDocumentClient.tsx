@@ -1,9 +1,12 @@
 "use client";
 
 import { useContext, useEffect, useRef } from "react";
-import { LegacyInputsPath } from "./LegacyInputsProvider";
+import { LegacyInputsPath, ScenarioPage } from "./LegacyInputsProvider";
 import { mount, type Mounted } from "@vchernoy/active-runtime";
 import { inputsKey, parseSnapshot, sameInputs, sameValue, serializeSnapshot, type InputMap, type InputValue } from "../../lib/active-inputs";
+
+import { readScenario, type SharePage } from "../../lib/active-scenario";
+import { scenarioButton, shareControls, type ShareBlock } from "./scenario-controls";
 
 const SAVE_DELAY_MS = 500;
 /** Roots whose blocks remember reader inputs; their order on the page numbers the blocks. */
@@ -58,7 +61,7 @@ function authoredDefaults(doc: HTMLElement) {
  * One remembered block: restores saved values, saves changes (debounced, and at once when the page is
  * hidden), follows other tabs, and adds a Reset button while the values differ from the author's.
  */
-function remember(doc: HTMLElement, key: string, legacyKey?: string): () => void {
+function remember(doc: HTMLElement, key: string, legacyKey?: string, share?: ShareBlock): () => void {
   const defaults = authoredDefaults(doc);
   const original = doc.cloneNode(true);
   // Stored arrays may be heterogeneous. The runtime checks every value against
@@ -88,7 +91,12 @@ function remember(doc: HTMLElement, key: string, legacyKey?: string): () => void
   let timer: ReturnType<typeof setTimeout> | undefined;
   const dirty = new Set<string>();
   const current = () => live.session.allInputValues();
-  const sync = () => { reset.hidden = sameInputs(current(), defaults); };
+  const controls = share && shareControls(share, current);
+  if (controls) notice.after(controls.panel);
+  const sync = () => {
+    reset.hidden = sameInputs(current(), defaults);
+    controls?.refresh();
+  };
   const cancel = () => {
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
@@ -181,41 +189,117 @@ function remember(doc: HTMLElement, key: string, legacyKey?: string): () => void
     window.removeEventListener("storage", onStorage);
     reset.remove();
     notice.remove();
+    controls?.panel.remove();
     live.destroy();
   };
 }
 
-/**
- * Server-rendered HTML; activate only the nested sanitized ActiveMD roots. With `persist`, reader
- * inputs are remembered in this browser per page and block (#95); admin previews leave it off.
- */
-export function ActiveDocumentClient({ html, className = "active-document", persist = false }: { html: string; className?: string; persist?: boolean }) {
+/** The runtime validates every input and control, including cross-field limits. Never
+ * silently accept a partial restore. Shared edits have no persistence or tab listeners. */
+function temporary(doc: HTMLElement, values: InputMap, share: ShareBlock): (() => void) | null {
+  const defaults = authoredDefaults(doc);
+  if (!defaults.size || defaults.size !== values.size) return null;
+  const original = doc.cloneNode(true);
+  type RuntimeInputs = ReturnType<Mounted["session"]["allInputValues"]>;
+  const live = mount(doc, { locale: "en-US", initialInputs: values as RuntimeInputs });
+  const current = () => live.session.allInputValues();
+  if (!sameInputs(current(), values)) {
+    live.destroy();
+    doc.replaceChildren(...Array.from(original.childNodes));
+    return null;
+  }
+  const ru = share.language === "ru";
+  const banner = document.createElement("div");
+  banner.className = "active-scenario";
+  banner.textContent = ru ? "Присланный расчёт. Изменения не сохраняются. " : "Shared calculation. Edits are temporary. ";
+  const leave = scenarioButton(ru ? "Вернуться к своим значениям" : "Return to my values");
+  leave.onclick = () => { location.hash = ""; };
+  banner.append(leave);
+  const controls = shareControls(share, current);
+  const reset = scenarioButton(ru ? "Сбросить значения" : "Reset values");
+  reset.onclick = () => live.resetInputs();
+  doc.before(banner);
+  doc.after(reset, controls.panel);
+  const refresh = () => {
+    reset.hidden = sameInputs(current(), defaults);
+    controls.refresh();
+  };
+  refresh();
+  const unsubscribe = live.session.subscribe(refresh);
+  const frame = requestAnimationFrame(() => banner.scrollIntoView({ block: "start" }));
+  return () => {
+    cancelAnimationFrame(frame);
+    unsubscribe();
+    live.destroy();
+    banner.remove();
+    reset.remove();
+    controls.panel.remove();
+  };
+}
+
+function activate(element: HTMLElement, legacyPath?: string, page?: SharePage, revision?: string) {
+  const docs = [...element.querySelectorAll<HTMLElement>(".active-doc")];
+  const all = [...document.querySelectorAll<HTMLElement>(`[${PERSIST_ATTR}] .active-doc`)];
+  const blocks = [...document.querySelectorAll<HTMLElement>("[data-scenario-revision]")];
+  const incoming = page && location.hash.startsWith("#state=") ? readScenario(page.path, location.hash) : null;
+  const unique = (id: string) => blocks.filter(b => b.dataset.scenarioRevision === id).length === 1;
+  const share = page && revision && unique(revision) && docs.length === 1 ? { ...page, revision } : undefined;
+  let invalid = page && location.hash.startsWith("#state=") && blocks[0] === element && (!incoming || !unique(incoming.revision));
+  const cleanups = docs.map((doc) => {
+    if (share && incoming && incoming.revision === revision) {
+      const cleanup = temporary(doc, incoming.values, share);
+      if (cleanup) return cleanup;
+      invalid = true;
+    }
+    const index = all.indexOf(doc);
+    const key = inputsKey(window.location.pathname, index);
+    const legacyKey = legacyPath ? inputsKey(legacyPath, index) : undefined;
+    return remember(doc, key, legacyKey === key ? undefined : legacyKey, share);
+  });
+  if (invalid) {
+    const note = document.createElement("p");
+    note.setAttribute("role", "status");
+    note.textContent = page?.language === "ru" ? "Ссылка устарела или содержит ошибку. Присланные значения не применены."
+      : "This link is invalid or out of date. Shared values were not applied.";
+    element.prepend(note);
+  }
+  return cleanups;
+}
+
+/** Only a server-selected public article can enable sharing. */
+export function ActiveDocumentClient({ html, className = "active-document", persist = false, revision }: {
+  html: string; className?: string; persist?: boolean; revision?: string;
+}) {
   const root = useRef<HTMLDivElement>(null);
   const legacyPath = useContext(LegacyInputsPath);
+  const page = useContext(ScenarioPage);
+  const enabled = persist && revision && page ? page : undefined;
   useEffect(() => {
     const element = root.current;
     if (!element) return;
-    element.innerHTML = html;
-    const docs = [...element.querySelectorAll<HTMLElement>(".active-doc")];
-    let cleanups: (() => void)[];
-    if (persist) {
-      const all = [...document.querySelectorAll<HTMLElement>(`[${PERSIST_ATTR}] .active-doc`)];
-      cleanups = docs.map((doc) => {
-        const index = all.indexOf(doc);
-        const key = inputsKey(window.location.pathname, index);
-        const legacyKey = legacyPath ? inputsKey(legacyPath, index) : undefined;
-        return remember(doc, key, legacyKey === key ? undefined : legacyKey);
-      });
-    } else {
-      cleanups = docs.map((doc) => {
-        const live = mount(doc, { locale: "en-US" });
-        return () => live.destroy();
-      });
+    let cleanups: (() => void)[] = [];
+    function restart(host: HTMLElement) {
+      cleanups.forEach(done => done());
+      host.innerHTML = html;
+      cleanups = persist ? activate(host, legacyPath, enabled, revision)
+        : [...host.querySelectorAll<HTMLElement>(".active-doc")].map(doc => {
+          const live = mount(doc, { locale: "en-US" });
+          return () => live.destroy();
+        });
     }
+    restart(element);
+    let previous = location.hash;
+    const onHash = () => {
+      if (previous.startsWith("#state=") || location.hash.startsWith("#state=")) restart(element);
+      previous = location.hash;
+    };
+    if (enabled) window.addEventListener("hashchange", onHash);
     return () => {
-      cleanups.forEach((done) => done());
+      window.removeEventListener("hashchange", onHash);
+      cleanups.forEach(done => done());
       element.innerHTML = html;
     };
-  }, [html, persist, legacyPath]);
-  return <div className={className} ref={root} {...(persist ? { [PERSIST_ATTR]: "" } : {})} dangerouslySetInnerHTML={{ __html: html }} />;
+  }, [html, persist, legacyPath, enabled, revision]);
+  return <div className={className} ref={root} {...(persist ? { [PERSIST_ATTR]: "" } : {})}
+    data-scenario-revision={enabled ? revision : undefined} dangerouslySetInnerHTML={{ __html: html }} />;
 }

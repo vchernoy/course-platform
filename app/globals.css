@@ -235,3 +235,10 @@
 @media (max-width: 30rem) { .glossary-entry { grid-template-columns: 1fr; } }
 /* Admin preview: a <Term> that isn't in glossary.yaml (readers see plain text). */
 .ru-preview [data-term-missing] { text-decoration: underline wavy #dc2626; text-underline-offset: 0.2em; }
+
+.active-document .active-share { margin-block: .65rem; font-size: .92rem; }
+.active-document .active-share summary { cursor: pointer; font-weight: 500; }
+.active-document .active-share pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow-y: auto; }
+.active-document .active-share small { display: block; }
+.active-document .active-share input { width: 100%; }
+.active-document .active-scenario { margin-block: .75rem; border-inline-start: .2rem solid currentColor; padding-inline: .75rem; scroll-margin-top: 6rem; }
