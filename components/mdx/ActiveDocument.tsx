@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { dependencies } from "../../package.json";
 import { readActiveDocument, readSiteActiveDocument } from "@/lib/active-document";
 import { renderActiveSource } from "@/lib/active-render";
 import { renderPublicBundle, renderSiteDataset, type DocumentOwner } from "@/lib/site-dataset";
@@ -17,7 +19,11 @@ function renderDocument(source: string, preview: boolean, { data, shared }: Sele
   if (preview) return <section aria-label="Interactive document preview">
     <div className="active-document" dangerouslySetInnerHTML={{ __html: rendered.html }} />
   </section>;
-  return <section aria-label="Interactive document"><ActiveDocumentClient html={rendered.html} persist /></section>;
+  // The HTML includes the authored calculator, defaults, controls and any imported modules.
+  // Conservatively reject old links even after an editorial change inside this block.
+  const revision = owner.collection === "sites" ? createHash("sha256")
+    .update(dependencies["@vchernoy/active-runtime"]).update(rendered.html).digest("hex").slice(0, 32) : undefined;
+  return <section aria-label="Interactive document"><ActiveDocumentClient html={rendered.html} revision={revision} persist /></section>;
 }
 
 export function createActiveDocument(offeringSlug: string, preview = false) {

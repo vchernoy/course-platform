@@ -311,3 +311,40 @@ The home page, library and article must all be public and indexable. The link
 uses the current origin and published page path. It excludes the query string,
 fragment and calculator values. If clipboard access fails, readers can select
 and copy the address manually.
+
+### Sharing a calculator scenario
+
+Authors can opt individual public articles into a second, separate action.
+List each logical page ID once, including its logical prefix on translated sites.
+
+```yaml
+articleNavigation:
+  index: articles
+  pages: [fees, compound-interest, other]
+  shareInputs: [fees, compound-interest]
+```
+
+Only open, public, indexable articles can share scenarios. An omitted list
+disables this feature. Lessons, previews and gated pages never receive this
+capability. Each calculation has its own action. If the same rendered block
+appears twice, sharing is disabled for those two ambiguous copies.
+
+Open **Share this calculation** and review all accepted inputs, including
+values set by presets, before copying. Anyone with the link can read them.
+Only opt in articles where every calculator is suitable for public sharing.
+Avoid sensitive or identifying inputs.
+
+The link uses the canonical article path and a `#state=1.` fragment containing
+Base64URL-encoded UTF-8 JSON. It omits existing queries, fragments and other
+calculators. It creates no server record. Fragments are excluded from HTTP
+requests, but remain readable by browsers, scripts and messaging tools.
+If the complete link would exceed 2,048 characters, use the regular article
+link without values instead.
+
+The receiver checks the path and a revision of the rendered calculator and
+runtime, then validates the entire input map against the live controls. A
+change inside the block, including edits to embedded text or a dataset
+refresh, can expire a link. Invalid links leave the reader's values in
+effect. Shared inputs and subsequent edits in that block stay temporary.
+Reload restores the linked scenario. **Return to my values** removes the
+fragment and restores this browser's saved inputs.

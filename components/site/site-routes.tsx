@@ -200,7 +200,9 @@ export async function SitePageArticle({
         <SitePageStateNote view={hit.view} isTeam={hit.viewer.isTeam} ownLabel={hit.ownLabel} />
         {hasRuNotes(source) ? <RuNotesToggle className="mb-4" /> : null}
         {hasEnNotes(source) ? <EnNotesToggle className="mb-4" /> : null}
-        <LegacyInputsProvider legacyPath={path === previous ? legacyInputPath(path) : previous}>{content}</LegacyInputsProvider>
+        <LegacyInputsProvider
+          share={hit.view.indexable && hit.site.articleNavigation?.shareInputs?.includes(pageSlug) ? { path, language } : undefined}
+          legacyPath={path === previous ? legacyInputPath(path) : previous}>{content}</LegacyInputsProvider>
       </article>
     </>
   );
