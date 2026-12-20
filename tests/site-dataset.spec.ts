@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { isSiteDatasetName, renderSiteBundle, renderSiteDataset } from "../lib/site-dataset";
+import { isSiteDatasetName, renderPublicBundle, renderSiteDataset } from "../lib/site-dataset";
 
 const source = "```calc\nvalue = market.prices[0] * 2\n```\n\n:value[value]";
 const data = '{"prices":[17]}';
@@ -113,7 +113,7 @@ describe("allowlisted public Calc bundles", () => {
   const modules = [{ name: "prices", kind: "value" }, { name: "tax", kind: "calc" }];
   const manifest = { sites: ["blog", "blog-ru"], modules };
   const library = "import prices\nfn cost(n) n * prices.amount\nexport {cost}";
-  const render = (slug = "blog", source = landing) => renderSiteBundle(slug, source, "demo");
+  const render = (slug = "blog", source = landing) => renderPublicBundle({ collection: "sites", slug }, source, "demo");
   let root: string;
   let dir: string;
   const save = (file: string, text: string | Buffer) => write(path.join(dir, file), text);
@@ -151,6 +151,34 @@ describe("allowlisted public Calc bundles", () => {
     expect(render("blog-ru").ok).toBe(false);
   });
 
+  it("binds offering grants to the offering's own source and never caches lesson HTML", () => {
+    const lesson = (slug: string) => renderPublicBundle({ collection: "offerings", slug }, landing, "demo");
+    for (const child of ["first", "second", "other"]) {
+      const slug = child === "first" ? "blog" : child;
+      write(path.join(root, child, "content/offerings", slug, "offering.yaml"), "title: Course\n");
+    }
+    const publicResult = render();
+    expect(publicResult.ok).toBe(true);
+    expect(lesson("blog").ok).toBe(false); // Same slug, only the site is listed.
+    save("manifest.json", JSON.stringify({ ...manifest, offerings: ["blog", "second", "other"] }));
+    for (const slug of ["second", "other", "absent"]) expect(lesson(slug).ok).toBe(false);
+    const result = lesson("blog");
+    expect(result).toMatchObject({ ok: true, html: expect.stringContaining(">34</output>") });
+    expect(result).not.toBe(publicResult);
+    expect(lesson("blog")).not.toBe(result);
+    save("manifest.json", JSON.stringify({ ...manifest, sites: [], offerings: ["blog"] }));
+    expect(render().ok).toBe(false);
+    expect(lesson("blog").ok).toBe(true);
+    for (const offerings of [[], null, "blog", ["*"], ["blog", "blog"], ["blog", 1],
+      ["blog", ...Array.from({ length: 64 }, (_, i) => "course-" + i)]]) {
+      save("manifest.json", JSON.stringify({ ...manifest, offerings }));
+      expect(lesson("blog").ok).toBe(false);
+    }
+    save("manifest.json", JSON.stringify({ ...manifest, offerings: ["blog"] }));
+    write(path.join(root, "other/content/offerings/blog/offering.yaml"), "title: Duplicate\n");
+    expect(lesson("blog").ok).toBe(false);
+  });
+
   it("never finds a bundle in another source, even with the same customer or a matching allowlist", () => {
     save("manifest.json", JSON.stringify({ ...manifest, sites: ["blog", "second", "other"] }));
     expect(render().ok).toBe(true);
@@ -180,7 +208,7 @@ describe("allowlisted public Calc bundles", () => {
     expect(render().ok).toBe(false);
     save("manifest.json", JSON.stringify(manifest));
     for (const name of ["../demo", "other/demo", "Demo", "", "demo.json"]) {
-      expect(renderSiteBundle("blog", "hello", name).ok).toBe(false);
+      expect(renderPublicBundle({ collection: "sites", slug: "blog" }, "hello", name).ok).toBe(false);
     }
   });
 

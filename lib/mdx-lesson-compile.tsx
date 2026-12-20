@@ -185,7 +185,7 @@ function lessonMdxComponents(
     ...createGlossaryComponents(offeringSlug, glossary),
     Anchor,
     ActiveDocument: createActiveDocument(offeringSlug),
-    ActiveDocumentInline: createInlineActiveDocument(),
+    ActiveDocumentInline: createInlineActiveDocument({ collection: "offerings", slug: offeringSlug }),
     AnchorBlock,
     Callout,
     CompoundInterestCalculator,
@@ -228,7 +228,7 @@ function lessonMdxComponentsForHtmlPreview(
   return {
     ...base,
     ActiveDocument: createActiveDocument(offeringSlug, true),
-    ActiveDocumentInline: createInlineActiveDocument(true),
+    ActiveDocumentInline: createInlineActiveDocument({ collection: "offerings", slug: offeringSlug }, true),
     Quiz: HtmlPreviewQuizPlaceholder,
     SelfTest: HtmlPreviewSelfTestPlaceholder,
     CompoundInterestCalculator: HtmlPreviewCompoundInterestPlaceholder,

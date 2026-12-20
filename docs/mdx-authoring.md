@@ -694,10 +694,11 @@ invalid data fails the content check and shows a calculator error in previews
 and on the page. Check business rules such as common dates and series lengths
 in the data generator and with Calc assertions.
 
-### Sharing public data and Calc functions across sites
+### Sharing public data and Calc functions across sites and lessons
 
 Use `shared="quotes"` to let two language editions use the same data and
-formulas. Both sites must belong to the same configured content source.
+formulas. An offering can also reuse the bundle in its lessons. The sites,
+offering and bundle must belong to the same configured content source.
 A bundle is a folder under `content/public-modules/`. **Everything in every
 selected module is public to readers**, including unused fields, comments and
 private helpers. Keep secrets and student data out of these files.
@@ -709,6 +710,7 @@ For example, create three UTF-8 files under `content/public-modules/quotes/`.
 ```json
 {
   "sites": ["blog", "second"],
+  "offerings": ["finance-course"],
   "modules": [
     {"name": "rates", "kind": "value"},
     {"name": "pricing", "kind": "calc"}
@@ -733,7 +735,7 @@ export {cost}
 The filename gives the library its name. Write the module body directly,
 without a surrounding module declaration. Each import must refer to a module
 earlier in the manifest. The library can be reused without copying its text.
-This example displays 51 in either site.
+This example displays 51 on either site and in a lesson of `finance-course`.
 
 `````mdx
 ````active-md shared="quotes"
@@ -750,14 +752,25 @@ total = pricing.cost(n)
 
 Asset-backed calculators can use
 `<ActiveDocument source="../assets/quote.md" shared="quotes" />`. Pick either
-`shared` or site-local `data` per document. Neither is available in lessons.
-The manifest explicitly lists 1–64 distinct site slugs and 1–8 distinct
-module names. Use the same naming rules as for local datasets. A value module
+`shared` or site-local `data` per document. Lessons support only `shared`.
+The server checks the lesson's offering independently of any site grants.
+A lesson can select a bundle only if the manifest lists its offering slug.
+Omitting `offerings` or setting it to `[]` denies all lessons. To exclude
+site pages, set the required `sites` list to `[]`. Each list accepts up to
+64 distinct slugs.
+
+A grant lets an author use the public module in any lesson of that offering.
+Enrollment, release dates and admin preview permissions still control who
+can read the lesson. Keep the lesson text and exercises in lesson files.
+The platform checks the grant on every render and keeps lessons using shared
+modules out of the public calculator HTML cache.
+
+List 1–8 distinct module names. Use the same naming rules as for local datasets. A value module
 requires a JSON record and cannot use the reserved filename `manifest.json`.
 A Calc module uses a `.calc` file. Paths, wildcards and symlinks are rejected.
 
 Keep all files together, including the manifest, within 128 KiB. The 128 KiB
 budget for the document plus generated module source also applies. Use
 `npm run check:content` and preview each language before publishing. Removing
-a site from the manifest prevents new renders after the change is deployed.
+a site or offering from the manifest prevents new renders after the change is deployed.
 Previously published content can remain in cached pages and reader copies.

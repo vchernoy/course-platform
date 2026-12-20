@@ -95,7 +95,7 @@ function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageCon
     ...createSiteArticlePreviews(siteSlug, page.pageSlug),
     // ActiveMD calculators for promo/blog pages: site-local ../assets/*.md or fenced active-md blocks.
     ActiveDocument: createSiteActiveDocument(siteSlug, preview),
-    ActiveDocumentInline: createInlineActiveDocument(preview, siteSlug),
+    ActiveDocumentInline: createInlineActiveDocument({ collection: "sites", slug: siteSlug }, preview),
     AnchorBlock,
     // <Buttons><Button href="#notify-me">…</Button><Button href="/s/…" secondary>…</Button></Buttons>: call-to-action links.
     Button: (props: ComponentProps<typeof Button>) => <Button {...props} preview={preview} />,

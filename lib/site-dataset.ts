@@ -4,7 +4,7 @@ import path from "node:path";
 import { ACTIVE_DOCUMENT_MAX_BYTES } from "./active-document";
 import { renderActiveWithDataset, renderActiveWithModules, type ActiveRenderResult } from "./active-render";
 import { isSafeSlug } from "./slug";
-import { containedFileRealPath, contentRoots, isPathInside, siteDir } from "./content-roots";
+import { containedFileRealPath, contentRoots, isPathInside, findCollectionItem, type ContentCollection } from "./content-roots";
 
 export function isSiteDatasetName(name: unknown): name is string {
   return typeof name === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(name);
@@ -28,18 +28,22 @@ function parseDataset(text: string): unknown {
   return value;
 }
 
-function siteFolder(siteSlug: string): string {
-  const site = siteDir(siteSlug);
-  if (!site) throw new Error("Unknown site");
+/** Bound by the server compiler after access checks, never supplied by authored attributes. */
+export type DocumentOwner = { collection: ContentCollection; slug: string };
 
-  // Reject aliases even between two sites of the same customer. Configured
+function ownerFolder({ collection, slug }: DocumentOwner): string {
+  const owner = findCollectionItem(collection, slug)?.dir;
+  if (!owner) throw new Error("Unknown calculator owner");
+
+  // Reject aliases even between two items of the same customer. Configured
   // source roots themselves can live under a symlink (e.g. /tmp on macOS).
-  const sites = path.dirname(site);
-  for (const folder of [path.dirname(sites), sites, site]) {
+  const parent = path.dirname(owner);
+  for (const folder of [path.dirname(parent), parent, owner]) {
     if (!fs.lstatSync(folder).isDirectory()) throw new Error("Expected a real directory");
   }
-  if (!fs.lstatSync(path.join(site, "site.yaml")).isFile()) throw new Error("Expected a regular site marker");
-  return site;
+  const marker = collection === "sites" ? "site.yaml" : "offering.yaml";
+  if (!fs.lstatSync(path.join(owner, marker)).isFile()) throw new Error("Expected a regular marker");
+  return owner;
 }
 
 /** A new reader per render. Count the actual bytes of all files including the manifest and any BOM. */
@@ -78,7 +82,7 @@ export function renderSiteDataset(siteSlug: string, source: string, name: string
     return { ok: false, error: "Expected a public dataset name such as market.", messages: [] };
   }
   try {
-    const read = publicReader(path.join(siteFolder(siteSlug), "public-data"));
+    const read = publicReader(path.join(ownerFolder({ collection: "sites", slug: siteSlug }), "public-data"));
     return renderActiveWithDataset(source, name, parseDataset(read(name + ".json")));
   } catch {
     // Never expose filesystem paths, source names or fragments of malformed JSON.
@@ -95,36 +99,44 @@ function exactPair(value: unknown, first: string, second: string): value is Reco
     Object.keys(value).length === 2 && Object.hasOwn(value, first) && Object.hasOwn(value, second);
 }
 
-/** Resolve strictly from the requesting site's own content root, before reading any public modules. */
-function bundleReader(siteSlug: string, name: string) {
-  const site = siteFolder(siteSlug);
-  const content = path.dirname(path.dirname(site));
+/** Resolve strictly from the requesting document's own content root, before reading any public modules. */
+function bundleReader(owner: DocumentOwner, name: string) {
+  const folder = ownerFolder(owner);
+  const content = path.dirname(path.dirname(folder));
   const base = path.join(content, "public-modules");
   if (!fs.lstatSync(base).isDirectory()) throw new Error("Expected a real public-modules directory");
   const dir = path.join(base, name);
   const read = publicReader(dir);
   // A nested registered source may itself own a subtree. Never share across that boundary.
   const root = fs.realpathSync(path.dirname(content));
-  const sitePath = fs.realpathSync(site);
+  const ownerPath = fs.realpathSync(folder);
   const bundlePath = fs.realpathSync(dir);
   for (const other of contentRoots()) {
     const candidate = fs.realpathSync(other.dir);
     if (candidate !== root && isPathInside(candidate, root) &&
-        (isPathInside(sitePath, candidate) || isPathInside(bundlePath, candidate))) {
+        (isPathInside(ownerPath, candidate) || isPathInside(bundlePath, candidate))) {
       throw new Error("Overlapping content sources");
     }
   }
   return read;
 }
 
-function bundleEntries(siteSlug: string, name: string): ModuleEntry[] {
-  const read = bundleReader(siteSlug, name);
+function validGrants(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= 64 &&
+    value.every((s) => typeof s === "string" && isSafeSlug(s)) && new Set(value).size === value.length;
+}
+
+function bundleEntries(owner: DocumentOwner, name: string): ModuleEntry[] {
+  const read = bundleReader(owner, name);
   const manifest = parseDataset(read("manifest.json"));
-  if (!exactPair(manifest, "sites", "modules")) throw new Error("Invalid manifest");
-  const { sites, modules } = manifest;
-  if (!Array.isArray(sites) || sites.length > 64 || !sites.includes(siteSlug) ||
-      !sites.every((s) => typeof s === "string" && isSafeSlug(s)) || new Set(sites).size !== sites.length) {
-    throw new Error("Site not allowed");
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest) ||
+      Object.keys(manifest).some((key) => !["sites", "offerings", "modules"].includes(key))) {
+    throw new Error("Invalid manifest");
+  }
+  const { sites, offerings = [], modules } = manifest as Record<string, unknown>;
+  if (!validGrants(sites) || !validGrants(offerings) ||
+      !(owner.collection === "sites" ? sites : offerings).includes(owner.slug)) {
+    throw new Error("Bundle not allowed");
   }
   if (!Array.isArray(modules) || !modules.length || modules.length > 8) throw new Error("Invalid module list");
   const seen = new Set<string>();
@@ -140,14 +152,14 @@ function bundleEntries(siteSlug: string, name: string): ModuleEntry[] {
 }
 
 /** Every selected file, including helper source, is public. Always re-check the allowlist before cache lookup. */
-export function renderSiteBundle(siteSlug: string, source: string, name: string): ActiveRenderResult {
+export function renderPublicBundle(owner: DocumentOwner, source: string, name: string): ActiveRenderResult {
   if (!isSiteDatasetName(name)) {
     return { ok: false, error: "Expected a public module bundle name such as tax2026.", messages: [] };
   }
   try {
-    return renderActiveWithModules(source, bundleEntries(siteSlug, name));
+    return renderActiveWithModules(source, bundleEntries(owner, name), owner.collection === "sites" ? "cache" : "no-store");
   } catch {
-    // Do not reveal whether another site has a matching bundle, or any contents of a malformed file.
-    return { ok: false, error: `Cannot load public module bundle "${name}" for this site. Check the manifest and files.`, messages: [] };
+    // Do not reveal whether another document has a matching bundle, or any contents of a malformed file.
+    return { ok: false, error: `Cannot load public module bundle "${name}" for this ${owner.collection === "sites" ? "site" : "offering"}. Check the manifest and files.`, messages: [] };
   }
 }
