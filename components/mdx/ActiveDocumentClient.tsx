@@ -6,6 +6,7 @@ import { mount, type Mounted } from "@vchernoy/active-runtime";
 import { inputsKey, parseSnapshot, sameInputs, sameValue, serializeSnapshot, type InputMap, type InputValue } from "../../lib/active-inputs";
 
 import { readScenario, type Scenario, type SharePage } from "../../lib/active-scenario";
+import { namedScenarios } from "./named-scenarios";
 import { scenarioButton, shareControls, type ShareBlock } from "./scenario-controls";
 
 const SAVE_DELAY_MS = 500;
@@ -92,7 +93,34 @@ function remember(doc: HTMLElement, key: string, legacyKey?: string, share?: Sha
   const dirty = new Set<string>();
   const current = () => live.session.allInputValues();
   const controls = share && shareControls(doc, share, current);
-  if (controls) notice.after(controls.panel);
+  let library: HTMLDetailsElement | undefined;
+  let closePreview: (() => void) | undefined;
+  if (controls && share) {
+    notice.after(controls.panel);
+    library = namedScenarios(share, current, (name, snapshot) => {
+      // Validate the complete snapshot offscreen. Keep the live document intact,
+      // including pending edits, and never write the scenario or name to history.
+      const host = document.createElement("div");
+      const copy = original.cloneNode(true) as HTMLElement;
+      host.append(copy);
+      function leave() {
+        closePreview?.();
+        library?.querySelector("summary")?.focus();
+      }
+      const cleanup = temporary(copy, snapshot, share, key, legacyKey, { name, leave });
+      if (!cleanup || !library) return false;
+      const shelf = library;
+      doc.replaceWith(host);
+      for (const el of [reset, notice, controls.panel, shelf]) el.remove();
+      closePreview = () => {
+        cleanup();
+        host.replaceWith(doc, reset, notice, controls.panel, shelf);
+        closePreview = undefined;
+      };
+      return true;
+    });
+    if (library) controls.panel.after(library);
+  }
   const sync = () => {
     reset.hidden = sameInputs(current(), defaults);
     controls?.refresh();
@@ -181,6 +209,8 @@ function remember(doc: HTMLElement, key: string, legacyKey?: string, share?: Sha
   window.addEventListener("storage", onStorage);
 
   return () => {
+    closePreview?.();
+    library?.remove();
     flush();
     unsubscribe();
     reset.removeEventListener("click", onReset);
@@ -196,7 +226,8 @@ function remember(doc: HTMLElement, key: string, legacyKey?: string, share?: Sha
 
 /** The runtime validates every input and control, including cross-field limits. Never
  * silently accept a partial restore. Shared edits have no persistence or tab listeners. */
-function temporary(doc: HTMLElement, incoming: Scenario, share: ShareBlock, key: string, legacyKey?: string): (() => void) | null {
+function temporary(doc: HTMLElement, incoming: Scenario, share: ShareBlock, key: string, legacyKey?: string,
+  local?: { name: string; leave: () => void }): (() => void) | null {
   const { values } = incoming;
   const defaults = authoredDefaults(doc);
   if (!defaults.size || defaults.size !== values.size) return null;
@@ -213,6 +244,11 @@ function temporary(doc: HTMLElement, incoming: Scenario, share: ShareBlock, key:
   const banner = document.createElement("div");
   banner.className = "active-scenario";
   banner.textContent = ru ? "Присланный расчёт. Изменения не сохраняются. " : "Shared calculation. Edits are temporary. ";
+  if (local) {
+    banner.textContent = ru ? "Сценарий «" + local.name + "». Изменения не сохраняются. "
+      : "Scenario “" + local.name + "”. Edits are temporary. ";
+    banner.tabIndex = -1;
+  }
   if (incoming.revision !== share.revision) {
     banner.append(ru ? "Калькулятор или данные изменились. Результаты пересчитаны и могут отличаться. "
       : "The calculator or data changed. Recalculated results may differ. ");
@@ -221,7 +257,7 @@ function temporary(doc: HTMLElement, incoming: Scenario, share: ShareBlock, key:
       : "The article changed. The calculator version is unchanged. ");
   }
   const leave = scenarioButton(ru ? "Вернуться к своим значениям" : "Return to my values");
-  leave.onclick = () => { location.hash = ""; };
+  leave.onclick = local?.leave ?? (() => { location.hash = ""; });
   const save = scenarioButton(ru ? "Сохранить как свои" : "Save as my values");
   const notice = document.createElement("small");
   notice.setAttribute("role", "status");
@@ -235,7 +271,8 @@ function temporary(doc: HTMLElement, incoming: Scenario, share: ShareBlock, key:
       notice.textContent = ru ? "Сохранить не удалось. Расчёт остаётся временным." : "Could not save. This calculation is still temporary.";
     }
   };
-  banner.append(leave, save, notice);
+  banner.append(leave);
+  if (!local) banner.append(save, notice);
   const controls = shareControls(doc, share, current);
   const reset = scenarioButton(ru ? "Сбросить значения" : "Reset values");
   reset.onclick = () => live.resetInputs();
@@ -247,7 +284,10 @@ function temporary(doc: HTMLElement, incoming: Scenario, share: ShareBlock, key:
   };
   refresh();
   const unsubscribe = live.session.subscribe(refresh);
-  const frame = requestAnimationFrame(() => banner.scrollIntoView({ block: "start" }));
+  const frame = requestAnimationFrame(() => {
+    if (local) banner.focus({ preventScroll: true });
+    banner.scrollIntoView({ block: "start" });
+  });
   return () => {
     cancelAnimationFrame(frame);
     unsubscribe();
