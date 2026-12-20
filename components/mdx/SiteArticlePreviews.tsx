@@ -1,4 +1,4 @@
-import { publicSitePath } from "@/lib/site-mount";
+import { siteAlternates } from "@/lib/site-mount";
 import Link from "next/link";
 import { buildSiteAssetHref, safeSiteAssetFilePath, siteCoverThumbnailPath } from "@/lib/site-assets";
 import { sitePageView } from "@/lib/site-access";
@@ -8,7 +8,7 @@ import { isSafeSlug } from "@/lib/slug";
 import { loadSite, loadSitePageSource, type SiteMeta } from "@/lib/sites";
 
 type ArticleCoverProps = { alt?: string };
-type ArticleRowProps = { page: string; title?: string; summary?: string; note?: string };
+type ArticleRowProps = { page: string; title?: string; summary?: string; note?: string; steps?: string; keywords?: string };
 const copy = (value: unknown) => typeof value === "string" ? value.trim() : "";
 
 /** Opt-in site MDX components. All three kinds of preview use the page's configured image. */
@@ -45,7 +45,7 @@ export function createSiteArticlePreviews(siteSlug: string, pageSlug?: string) {
       );
     },
 
-    ArticleRow({ page, title, summary, note }: ArticleRowProps) {
+    ArticleRow({ page, title, summary, note, steps, keywords }: ArticleRowProps) {
       if (typeof page !== "string" || !isSafeSlug(page)) return null;
       const origin = getSite();
       if (!origin) return null;
@@ -65,12 +65,15 @@ export function createSiteArticlePreviews(siteSlug: string, pageSlug?: string) {
       const image = target.site.pages?.[target.page]?.image;
       const smaller = image && siteCoverThumbnailPath(image);
       const thumb = smaller && safeSiteAssetFilePath(target.siteSlug, smaller.split("/")) ? smaller : image;
-      const href = publicSitePath(target.siteSlug, target.page);
+      const { canonical: href, languages } = siteAlternates(target.siteSlug, target.page);
       return (
         <Link
           href={href}
           prefetch={false}
           data-site-article-row=""
+          data-keywords={copy(keywords) || undefined}
+          data-steps={copy(steps) || undefined}
+          data-progress-id={copy(steps) ? languages?.en ?? href : undefined}
           aria-label={label}
           className={`my-2.5 grid items-start gap-x-3 gap-y-1 rounded-lg border border-zinc-200 bg-white p-3 text-zinc-800 no-underline hover:border-zinc-300 hover:bg-zinc-50 sm:gap-x-4 ${thumb ? "grid-cols-[6rem_minmax(0,1fr)] sm:grid-cols-[9rem_minmax(0,1fr)]" : "grid-cols-1"}`}
         >

@@ -240,6 +240,36 @@ do not change.
   keeps a 144-pixel thumbnail sharp on 2× displays. Without a thumbnail, the row uses the full
   cover; without a cover it is text-only. Both use the normal site asset permissions.
 
+### Local article search and reading paths
+
+Place `<ArticleTopics />` once before the first category. Keep each H2 and its rows as
+siblings of this marker. Readers can combine a topic with words from titles, summaries,
+notes and optional `keywords`. Checks ignore case, punctuation and the distinction
+between ё and е. Search runs entirely in the browser without adding the query to the URL.
+
+```mdx
+<ArticleTopics />
+
+## Investing
+
+<ArticleRow page="funds" keywords="ETF index" steps="Getting started=2" />
+
+## Retirement
+
+<ArticleRow page="roth" keywords="IRA retirement account" steps="Getting started=1|Taxes=2" />
+```
+
+Each `steps` entry joins a path by its localized title and provides its order from 1 to 9999.
+Separate entries with `|`. Avoid `|` and `=` in titles. Only cards visible to a signed-out
+reader contribute steps. Each step opens the same canonical article in a new tab.
+Filters temporarily hide the guides. Clearing filters brings them back. The complete
+public catalog and heading links work without JavaScript.
+
+A checkmark saves only a completion flag per article in this browser's local storage.
+Explicitly paired translations share the English canonical path as a key. Reset asks for
+confirmation and clears only the articles in the current guides. When storage is blocked,
+marks can still be changed for the current visit. Course progress is independent.
+
 ## A Russian site with optional English
 
 A site can be written in Russian: set `language: ru` in its `site.yaml`, or for one page only

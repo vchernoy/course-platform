@@ -12,7 +12,8 @@ import { isSafeSlug } from "@/lib/slug";
 import { loadStudentsForCustomer, normalizeEmail, studentAllowsOffering, todayUtc } from "@/lib/students";
 import { TelegramApi, telegramConfig } from "@/lib/telegram";
 import { connectTelegramWebhookAction } from "@/lib/telegram-actions";
-import { linkedUsers } from "@/lib/telegram-deps";
+import { sharedChats } from "@/lib/telegram-bot";
+import { linkedUsers, telegramGroups } from "@/lib/telegram-deps";
 
 type Props = { params: Promise<{ offeringSlug: string }>; searchParams?: Promise<{ webhook?: string }> };
 
@@ -49,6 +50,21 @@ export default async function AdminTelegramPage({ params, searchParams }: Props)
   const webhookResult = (await searchParams)?.webhook;
   const config = telegramConfig();
   const chatId = offering.telegram?.chatId;
+
+  // Mirror the bot's pause. Do not look up or disclose a potentially unrelated
+  // customer's chat title, membership or other offering identifiers.
+  if (chatId && sharedChats(telegramGroups()).has(chatId)) {
+    return (
+      <main>
+        <Link href={`/admin/offerings/${offeringSlug}`}>{offering.title}</Link>
+        <h1 className="mt-2 text-2xl font-semibold">Telegram group paused</h1>
+        <p className="mt-3 max-w-3xl text-sm">
+          Multiple offerings reference this Telegram group. The bot has paused invitations, approvals and removals.
+          Ask the platform owner to verify the group and correct the duplicate chat ID in <code>offering.yaml</code>.
+        </p>
+      </main>
+    );
+  }
 
   let webhookOk = false;
   let botRights: { admin: boolean; invite: boolean; restrict: boolean } | null = null;

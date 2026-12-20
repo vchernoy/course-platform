@@ -16,10 +16,20 @@ before paying unless the checkout is a `cs_test_` session.
 
 ## Running it
 
-Locally: `E2E_BASE_URL=https://<preview>.vercel.app … npm run test:e2e`. In CI:
-[`.github/workflows/e2e-stripe.yml`](../.github/workflows/e2e-stripe.yml) runs after each successful
-Vercel preview deployment, or by hand (Actions → "E2E checkout" → Run, with the preview URL).
-Without its settings the test is **skipped**, so the workflow stays green until it's set up.
+Run locally with `E2E_BASE_URL=https://<preview>.vercel.app … npm run test:e2e`.
+Local runs skip when settings are missing or enrollment is unavailable.
+
+In Actions, run [E2E checkout](../.github/workflows/e2e-stripe.yml) manually on the
+default branch. Use the HTTPS origin of a reviewed Vercel preview. Confirm the project,
+deployed commit, sandbox keys and isolated QA records source in Vercel before dispatch.
+An origin ending in `.vercel.app` alone does not establish trust.
+
+The workflow no longer runs on deployment events (#117). It checks out trusted code
+and passes secrets only to the test step. Keep Vercel Git Fork Protection enabled and
+review changes to workflows, test code and dependencies before authorizing deployments.
+A missing setting or an unavailable payment button fails a requested run. When optional
+records checks are skipped, a warning and the job summary identify the missing evidence.
+A green PR build alone does not establish that checkout or refunds worked.
 
 | Name | Kind | What |
 | --- | --- | --- |
@@ -31,5 +41,5 @@ Without its settings the test is **skipped**, so the workflow stays green until 
 | `E2E_RECORDS_TOKEN` | secret | Read-only contents token for that repo (optional) |
 
 Point previews at a **test** users source, not the real one: each run writes one enrollment and one
-refund record. Until the refund is deployed the QA account still has the class, and the next run
-skips with "already has this class".
+refund record. Until the refund is deployed the QA account still has the class, and a requested CI rehearsal
+will fail until access is revoked.
