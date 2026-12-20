@@ -44,3 +44,21 @@ The admin page `/admin/offerings/<slug>/telegram` shows the setup status, who is
 - The Bot API can't list a group's members. The bot knows only people who joined through it. With a new group per stream, that's everyone.
 - One Telegram account per student. Linking another account replaces the old one, and the old one is removed from the groups.
 - What is stored: the Telegram id, the username and the groups joined, in the student's state ([user-state.md](user-state.md): Upstash Redis keyed by their email, or private Clerk metadata without Redis). The daily backup copies the link to the users repository of a customer only for people in one of that customer's groups.
+
+## Duplicate group IDs
+
+Only one offering may reference a group. While a duplicate exists, the bot pauses
+invitations, approvals and removals for that group. The admin page shows a pause
+instead of looking up the group or showing its roster. The platform owner should
+verify the intended offering with the group administrator and correct the conflicting
+configuration before relying on automatic removals again.
+
+### Proposed ownership check (#116)
+
+A unique reference alone does not prove ownership. Before onboarding additional
+customers to one bot, assign chat IDs to customers in platform-managed configuration.
+Validate assignments across customers and reject unassigned groups before any chat
+lookup, membership action or cleanup. Roll out first with an inventory and validation
+report so the owner can verify existing mappings. A conflict must keep the group
+paused and must never reveal another customer's identity. This assignment scheme
+is a design proposal. Existing deployments still rely on reviewed configuration.
