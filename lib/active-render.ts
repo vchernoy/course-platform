@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { prepareModules, type PreparedModules } from "@vchernoy/calc";
 import { renderActive, type RenderMessage } from "@vchernoy/remark-active";
 import { ACTIVE_DOCUMENT_MAX_BYTES } from "./active-document";
 
@@ -27,11 +28,38 @@ const CACHE_MAX_BYTES = 32 * 1024 * 1024;
 const cache = new Map<string, { result: ActiveRenderResult; bytes: number }>();
 let cachedBytes = 0;
 
+type Snapshot = Extract<PreparedModules, { ok: true }>;
+
+/**
+ * Server-only opt-in. The caller must authorize the complete public record for this
+ * document and bound the input before decoding it. Even unused fields reach readers.
+ * No paths, source code or module options are accepted from the document.
+ */
+export function renderActiveWithDataset(source: string, name: string, value: unknown): ActiveRenderResult {
+  const snapshot = prepareModules([{ kind: "value", name, value }]);
+  if (!snapshot.ok) {
+    return { ok: false, error: "ActiveDocument received an invalid public dataset.", messages: [] };
+  }
+  return renderCached(source, snapshot);
+}
+
 export function renderActiveSource(source: string): ActiveRenderResult {
-  if (typeof source !== "string" || Buffer.byteLength(source, "utf8") > ACTIVE_DOCUMENT_MAX_BYTES) {
+  return renderCached(source);
+}
+
+function renderCached(source: string, snapshot?: Snapshot): ActiveRenderResult {
+  const sourceBytes = typeof source === "string" ? Buffer.byteLength(source, "utf8") : Infinity;
+  if (sourceBytes > ACTIVE_DOCUMENT_MAX_BYTES) {
     return { ok: false, error: "ActiveDocument must contain at most 128 KiB of Markdown.", messages: [] };
   }
-  const key = createHash("sha256").update(source).digest("hex");
+  const dataBytes = snapshot?.blocks.reduce((n, block) => n + Buffer.byteLength(block.text, "utf8"), 0) ?? 0;
+  if (sourceBytes + dataBytes > ACTIVE_DOCUMENT_MAX_BYTES) {
+    return { ok: false, error: "ActiveDocument and its dataset must fit within 128 KiB.", messages: [] };
+  }
+  // Separate namespaces prevent plain Markdown from impersonating a serialized snapshot.
+  const key = snapshot
+    ? "dataset:" + createHash("sha256").update(JSON.stringify([source, snapshot.blocks])).digest("hex")
+    : createHash("sha256").update(source).digest("hex");
   const hit = cache.get(key);
   if (hit) {
     cache.delete(key);
@@ -39,7 +67,7 @@ export function renderActiveSource(source: string): ActiveRenderResult {
     return hit.result;
   }
   // Shared by every later view: frozen, so no caller can change it for the others.
-  const result = renderUncached(source);
+  const result = renderUncached(source, snapshot);
   Object.freeze(result.messages);
   Object.freeze(result);
   // What the entry holds: the HTML or the error text, and the messages (a broken document can have thousands).
@@ -60,10 +88,10 @@ export function clearActiveRenderCache(): void {
   cachedBytes = 0;
 }
 
-function renderUncached(source: string): ActiveRenderResult {
+function renderUncached(source: string, modules?: Snapshot): ActiveRenderResult {
   let rendered: ReturnType<typeof renderActive>;
   try {
-    rendered = renderActive(source, { locale: "en-US" });
+    rendered = renderActive(source, { locale: "en-US", modules });
   } catch {
     return { ok: false, error: "ActiveDocument could not render this Markdown.", messages: [] };
   }

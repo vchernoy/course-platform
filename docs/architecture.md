@@ -178,3 +178,21 @@ Learners pick a **Style** in the portal header and in the course sidebar: Plain 
   - cards (bordered rounded boxes), buttons, button-like links and fields get outlines and shadows per style, and controls stay native;
   - Notebook and Chalkboard bring their own paper or board by remapping the Tailwind palette variables the utilities read (`--color-zinc-*` and the tinted families), plus explicit white surfaces, links and code;
   - tilts stop under `prefers-reduced-motion`.
+
+### Public calculator data (#254)
+
+Server code can pass one authorized, decoded public record to
+`renderActiveWithDataset(markdown, "market", { prices: [17, 21] })` in
+`lib/active-render.ts`. Calc can then read `market.prices[0]`. The entire
+record travels to the browser, including unused fields. The host must
+limit the raw bytes before decoding and verify the site's permission to
+publish the data and the expected business schema before calling this helper.
+
+Calc checks the record and serializes it into a local module. Markdown and
+generated module text share the 128 KiB input budget. The render cache key
+includes the exact generated blocks, so data-only changes invalidate the
+rendered result. Invalid input fails closed. The existing 4 MiB HTML cap applies.
+
+This is a server API only. File selection, author-facing syntax, site-level
+permissions and page cache invalidation are separate rollout steps. Existing
+fences and file-based documents still use `renderActiveSource`.
