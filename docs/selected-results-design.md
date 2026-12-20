@@ -52,3 +52,19 @@ says nothing about unselected outputs. Anyone can forge a fragment or guess
 low-entropy results from hashes. Restrict this to non-sensitive public examples,
 never use it for authorization, and never send fragments or digests to analytics,
 server logs or storage. Validate browser formatter parity before rollout.
+
+### Wire experiment
+
+The Node-only example uses `#state=3.<v2-body>.<schema>.<results>`. Two
+43-character Base64URL strings and two separators cost 88 URL characters.
+The recipient checks canonical encoding, origin-relative length, article path
+and stable calculator ID before invoking a trusted host callback. The callback
+must validate all inputs on an isolated mount using the same controls as the
+recipient. Any partial restore fails before comparison. The tests exercise
+both sender and receiver on a mortgage example.
+
+Keep production on v2 until a reviewed public output list can be guaranteed
+at authoring time and Node and browser formatting agree across supported locales.
+The current prototype cannot determine if a named Calc output is displayed
+unconditionally. A forced v3 upgrade would also reject some valid v2 links near
+the length limit on older clients.
