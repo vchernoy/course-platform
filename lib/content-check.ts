@@ -31,7 +31,9 @@ import type { ReactElement } from "react";
 import type { PluggableList } from "unified";
 import { visit } from "unist-util-visit";
 import { readActiveDocument, readSiteActiveDocument } from "@/lib/active-document";
-import { renderActiveSource } from "@/lib/active-render";
+import { renderActiveSource, type ActiveRenderResult } from "@/lib/active-render";
+import { activeDatasetName, activeJsxDatasetName } from "@/lib/mdx-active-blocks";
+import { renderSiteDataset } from "@/lib/site-dataset";
 import { loadOfferingAnnouncements } from "@/lib/announcements";
 import { maskEmails } from "@/lib/alerts"; // "[email]": content output carries no addresses
 import { contentRoots, listCollectionSlugs, siteDir, type ContentCollection } from "@/lib/content-roots";
@@ -113,8 +115,7 @@ type PageFinding = { level: ProblemLevel; message: string };
 
 type PageStats = { calculators: number; selfTests: number };
 
-function activeFindings(source: string, at: string, findings: PageFinding[], startLine?: number): void {
-  const r = renderActiveSource(source);
+function activeFindings(r: ActiveRenderResult, at: string, findings: PageFinding[], startLine?: number): void {
   if (!r.ok && r.messages.every((m) => m.severity !== "error")) {
     findings.push({ level: "error", message: `${at}: ${r.error}` });
   }
@@ -143,7 +144,7 @@ function inspectPage(
   prepared: string,
   remarkPlugins: PluggableList,
   readDocument: (source: string) => string,
-  withSelfTests: boolean,
+  siteSlug: string | undefined,
   findings: PageFinding[],
   stats: PageStats
 ): void {
@@ -153,24 +154,38 @@ function inspectPage(
   } catch {
     return; // the compile step reports the syntax error
   }
+  function checkDocument(source: string, data: string | undefined, at: string, startLine?: number) {
+    if (data === undefined) {
+      activeFindings(renderActiveSource(source), at, findings, startLine);
+    } else if (!data) {
+      findings.push({ level: "error", message: `${at}: expected a single data="name" on a site calculator` });
+    } else if (!siteSlug) {
+      findings.push({ level: "error", message: `${at}: datasets are only available on site pages` });
+    } else {
+      activeFindings(renderSiteDataset(siteSlug, source, data), `${at} (dataset ${data})`, findings, startLine);
+    }
+  }
   visit(tree, (node) => {
     const line = node.position?.start.line;
     if (node.type === "code") {
-      const code = node as { lang?: string | null; value: string };
-      if (code.lang === "active-md") {
+      if (node.lang === "active-md") {
         stats.calculators++;
-        activeFindings(code.value, `active-md block at line ${line ?? "?"}`, findings, line);
-      } else if (code.lang === "selftest" && withSelfTests) {
+        checkDocument(node.value, activeDatasetName(node.meta), `active-md block at line ${line ?? "?"}`, line);
+      } else if (node.lang === "selftest" && !siteSlug) {
         stats.selfTests++;
         try {
-          parseSelfTest(code.value);
+          parseSelfTest(node.value);
         } catch (e) {
           findings.push({ level: "error", message: `selftest block at line ${line ?? "?"}: ${cleanMessage(e)}` });
         }
       }
-    } else if ((node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") && (node as { name?: string }).name === "ActiveDocument") {
+    } else if (node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") {
+      if (node.name === "ActiveDocumentInline" && activeJsxDatasetName(node) !== undefined) {
+        findings.push({ level: "error", message: `ActiveDocumentInline at line ${line ?? "?"}: use a fenced active-md block for datasets` });
+      }
+      if (node.name !== "ActiveDocument") return;
       stats.calculators++;
-      const src = jsxAttribute(node as { attributes?: unknown[] }, "source");
+      const src = jsxAttribute(node, "source");
       const at = `<ActiveDocument source="${src ?? ""}"> at line ${line ?? "?"}`;
       let text: string;
       try {
@@ -179,7 +194,7 @@ function inspectPage(
         findings.push({ level: "error", message: `${at}: could not load the file (${cleanMessage(e)})` });
         return;
       }
-      activeFindings(text, at, findings);
+      checkDocument(text, activeJsxDatasetName(node), at);
     }
   });
 }
@@ -404,7 +419,7 @@ async function checkOffering(customer: string, slug: string, nowMs: number, out:
     const { value: findings, logged } = await quietly(() =>
       checkPage(
         () => compileLessonMdxContent({ offeringSlug: slug, source, videos, resources }),
-        (f, s) => inspectPage(prepareLessonMdxSource(source, slug), lessonPlugins, (src) => readActiveDocument(slug, src), true, f, s),
+        (f, s) => inspectPage(prepareLessonMdxSource(source, slug), lessonPlugins, (src) => readActiveDocument(slug, src), undefined, f, s),
         stats
       )
     );
@@ -484,7 +499,7 @@ async function checkSite(customer: string, slug: string, nowMs: number, out: Col
     const { value: findings, logged } = await quietly(() =>
       checkPage(
         () => compileSitePageMdx({ siteSlug: slug, source, pageSlug: page, language: sitePageLanguage(site, page) }),
-        (f, s) => inspectPage(prepareSiteMdxSource(source, slug), plugins, (src) => readSiteActiveDocument(slug, src), false, f, s),
+        (f, s) => inspectPage(prepareSiteMdxSource(source, slug), plugins, (src) => readSiteActiveDocument(slug, src), slug, f, s),
         stats
       )
     );

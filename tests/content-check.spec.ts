@@ -248,3 +248,55 @@ describe("content check (lib/content-check.ts)", () => {
     expect(withoutTitleHeading("Text", "Intro")).toBe("Text");
   });
 });
+
+describe("public calculator datasets in content checks", () => {
+  const markdown = "```calc\ninput n = 2\nresult = market.price[0] * n\n```\n\n:value[result]\n";
+  const inline = '````active-md data="market"\n' + markdown + "````\n";
+  const file = '<ActiveDocument source="../assets/price.md" data="market" />\n';
+
+  beforeEach(() => {
+    site("public-data/market.json", '{"price":[17]}');
+    site("assets/price.md", markdown);
+    site("pages/index.mdx", `${inline}\n${file}`);
+  });
+
+  it("resolves both fences and files, and rechecks a data-only update", async () => {
+    const { report, lines: found } = await lines();
+    expect(found).toEqual([]);
+    expect(report.counts.calculators).toBe(3); // two site calculators and the original lesson
+    site("public-data/market.json", '{"other":[17]}');
+    const { lines: broken } = await lines();
+    expect(broken).toEqual([
+      expect.stringMatching(/^error acme\/blog\/pages\/index.mdx: active-md block at line 1 .*market.*price.*\(page line 4\)/),
+      expect.stringMatching(/^error acme\/blog\/pages\/index.mdx: <ActiveDocument .*market.*price.*\(file line 3\)/),
+    ]);
+  });
+
+  it("reports dataset failures even if the calculator works without data", async () => {
+    site("pages/index.mdx", CALC.replace("active-md", 'active-md data="missing"'));
+    const { lines: found } = await lines();
+    expect(found).toEqual([expect.stringMatching(/^error acme\/blog\/pages\/index.mdx: active-md block at line 1 .*dataset missing/)]);
+  });
+
+  it("rejects malformed metadata and boolean attributes", async () => {
+    site("pages/index.mdx", inline.replace('data="market"', 'data=market') + "\n" + file.replace('data="market"', "data"));
+    const { lines: found } = await lines();
+    expect(found.filter((msg) => msg.includes('expected a single data="name"'))).toHaveLength(2);
+  });
+
+  it("rejects direct use of the internal inline component to load data", async () => {
+    site("pages/index.mdx", '<ActiveDocumentInline data="market" content="Static text" />');
+    const { lines: found } = await lines();
+    expect(found).toEqual([expect.stringContaining("ActiveDocumentInline at line 1: use a fenced active-md block")]);
+  });
+
+  it("never loads a site's data for offering lessons", async () => {
+    course("assets/price.md", markdown);
+    course("module-1/calc.mdx", `${inline}\n${file}`);
+    const { lines: found } = await lines();
+    expect(found).toEqual([
+      expect.stringMatching(/^error acme\/course\/module-1\/calc.mdx: active-md block .*only available on site pages/),
+      expect.stringMatching(/^error acme\/course\/module-1\/calc.mdx: <ActiveDocument .*only available on site pages/),
+    ]);
+  });
+});
