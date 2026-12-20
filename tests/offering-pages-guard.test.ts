@@ -28,3 +28,27 @@ describe("enrolled-only pages guard themselves", () => {
     });
   }
 });
+
+it("authorizes the viewer and checks lesson visibility before compiling calculators", () => {
+  const src = fs.readFileSync("app/offerings/[offeringSlug]/[lessonSlug]/page.tsx", "utf8");
+  const access = src.indexOf("await requireOfferingAccess(");
+  const visible = src.indexOf("await viewerLesson(");
+  const compile = src.indexOf("await compileLessonMdxContent(");
+  assert.ok(access >= 0 && access < visible && visible < compile);
+  assert.match(src.slice(visible, compile), /if \(!viewer\) notFound\(\)/);
+});
+
+it("authorizes admin lesson previews before serialization", () => {
+  const base = "app/admin/offerings/[offeringSlug]/lessons/[lessonSlug]";
+  for (const [file, guard] of [
+    [base + "/edit/page.tsx", "canAdminMutateOffering"],
+    [base + "/preview/page.tsx", "canAdminAccessOffering"],
+    ["lib/admin-preview-lesson-action.ts", "canAdminAccessOffering"],
+  ] as const) {
+    const src = fs.readFileSync(file, "utf8");
+    const check = src.indexOf("!" + guard + "(email, offeringSlug)");
+    const render = src.indexOf("serializeLessonMdxPreviewHtml({");
+    assert.ok(check >= 0 && check < render, file);
+    assert.match(src.slice(check, render), /forbidden\(\)|notFound\(\)/, file);
+  }
+});

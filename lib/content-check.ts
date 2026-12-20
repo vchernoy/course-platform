@@ -33,7 +33,7 @@ import { visit } from "unist-util-visit";
 import { readActiveDocument, readSiteActiveDocument } from "@/lib/active-document";
 import { renderActiveSource, type ActiveRenderResult } from "@/lib/active-render";
 import { type ActiveSelection, activeSelection, activeJsxSelection } from "@/lib/mdx-active-blocks";
-import { renderSiteBundle, renderSiteDataset } from "@/lib/site-dataset";
+import { renderPublicBundle, renderSiteDataset, type DocumentOwner } from "@/lib/site-dataset";
 import { loadOfferingAnnouncements } from "@/lib/announcements";
 import { maskEmails } from "@/lib/alerts"; // "[email]": content output carries no addresses
 import { contentRoots, listCollectionSlugs, siteDir, type ContentCollection } from "@/lib/content-roots";
@@ -144,7 +144,7 @@ function inspectPage(
   prepared: string,
   remarkPlugins: PluggableList,
   readDocument: (source: string) => string,
-  siteSlug: string | undefined,
+  owner: DocumentOwner,
   findings: PageFinding[],
   stats: PageStats
 ): void {
@@ -158,13 +158,13 @@ function inspectPage(
     if (data === undefined) {
       activeFindings(renderActiveSource(source), at, findings, startLine);
     } else if (!data) {
-      findings.push({ level: "error", message: `${at}: expected a single data="name" or shared="name" on a site calculator` });
-    } else if (!siteSlug) {
-      findings.push({ level: "error", message: `${at}: datasets and libraries are only available on site pages` });
+      findings.push({ level: "error", message: `${at}: expected a single data="name" or shared="name" on a calculator` });
+    } else if (data.kind === "shared") {
+      activeFindings(renderPublicBundle(owner, source, data.name), `${at} (shared ${data.name})`, findings, startLine);
+    } else if (owner.collection === "sites") {
+      activeFindings(renderSiteDataset(owner.slug, source, data.name), `${at} (dataset ${data.name})`, findings, startLine);
     } else {
-      const shared = data.kind === "shared";
-      const render = shared ? renderSiteBundle : renderSiteDataset;
-      activeFindings(render(siteSlug, source, data.name), `${at} (${shared ? "shared" : "dataset"} ${data.name})`, findings, startLine);
+      findings.push({ level: "error", message: `${at}: local datasets are only available on site pages` });
     }
   }
   visit(tree, (node) => {
@@ -173,7 +173,7 @@ function inspectPage(
       if (node.lang === "active-md") {
         stats.calculators++;
         checkDocument(node.value, activeSelection(node.meta), `active-md block at line ${line ?? "?"}`, line);
-      } else if (node.lang === "selftest" && !siteSlug) {
+      } else if (node.lang === "selftest" && owner.collection === "offerings") {
         stats.selfTests++;
         try {
           parseSelfTest(node.value);
@@ -421,7 +421,7 @@ async function checkOffering(customer: string, slug: string, nowMs: number, out:
     const { value: findings, logged } = await quietly(() =>
       checkPage(
         () => compileLessonMdxContent({ offeringSlug: slug, source, videos, resources }),
-        (f, s) => inspectPage(prepareLessonMdxSource(source, slug), lessonPlugins, (src) => readActiveDocument(slug, src), undefined, f, s),
+        (f, s) => inspectPage(prepareLessonMdxSource(source, slug), lessonPlugins, (src) => readActiveDocument(slug, src), { collection: "offerings", slug }, f, s),
         stats
       )
     );
@@ -501,7 +501,7 @@ async function checkSite(customer: string, slug: string, nowMs: number, out: Col
     const { value: findings, logged } = await quietly(() =>
       checkPage(
         () => compileSitePageMdx({ siteSlug: slug, source, pageSlug: page, language: sitePageLanguage(site, page) }),
-        (f, s) => inspectPage(prepareSiteMdxSource(source, slug), plugins, (src) => readSiteActiveDocument(slug, src), slug, f, s),
+        (f, s) => inspectPage(prepareSiteMdxSource(source, slug), plugins, (src) => readSiteActiveDocument(slug, src), { collection: "sites", slug }, f, s),
         stats
       )
     );

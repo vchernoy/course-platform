@@ -40,19 +40,19 @@ export function renderActiveWithDataset(source: string, name: string, value: unk
 }
 
 /** All supplied data and library source go to the reader. Authorize before every call, even on cache hits. */
-export function renderActiveWithModules(source: string, entries: readonly ModuleEntry[]): ActiveRenderResult {
+export function renderActiveWithModules(source: string, entries: readonly ModuleEntry[], cachePolicy: "cache" | "no-store" = "cache"): ActiveRenderResult {
   const snapshot = prepareModules(entries);
   if (!snapshot.ok) {
     return { ok: false, error: "ActiveDocument received invalid public data or Calc modules.", messages: [] };
   }
-  return renderCached(source, snapshot);
+  return renderChecked(source, snapshot, cachePolicy);
 }
 
 export function renderActiveSource(source: string): ActiveRenderResult {
-  return renderCached(source);
+  return renderChecked(source);
 }
 
-function renderCached(source: string, snapshot?: Snapshot): ActiveRenderResult {
+function renderChecked(source: string, snapshot?: Snapshot, cachePolicy: "cache" | "no-store" = "cache"): ActiveRenderResult {
   const sourceBytes = typeof source === "string" ? Buffer.byteLength(source, "utf8") : Infinity;
   if (sourceBytes > ACTIVE_DOCUMENT_MAX_BYTES) {
     return { ok: false, error: "ActiveDocument must contain at most 128 KiB of Markdown.", messages: [] };
@@ -61,6 +61,8 @@ function renderCached(source: string, snapshot?: Snapshot): ActiveRenderResult {
   if (sourceBytes + dataBytes > ACTIVE_DOCUMENT_MAX_BYTES) {
     return { ok: false, error: "ActiveDocument and its modules must fit within 128 KiB.", messages: [] };
   }
+  // Private lesson documents using public modules never enter the public HTML cache.
+  if (cachePolicy === "no-store") return renderUncached(source, snapshot);
   // Separate namespaces prevent plain Markdown from impersonating a serialized snapshot.
   const key = snapshot
     ? "dataset:" + createHash("sha256").update(JSON.stringify([source, snapshot.blocks])).digest("hex")

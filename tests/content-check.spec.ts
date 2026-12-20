@@ -307,7 +307,19 @@ describe("shared Calc libraries in content checks", () => {
   const fence = '````active-md shared="quotes"\n' + doc + '\n````\n';
   const file = '<ActiveDocument source="../assets/price.md" shared="quotes" />\n';
 
-  it("checks files and fences against current library exports and rejects mixed selectors and lessons", async () => {
+  it("validates lesson bundles against current grants and exports, including file documents", async () => {
+    put(dir + "manifest.json", '{"sites":[],"offerings":["course"],"modules":[{"kind":"calc","name":"pricing"}]}');
+    put(dir + "pricing.calc", "fn cost(q) q * 17\nexport {cost}");
+    course("assets/price.md", doc);
+    course("module-1/calc.mdx", fence + "\n" + file);
+    expect((await lines()).lines).toEqual([]);
+    put(dir + "pricing.calc", "fn changed(q) q * 17\nexport {changed}");
+    const broken = (await lines()).lines;
+    expect(broken).toHaveLength(2);
+    expect(broken.every((msg) => msg.includes("shared quotes") && msg.includes("cost"))).toBe(true);
+  });
+
+  it("checks files and fences against current library exports and rejects mixed selectors and unlisted lessons", async () => {
     put(dir + "manifest.json", '{"sites":["blog"],"modules":[{"kind":"calc","name":"pricing"}]}');
     put(dir + "pricing.calc", "fn cost(q) q * 17\nexport {cost}");
     site("assets/price.md", doc);
@@ -321,7 +333,7 @@ describe("shared Calc libraries in content checks", () => {
     course("assets/price.md", doc);
     course("module-1/calc.mdx", fence + "\n" + file);
     const invalid = (await lines()).lines;
-    expect(invalid.filter((msg) => msg.includes("only available on site pages"))).toHaveLength(2);
+    expect(invalid.filter((msg) => msg.includes("for this offering"))).toHaveLength(2);
     expect(invalid.filter((msg) => msg.includes("expected a single"))).toHaveLength(2);
   });
 });

@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readActiveDocument, readSiteActiveDocument } from "../lib/active-document";
 import { serializeSiteMdxPreviewHtml } from "../lib/mdx-site-preview-serialize";
+import { compileLessonMdxContent } from "../lib/mdx-lesson-compile";
+import { serializeLessonMdxPreviewHtml } from "../lib/mdx-lesson-preview-serialize";
 import { compileSitePageMdx } from "../lib/mdx-site-compile";
 
 const write = (file: string, value: string) => {
@@ -144,6 +146,43 @@ describe("ActiveMD on site pages", () => {
 });
 
 describe("Calc libraries shared by language sites", () => {
+  it("checks offering grants for lesson files, fences and previews on every render", async () => {
+    const project = siteProject();
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+    try {
+      const root = path.join(project, "remote/content");
+      const dir = path.join(root, "public-modules/quotes");
+      const doc = "```calc\nresult = pricing.cost(3)\n```\n\n:value[result]";
+      const fence = '````active-md shared="quotes"\n' + doc + '\n````';
+      const file = '<ActiveDocument source="../assets/quote.md" shared="quotes" />';
+      write(path.join(root, "offerings/course/assets/quote.md"), doc);
+      write(path.join(dir, "pricing.calc"), "fn cost(n) n * 17\nexport {cost}");
+      for (const offerings of [["course"], []]) {
+        write(path.join(dir, "manifest.json"), JSON.stringify({
+          sites: ["blog"], offerings, modules: [{ name: "pricing", kind: "calc" }],
+        }));
+        for (const source of [fence, file, file.replace("shared=", 'data="market" shared='),
+          file.replace("shared=", 'offeringSlug="course" data=')]) {
+          const params = { offeringSlug: "course", source, videos: {}, resources: {} };
+          const html = renderToStaticMarkup(await compileLessonMdxContent(params));
+          const preview = await serializeLessonMdxPreviewHtml(params);
+          expect(preview.ok).toBe(true);
+          for (const output of [html, preview.ok && preview.html]) {
+            if (offerings.length && (source === fence || source === file)) {
+              expect(output).toContain(">51</output>");
+            } else {
+              expect(output).toContain('data-content-error="ActiveDocument"');
+              expect(output).not.toContain("data-active-calc");
+            }
+          }
+        }
+      }
+    } finally {
+      cwd.mockRestore();
+      fs.rmSync(project, { recursive: true, force: true });
+    }
+  });
+
   it("uses one library for public pages and previews and checks permission before reusing HTML", async () => {
     const project = siteProject();
     const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
