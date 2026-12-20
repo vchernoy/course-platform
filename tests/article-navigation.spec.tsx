@@ -47,3 +47,15 @@ it("publishes only public paths and escapes the article headline inside JSON-LD"
     ] },
   ]);
 });
+
+it("only includes public steps from literal index cards for the current article", async () => {
+  const { articleGuides } = await import("../lib/article-guides");
+  const source = [
+    '<ArticleTopics />',
+    '<ArticleRow page="future" steps="Plan=1" />',
+    '<ArticleRow page="two" steps="Plan=3|Other=1" />',
+    '<ArticleRow page="one" steps="Plan=2" />',
+    '```md\n<ArticleRow page="hidden" steps="Plan=2" />\n```',
+  ].join("\n\n");
+  expect(articleGuides(source, id => id !== "future", "one")).toEqual([{ title: "Plan", pages: ["one", "two"] }]);
+});

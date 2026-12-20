@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { ReaderShelf } from "./ReaderShelf";
 import { readingPaths, ReadingPaths } from "./ReadingPaths";
 
 const normalize = (value: string) => value.toLowerCase().replaceAll("ё", "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -10,6 +11,7 @@ type Group = { heading: HTMLElement; rows: HTMLElement[] };
 /** Enhance only the ArticleRows already admitted by the server, under their existing h2s. */
 export function ArticleTopics({ language }: { language: "en" | "ru" }) {
   const ru = language === "ru";
+  const [pages, setPages] = useState<{ href: string; title: string }[]>([]);
   const [paths, setPaths] = useState<ReturnType<typeof readingPaths>>([]);
   const attach = useCallback((marker: HTMLDivElement | null) => {
     const select = marker?.querySelector("select");
@@ -30,6 +32,11 @@ export function ArticleTopics({ language }: { language: "en" | "ru" }) {
     if (!topics.length) return;
     const cards = topics.flatMap(group => group.rows);
     setPaths(readingPaths(cards));
+    setPages(cards.flatMap(card => {
+      const href = card.getAttribute("href");
+      const title = card.getAttribute("aria-label");
+      return href?.startsWith("/s/") && title ? [{ href, title }] : [];
+    }));
     const index = new Map(cards.map(card => [card, normalize([
       card.getAttribute("aria-label"), card.innerText || card.textContent, card.dataset.keywords,
     ].join(" "))]));
@@ -124,7 +131,10 @@ export function ArticleTopics({ language }: { language: "en" | "ru" }) {
       </div>
       <output className="mr-3 text-sm" />
       <button type="button" hidden className="text-sm underline">{ru ? "Сбросить фильтры" : "Clear filters"}</button>
-      <div data-guides="">{paths.length > 0 && <ReadingPaths paths={paths} ru={ru} />}</div>
+      <div data-guides="">
+        {paths.length > 0 && <ReadingPaths paths={paths} ru={ru} />}
+        {pages.length > 0 && <ReaderShelf pages={pages} ru={ru} />}
+      </div>
     </div>
   );
 }

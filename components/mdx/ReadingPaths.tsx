@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { guidedHref, readKey as key } from "./ReaderShelf";
 
 type Step = { id: string; title: string; href: string; order: number };
 type Path = { title: string; steps: Step[] };
@@ -24,7 +25,6 @@ export function readingPaths(rows: HTMLElement[]): Path[] {
   return Array.from(paths, ([title, steps]) => ({ title, steps: steps.sort((a, b) => a.order - b.order) }));
 }
 
-const key = (id: string) => "activepress:read:v1:" + id;
 
 export function ReadingPaths({ paths, ru }: { paths: Path[]; ru: boolean }) {
   const [ids] = useState(() => Array.from(new Set(paths.flatMap(path => path.steps.map(step => step.id)))));
@@ -35,6 +35,21 @@ export function ReadingPaths({ paths, ru }: { paths: Path[]; ru: boolean }) {
       return { done, temporary: false };
     } catch { return { done, temporary: true }; }
   });
+
+  useEffect(() => {
+    const refresh = () => {
+      try {
+        const done = new Set(ids.filter(id => localStorage.getItem(key(id)) === "1"));
+        setProgress(previous => previous.temporary ? previous : { done, temporary: false });
+      } catch { /* retain current marks */ }
+    };
+    window.addEventListener("storage", refresh);
+    window.addEventListener("pageshow", refresh);
+    return () => {
+      window.removeEventListener("storage", refresh);
+      window.removeEventListener("pageshow", refresh);
+    };
+  }, [ids]);
 
   function change(targets: string[], checked: boolean) {
     const done = new Set(progress.done);
@@ -74,7 +89,7 @@ export function ReadingPaths({ paths, ru }: { paths: Path[]; ru: boolean }) {
                       aria-label={(ru ? "Прочитано · " : "Completed · ") + step.title}
                       checked={progress.done.has(step.id)}
                       onChange={event => change([step.id], event.target.checked)} />
-                    <a className="min-w-0 wrap-break-word text-blue-700 underline" href={step.href} target="_blank" rel="noopener noreferrer">{step.title}</a>
+                    <a className="min-w-0 wrap-break-word text-blue-700 underline" href={guidedHref(step.href, title)}>{step.title}</a>
                   </div>
                 </li>
               ))}

@@ -207,6 +207,7 @@ export async function SitePageArticle({
           } : undefined}
           legacyPath={path === previous ? legacyInputPath(path) : previous}>{content}</LegacyInputsProvider>
       </article>
+      {hit.view.indexable && hit.site.articleNavigation?.pages.includes(pageSlug) && <div id="article-reader-footer" lang={language} />}
     </>
   );
 }

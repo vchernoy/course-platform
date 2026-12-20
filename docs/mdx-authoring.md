@@ -261,14 +261,25 @@ between ё and е. Search runs entirely in the browser without adding the query 
 
 Each `steps` entry joins a path by its localized title and provides its order from 1 to 9999.
 Separate entries with `|`. Avoid `|` and `=` in titles. Only cards visible to a signed-out
-reader contribute steps. Each step opens the same canonical article in a new tab.
+reader contribute steps. Path links append a browser-only fragment such as
+`#guide=Getting%20started`. Use literal top-level cards on the configured
+`articleNavigation.index` and list each step in `articleNavigation.pages`. This lets
+articles show the path position, completion and previous/next links at both ends.
+Standalone and calculator-share links open the article by itself. Renaming a path
+retires its old navigation fragment while retaining article completion.
 Filters temporarily hide the guides. Clearing filters brings them back. The complete
 public catalog and heading links work without JavaScript.
 
 A checkmark saves only a completion flag per article in this browser's local storage.
 Explicitly paired translations share the English canonical path as a key. Reset asks for
 confirmation and clears only the articles in the current guides. When storage is blocked,
-marks can still be changed for the current visit. Course progress is independent.
+marks on the index can still be changed for the current visit. Course progress is independent.
+
+Public articles in that group also offer bookmarks. The index lists bookmarks in the
+current language and has an opt-in switch for the last six articles visited. Switching
+it off clears the list. These features store canonical paths locally. They omit query
+strings, calculator values and fragments. Lists only show cards currently visible in
+the catalog. Hiding an article does not erase prior browser history on a reader's device.
 
 ## A Russian site with optional English
 
