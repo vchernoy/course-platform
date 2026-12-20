@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { LegacyInputsProvider } from "../components/mdx/LegacyInputsProvider";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readActiveDocument, readSiteActiveDocument } from "../lib/active-document";
 import { serializeSiteMdxPreviewHtml } from "../lib/mdx-site-preview-serialize";
@@ -205,6 +206,15 @@ describe("Calc libraries shared by language sites", () => {
         write(path.join(dir, "pricing.calc"), `import rates\nfn cost(n) rates.price * n + ${extra}\nexport {cost}`);
       for (const extra of [0, 2]) {
         library(extra);
+        const revisions: string[] = [];
+        for (const source of [fence, fence.replace('shared="quotes"', 'shared="quotes" scenario="growth"')]) {
+          const body = await compileSitePageMdx({ siteSlug: "blog", source });
+          const share = { path: "/s/blog", language: "en" as const, article: "a".repeat(32) };
+          const html = renderToStaticMarkup(<LegacyInputsProvider share={share}>{body}</LegacyInputsProvider>);
+          if (source !== fence) expect(html).toContain('data-scenario-id="growth"');
+          revisions.push(/data-scenario-revision="([a-f0-9]{32})"/.exec(html)![1]!);
+        }
+        expect(revisions[0]).toBe(revisions[1]);
         for (const siteSlug of ["blog", "second"]) {
           for (const source of [fence, asset]) {
             const params = { siteSlug, source };

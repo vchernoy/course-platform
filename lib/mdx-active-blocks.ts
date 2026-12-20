@@ -1,14 +1,16 @@
 import type { Root } from "mdast";
 import type { MdxJsxFlowElement, MdxJsxTextElement } from "mdast-util-mdx-jsx";
+import { SCENARIO_ID } from "./active-scenario";
 import { visit } from "unist-util-visit";
 
 export type ActiveSelection = { kind: "data" | "shared"; name: string };
-// Undefined means an ordinary document. Null denotes a malformed request.
-export function activeSelection(meta: string | null | undefined): ActiveSelection | null | undefined {
-  if (!meta?.trim()) return undefined;
-  const match = /^(data|shared)="([a-z][a-z0-9_]{0,63})"$/.exec(meta.trim());
-  if (!match) return null;
-  return { kind: match[1] === "data" ? "data" : "shared", name: match[2]! };
+/** Scenario IDs are explicit and independent of a block's data source. */
+export function activeFence(meta: string | null | undefined): { selection?: ActiveSelection; scenario?: string } | null {
+  if (!meta?.trim()) return {};
+  const match = /^(?:(data|shared)="([a-z][a-z0-9_]{0,63})"(?: +|$))?(?:scenario="([^"]+)")?$/.exec(meta.trim());
+  if (!match || (match[3] && !SCENARIO_ID.test(match[3]))) return null;
+  const selection = match[1] === "data" || match[1] === "shared" ? { kind: match[1], name: match[2]! } as ActiveSelection : undefined;
+  return { selection, scenario: match[3] };
 }
 
 function selects(name: string): name is ActiveSelection["kind"] {
@@ -16,6 +18,7 @@ function selects(name: string): name is ActiveSelection["kind"] {
 }
 
 export function activeJsxSelection(node: MdxJsxFlowElement | MdxJsxTextElement): ActiveSelection | null | undefined {
+  if (node.attributes.some(a => a.type === "mdxJsxAttribute" && a.name === "scenario")) return null;
   const attrs = node.attributes.filter((a) => a.type === "mdxJsxAttribute" && selects(a.name));
   if (!attrs.length) return undefined;
   const attr = attrs[0];
@@ -44,7 +47,11 @@ export function remarkActiveBlocks() {
         children: [],
         position: node.position,
       };
-      const selection = activeSelection(node.meta);
+      const fence = activeFence(node.meta);
+      if (fence?.scenario) {
+        replacement.attributes.push({ type: "mdxJsxAttribute", name: "scenario", value: fence.scenario });
+      }
+      const selection = fence && fence.selection;
       if (selection !== undefined) {
         replacement.attributes.push({ type: "mdxJsxAttribute", name: selection?.kind ?? "data", value: selection?.name ?? "" });
       }

@@ -38,3 +38,16 @@ test("only existing article navigation entries may opt in and restricted views r
   const enabled = site(["fees", "private", "draft", "members", "hidden"]);
   assert.deepEqual(enabled.articleNavigation?.shareInputs?.filter(p => sitePageView(enabled, p, { isTeam: true }, Date.now())?.indexable), ["fees"]);
 });
+
+test("stable links require an authored ID and revision fingerprints", () => {
+  const target = { scenario: "retire-2", article: "e".repeat(32) };
+  const values = new Map([["n", 42]]);
+  const hash = new URL(scenarioLink(origin, path, revision, values, target)!).hash;
+  assert.match(hash, /^#state=2\./);
+  assert.deepEqual(readScenario(path, hash), { revision, values, target });
+  assert.equal(readScenario(path, hash.replace("state=2", "state=1")), null);
+  assert.equal(readScenario(path + "/other", hash), null);
+  for (const scenario of ["", "é", "name/", "a".repeat(65)]) {
+    assert.equal(scenarioLink(origin, path, revision, values, { ...target, scenario }), null);
+  }
+});

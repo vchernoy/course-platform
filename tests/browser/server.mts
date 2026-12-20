@@ -23,7 +23,10 @@ questions:
     tolerance: 0.5
     unit: dollars
 `));
-const html = renderActive(readActiveDocument("investing-basics-2026-05", "../assets/compound-interest.md"), { locale: "en-US" }).html;
+const sample = readActiveDocument("investing-basics-2026-05", "../assets/compound-interest.md");
+const html = renderActive(sample, { locale: "en-US" }).html;
+const updated = renderActive(sample.replace("starting_deposit = 10000", "starting_deposit = 6000")
+  .replace("final = principal", "final = 2 * principal"), { locale: "en-US" }).html;
 // The platform's own one-line `.active-document` rules from globals.css, for layout checks.
 const activeCss = readFileSync("app/globals.css", "utf8").split("\n").filter(line => line.startsWith(".active-document")).join("\n");
 const formattedInputs = renderActive("```calc\ninput amount = 10000\ninput years = 30\n```\n\n- Amount :edit[Amount]{input=amount format=int}\n- Years :edit[Years]{input=years}\n", { locale: "en-US" }).html;
@@ -197,7 +200,8 @@ createServer((req, res) => {
   }
   if (req.url === "/persist.js") { res.setHeader("Content-Type", "text/javascript"); res.end(persistBundle.outputFiles[0].text); return; }
   if (req.url?.startsWith("/persist")) {
-    const payload = req.url === "/persist-numeric-checks" ? numericChecks
+    const payload = req.url.startsWith("/persist-share?updated") ? updated
+      : req.url === "/persist-numeric-checks" ? numericChecks
       : req.url === "/persist-text" ? textFixture
       : req.url === "/persist-record" ? recordFixture
       : req.url === "/persist-lists" ? listBoxes

@@ -337,3 +337,15 @@ describe("shared Calc libraries in content checks", () => {
     expect(invalid.filter((msg) => msg.includes("expected a single"))).toHaveLength(2);
   });
 });
+
+describe("authored scenario IDs", () => {
+  it("permits unique IDs and rejects duplicate or malformed declarations", async () => {
+    const block = (id: string) => '````active-md scenario="' + id + '"\n```calc\ninput x = 1\n```\n:value[x]\n````\n';
+    site("pages/index.mdx", block("a") + block("b"));
+    expect((await lines()).lines).toEqual([]);
+    site("pages/index.mdx", block("a") + block("a"));
+    expect((await lines()).lines.join(" ")).toContain("scenario must be unique");
+    site("pages/index.mdx", block("bad/id"));
+    expect((await lines()).lines.join(" ")).toContain("expected a single");
+  });
+});

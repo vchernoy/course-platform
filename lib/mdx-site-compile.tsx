@@ -11,6 +11,7 @@ import remarkDirective from "remark-directive";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { Anchor } from "@/components/mdx/Anchor";
+import { ArticleTopics } from "@/components/mdx/ArticleTopics";
 import { createInlineActiveDocument, createSiteActiveDocument } from "@/components/mdx/ActiveDocument";
 import { AnchorBlock } from "@/components/mdx/AnchorBlock";
 import { Button, Buttons } from "@/components/mdx/ButtonLink";
@@ -93,6 +94,7 @@ function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageCon
   return {
     Anchor,
     ...createSiteArticlePreviews(siteSlug, page.pageSlug),
+    ArticleTopics: () => <ArticleTopics language={page.language ?? "en"} />,
     // ActiveMD calculators for promo/blog pages: site-local ../assets/*.md or fenced active-md blocks.
     ActiveDocument: createSiteActiveDocument(siteSlug, preview),
     ActiveDocumentInline: createInlineActiveDocument({ collection: "sites", slug: siteSlug }, preview),

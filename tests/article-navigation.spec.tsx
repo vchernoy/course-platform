@@ -8,8 +8,8 @@ const site: SiteMeta = {
   navigation: [{ page: "articles", title: "Статьи" }],
   articleNavigation: { index: "articles", pages: ["fees"] },
 };
-const render = (meta: SiteMeta, page = "fees") =>
-  renderToStaticMarkup(<ArticleNavigation site={meta} slug="test" page={page} now={1} />);
+const render = (meta: SiteMeta, page = "fees", headline = "Комиссии") =>
+  renderToStaticMarkup(<ArticleNavigation site={meta} slug="test" page={page} now={1} headline={headline} />);
 
 it("renders localized ancestors and a copy action only on public articles", () => {
   const html = render(validateSiteContent(site));
@@ -30,4 +30,20 @@ it("rejects missing menus, duplicate, unsafe and circular article IDs", () => {
     expect(() => validateSiteContent({ ...site, articleNavigation: { index: "articles", pages } })).toThrow();
   }
   expect(() => validateSiteContent({ ...site, navigation: [] })).toThrow();
+});
+
+it("publishes only public paths and escapes the article headline inside JSON-LD", () => {
+  const headline = 'Fees </script><script>alert("x")</script>';
+  const html = render(validateSiteContent(site), "fees", headline);
+  expect(html).not.toContain("<script>alert");
+  const json = html.match(/<script type="application\/ld\+json">(.*?)<\/script>/)?.[1];
+  const base = (process.env.SITE_URL || "https://activepress.app").replace(/\/+$/, "") + "/s/test";
+  expect(JSON.parse(json!)["@graph"]).toEqual([
+    { "@type": "Article", headline, inLanguage: "ru", url: base + "/fees", mainEntityOfPage: base + "/fees" },
+    { "@type": "BreadcrumbList", itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Главная", item: base },
+      { "@type": "ListItem", position: 2, name: "Статьи", item: base + "/articles" },
+      { "@type": "ListItem", position: 3, name: headline, item: base + "/fees" },
+    ] },
+  ]);
 });

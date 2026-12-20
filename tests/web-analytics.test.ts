@@ -28,6 +28,8 @@ describe("Vercel Web Analytics (lib/web-analytics.ts)", () => {
     assert.equal(queue[0]![0], "beforeSend");
     const fn = queue[0]![1] as typeof analyticsBeforeSend;
     assert.equal(fn(pv("https://activepress.app/admin")), null);
+    const article = "https://activepress.app/s/investing/fees";
+    assert.equal(fn(pv(article + "?income=90000&inputs=private#state=2.payload"))?.url, article);
     assert.equal(fn(pv("https://activepress.app/p/x?ref=1&code=A1B2"))?.url, "https://activepress.app/p/x?code=A1B2");
   });
 

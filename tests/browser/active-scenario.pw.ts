@@ -16,9 +16,9 @@ test("copy one reviewed block without tracking parameters, receive it without to
   await b.getByRole("button", { name: "Copy link with values" }).click();
   await expect(b.getByText("Link copied")).toBeVisible();
   const link = (await page.locator("body").getAttribute("data-copied"))!;
-  expect(link).toMatch(/^http:\/\/127.0.0.1:4317\/persist-share#state=1\.[A-Za-z0-9_-]+$/);
+  expect(link).toMatch(/^http:\/\/127.0.0.1:4317\/persist-share#state=2\.[A-Za-z0-9_-]+$/);
   await field.fill("30000");
-  const saved = () => page.evaluate(() => localStorage.getItem("active-inputs:v1:/persist-share:1"));
+  const saved = () => page.evaluate(() => localStorage.getItem("active-inputs:v1:/persist-share:scenario:retire"));
   await expect.poll(saved).toContain("30000");
   await page.goto(link);
   await expect(field).toHaveValue("20000");
@@ -40,7 +40,7 @@ test("stale and invalid fragments fail closed, pages without opt-in stay inert",
   await page.goto("/persist#state=1.invalid");
   await expect(page.getByRole("spinbutton", deposit).first()).toHaveValue("10000");
   await expect(page.getByText("Share this calculation")).toHaveCount(0);
-  await page.goto("/persist-share#state=1.invalid");
+  await page.goto("/persist-share#state=2.invalid");
   const error = page.getByText(/Shared values were not applied/);
   await expect(error).toBeVisible();
   for (const [id, value] of [["c", 12345], ["b", -5]] as const) {
@@ -50,4 +50,80 @@ test("stale and invalid fragments fail closed, pages without opt-in stay inert",
     await expect(page.getByTestId("b").getByRole("spinbutton", deposit)).toHaveValue("10000");
     await expect(page.getByText("Return to my values")).toHaveCount(0);
   }
+});
+
+const revision = "b".repeat(32);
+const fields = [["years", 10], ["principal", 20000], ["rate", 0]];
+const fragment = (entries = fields, name = "retire") => "#state=2." + Buffer.from(JSON.stringify(
+  ["/persist-share", revision, entries, name, "d".repeat(32)])).toString("base64url");
+
+test("a named scenario follows a moved block, applies by input name and reports a changed result model", async ({ page }) => {
+  await page.goto("/persist-share?updated" + fragment());
+  const b = page.getByTestId("b");
+  await expect(page.locator("[data-testid]").first()).toHaveAttribute("data-testid", "b");
+  await expect(b.locator(".active-scenario")).toContainText("Recalculated results may differ");
+  await expect(b.locator('[data-active-input="principal"]')).toHaveValue("20000");
+  await expect(b.locator('output[data-active-value="final"]')).toHaveText("40,000.00");
+  await expect(page.getByTestId("a").locator('[data-active-input="principal"]')).toHaveValue("6000");
+  await page.goto("/persist-share?edited" + fragment());
+  await expect(b.locator(".active-scenario")).toContainText("article changed");
+  await expect(b.locator('output[data-active-value="final"]')).toHaveText("20,000.00");
+  page.once("dialog", d => d.accept());
+  await b.getByText("Save as my values").click();
+  await expect(b.locator(".active-scenario")).toHaveCount(0);
+  await page.reload();
+  await expect(b.getByRole("spinbutton", deposit)).toHaveValue("20000");
+});
+
+test("saving a scenario follows its name on later visits after reordering", async ({ page }) => {
+  await page.goto("/persist-share" + fragment());
+  const principal = (id: string) => page.getByTestId(id).locator('[data-active-input="principal"]');
+  page.once("dialog", d => d.accept());
+  await page.getByTestId("b").getByText("Save as my values").click();
+  await expect(page.locator(".active-scenario")).toHaveCount(0);
+  await page.evaluate(() => localStorage.setItem("active-inputs:v1:/persist-share:1",
+    JSON.stringify({ version: 1, values: [["principal", 99000]] })));
+  await page.goto("/persist-share?updated");
+  await expect(principal("b")).toHaveValue("20000");
+  await expect(principal("a")).toHaveValue("6000");
+  await principal("a").fill("40000");
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("active-inputs:v1:/persist-share:scenario:savings"))).toContain("40000");
+  await page.goto("/persist-share");
+  await expect(principal("a")).toHaveValue("40000");
+  await expect(principal("b")).toHaveValue("20000");
+  await page.goto("/persist-share?duplicate");
+  for (const id of ["a", "b"]) await expect(principal(id)).toHaveValue("10000");
+});
+
+test("no fallback to a position or digest when a name or input is incompatible", async ({ page }) => {
+  for (const url of ["?duplicate" + fragment(fields, "savings"), fragment(fields, "unknown"),
+    fragment(fields.slice(1)), fragment([...fields, ["other", 2]]),
+    ...[["renamed", 10], ["years", 0], ["years", "5"]].map(pair => fragment([pair, ...fields.slice(1)]))]) {
+    await page.goto("/persist-share" + url);
+    await expect(page.getByText(/Shared values were not applied/)).toBeVisible();
+    await expect(page.locator(".active-scenario")).toHaveCount(0);
+    for (const id of ["a", "b"]) await expect(page.getByTestId(id).getByRole("spinbutton", deposit)).toHaveValue("10000");
+  }
+  const legacy = "#state=1." + Buffer.from(JSON.stringify(["/persist-share", revision, fields])).toString("base64url");
+  await page.goto("/persist-share" + legacy);
+  await expect(page.getByTestId("b").getByRole("spinbutton", deposit)).toHaveValue("20000");
+  await page.goto("/persist-share?updated" + legacy);
+  await expect(page.getByText(/Shared values were not applied/)).toBeVisible();
+});
+
+test("review includes labels, native sharing sends values and the article button omits them", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "share", { value: async ({ url }: { url: string }) => { document.body.dataset.sent = url; } });
+    Object.defineProperty(navigator, "clipboard", { value: {
+      async writeText(link: string) { document.body.dataset.copied = link; },
+    } });
+  });
+  await page.goto("/persist-share?ref=someone#heading");
+  const b = page.getByTestId("b");
+  await b.getByText("Share this calculation").click();
+  await expect(b.locator("pre")).toContainText("Deposit");
+  await b.getByText("Send calculation").click();
+  await expect(page.locator("body")).toHaveAttribute("data-sent", /\/persist-share#state=2\./);
+  await b.getByText("Copy article link without values").click();
+  await expect(page.locator("body")).toHaveAttribute("data-copied", "http://127.0.0.1:4317/persist-share");
 });
