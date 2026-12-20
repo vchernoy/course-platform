@@ -652,3 +652,44 @@ reactive. Full-page plugin integration still needs separate design and tests.
 
 Asset-backed documents resolve through `config/sources.yaml`, including external
 course repositories, and never fall back to an unregistered local offering.
+
+### Shared public datasets on site pages
+
+Put public JSON in `content/sites/<site>/public-data/market.json`. The filename
+selects the module name. Start with a lowercase ASCII letter, followed by
+lowercase letters, digits or underscores, up to 64 characters total. Placing a
+file here authorizes every page in this site to embed the entire record.
+**Readers can see all fields, even fields the calculation never reads.**
+
+```json
+{"prices":[17,21],"firstYear":2024}
+```
+
+Use a single double-quoted dataset name on the opening fence.
+
+`````mdx
+````active-md data="market"
+```calc
+input units = 3
+total = units * market.prices[0]
+```
+
+:edit[Units]{input=units}
+
+Value: :value[total]
+````
+`````
+
+For an asset-backed calculator, write
+`<ActiveDocument source="../assets/stock.md" data="market" />` and use the
+same Calc expressions in the Markdown file. The initial total is 51.
+Each calculator still has independent inputs. Existing calculators without
+a dataset work as before.
+
+Use a UTF-8 JSON record with unique Calc field names, finite numbers, text,
+nested records and nonempty homogeneous arrays. The JSON file and the combined
+document plus generated module must each fit within 128 KiB. File paths, URLs,
+symlinks, other sites and course lessons cannot select a dataset. Missing or
+invalid data fails the content check and shows a calculator error in previews
+and on the page. Check business rules such as common dates and series lengths
+in the data generator and with Calc assertions.
