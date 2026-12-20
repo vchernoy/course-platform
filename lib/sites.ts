@@ -52,6 +52,7 @@ export type SiteMeta = SiteMount & {
   visibility?: SiteVisibility;
   navigation: SiteNavItem[];
   redirects?: Record<string, string>;
+  articleNavigation?: { index: string; pages: string[] };
   draft?: boolean;
   opensAt?: string;
   /** Emails (normalized) who may open the private site, besides its team. */
@@ -188,6 +189,16 @@ export function validateSiteContent(raw: unknown): SiteMeta {
     out.sharedWith = sharedWith;
   }
 
+  if (o.articleNavigation !== undefined) {
+    const group = o.articleNavigation as Record<string, unknown> | null;
+    if (!group || typeof group.index !== "string" || !navigation.some(item => item.page === group.index)
+      || !Array.isArray(group.pages) || group.pages.some(p => typeof p !== "string" || !isSafeSlug(p) || p === group.index)
+      || new Set(group.pages).size !== group.pages.length) {
+      throw new Error(prefix("articleNavigation requires a navigation index and unique article page slugs"));
+    }
+    out.articleNavigation = { index: group.index, pages: group.pages };
+  }
+
   if (o.redirects !== undefined) {
     if (!o.redirects || typeof o.redirects !== "object" || Array.isArray(o.redirects)) {
       throw new Error(prefix("redirects must map page slugs to site/page"));
@@ -295,7 +306,7 @@ function verifySiteOnDisk(siteSlug: string, meta: SiteMeta): void {
     throw new Error(`Site "${siteSlug}" is missing required ${path.relative(process.cwd(), indexPath)}`);
   }
 
-  for (const page of Object.keys(meta.pages ?? {})) {
+  for (const page of new Set([...Object.keys(meta.pages ?? {}), ...(meta.articleNavigation?.pages ?? [])])) {
     if (!fs.existsSync(sitePageFilePath(siteSlug, page))) {
       throw new Error(prefix(`pages.${page} has no page file (pages/${page}.mdx)`));
     }

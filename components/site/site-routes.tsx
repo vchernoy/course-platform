@@ -1,3 +1,4 @@
+import { ArticleNavigation } from "@/components/site/ArticleNavigation";
 import { logicalSitePath, mountedPageSlug, publicSitePath, siteAlternates, siteHomePage } from "@/lib/site-mount";
 import { LegacyInputsProvider } from "@/components/mdx/LegacyInputsProvider";
 import { legacyInputPath } from "@/lib/site-redirect-manifest";
@@ -64,8 +65,8 @@ export async function SiteFrame({ siteSlug, viewer: viewerIn, children }: { site
   // every page, and most visitors never follow the header or footer links.
   return (
     <div className="min-h-screen bg-zinc-50">
-      <header className="border-b border-zinc-200 bg-white">
-        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-4 px-6 py-4">
+      <header lang={sitePageLanguage(site, siteHomePage(site))} className="border-b border-zinc-200 bg-white">
+        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2 sm:px-6 sm:py-4">
           <Link prefetch={false} href={publicSitePath(siteSlug, siteHomePage(site))} className="text-lg font-semibold text-zinc-900 hover:underline">
             {site.title}
           </Link>
@@ -75,7 +76,7 @@ export async function SiteFrame({ siteSlug, viewer: viewerIn, children }: { site
                 {navigation.map((item) => {
                   const href = publicSitePath(siteSlug, item.page);
                   return (
-                    <Link prefetch={false} key={`${item.page}:${item.title}`} href={href} className="hover:text-zinc-900">
+                    <Link prefetch={false} key={`${item.page}:${item.title}`} href={href} className="inline-flex min-h-10 items-center hover:text-zinc-900 hover:underline">
                       {item.title}
                       {item.label ? (
                         <span className="ml-1.5 whitespace-nowrap align-[0.1em] text-[0.625rem] font-semibold uppercase leading-none tracking-wider text-amber-700" data-site-state-badge>
@@ -93,7 +94,7 @@ export async function SiteFrame({ siteSlug, viewer: viewerIn, children }: { site
           </div>
         </div>
       </header>
-      <div className="mx-auto max-w-3xl px-6 py-10">{children}</div>
+      <div className="mx-auto max-w-3xl px-4 py-4 sm:px-6 sm:py-8 [&_article.lesson-mdx>h1:first-child]:mt-0">{children}</div>
       <footer className="mx-auto max-w-3xl px-6 pb-10 text-xs text-zinc-500">
         Powered by{" "}
         <Link prefetch={false} href="/" className="font-medium text-zinc-600 underline-offset-2 hover:underline">
@@ -118,13 +119,19 @@ export async function sitePageMetadata(siteSlug: string, pageSlug: string, viewe
   const source = sitePageSourceOrNull(siteSlug, pageSlug);
   const description = sitePageDescription(source);
   const alternates = publicView?.indexable ? siteAlternates(siteSlug, pageSlug) : undefined;
+  // Next resolves this path against metadataBase. Never share a proxy path, query or private URL.
+  const language = hit.site.pages?.[pageSlug]?.language ?? hit.site.language;
+  const social = alternates ? {
+    url: alternates.canonical,
+    locale: language && (language === "ru" ? "ru_RU" : "en_US"),
+  } : {};
   if (pageSlug === siteHomePage(hit.site)) {
     return {
       title: hit.site.title,
       description,
       alternates,
       robots,
-      openGraph: { title: hit.site.title, description, siteName: hit.site.title, type: "website", images },
+      openGraph: { ...social, title: hit.site.title, description, siteName: hit.site.title, type: "website", images },
       twitter: { images },
     };
   }
@@ -135,7 +142,7 @@ export async function sitePageMetadata(siteSlug: string, pageSlug: string, viewe
     alternates,
     robots,
     // The author's site is the brand here, not the platform (the site footer credits ActivePress).
-    openGraph: { title: pageTitle, description, siteName: hit.site.title, type: "article", images },
+    openGraph: { ...social, title: pageTitle, description, siteName: hit.site.title, type: "article", images },
     twitter: { images },
   };
 }
@@ -187,11 +194,14 @@ export async function SitePageArticle({
   const content = await compileSitePageMdx({ siteSlug, source, pageSlug, language, signedOut: viewer !== undefined && !viewer.email });
 
   return (
-    <article className={hasEnNotes(source) ? "lesson-mdx en-switch" : "lesson-mdx"} lang={language}>
-      <SitePageStateNote view={hit.view} isTeam={hit.viewer.isTeam} ownLabel={hit.ownLabel} />
-      {hasRuNotes(source) ? <RuNotesToggle className="mb-4" /> : null}
-      {hasEnNotes(source) ? <EnNotesToggle className="mb-4" /> : null}
-      <LegacyInputsProvider legacyPath={path === previous ? legacyInputPath(path) : previous}>{content}</LegacyInputsProvider>
-    </article>
+    <>
+      <ArticleNavigation site={hit.site} slug={siteSlug} page={pageSlug} now={siteNowMs()} />
+      <article className={hasEnNotes(source) ? "lesson-mdx en-switch" : "lesson-mdx"} lang={language}>
+        <SitePageStateNote view={hit.view} isTeam={hit.viewer.isTeam} ownLabel={hit.ownLabel} />
+        {hasRuNotes(source) ? <RuNotesToggle className="mb-4" /> : null}
+        {hasEnNotes(source) ? <EnNotesToggle className="mb-4" /> : null}
+        <LegacyInputsProvider legacyPath={path === previous ? legacyInputPath(path) : previous}>{content}</LegacyInputsProvider>
+      </article>
+    </>
   );
 }

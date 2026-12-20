@@ -295,3 +295,19 @@ redirect temporarily, including the former home and its /index alias. Draft,
 restricted, unlisted and scheduled pages stay on their original paths until
 public at build time. Rebuild after publishing new pages or changing visibility.
 A section can be rolled back by reverting the content change and rebuilding.
+
+### Navigation on public articles
+
+To show a breadcrumb and a Copy link button, list logical article page IDs and
+the menu entry for their library in site.yaml. For example
+
+```yaml
+articleNavigation:
+  index: articles
+  pages: [fees, compound-interest]
+```
+
+The home page, library and article must all be public and indexable. The link
+uses the current origin and published page path. It excludes the query string,
+fragment and calculator values. If clipboard access fails, readers can select
+and copy the address manually.
