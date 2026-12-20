@@ -9,9 +9,11 @@ export const MAX_INPUTS = 200;
 export const MAX_SNAPSHOT_BYTES = 8 * 1024;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
-/** localStorage key of one block: the page path plus the block's position among remembered blocks. */
-export function inputsKey(pathname: string, index: number): string {
-  const path = pathname.split(/[?#]/)[0]!.slice(0, 512) || "/";
+/** localStorage key of one block: named blocks never read legacy positional snapshots. */
+export function inputsKey(pathname: string, index: number | string): string {
+  const page = pathname.split(/[?#]/)[0] || "/";
+  if (typeof index === "string") return `${INPUTS_KEY_PREFIX}${page}:scenario:${index}`;
+  const path = page.slice(0, 512);
   return `${INPUTS_KEY_PREFIX}${path}:${Math.max(0, Math.floor(index))}`;
 }
 

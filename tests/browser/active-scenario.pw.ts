@@ -18,7 +18,7 @@ test("copy one reviewed block without tracking parameters, receive it without to
   const link = (await page.locator("body").getAttribute("data-copied"))!;
   expect(link).toMatch(/^http:\/\/127.0.0.1:4317\/persist-share#state=2\.[A-Za-z0-9_-]+$/);
   await field.fill("30000");
-  const saved = () => page.evaluate(() => localStorage.getItem("active-inputs:v1:/persist-share:1"));
+  const saved = () => page.evaluate(() => localStorage.getItem("active-inputs:v1:/persist-share:scenario:retire"));
   await expect.poll(saved).toContain("30000");
   await page.goto(link);
   await expect(field).toHaveValue("20000");
@@ -45,7 +45,7 @@ test("stale and invalid fragments fail closed, pages without opt-in stay inert",
   await expect(error).toBeVisible();
   for (const [id, value] of [["c", 12345], ["b", -5]] as const) {
     const payload = ["/persist-share", id.repeat(32), [["principal", value], ["rate", 15], ["years", 20]]];
-    await page.goto("/persist-share#state=2." + Buffer.from(JSON.stringify(payload)).toString("base64url"));
+    await page.goto("/persist-share#state=1." + Buffer.from(JSON.stringify(payload)).toString("base64url"));
     await expect(error).toBeVisible();
     await expect(page.getByTestId("b").getByRole("spinbutton", deposit)).toHaveValue("10000");
     await expect(page.getByText("Return to my values")).toHaveCount(0);
@@ -73,6 +73,26 @@ test("a named scenario follows a moved block, applies by input name and reports 
   await expect(b.locator(".active-scenario")).toHaveCount(0);
   await page.reload();
   await expect(b.getByRole("spinbutton", deposit)).toHaveValue("20000");
+});
+
+test("saving a scenario follows its name on later visits after reordering", async ({ page }) => {
+  await page.goto("/persist-share" + fragment());
+  const principal = (id: string) => page.getByTestId(id).locator('[data-active-input="principal"]');
+  page.once("dialog", d => d.accept());
+  await page.getByTestId("b").getByText("Save as my values").click();
+  await expect(page.locator(".active-scenario")).toHaveCount(0);
+  await page.evaluate(() => localStorage.setItem("active-inputs:v1:/persist-share:1",
+    JSON.stringify({ version: 1, values: [["principal", 99000]] })));
+  await page.goto("/persist-share?updated");
+  await expect(principal("b")).toHaveValue("20000");
+  await expect(principal("a")).toHaveValue("6000");
+  await principal("a").fill("40000");
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("active-inputs:v1:/persist-share:scenario:savings"))).toContain("40000");
+  await page.goto("/persist-share");
+  await expect(principal("a")).toHaveValue("40000");
+  await expect(principal("b")).toHaveValue("20000");
+  await page.goto("/persist-share?duplicate");
+  for (const id of ["a", "b"]) await expect(principal(id)).toHaveValue("10000");
 });
 
 test("no fallback to a position or digest when a name or input is incompatible", async ({ page }) => {

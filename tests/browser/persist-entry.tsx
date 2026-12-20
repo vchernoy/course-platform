@@ -7,8 +7,8 @@ const html = JSON.parse(document.querySelector("#payload")!.textContent!);
 const query = new URLSearchParams(location.search);
 const updated = query.has("updated");
 const share = location.pathname === "/persist-share" ? { path: "/persist-share", language: "en" as const, article: (query.has("edited") ? "e" : "d").repeat(32) } : undefined;
-const first = <div key="a" data-testid="a"><ActiveDocumentClient scenario="savings" revision={"a".repeat(32)} html={html} persist /></div>;
-const second = <div key="b" data-testid="b"><ActiveDocumentClient scenario={query.has("duplicate") ? "savings" : "retire"}
+const first = <div key="a" data-testid="a"><ActiveDocumentClient scenario={share && "savings"} revision={"a".repeat(32)} html={html} persist /></div>;
+const second = <div key="b" data-testid="b"><ActiveDocumentClient scenario={share && (query.has("duplicate") ? "savings" : "retire")}
   revision={(updated ? "c" : "b").repeat(32)} html={html} persist /></div>;
 createRoot(document.querySelector("#root")!).render(
   <StrictMode>

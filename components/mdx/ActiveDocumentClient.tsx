@@ -267,13 +267,20 @@ function activate(element: HTMLElement, legacyPath?: string, page?: SharePage, r
   // Older links have no authored ID. Require their exact revision to remain unique.
   const unique = (id: string, named: boolean) =>
     blocks.filter(b => (named ? b.dataset.scenarioId : b.dataset.scenarioRevision) === id).length === 1;
-  const share = page && revision && docs.length === 1 && unique(scenario ?? revision, !!scenario)
+  const ambiguous = scenario && (docs.length !== 1 ||
+    [...document.querySelectorAll<HTMLElement>("[data-scenario-id]")].filter(b => b.dataset.scenarioId === scenario).length !== 1);
+  const share = page && revision && !ambiguous && docs.length === 1 && unique(scenario ?? revision, !!scenario)
     ? { ...page, revision, scenario } : undefined;
   const target = incoming?.target?.scenario;
   const known = incoming && unique(target ?? incoming.revision, !!target);
   let invalid = page && location.hash.startsWith("#state=") && blocks[0] === element && !known;
   const cleanups = docs.map((doc) => {
-    const index = all.indexOf(doc);
+    if (ambiguous) {
+      if (incoming && known && (target ? target === scenario : incoming.revision === revision)) invalid = true;
+      const live = mount(doc, { locale: "en-US" });
+      return () => live.destroy();
+    }
+    const index = scenario ?? all.indexOf(doc);
     const key = inputsKey(window.location.pathname, index);
     const legacyKey = legacyPath ? inputsKey(legacyPath, index) : undefined;
     if (incoming && known && (target ? target === scenario : incoming.revision === revision)) {
@@ -328,5 +335,5 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
     };
   }, [html, persist, legacyPath, enabled, revision, scenario]);
   return <div className={className} ref={root} {...(persist ? { [PERSIST_ATTR]: "" } : {})}
-    data-scenario-revision={enabled ? revision : undefined} data-scenario-id={enabled ? scenario : undefined} dangerouslySetInnerHTML={{ __html: html }} />;
+    data-scenario-revision={enabled ? revision : undefined} data-scenario-id={persist ? scenario : undefined} dangerouslySetInnerHTML={{ __html: html }} />;
 }

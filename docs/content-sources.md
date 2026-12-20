@@ -374,4 +374,6 @@ No answer values are stored in current links.
 A received scenario starts a temporary session. Reload restores the link.
 **Return to my values** restores this browser's saved inputs. **Save as my
 values** requires confirmation before replacing the local snapshot for the
-current block. The local persistence scheme itself still uses page order.
+current block. Named blocks store local values by page path and scenario ID, even
+after reordering. They ignore older positional snapshots because those cannot
+identify the original calculator. Only unnamed blocks still use page order.
