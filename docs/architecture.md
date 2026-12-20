@@ -200,3 +200,12 @@ already traces local and external content. Source updates use the usual
 redeployment path. On self-hosted servers, after a disk update the anonymous
 page cache may still serve the prior render until revalidation (600 seconds
 plus a subsequent request). Ordinary documents still use `renderActiveSource`.
+
+For [cross-site sharing](mdx-authoring.md#sharing-public-data-and-calc-functions-across-sites)
+the MDX compiler and checker select a single manifest relative to the requesting
+site's content root. The resolver validates the site allowlist before reading
+module bodies and before every render cache lookup. JSON records and Calc module
+bodies pass through the same bounded `prepareModules` pipeline. Only selected
+blocks enter the browser. Sites with different slugs can share those blocks
+while keeping independent Markdown, inputs and permissions. Site-local `data`
+continues to resolve exclusively under that site's `public-data` directory.

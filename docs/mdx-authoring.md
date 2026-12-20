@@ -693,3 +693,71 @@ symlinks, other sites and course lessons cannot select a dataset. Missing or
 invalid data fails the content check and shows a calculator error in previews
 and on the page. Check business rules such as common dates and series lengths
 in the data generator and with Calc assertions.
+
+### Sharing public data and Calc functions across sites
+
+Use `shared="quotes"` to let two language editions use the same data and
+formulas. Both sites must belong to the same configured content source.
+A bundle is a folder under `content/public-modules/`. **Everything in every
+selected module is public to readers**, including unused fields, comments and
+private helpers. Keep secrets and student data out of these files.
+
+For example, create three UTF-8 files under `content/public-modules/quotes/`.
+
+**manifest.json**
+
+```json
+{
+  "sites": ["blog", "second"],
+  "modules": [
+    {"name": "rates", "kind": "value"},
+    {"name": "pricing", "kind": "calc"}
+  ]
+}
+```
+
+**rates.json**
+
+```json
+{"price": 17}
+```
+
+**pricing.calc**
+
+```calc
+import rates
+fn cost(n) rates.price * n
+export {cost}
+```
+
+The filename gives the library its name. Write the module body directly,
+without a surrounding module declaration. Each import must refer to a module
+earlier in the manifest. The library can be reused without copying its text.
+This example displays 51 in either site.
+
+`````mdx
+````active-md shared="quotes"
+```calc
+input n = 3
+total = pricing.cost(n)
+```
+
+:edit[Units]{input=n}
+
+:value[total]
+````
+`````
+
+Asset-backed calculators can use
+`<ActiveDocument source="../assets/quote.md" shared="quotes" />`. Pick either
+`shared` or site-local `data` per document. Neither is available in lessons.
+The manifest explicitly lists 1–64 distinct site slugs and 1–8 distinct
+module names. Use the same naming rules as for local datasets. A value module
+requires a JSON record and cannot use the reserved filename `manifest.json`.
+A Calc module uses a `.calc` file. Paths, wildcards and symlinks are rejected.
+
+Keep all files together, including the manifest, within 128 KiB. The 128 KiB
+budget for the document plus generated module source also applies. Use
+`npm run check:content` and preview each language before publishing. Removing
+a site from the manifest prevents new renders after the change is deployed.
+Previously published content can remain in cached pages and reader copies.
