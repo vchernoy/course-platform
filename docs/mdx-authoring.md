@@ -734,7 +734,7 @@ export {cost}
 
 The filename gives the library its name. Write the module body directly,
 without a surrounding module declaration. Each import must refer to a module
-earlier in the manifest. The library can be reused without copying its text.
+earlier in the resolved module list. The library can be reused without copying its text.
 This example displays 51 on either site and in a lesson of `finance-course`.
 
 `````mdx
@@ -765,11 +765,31 @@ can read the lesson. Keep the lesson text and exercises in lesson files.
 The platform checks the grant on every render and keeps lessons using shared
 modules out of the public calculator HTML cache.
 
-List 1–8 distinct module names. Use the same naming rules as for local datasets. A value module
+A manifest can include other bundles under the same source's
+`content/public-modules/`. List their directory names in the optional
+`includes` array. The page or lesson still uses one `shared` name.
+
+```json
+{
+  "sites": ["investing"],
+  "includes": ["annualreturns", "finance"],
+  "modules": []
+}
+```
+
+The server visits includes from left to right, loading dependencies before
+the including bundle's own modules. A dependency reached through two paths
+appears once. Every included bundle must allow the original site or offering.
+Cycles, repeated names in one include list and collisions between distinct
+module providers are errors. A bundle with includes can set `modules` to
+`[]` to reuse just the dependencies. The graph may contain up to eight
+bundles with at most four on any path, counting the selected bundle.
+
+List 1–8 distinct module names across the graph. Use the same naming rules as for local datasets. A value module
 requires a JSON record and cannot use the reserved filename `manifest.json`.
 A Calc module uses a `.calc` file. Paths, wildcards and symlinks are rejected.
 
-Keep all files together, including the manifest, within 128 KiB. The 128 KiB
+Keep all files together, including every manifest in the graph, within 128 KiB. The 128 KiB
 budget for the document plus generated module source also applies. Use
 `npm run check:content` and preview each language before publishing. Removing
 a site or offering from the manifest prevents new renders after the change is deployed.

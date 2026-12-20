@@ -1,7 +1,7 @@
-# Proposed composition of public Calc bundles
+# Composition of public Calc bundles
 
-Status: design only. An article or a lesson currently selects one bundle with
-`shared="name"`. Keep that fence stable. A future Rent vs Buy page could
+An article or a lesson selects one bundle with
+`shared="name"`. A future Rent vs Buy page could
 select `shared="rentbuy"` with a manifest like this.
 
 ```json
@@ -28,14 +28,15 @@ select `shared="rentbuy"` with a manifest like this.
    import to resolve earlier. Do one prepare, analysis and render for the
    resulting snapshot. Preserve a single aggregate budget across all manifests,
    modules, JSON nodes, generated source and computation. Bound graph depth and
-   visited edges before opening more files. Start with depth four, eight distinct
-   bundles and the existing eight-module total. Count each distinct file once.
-5. Recheck grants before cache access. Cache only eligible public renders by
-   ordered dependency bytes, document, owner and runtime version. Keep shared
-   lesson output outside public caches. Changes to any module must invalidate
+   visited edges before opening more files. The limits are four levels, eight distinct
+   bundles and eight modules in total. Each direct include list has at most seven unique names. Count each distinct file once.
+5. Recheck grants before cache access. The process-local cache identifies eligible public renders by
+   document and ordered prepared module contents. Two independently authorized
+   sites can reuse the same deterministic HTML. Keep shared
+   lesson output outside public caches. Changes to prepared module contents must update
    the revision used in calculation links.
-6. Return a generic unavailable message on failure. Show the exact dependency
-   path to trusted content authors in local checks only.
+6. Return a generic unavailable message on failure. Local content checks identify the affected document.
+   More granular dependency tracing could be added to trusted local checks later.
 
 ## Review criteria
 
