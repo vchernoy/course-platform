@@ -5,9 +5,9 @@ import { renderActiveSource } from "@/lib/active-render";
 import { renderPublicBundle, renderSiteDataset, type DocumentOwner } from "@/lib/site-dataset";
 import { ActiveDocumentClient } from "./ActiveDocumentClient";
 
-type Selection = { data?: string; shared?: string };
+type Selection = { data?: string; shared?: string; scenario?: string };
 
-function renderDocument(source: string, preview: boolean, { data, shared }: Selection, owner: DocumentOwner) {
+function renderDocument(source: string, preview: boolean, { data, shared, scenario }: Selection, owner: DocumentOwner) {
   // Shared with the content check (lib/content-check.ts), so it reports exactly what the page shows.
   if (data !== undefined && (owner.collection !== "sites" || shared !== undefined)) {
     return <aside role="alert" data-content-error="ActiveDocument">Site-local data requires a site page and cannot be combined with a library.</aside>;
@@ -20,10 +20,10 @@ function renderDocument(source: string, preview: boolean, { data, shared }: Sele
     <div className="active-document" dangerouslySetInnerHTML={{ __html: rendered.html }} />
   </section>;
   // The HTML includes the authored calculator, defaults, controls and any imported modules.
-  // Conservatively reject old links even after an editorial change inside this block.
+  // Keep this exact revision algorithm for v1 links. For named blocks it detects changes.
   const revision = owner.collection === "sites" ? createHash("sha256")
     .update(dependencies["@vchernoy/active-runtime"]).update(rendered.html).digest("hex").slice(0, 32) : undefined;
-  return <section aria-label="Interactive document"><ActiveDocumentClient html={rendered.html} revision={revision} persist /></section>;
+  return <section aria-label="Interactive document"><ActiveDocumentClient html={rendered.html} revision={revision} scenario={scenario} persist /></section>;
 }
 
 export function createActiveDocument(offeringSlug: string, preview = false) {
@@ -52,7 +52,7 @@ export function createSiteActiveDocument(siteSlug: string, preview = false) {
 }
 
 export function createInlineActiveDocument(owner: DocumentOwner, preview = false) {
-  return function ActiveDocumentInline({ content, data, shared }: { content: string } & Selection) {
-    return renderDocument(content, preview, { data, shared }, owner);
+  return function ActiveDocumentInline({ content, data, shared, scenario }: { content: string } & Selection) {
+    return renderDocument(content, preview, { data, shared, scenario }, owner);
   };
 }

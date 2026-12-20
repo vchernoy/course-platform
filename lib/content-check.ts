@@ -32,7 +32,7 @@ import type { PluggableList } from "unified";
 import { visit } from "unist-util-visit";
 import { readActiveDocument, readSiteActiveDocument } from "@/lib/active-document";
 import { renderActiveSource, type ActiveRenderResult } from "@/lib/active-render";
-import { type ActiveSelection, activeSelection, activeJsxSelection } from "@/lib/mdx-active-blocks";
+import { type ActiveSelection, activeFence, activeJsxSelection } from "@/lib/mdx-active-blocks";
 import { renderPublicBundle, renderSiteDataset, type DocumentOwner } from "@/lib/site-dataset";
 import { loadOfferingAnnouncements } from "@/lib/announcements";
 import { maskEmails } from "@/lib/alerts"; // "[email]": content output carries no addresses
@@ -167,12 +167,20 @@ function inspectPage(
       findings.push({ level: "error", message: `${at}: local datasets are only available on site pages` });
     }
   }
+  const scenarios = new Set<string>();
   visit(tree, (node) => {
     const line = node.position?.start.line;
     if (node.type === "code") {
       if (node.lang === "active-md") {
         stats.calculators++;
-        checkDocument(node.value, activeSelection(node.meta), `active-md block at line ${line ?? "?"}`, line);
+        const fence = activeFence(node.meta);
+        if (fence?.scenario) {
+          if (owner.collection !== "sites" || scenarios.has(fence.scenario)) {
+            findings.push({ level: "error", message: `active-md block at line ${line ?? "?"}: scenario must be unique on a site page` });
+          }
+          scenarios.add(fence.scenario);
+        }
+        checkDocument(node.value, fence && fence.selection, `active-md block at line ${line ?? "?"}`, line);
       } else if (node.lang === "selftest" && owner.collection === "offerings") {
         stats.selfTests++;
         try {

@@ -326,25 +326,52 @@ articleNavigation:
 
 Only open, public, indexable articles can share scenarios. An omitted list
 disables this feature. Lessons, previews and gated pages never receive this
-capability. Each calculation has its own action. If the same rendered block
-appears twice, sharing is disabled for those two ambiguous copies.
+capability. Only opt in articles where every calculator is suitable for public
+sharing. Avoid sensitive or identifying inputs.
 
-Open **Share this calculation** and review all accepted inputs, including
-values set by presets, before copying. Anyone with the link can read them.
-Only opt in articles where every calculator is suitable for public sharing.
-Avoid sensitive or identifying inputs.
+Give each calculator a durable ID, unique on its canonical page. Put it last
+on the opening fence, after the optional data or shared attribute.
 
-The link uses the canonical article path and a `#state=1.` fragment containing
-Base64URL-encoded UTF-8 JSON. It omits existing queries, fragments and other
-calculators. It creates no server record. Fragments are excluded from HTTP
-requests, but remain readable by browsers, scripts and messaging tools.
-If the complete link would exceed 2,048 characters, use the regular article
-link without values instead.
+`````md
+````active-md shared="fees" scenario="index-vs-managed"
+```calc
+input years = 10 in 1..60
+```
+:edit[Years]{input=years}
+````
+`````
 
-The receiver checks the path and a revision of the rendered calculator and
-runtime, then validates the entire input map against the live controls. A
-change inside the block, including edits to embedded text or a dataset
-refresh, can expire a link. Invalid links leave the reader's values in
-effect. Shared inputs and subsequent edits in that block stay temporary.
-Reload restores the linked scenario. **Return to my values** removes the
-fragment and restores this browser's saved inputs.
+Use a lowercase ASCII letter followed by at most 63 lowercase letters, digits
+or hyphens. Keep the ID when editing prose, moving a block or changing defaults
+or formulas. Never recycle an ID. Change it if a field changes meaning or units
+under the same name. For instance, changing the meaning of rate from percent
+to decimal requires a new ID even if the old number still fits the domain.
+Content checks reject duplicate IDs.
+
+Open **Share this calculation** to review accepted inputs, including preset values.
+Anyone with the link can read them. Choose copy with values, native sharing
+where available, or a plain article link. The complete URL is limited to 2,048
+characters. It omits queries, previous fragments and other calculators. The
+platform stores no server copy. Fragments do not travel in HTTP requests, but
+are readable by browsers, scripts and messaging tools.
+
+Named blocks generate `#state=2.` links with Base64URL-encoded UTF-8 JSON.
+The canonical page path and unique calculator ID identify the target. Inputs
+map by exact name regardless of order. The full set of names must match and
+the runtime must accept every value unchanged under its current controls,
+types and limits. Invalid, ambiguous or incompatible links apply nothing.
+Unidentified blocks still emit `#state=1.`. Old links require a unique exact
+render revision, even after the author assigns an ID.
+
+The v2 receiver compares two fingerprints. A changed rendered block, library,
+dataset or runtime triggers a recalculation warning. A change to the article
+source alone gets a quieter update note. These fingerprints indicate revisions
+and cannot prove an answer changed or authenticate a sender. A later result
+comparison would require stable output IDs, canonical unrounded values, explicit
+coverage of charts and hidden branches, and a separate protocol version.
+No answer values are stored in current links.
+
+A received scenario starts a temporary session. Reload restores the link.
+**Return to my values** restores this browser's saved inputs. **Save as my
+values** requires confirmation before replacing the local snapshot for the
+current block. The local persistence scheme itself still uses page order.

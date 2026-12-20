@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ArticleNavigation } from "@/components/site/ArticleNavigation";
 import { logicalSitePath, mountedPageSlug, publicSitePath, siteAlternates, siteHomePage } from "@/lib/site-mount";
 import { LegacyInputsProvider } from "@/components/mdx/LegacyInputsProvider";
@@ -201,7 +202,9 @@ export async function SitePageArticle({
         {hasRuNotes(source) ? <RuNotesToggle className="mb-4" /> : null}
         {hasEnNotes(source) ? <EnNotesToggle className="mb-4" /> : null}
         <LegacyInputsProvider
-          share={hit.view.indexable && hit.site.articleNavigation?.shareInputs?.includes(pageSlug) ? { path, language } : undefined}
+          share={hit.view.indexable && hit.site.articleNavigation?.shareInputs?.includes(pageSlug) ? {
+            path, language, article: createHash("sha256").update(source).digest("hex").slice(0, 32),
+          } : undefined}
           legacyPath={path === previous ? legacyInputPath(path) : previous}>{content}</LegacyInputsProvider>
       </article>
     </>

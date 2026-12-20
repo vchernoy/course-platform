@@ -5,7 +5,7 @@ import { LegacyInputsPath, ScenarioPage } from "./LegacyInputsProvider";
 import { mount, type Mounted } from "@vchernoy/active-runtime";
 import { inputsKey, parseSnapshot, sameInputs, sameValue, serializeSnapshot, type InputMap, type InputValue } from "../../lib/active-inputs";
 
-import { readScenario, type SharePage } from "../../lib/active-scenario";
+import { readScenario, type Scenario, type SharePage } from "../../lib/active-scenario";
 import { scenarioButton, shareControls, type ShareBlock } from "./scenario-controls";
 
 const SAVE_DELAY_MS = 500;
@@ -91,7 +91,7 @@ function remember(doc: HTMLElement, key: string, legacyKey?: string, share?: Sha
   let timer: ReturnType<typeof setTimeout> | undefined;
   const dirty = new Set<string>();
   const current = () => live.session.allInputValues();
-  const controls = share && shareControls(share, current);
+  const controls = share && shareControls(doc, share, current);
   if (controls) notice.after(controls.panel);
   const sync = () => {
     reset.hidden = sameInputs(current(), defaults);
@@ -196,7 +196,8 @@ function remember(doc: HTMLElement, key: string, legacyKey?: string, share?: Sha
 
 /** The runtime validates every input and control, including cross-field limits. Never
  * silently accept a partial restore. Shared edits have no persistence or tab listeners. */
-function temporary(doc: HTMLElement, values: InputMap, share: ShareBlock): (() => void) | null {
+function temporary(doc: HTMLElement, incoming: Scenario, share: ShareBlock, key: string, legacyKey?: string): (() => void) | null {
+  const { values } = incoming;
   const defaults = authoredDefaults(doc);
   if (!defaults.size || defaults.size !== values.size) return null;
   const original = doc.cloneNode(true);
@@ -212,10 +213,30 @@ function temporary(doc: HTMLElement, values: InputMap, share: ShareBlock): (() =
   const banner = document.createElement("div");
   banner.className = "active-scenario";
   banner.textContent = ru ? "Присланный расчёт. Изменения не сохраняются. " : "Shared calculation. Edits are temporary. ";
+  if (incoming.revision !== share.revision) {
+    banner.append(ru ? "Калькулятор или данные изменились. Результаты пересчитаны и могут отличаться. "
+      : "The calculator or data changed. Recalculated results may differ. ");
+  } else if (incoming.target && incoming.target.article !== share.article) {
+    banner.append(ru ? "Статья обновлена. Версия калькулятора та же. "
+      : "The article changed. The calculator version is unchanged. ");
+  }
   const leave = scenarioButton(ru ? "Вернуться к своим значениям" : "Return to my values");
   leave.onclick = () => { location.hash = ""; };
-  banner.append(leave);
-  const controls = shareControls(share, current);
+  const save = scenarioButton(ru ? "Сохранить как свои" : "Save as my values");
+  const notice = document.createElement("small");
+  notice.setAttribute("role", "status");
+  save.onclick = () => {
+    if (!window.confirm(ru ? "Заменить сохранённые на этом устройстве значения текущим расчётом?"
+      : "Replace the values saved on this device with the current calculation?")) return;
+    const snapshot = current();
+    if (write(key, sameInputs(snapshot, defaults) ? null : snapshot, defaults, legacyKey)) {
+      location.hash = "";
+    } else {
+      notice.textContent = ru ? "Сохранить не удалось. Расчёт остаётся временным." : "Could not save. This calculation is still temporary.";
+    }
+  };
+  banner.append(leave, save, notice);
+  const controls = shareControls(doc, share, current);
   const reset = scenarioButton(ru ? "Сбросить значения" : "Reset values");
   reset.onclick = () => live.resetInputs();
   doc.before(banner);
@@ -237,23 +258,29 @@ function temporary(doc: HTMLElement, values: InputMap, share: ShareBlock): (() =
   };
 }
 
-function activate(element: HTMLElement, legacyPath?: string, page?: SharePage, revision?: string) {
+function activate(element: HTMLElement, legacyPath?: string, page?: SharePage, revision?: string, scenario?: string) {
   const docs = [...element.querySelectorAll<HTMLElement>(".active-doc")];
   const all = [...document.querySelectorAll<HTMLElement>(`[${PERSIST_ATTR}] .active-doc`)];
   const blocks = [...document.querySelectorAll<HTMLElement>("[data-scenario-revision]")];
   const incoming = page && location.hash.startsWith("#state=") ? readScenario(page.path, location.hash) : null;
-  const unique = (id: string) => blocks.filter(b => b.dataset.scenarioRevision === id).length === 1;
-  const share = page && revision && unique(revision) && docs.length === 1 ? { ...page, revision } : undefined;
-  let invalid = page && location.hash.startsWith("#state=") && blocks[0] === element && (!incoming || !unique(incoming.revision));
+  // v2 never falls back to a revision, DOM position, or an input-name similarity match.
+  // Older links have no authored ID. Require their exact revision to remain unique.
+  const unique = (id: string, named: boolean) =>
+    blocks.filter(b => (named ? b.dataset.scenarioId : b.dataset.scenarioRevision) === id).length === 1;
+  const share = page && revision && docs.length === 1 && unique(scenario ?? revision, !!scenario)
+    ? { ...page, revision, scenario } : undefined;
+  const target = incoming?.target?.scenario;
+  const known = incoming && unique(target ?? incoming.revision, !!target);
+  let invalid = page && location.hash.startsWith("#state=") && blocks[0] === element && !known;
   const cleanups = docs.map((doc) => {
-    if (share && incoming && incoming.revision === revision) {
-      const cleanup = temporary(doc, incoming.values, share);
-      if (cleanup) return cleanup;
-      invalid = true;
-    }
     const index = all.indexOf(doc);
     const key = inputsKey(window.location.pathname, index);
     const legacyKey = legacyPath ? inputsKey(legacyPath, index) : undefined;
+    if (incoming && known && (target ? target === scenario : incoming.revision === revision)) {
+      const cleanup = share && temporary(doc, incoming, share, key, legacyKey === key ? undefined : legacyKey);
+      if (cleanup) return cleanup;
+      invalid = true;
+    }
     return remember(doc, key, legacyKey === key ? undefined : legacyKey, share);
   });
   if (invalid) {
@@ -267,8 +294,8 @@ function activate(element: HTMLElement, legacyPath?: string, page?: SharePage, r
 }
 
 /** Only a server-selected public article can enable sharing. */
-export function ActiveDocumentClient({ html, className = "active-document", persist = false, revision }: {
-  html: string; className?: string; persist?: boolean; revision?: string;
+export function ActiveDocumentClient({ html, className = "active-document", persist = false, revision, scenario }: {
+  html: string; className?: string; persist?: boolean; revision?: string; scenario?: string;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const legacyPath = useContext(LegacyInputsPath);
@@ -281,7 +308,7 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
     function restart(host: HTMLElement) {
       cleanups.forEach(done => done());
       host.innerHTML = html;
-      cleanups = persist ? activate(host, legacyPath, enabled, revision)
+      cleanups = persist ? activate(host, legacyPath, enabled, revision, scenario)
         : [...host.querySelectorAll<HTMLElement>(".active-doc")].map(doc => {
           const live = mount(doc, { locale: "en-US" });
           return () => live.destroy();
@@ -299,7 +326,7 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
       cleanups.forEach(done => done());
       element.innerHTML = html;
     };
-  }, [html, persist, legacyPath, enabled, revision]);
+  }, [html, persist, legacyPath, enabled, revision, scenario]);
   return <div className={className} ref={root} {...(persist ? { [PERSIST_ATTR]: "" } : {})}
-    data-scenario-revision={enabled ? revision : undefined} dangerouslySetInnerHTML={{ __html: html }} />;
+    data-scenario-revision={enabled ? revision : undefined} data-scenario-id={enabled ? scenario : undefined} dangerouslySetInnerHTML={{ __html: html }} />;
 }
