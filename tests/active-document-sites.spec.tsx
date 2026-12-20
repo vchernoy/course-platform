@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readActiveDocument, readSiteActiveDocument } from "../lib/active-document";
+import { serializeSiteMdxPreviewHtml } from "../lib/mdx-site-preview-serialize";
 import { compileSitePageMdx } from "../lib/mdx-site-compile";
 
 const write = (file: string, value: string) => {
@@ -38,6 +39,46 @@ describe("ActiveMD on site pages", () => {
       expect(html).toContain(">6</output>");
       expect(html).toContain("example = 123"); // ordinary calc examples stay inert code
       expect(html).toContain(preview ? "Interactive document preview" : "Interactive document");
+    }
+  });
+
+  it("uses the site's current dataset in public, signed-out and admin renders", async () => {
+    const project = siteProject();
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+    try {
+      const site = path.join(project, "remote/content/sites/blog");
+      const file = path.join(site, "public-data/market.json");
+      const active = "```calc\ninput n = 3\ntotal = n * market.prices[0]\n```\n\n:value[total]";
+      write(path.join(site, "assets/stock.md"), active);
+      const fence = '````active-md data="market"\n' + active + '\n````';
+      const asset = '<ActiveDocument source="../assets/stock.md" data="market" />';
+      for (const price of [11, 12]) {
+        write(file, JSON.stringify({ prices: [price] }));
+        for (const source of [fence, asset]) {
+          const params = { siteSlug: "blog", source };
+          for (const signedOut of [true, false]) {
+            const html = renderToStaticMarkup(await compileSitePageMdx({ ...params, signedOut }));
+            expect(html).toContain(`>${price * 3}</output>`);
+            expect(html).toContain("data-active-calc");
+          }
+          const preview = await serializeSiteMdxPreviewHtml(params);
+          expect(preview.ok && preview.html).toContain(`>${price * 3}</output>`);
+        }
+      }
+      for (const source of [
+        fence.replace("market", "absent"),
+        fence.replace('data="market"', 'data="../market"'),
+        fence.replace('data="market"', 'data="market" data="market"'),
+        asset.replace('data="market"', 'data="market" data="market"'),
+        '<ActiveDocumentInline content="hello" data="market" />',
+      ]) {
+        const html = renderToStaticMarkup(await compileSitePageMdx({ siteSlug: "blog", source }));
+        expect(html).toContain('data-content-error="ActiveDocument"');
+        expect(html).not.toContain("data-active-calc");
+      }
+    } finally {
+      cwd.mockRestore();
+      fs.rmSync(project, { recursive: true, force: true });
     }
   });
 

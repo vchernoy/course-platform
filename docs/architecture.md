@@ -193,6 +193,10 @@ generated module text share the 128 KiB input budget. The render cache key
 includes the exact generated blocks, so data-only changes invalidate the
 rendered result. Invalid input fails closed. The existing 4 MiB HTML cap applies.
 
-This is a server API only. File selection, author-facing syntax, site-level
-permissions and page cache invalidation are separate rollout steps. Existing
-fences and file-based documents still use `renderActiveSource`.
+The [site authoring syntax](mdx-authoring.md#shared-public-datasets-on-site-pages)
+selects one JSON record in the current site's public-data directory. The site
+compiler, admin preview and content check use the same resolver. The build
+already traces local and external content. Source updates use the usual
+redeployment path. On self-hosted servers, after a disk update the anonymous
+page cache may still serve the prior render until revalidation (600 seconds
+plus a subsequent request). Ordinary documents still use `renderActiveSource`.
