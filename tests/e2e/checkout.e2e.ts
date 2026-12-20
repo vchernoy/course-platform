@@ -1,24 +1,12 @@
-/**
- * Vercel's protection bypass as a cookie on the preview only: one request with the secret in the
- * query sets it, so no header can follow a redirect to Clerk or Stripe.
- */
-test.beforeEach(async ({ page }) => {
-  const bypass = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
-  if (!bypass || !env.base) return;
-  const q = new URLSearchParams({ "x-vercel-protection-bypass": bypass, "x-vercel-set-bypass-cookie": "true" });
-  const res = await page.request.get(`${new URL(env.base).origin}/?${q}`, { maxRedirects: 0 });
-  expect(res.status(), "preview bypass").toBeLessThan(400);
-  // APIRequestContext shares the page's cookie store, so the bypass cookie is now set for the preview.
-});
-
 import { expect, test, type Page } from "@playwright/test";
 import Stripe from "stripe";
+import { checkoutBlocker, validatePreview } from "./checkout-policy";
 
 /**
  * #64: sign in as the QA account, pay for a test offering with Stripe's test card, check the class
  * opens, refund through the Stripe API and (when a records token is given) check both records land
  * in the users source. Sandbox only: the key must be a test key and the checkout a cs_test_ session.
- * See docs/e2e-stripe.md for the env it needs; without it the test is skipped.
+ * See docs/e2e-stripe.md for the env it needs; missing settings skip local runs and fail requested CI runs.
  */
 const env = {
   base: process.env.E2E_BASE_URL,
@@ -31,7 +19,10 @@ const env = {
 };
 const missing = (["base", "offering", "email", "password", "stripeKey"] as const).filter((k) => !env[k]);
 
-test.skip(missing.length > 0, `e2e checkout env not set (${missing.join(", ")})`);
+const required = process.env.E2E_REQUIRE_CHECKOUT === "true";
+const blocker = checkoutBlocker(required, missing);
+if (required) validatePreview(env.base);
+test.skip(Boolean(blocker), blocker ?? "");
 
 /** Never print the password, even in a failure message. */
 function masked(e: unknown): Error {
@@ -108,7 +99,11 @@ test("pay with the test card, get the class, refund", async ({ page }) => {
   }
 
   const pay = page.getByRole("button", { name: /^Pay & enroll/ });
-  test.skip(!(await pay.isVisible().catch(() => false)), "The QA account already has this class (a previous run's refund not deployed yet), or checkout is closed.");
+  if (!(await pay.isVisible())) {
+    const reason = "No payment button. Check whether enrollment is open and the previous QA refund has deployed.";
+    if (required) throw new Error(reason);
+    test.skip(true, reason);
+  }
 
   // The return URL carries the session id; the return route then redirects to /thanks.
   let session: string | undefined;
@@ -119,7 +114,7 @@ test("pay with the test card, get the class, refund", async ({ page }) => {
 
   const startedAt = Math.floor(Date.now() / 1000) - 60;
   await pay.click();
-  await page.waitForURL(/checkout\.stripe\.com/, { timeout: 60_000 });
+  await page.waitForURL((url) => url.origin === "https://checkout.stripe.com", { timeout: 60_000 });
   expect(page.url(), "the deployment must use Stripe sandbox keys").toContain("cs_test_");
   await payWithTestCard(page);
 
