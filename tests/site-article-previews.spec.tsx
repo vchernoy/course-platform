@@ -145,9 +145,13 @@ describe("site article previews", () => {
 });
 
 it("keeps the complete public index and anchor targets available before topic filtering hydrates", async () => {
-  const source = '# Index\n\n<ArticleTopics />\n\n## Налоги\n\n<ArticleRow page="post" />\n\n<ArticleRow page="members" />\n\n## Funds\n\n<ArticleRow page="plain" />';
+  const source = '# Index\n\n<ArticleTopics />\n\n## Налоги\n\n<ArticleRow page="post" steps="Start=1" keywords="ETF" />\n\n<ArticleRow page="members" steps="Private=2" keywords="secret" />\n\n## Funds\n\n<ArticleRow page="plain" />';
   const html = renderToStaticMarkup(await compileSitePageMdx({ siteSlug: "blog", source, language: "ru" }));
-  expect(html).toMatch(/<label hidden="">.*Тема.*<select.*<\/label>\s*<h2 id="налоги">/);
+  expect(html).toMatch(/<div hidden="">.*Тема.*<select.*Поиск по статьям.*<\/div>\s*<h2 id="налоги">/);
+  expect(html).toContain('data-progress-id="/s/blog/post"');
+  expect(html).toContain('data-steps="Start=1"');
+  expect(html).toContain('data-keywords="ETF"');
+  expect(html).not.toMatch(/Private|secret/);
   expect(html).toMatch(/<\/h2>\s*<a [^>]*data-site-article-row/);
   expect(html).toContain('id="funds"');
   expect(html.match(/data-site-article-row/g)).toHaveLength(2);

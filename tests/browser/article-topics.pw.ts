@@ -52,3 +52,60 @@ test("topic selection preserves rows, jump links and matching counts", async ({ 
   await select.selectOption("");
   await expect(rows).toHaveCount(3);
 });
+
+test("search stays local, combines with topics, and shares reading marks across paths and translations", async ({ page }) => {
+  const bundle = await build({
+    stdin: {
+      contents: `
+        import { createRoot } from "react-dom/client";
+        import { ArticleTopics } from "./components/mdx/ArticleTopics";
+        const ru = location.pathname.includes("/ru/");
+        createRoot(document.body).render(<article>
+          <ArticleTopics language={ru ? "ru" : "en"} />
+          <h2 id="savings">Savings</h2>
+          <a data-site-article-row="" href="/s/demo/start" aria-label="First" data-steps="Basics=1" data-progress-id="/s/demo/start">First</a>
+          <h2 id="taxes">Tax</h2>
+          <a data-site-article-row="" aria-label="Roth" href={ru ? "/s/demo/ru/roth" : "/s/demo/roth"}
+            data-progress-id="/s/demo/roth" data-steps="Tax=1|Basics=2" data-keywords="IRA пенсионный счёт">Roth</a>
+        </article>);
+      `,
+      resolveDir: process.cwd(), loader: "tsx",
+    }, jsx: "automatic", write: false, bundle: true,
+  });
+  await page.setViewportSize({ width: 320, height: 720 });
+  const requests: string[] = [];
+  await page.route("https://catalog.test/**", route => {
+    requests.push(route.request().url());
+    return route.fulfill({ contentType: "text/html", body: "<!doctype html><body></body>" });
+  });
+  async function open(prefix: string) {
+    await page.goto("https://catalog.test/s/demo/" + prefix + "articles");
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    await page.locator("summary").first().click();
+  }
+  await open("");
+  const rows = page.locator("[data-site-article-row]:visible");
+  const query = page.getByRole("searchbox");
+  await query.fill("СЧЕТ ira");
+  await expect(rows).toHaveText(["Roth"]);
+  await page.getByRole("combobox").selectOption("savings");
+  await expect(rows).toHaveCount(0);
+  await expect(page.locator("output")).toHaveText("No articles found");
+  await page.getByText("Clear filters").click();
+  await expect(rows).toHaveCount(2);
+  await expect(page.locator("details").first().locator("a")).toHaveText(["First", "Roth"]);
+  await page.getByRole("checkbox", { name: "Completed · Roth" }).check();
+  await expect(page.locator("summary")).toHaveText(["Basics 1 / 2", "Tax 1 / 1"]);
+  expect(requests).toEqual(["https://catalog.test/s/demo/articles"]);
+  expect(await page.evaluate(() => Object.keys(localStorage))).toEqual(["activepress:read:v1:/s/demo/roth"]);
+  await open("ru/");
+  await expect(page.getByRole("checkbox", { name: "Прочитано · Roth" })).toBeChecked();
+  await expect(page.locator("details").first().locator("a").last()).toHaveAttribute("href", "/s/demo/ru/roth");
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByText("Сбросить отметки").click();
+  await expect(page.locator("summary")).toHaveText(["Basics 0 / 2", "Tax 0 / 1"]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await page.evaluate(() => Object.defineProperty(window, "localStorage", { get() { throw new Error("storage blocked"); } }));
+  await page.getByRole("checkbox", { name: "Прочитано · Roth" }).check();
+  await expect(page.getByText(/Хранилище недоступно/)).toBeVisible();
+});
