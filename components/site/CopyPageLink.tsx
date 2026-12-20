@@ -17,6 +17,8 @@ export function CopyPageLink({ path, language }: { path: string; language: "en" 
     }
   }, [status]);
 
+  const label = ru ? "Копировать ссылку" : "Copy link";
+  const message = status === "copied" ? (ru ? "Скопировано" : "Copied") : "";
   async function copy() {
     try {
       await navigator.clipboard.writeText(window.location.origin + path);
@@ -27,12 +29,13 @@ export function CopyPageLink({ path, language }: { path: string; language: "en" 
   }
   return (
     <>
-      <button type="button" onClick={copy} className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-md px-2 text-blue-700 hover:underline">
+      <button type="button" aria-label={label} onClick={copy} className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-md px-2 text-blue-700 hover:underline">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
           <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.8 1.8M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.8-1.8"/>
         </svg>
-        <span role="status">{status === "copied" ? (ru ? "Скопировано" : "Copied") : (ru ? "Копировать ссылку" : "Copy link")}</span>
+        {message || label}
       </button>
+      <span role="status" className="sr-only">{message}</span>
       {status === "manual" && (
         <label className="w-full">
           {ru ? "Скопируйте ссылку вручную" : "Copy the link manually"}

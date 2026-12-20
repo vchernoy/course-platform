@@ -19,7 +19,7 @@ for (const denied of [false, true]) {
       await expect(field).toBeFocused();
     } else {
       await expect(page.locator("body")).toHaveAttribute("data-copied", clean);
-      await expect(page.getByText("Copied", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Copy link" })).toHaveText("Copied");
     }
   });
 }
