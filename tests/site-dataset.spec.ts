@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { isSiteDatasetName, renderSiteDataset } from "../lib/site-dataset";
+import { isSiteDatasetName, renderSiteBundle, renderSiteDataset } from "../lib/site-dataset";
 
 const source = "```calc\nvalue = market.prices[0] * 2\n```\n\n:value[value]";
 const data = '{"prices":[17]}';
@@ -105,5 +105,119 @@ describe("site-local public datasets", () => {
     }
     write(file, JSON.stringify({ prices: [17], rows: [{ a: '{"x":1}' }, { a: "}" }] }));
     expect(renderSiteDataset("blog", source, "market").ok).toBe(true);
+  });
+});
+
+describe("allowlisted public Calc bundles", () => {
+  const landing = "```calc\ninput n = 2\ntotal = tax.cost(n)\n```\n\n:value[total]";
+  const modules = [{ name: "prices", kind: "value" }, { name: "tax", kind: "calc" }];
+  const manifest = { sites: ["blog", "blog-ru"], modules };
+  const library = "import prices\nfn cost(n) n * prices.amount\nexport {cost}";
+  const render = (slug = "blog", source = landing) => renderSiteBundle(slug, source, "demo");
+  let root: string;
+  let dir: string;
+  const save = (file: string, text: string | Buffer) => write(path.join(dir, file), text);
+  beforeEach(() => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "site-bundle-")));
+    write(path.join(root, "config/sources.yaml"), "customers:\n  - id: a\n    sources:\n      - dir: first\n      - dir: second\n  - id: b\n    sources:\n      - dir: other\n");
+    for (const child of ["first", "second", "other"]) {
+      const slug = child === "first" ? "blog" : child;
+      write(path.join(root, child, "content/sites", slug, "site.yaml"), "title: Example\n");
+    }
+    write(path.join(root, "first/content/sites/blog-ru/site.yaml"), "title: Example\n");
+    dir = path.join(root, "first/content/public-modules/demo");
+    save("manifest.json", JSON.stringify(manifest));
+    save("prices.json", '{"amount":17}');
+    save("tax.calc", library);
+    vi.spyOn(process, "cwd").mockReturnValue(root);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("shares data and code in dependency order and refreshes both, including after a cache hit", () => {
+    const first = render();
+    expect(first).toMatchObject({ ok: true, html: expect.stringContaining(">34</output>") });
+    expect(render("blog-ru")).toBe(first);
+    save("prices.json", '{"amount":5}');
+    expect(render()).toMatchObject({ ok: true, html: expect.stringContaining(">10</output>") });
+    save("tax.calc", library.replace("n *", "n +"));
+    expect(render("blog-ru")).toMatchObject({ ok: true, html: expect.stringContaining(">7</output>") });
+    save("manifest.json", JSON.stringify({ ...manifest, sites: ["blog-ru"] }));
+    expect(render().ok).toBe(false);
+    expect(render("blog-ru").ok).toBe(true);
+    fs.unlinkSync(path.join(dir, "tax.calc"));
+    expect(render("blog-ru").ok).toBe(false);
+  });
+
+  it("never finds a bundle in another source, even with the same customer or a matching allowlist", () => {
+    save("manifest.json", JSON.stringify({ ...manifest, sites: ["blog", "second", "other"] }));
+    expect(render().ok).toBe(true);
+    for (const slug of ["second", "other", "blog-ru", "absent"]) expect(render(slug).ok).toBe(false);
+    write(path.join(root, "other/content/sites/blog/site.yaml"), "title: Duplicate\n");
+    expect(render().ok).toBe(false);
+  });
+
+  it("rejects a nested configured source that owns the bundle", () => {
+    write(path.join(root, "config/sources.yaml"), "customers:\n  - id: a\n    sources:\n      - dir: first\n  - id: b\n    sources:\n      - dir: first/content/public-modules\n");
+    expect(render().ok).toBe(false);
+  });
+
+  it("requires unique exact names, valid shapes, bounded lists and an explicit allowlist", () => {
+    for (const invalid of [
+      { sites: ["blog", "blog"] }, { sites: ["blog", "*"] }, { sites: [] },
+      { sites: ["blog", ...Array.from({ length: 64 }, (_, i) => "site-" + i)] },
+      { path: "tax.calc" }, { modules: [] }, { modules: [...modules, modules[0]] },
+      { modules: [{ ...modules[0], path: "tax.calc" }] }, { modules: [null] },
+      { modules: [{ name: "prices", kind: "url" }] }, { modules: [...modules].reverse() },
+      { modules: [{ name: "../prices", kind: "value" }] },
+    ]) {
+      save("manifest.json", JSON.stringify({ ...manifest, ...invalid }));
+      expect(render("blog", "hello").ok).toBe(false);
+    }
+    save("manifest.json", '{"sites":["blog"],"\\u0073ites":["blog"],"modules":' + JSON.stringify(modules) + '}');
+    expect(render().ok).toBe(false);
+    save("manifest.json", JSON.stringify(manifest));
+    for (const name of ["../demo", "other/demo", "Demo", "", "demo.json"]) {
+      expect(renderSiteBundle("blog", "hello", name).ok).toBe(false);
+    }
+  });
+
+  it("allows one data module or one standalone library, up to eight ordered modules", () => {
+    save("manifest.json", JSON.stringify({ ...manifest, modules: modules.slice(0, 1) }));
+    expect(render("blog", ":value[prices.amount]").ok).toBe(true);
+    save("manifest.json", JSON.stringify({ ...manifest, modules: modules.slice(1) }));
+    save("tax.calc", "fn cost(n) n * 5\nexport {cost}");
+    expect(render().ok).toBe(true);
+    const entries = Array.from({ length: 9 }, (_, i) => ({ name: "data" + i, kind: "value" }));
+    for (const entry of entries) save(entry.name + ".json", '{"amount":5}');
+    save("manifest.json", JSON.stringify({ ...manifest, modules: entries.slice(0, 8) }));
+    expect(render("blog", ":value[data7.amount]").ok).toBe(true);
+    save("manifest.json", JSON.stringify({ ...manifest, modules: entries }));
+    expect(render("blog", ":value[data7.amount]").ok).toBe(false);
+  });
+
+  it.each(["manifest.json", "tax.calc", "prices.json", ".", ".."])("rejects a symlink at %s", (file) => {
+    const target = path.join(dir, file);
+    const destination = path.join(root, "moved");
+    fs.renameSync(target, destination);
+    fs.symlinkSync(destination, target);
+    expect(render().ok).toBe(false);
+  });
+
+  it("counts raw bytes cumulatively and refuses bad data, invalid UTF-8 and invalid libraries", () => {
+    const bytes = 128 * 1024 - Buffer.byteLength(JSON.stringify(manifest)) - Buffer.byteLength(library);
+    save("prices.json", '{"amount":17}'.padEnd(bytes));
+    expect(render().ok).toBe(true);
+    save("prices.json", '{"amount":17}'.padEnd(bytes + 1));
+    expect(render().ok).toBe(false);
+    save("prices.json", '{"amount":17,"amount":17}');
+    expect(render().ok).toBe(false);
+    save("prices.json", '{"amount":17}');
+    for (const text of [Buffer.concat([Buffer.from(library + "\n//"), Buffer.from([0xff])]), "fn broken()", "export {missing}"]) {
+      save("tax.calc", text);
+      expect(render().ok).toBe(false);
+    }
   });
 });

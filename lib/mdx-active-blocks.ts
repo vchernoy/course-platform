@@ -2,19 +2,26 @@ import type { Root } from "mdast";
 import type { MdxJsxFlowElement, MdxJsxTextElement } from "mdast-util-mdx-jsx";
 import { visit } from "unist-util-visit";
 
-/** Undefined means ordinary rendering. Empty marks a malformed request and must fail closed. */
-export function activeDatasetName(meta: string | null | undefined): string | undefined {
+export type ActiveSelection = { kind: "data" | "shared"; name: string };
+// Undefined means an ordinary document. Null denotes a malformed request.
+export function activeSelection(meta: string | null | undefined): ActiveSelection | null | undefined {
   if (!meta?.trim()) return undefined;
-  return /^data="([a-z][a-z0-9_]{0,63})"$/.exec(meta.trim())?.[1] ?? "";
+  const match = /^(data|shared)="([a-z][a-z0-9_]{0,63})"$/.exec(meta.trim());
+  if (!match) return null;
+  return { kind: match[1] === "data" ? "data" : "shared", name: match[2]! };
 }
 
-export function activeJsxDatasetName(node: MdxJsxFlowElement | MdxJsxTextElement): string | undefined {
-  const attrs = node.attributes.filter((a) => a.type === "mdxJsxAttribute" && a.name === "data");
+function selects(name: string): name is ActiveSelection["kind"] {
+  return name === "data" || name === "shared";
+}
+
+export function activeJsxSelection(node: MdxJsxFlowElement | MdxJsxTextElement): ActiveSelection | null | undefined {
+  const attrs = node.attributes.filter((a) => a.type === "mdxJsxAttribute" && selects(a.name));
   if (!attrs.length) return undefined;
   const attr = attrs[0];
-  if (node.name !== "ActiveDocument" || attrs.length !== 1 || attr.type !== "mdxJsxAttribute" ||
-      typeof attr.value !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(attr.value)) return "";
-  return attr.value;
+  if (node.name !== "ActiveDocument" || attrs.length !== 1 || attr?.type !== "mdxJsxAttribute" ||
+      !selects(attr.name) || typeof attr.value !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(attr.value)) return null;
+  return { kind: attr.name, name: attr.value };
 }
 
 /** Explicit fenced islands avoid interpreting ActiveMD braces as MDX JavaScript. */
@@ -24,8 +31,8 @@ export function remarkActiveBlocks() {
     visit(tree, (node) => {
       if (node.type !== "mdxJsxFlowElement" && node.type !== "mdxJsxTextElement") return;
       if (node.name !== "ActiveDocument" && node.name !== "ActiveDocumentInline") return;
-      if (activeJsxDatasetName(node) !== "") return;
-      node.attributes = node.attributes.filter((a) => a.type !== "mdxJsxAttribute" || a.name !== "data");
+      if (activeJsxSelection(node) !== null) return;
+      node.attributes = node.attributes.filter((a) => a.type !== "mdxJsxAttribute" || !selects(a.name));
       node.attributes.push({ type: "mdxJsxAttribute", name: "data", value: "" });
     });
     visit(tree, "code", (node, index, parent) => {
@@ -37,8 +44,10 @@ export function remarkActiveBlocks() {
         children: [],
         position: node.position,
       };
-      const data = activeDatasetName(node.meta);
-      if (data !== undefined) replacement.attributes.push({ type: "mdxJsxAttribute", name: "data", value: data });
+      const selection = activeSelection(node.meta);
+      if (selection !== undefined) {
+        replacement.attributes.push({ type: "mdxJsxAttribute", name: selection?.kind ?? "data", value: selection?.name ?? "" });
+      }
       parent.children[index] = replacement;
     });
   };

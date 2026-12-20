@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { prepareModules, type PreparedModules } from "@vchernoy/calc";
+import { prepareModules, type ModuleEntry, type PreparedModules } from "@vchernoy/calc";
 import { renderActive, type RenderMessage } from "@vchernoy/remark-active";
 import { ACTIVE_DOCUMENT_MAX_BYTES } from "./active-document";
 
@@ -36,9 +36,14 @@ type Snapshot = Extract<PreparedModules, { ok: true }>;
  * No paths, source code or module options are accepted from the document.
  */
 export function renderActiveWithDataset(source: string, name: string, value: unknown): ActiveRenderResult {
-  const snapshot = prepareModules([{ kind: "value", name, value }]);
+  return renderActiveWithModules(source, [{ kind: "value", name, value }]);
+}
+
+/** All supplied data and library source go to the reader. Authorize before every call, even on cache hits. */
+export function renderActiveWithModules(source: string, entries: readonly ModuleEntry[]): ActiveRenderResult {
+  const snapshot = prepareModules(entries);
   if (!snapshot.ok) {
-    return { ok: false, error: "ActiveDocument received an invalid public dataset.", messages: [] };
+    return { ok: false, error: "ActiveDocument received invalid public data or Calc modules.", messages: [] };
   }
   return renderCached(source, snapshot);
 }
@@ -54,7 +59,7 @@ function renderCached(source: string, snapshot?: Snapshot): ActiveRenderResult {
   }
   const dataBytes = snapshot?.blocks.reduce((n, block) => n + Buffer.byteLength(block.text, "utf8"), 0) ?? 0;
   if (sourceBytes + dataBytes > ACTIVE_DOCUMENT_MAX_BYTES) {
-    return { ok: false, error: "ActiveDocument and its dataset must fit within 128 KiB.", messages: [] };
+    return { ok: false, error: "ActiveDocument and its modules must fit within 128 KiB.", messages: [] };
   }
   // Separate namespaces prevent plain Markdown from impersonating a serialized snapshot.
   const key = snapshot

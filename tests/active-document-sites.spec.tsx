@@ -142,3 +142,55 @@ describe("ActiveMD on site pages", () => {
     }
   });
 });
+
+describe("Calc libraries shared by language sites", () => {
+  it("uses one library for public pages and previews and checks permission before reusing HTML", async () => {
+    const project = siteProject();
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+    try {
+      const root = path.join(project, "remote/content");
+      const dir = path.join(root, "public-modules/quotes");
+      const allow = (sites: string[]) => write(path.join(dir, "manifest.json"), JSON.stringify({
+        sites, modules: [{ name: "rates", kind: "value" }, { name: "pricing", kind: "calc" }],
+      }));
+      const doc = "```calc\ninput n = 3\ntotal = pricing.cost(n)\n```\n\n:value[total]";
+      const fence = '````active-md shared="quotes"\n' + doc + '\n````';
+      const asset = '<ActiveDocument source="../assets/quote.md" shared="quotes" />';
+      for (const slug of ["blog", "second"]) {
+        write(path.join(root, "sites", slug, "site.yaml"), "title: Site\nvisibility: public\nnavigation: []\n");
+        write(path.join(root, "sites", slug, "assets/quote.md"), doc);
+      }
+      allow(["blog", "second"]);
+      write(path.join(dir, "rates.json"), '{"price":17}');
+      const library = (extra: number) =>
+        write(path.join(dir, "pricing.calc"), `import rates\nfn cost(n) rates.price * n + ${extra}\nexport {cost}`);
+      for (const extra of [0, 2]) {
+        library(extra);
+        for (const siteSlug of ["blog", "second"]) {
+          for (const source of [fence, asset]) {
+            const params = { siteSlug, source };
+            const html = renderToStaticMarkup(await compileSitePageMdx({ ...params, signedOut: true }));
+            const preview = await serializeSiteMdxPreviewHtml(params);
+            expect(html).toContain(`>${51 + extra}</output>`);
+            expect(preview.ok && preview.html).toContain(`>${51 + extra}</output>`);
+          }
+        }
+      }
+      allow(["blog"]);
+      for (const [siteSlug, source] of [
+        ["second", fence], ["second", asset],
+        ["blog", fence.replace("shared=", 'data="quotes" shared=')],
+        ["blog", asset.replace("shared=", 'data="quotes" shared=')],
+        ["blog", asset.replace("shared=", 'shared="quotes" shared=')],
+        ["blog", '<ActiveDocumentInline shared="quotes" content="Hi" />'],
+      ] as const) {
+        const html = renderToStaticMarkup(await compileSitePageMdx({ siteSlug, source }));
+        expect(html).toContain('data-content-error="ActiveDocument"');
+        expect(html).not.toContain("data-active-calc");
+      }
+    } finally {
+      cwd.mockRestore();
+      fs.rmSync(project, { recursive: true, force: true });
+    }
+  });
+});

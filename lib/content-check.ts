@@ -32,8 +32,8 @@ import type { PluggableList } from "unified";
 import { visit } from "unist-util-visit";
 import { readActiveDocument, readSiteActiveDocument } from "@/lib/active-document";
 import { renderActiveSource, type ActiveRenderResult } from "@/lib/active-render";
-import { activeDatasetName, activeJsxDatasetName } from "@/lib/mdx-active-blocks";
-import { renderSiteDataset } from "@/lib/site-dataset";
+import { type ActiveSelection, activeSelection, activeJsxSelection } from "@/lib/mdx-active-blocks";
+import { renderSiteBundle, renderSiteDataset } from "@/lib/site-dataset";
 import { loadOfferingAnnouncements } from "@/lib/announcements";
 import { maskEmails } from "@/lib/alerts"; // "[email]": content output carries no addresses
 import { contentRoots, listCollectionSlugs, siteDir, type ContentCollection } from "@/lib/content-roots";
@@ -154,15 +154,17 @@ function inspectPage(
   } catch {
     return; // the compile step reports the syntax error
   }
-  function checkDocument(source: string, data: string | undefined, at: string, startLine?: number) {
+  function checkDocument(source: string, data: ActiveSelection | null | undefined, at: string, startLine?: number) {
     if (data === undefined) {
       activeFindings(renderActiveSource(source), at, findings, startLine);
     } else if (!data) {
-      findings.push({ level: "error", message: `${at}: expected a single data="name" on a site calculator` });
+      findings.push({ level: "error", message: `${at}: expected a single data="name" or shared="name" on a site calculator` });
     } else if (!siteSlug) {
-      findings.push({ level: "error", message: `${at}: datasets are only available on site pages` });
+      findings.push({ level: "error", message: `${at}: datasets and libraries are only available on site pages` });
     } else {
-      activeFindings(renderSiteDataset(siteSlug, source, data), `${at} (dataset ${data})`, findings, startLine);
+      const shared = data.kind === "shared";
+      const render = shared ? renderSiteBundle : renderSiteDataset;
+      activeFindings(render(siteSlug, source, data.name), `${at} (${shared ? "shared" : "dataset"} ${data.name})`, findings, startLine);
     }
   }
   visit(tree, (node) => {
@@ -170,7 +172,7 @@ function inspectPage(
     if (node.type === "code") {
       if (node.lang === "active-md") {
         stats.calculators++;
-        checkDocument(node.value, activeDatasetName(node.meta), `active-md block at line ${line ?? "?"}`, line);
+        checkDocument(node.value, activeSelection(node.meta), `active-md block at line ${line ?? "?"}`, line);
       } else if (node.lang === "selftest" && !siteSlug) {
         stats.selfTests++;
         try {
@@ -180,7 +182,7 @@ function inspectPage(
         }
       }
     } else if (node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") {
-      if (node.name === "ActiveDocumentInline" && activeJsxDatasetName(node) !== undefined) {
+      if (node.name === "ActiveDocumentInline" && activeJsxSelection(node) !== undefined) {
         findings.push({ level: "error", message: `ActiveDocumentInline at line ${line ?? "?"}: use a fenced active-md block for datasets` });
       }
       if (node.name !== "ActiveDocument") return;
@@ -194,7 +196,7 @@ function inspectPage(
         findings.push({ level: "error", message: `${at}: could not load the file (${cleanMessage(e)})` });
         return;
       }
-      checkDocument(text, activeJsxDatasetName(node), at);
+      checkDocument(text, activeJsxSelection(node), at);
     }
   });
 }
