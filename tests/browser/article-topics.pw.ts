@@ -29,12 +29,24 @@ test("topic selection preserves rows, jump links and matching counts", async ({ 
   const rows = page.locator("[data-site-article-row]:visible");
   for (let i = 0; i < 2; i++) {
     await select.selectOption("market");
+    // Simulate delivery of the previous jump's queued event after a new selection.
+    await page.evaluate(() => window.dispatchEvent(new HashChangeEvent("hashchange")));
     await expect(rows).toHaveText(["Funds", "Stocks"]);
     await expect(page.locator("#налоги")).toBeHidden();
     await page.getByText("Jump").click();
     await expect(select).toHaveValue("");
     await expect(rows).toHaveText(["Tax", "Funds", "Stocks"]);
   }
+  // Follow the selected heading, then return to the earlier hidden heading.
+  await select.selectOption("market");
+  for (const id of ["market", "налоги"]) {
+    await page.evaluate(id => new Promise<void>(resolve => {
+      window.addEventListener("hashchange", () => resolve(), { once: true });
+      window.location.hash = id;
+    }), id);
+  }
+  await expect(select).toHaveValue("");
+  await expect(rows).toHaveCount(3);
   await select.selectOption("налоги");
   await expect(rows).toHaveText(["Tax"]);
   await select.selectOption("");

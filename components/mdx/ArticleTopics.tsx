@@ -36,7 +36,13 @@ export function ArticleTopics({ language }: { language: "en" | "ru" }) {
         for (const node of [heading, ...rows]) node.style.display = hide ? "none" : "";
       }
     }
-    const change = () => filter(select.value);
+    // A jump updates location synchronously but can deliver hashchange after the
+    // reader has already chosen another topic. A newer selection takes priority.
+    let selectedAt: string | undefined;
+    const change = () => {
+      selectedAt = window.location.href;
+      filter(select.value);
+    };
     function reveal(hash: string) {
       if (!select?.value || !hash) return;
       let id: string;
@@ -51,7 +57,11 @@ export function ArticleTopics({ language }: { language: "en" | "ru" }) {
       const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a[href^="#"]');
       if (link) reveal(link.hash);
     };
-    const hashChange = () => reveal(window.location.hash);
+    const hashChange = () => {
+      if (selectedAt === window.location.href) return;
+      selectedAt = undefined;
+      reveal(window.location.hash);
+    };
     select.addEventListener("change", change);
     container.addEventListener("click", click);
     window.addEventListener("hashchange", hashChange);
