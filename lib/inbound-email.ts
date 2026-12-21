@@ -321,31 +321,126 @@ function decodeEntities(s: string): string {
   });
 }
 
+/** The longest body (characters) of one email that is parsed; the rest is ignored. */
+export const MAX_BODY_CHARS = 64 * 1024;
+
+/** `s` cut to MAX_BODY_CHARS, not in the middle of a surrogate pair. */
+function capBody(s: string): string {
+  if (s.length <= MAX_BODY_CHARS) return s;
+  const code = s.charCodeAt(MAX_BODY_CHARS - 1);
+  return s.slice(0, code >= 0xd800 && code <= 0xdbff ? MAX_BODY_CHARS - 1 : MAX_BODY_CHARS);
+}
+
+/** `s` without its `<!-- … -->` comments (an unterminated one stays). One pass. */
+function stripComments(s: string): string {
+  let out = "";
+  let pos = 0;
+  for (;;) {
+    const start = s.indexOf("<!--", pos);
+    if (start < 0) break;
+    const end = s.indexOf("-->", start + 4);
+    if (end < 0) break; // No later comment can end either.
+    out += s.slice(pos, start);
+    pos = end + 3;
+  }
+  return out + s.slice(pos);
+}
+
+const RAW_TEXT_OPEN_RE = /<(head|style|script|title)(?![a-z0-9_])/gi;
+
+/** `s` without `<head>`, `<style>`, `<script>` and `<title>` elements, content included. One pass per tag name. */
+function stripRawTextElements(s: string): string {
+  const closers = new Map<string, { re: RegExp; none: boolean }>();
+  let out = "";
+  let copied = 0; // `s` is in `out` up to here.
+  let scan = 0;
+  let gt = -2; // The first ">" at or after the last place looked from; -1: none left.
+  for (;;) {
+    RAW_TEXT_OPEN_RE.lastIndex = scan;
+    const m = RAW_TEXT_OPEN_RE.exec(s);
+    if (!m) break;
+    const from = m.index + m[0].length;
+    if (gt !== -1 && gt < from) gt = s.indexOf(">", from);
+    if (gt < 0) break; // No tag can end any more.
+    const name = m[1]!.toLowerCase();
+    let closer = closers.get(name);
+    if (!closer) closers.set(name, (closer = { re: new RegExp(`<\\/${name}\\s*>`, "gi"), none: false }));
+    scan = from;
+    if (closer.none) continue;
+    closer.re.lastIndex = gt + 1;
+    const end = closer.re.exec(s);
+    if (!end) {
+      closer.none = true; // Nothing closes it from here on, nor any later one of this name.
+      continue;
+    }
+    out += s.slice(copied, m.index);
+    copied = scan = end.index + end[0].length;
+  }
+  return out + s.slice(copied);
+}
+
+const OUTLOOK_DIV_RE = /<div/gi;
+const OUTLOOK_ID_RE = /id=["']?(?:divRplyFwdMsg|appendonsend)/i;
+
+/** `s` up to Outlook's reply header block (a div with that id), everything from it on dropped. */
+function cutOutlookReply(s: string): string {
+  let pos = 0;
+  for (;;) {
+    OUTLOOK_DIV_RE.lastIndex = pos;
+    const m = OUTLOOK_DIV_RE.exec(s);
+    if (!m) return s;
+    const from = m.index + 4;
+    // The id must be inside this tag; a following `<div` before the same ">" has less of it to look in.
+    const gt = s.indexOf(">", from);
+    const end = gt < 0 ? s.length : gt;
+    if (OUTLOOK_ID_RE.test(s.slice(from, end))) return s.slice(0, m.index);
+    if (gt < 0) return s;
+    pos = gt + 1;
+  }
+}
+
+const TAG_RE = /<(\/?)([a-z][a-z0-9]*)(?![a-z0-9_])/iy;
+
 /**
  * A simple text version of an HTML email: blocks and `<br>` become line breaks, quoted parts
  * (`<blockquote>`, Gmail's `gmail_quote`, Outlook's divRplyFwdMsg and what follows it) are dropped,
  * other tags removed, entities decoded. A link keeps its destination: `<a href="URL">label</a>`
  * becomes `label (URL)` (only http(s) and mailto; just `URL` when the label is the address).
+ * Linear in the size of the HTML (it is cut to MAX_BODY_CHARS first).
  */
 export function htmlToText(html: string): string {
-  let s = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<(head|style|script|title)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "");
-  // Outlook's reply header block: everything from it on is the quoted email.
-  s = s.replace(/<div[^>]*id=["']?(?:divRplyFwdMsg|appendonsend)["']?[\s\S]*$/i, "");
+  const s = cutOutlookReply(stripRawTextElements(stripComments(capBody(html))));
   let out = "";
   let depth = 0;
-  const re = /<\/?([a-z][a-z0-9]*)\b[^>]*>|[^<]+|</gi;
-  let m: RegExpExecArray | null;
   const quoteStack: boolean[] = [];
   // Open links: their destination and where their label starts in `out`.
   const links: { href: string | null; start: number }[] = [];
-  while ((m = re.exec(s))) {
-    const tok = m[0];
-    const tag = m[1]?.toLowerCase();
+  let pos = 0;
+  let gt = -2; // The first ">" at or after the last place looked from; -1: none left.
+  while (pos < s.length) {
+    let tok: string;
+    let tag: string | undefined;
+    let closing = false;
+    if (s.charCodeAt(pos) !== 60 /* < */) {
+      const next = s.indexOf("<", pos);
+      tok = s.slice(pos, next < 0 ? s.length : next);
+    } else {
+      if (gt !== -1 && gt < pos + 1) gt = s.indexOf(">", pos + 1);
+      TAG_RE.lastIndex = pos;
+      const m = gt >= 0 ? TAG_RE.exec(s) : null;
+      if (m) {
+        tok = s.slice(pos, gt + 1);
+        tag = m[2]!.toLowerCase();
+        closing = m[1] === "/";
+      } else {
+        tok = "<";
+      }
+    }
+    pos += tok.length;
     if (!tag) {
       if (depth === 0) out += tok.replace(/\s+/g, " ");
       continue;
     }
-    const closing = tok.startsWith("</");
     if (tag === "blockquote") {
       depth = closing ? Math.max(0, depth - 1) : depth + 1;
       continue;
@@ -380,7 +475,7 @@ export function htmlToText(html: string): string {
   }
   return decodeEntities(out)
     .split("\n")
-    .map((l) => l.replace(/[ \t ]+/g, " ").trim())
+    .map((l) => l.replace(/[ \t ]+/g, " ").trim())
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -392,6 +487,12 @@ const ATTRIBUTION_RU_RE = /(?:написал|написала|написал\(а
 const SEPARATOR_RE = /^(?:-{2,}\s*(?:original message|forwarded message|исходное сообщение|пересылаемое сообщение)\s*-{2,}|_{10,}|begin forwarded message:)\s*$/i;
 const HEADER_LINE_RE = /^\*?(?:from|von|de|от|кому|to|sent|date|gesendet|envoyé|отправлено|дата|subject|betreff|objet|тема|cc)\s*:/i;
 const MOBILE_SIG_RE = /^(?:sent from my \w+.*|get outlook for \w+.*|sent from (?:mail|outlook|yahoo mail) for .*|отправлено с (?:iphone|моего .*))$/i;
+
+/** True when the first line from `from` on that has text starts with `>`. */
+function nextTextStartsQuoted(lines: string[], from: number): boolean {
+  for (let j = from; j < lines.length; j++) if (lines[j]!.trim()) return /^\s*>/.test(lines[j]!);
+  return false;
+}
 
 /**
  * Only the new part of a reply: cut at the quoted history ("On … wrote:", Apple Mail and Gmail
@@ -407,8 +508,7 @@ export function stripQuoted(text: string): string {
     const two = i + 1 < lines.length ? `${line} ${lines[i + 1]!.trim()}` : line;
     const isAttribution = (s: string) => ATTRIBUTION_RE.test(s) || (ATTRIBUTION_RU_RE.test(s) && /\d|@/.test(s));
     // Any language: "<date>, <name> <address>:" right before quoted lines (Gmail in Russian has no "wrote").
-    const nextText = lines.slice(i + 1).find((l) => l.trim());
-    const genericAttribution = /<[^<>@\s]+@[^<>\s]+>\s*:\s*$/.test(line) && /\d/.test(line) && nextText !== undefined && /^\s*>/.test(nextText);
+    const genericAttribution = /<[^<>@\s]+@[^<>\s]+>\s*:\s*$/.test(line) && /\d/.test(line) && nextTextStartsQuoted(lines, i + 1);
     if (
       genericAttribution ||
       line === "--" ||
@@ -438,8 +538,18 @@ export function stripQuoted(text: string): string {
     .trim();
 }
 
+function bodyText(email: { text?: unknown; html?: unknown }): string {
+  const text = typeof email.text === "string" ? capBody(email.text) : "";
+  return text.trim() ? text : typeof email.html === "string" ? htmlToText(email.html) : "";
+}
+
+/** The email's text as forwarded: the plain-text part, else the HTML made plain; at most MAX_BODY_CHARS of either is read. */
+export function fullBody(email: { text?: unknown; html?: unknown }): string {
+  return bodyText(email).replace(/\r\n?/g, "\n").trim();
+}
+
 /** The reply's text: the plain-text part, else the HTML made plain; then without quotes. */
 export function replyBody(email: { text?: unknown; html?: unknown }): { full: string; reply: string } {
-  const full = typeof email.text === "string" && email.text.trim() ? email.text : typeof email.html === "string" ? htmlToText(email.html) : "";
+  const full = bodyText(email);
   return { full: full.replace(/\r\n?/g, "\n").trim(), reply: stripQuoted(full) };
 }

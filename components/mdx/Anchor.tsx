@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { allowedClassNames } from "@/lib/mdx-class-allowlist";
 import { isSafeManualAnchorId } from "@/lib/mdx-internal-links";
 import { warnInvalidManualAnchorId } from "@/lib/mdx-manual-anchor-warn";
 
@@ -8,7 +9,8 @@ type Props = {
   className?: string;
 };
 
-export function Anchor({ id, children, className = "" }: Props) {
+export function Anchor({ id, children, className: requested }: Props) {
+  const className = allowedClassNames(requested);
   const valid = typeof id === "string" && isSafeManualAnchorId(id);
 
   if (!valid) {

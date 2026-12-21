@@ -22,6 +22,7 @@ import { welcomeCreditEnrollment } from "@/lib/credit-welcome";
 import { recordZoomPayment } from "@/lib/zoom-join";
 import { loadReferralSettings, referralDiscountRule, referrerForPurchase, syncReferralProfile } from "@/lib/referral-profile";
 import { codesWorked, mayTryCodes } from "@/lib/code-throttle";
+import { checkoutThrottle, releaseCheckoutSlot } from "@/lib/checkout-throttle";
 
 /**
  * "Pay & enroll" (a form POST from /p/<slug>): creates a Stripe Checkout Session for the signed-in
@@ -121,15 +122,23 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   // A credit covers the whole price: no payment, the credit's redemption is the enrollment.
   if (quote && quote.totalMinor === 0) return enrollWithCredit(request, { customer, offeringSlug, offering, userId, email, quote, newsOptIn });
 
+  // At most a few Checkout Sessions per user in a short while (lib/checkout-throttle.ts); a try that
+  // doesn't end in a session gives its slot back, so pressing "Pay" again after a failure works.
+  const slot = await checkoutThrottle(userId);
+  if (slot.result !== "ok") return failed(slot.result === "limit" ? "rate-limit" : "unavailable");
+  const giveBackSlot = async (reason: string) => {
+    await releaseCheckoutSlot(slot.slot);
+    return failed(reason);
+  };
   try {
     const session = await stripe.checkout.sessions.create(
       buildCheckoutSessionParams({ offeringSlug, offering, customer, userId, email, origin, quote, referredBy, newsOptIn })
     );
-    if (!session.url) return failed("unavailable");
+    if (!session.url) return giveBackSlot("unavailable");
     return NextResponse.redirect(session.url, 303);
   } catch (e) {
     console.error(`[checkout] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
-    return failed("unavailable");
+    return giveBackSlot("unavailable");
   }
 }
 

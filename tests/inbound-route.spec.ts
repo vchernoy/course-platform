@@ -390,6 +390,15 @@ describe("a student's reply to the notification", () => {
     expect((await post(webhook(email({ authentication: null })))).result).toMatch(/^forwarded: unverified/);
   });
 
+  it("an unverified html-only email is forwarded as text, also when its body is large", async () => {
+    const html = `<p>Hello <b>team</b></p>${"<!--".repeat(40_000)}`;
+    const started = Date.now();
+    const r = await post(webhook(email({ text: null, html, authentication: { spf: "pass", dkim: "fail", dmarc: "fail" } })));
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(r.result).toMatch(/^forwarded: unverified/);
+    expect(forwarded().text).toContain("Hello team");
+  });
+
   it("auto-replies, our own domain, and emails to no thread of ours are dropped without a forward", async () => {
     expect((await post(webhook(email({ headers: { "auto-submitted": "auto-replied" } })))).result).toBe("dropped: auto (auto-submitted)");
     expect((await post(webhook(email({ subject: "Out of office: back Monday" })))).result).toBe("dropped: auto (subject)");

@@ -3,7 +3,7 @@ import { bunnyTokenTtlSeconds, isValidBunnyLibraryId, isValidBunnyVideoId } from
 import { customerBunnyEmbed } from "@/lib/bunny-scope";
 import { logDevWarning, logProdDiagnostic } from "@/lib/logger";
 import { customerOfOffering } from "@/lib/content-roots";
-import { YOUTUBE_ID_RE } from "@/lib/offering-videos";
+import { CLOUDFLARE_ID_RE, VIMEO_HASH_RE, VIMEO_ID_RE, YOUTUBE_ID_RE } from "@/lib/offering-videos";
 import { isLimitedVideo, recordingClosedMessage } from "@/lib/recordings";
 import { RenewingBunnyPlayer } from "@/components/mdx/RenewingBunnyPlayer";
 
@@ -109,18 +109,27 @@ function renderVideo(props: VideoPlayerProps, scope: SigningScope, assetId?: str
     }
     iframeSrc = `https://www.youtube-nocookie.com/embed/${id}`;
   } else if (props.provider === "vimeo") {
-    const q = props.privacyHash ? `?h=${encodeURIComponent(props.privacyHash)}` : "";
-    iframeSrc = `https://player.vimeo.com/video/${props.videoId}${q}`;
+    const id = String(props.videoId ?? "").trim();
+    const hash = props.privacyHash === undefined || props.privacyHash === "" ? "" : String(props.privacyHash).trim();
+    if (!VIMEO_ID_RE.test(id) || (hash && !VIMEO_HASH_RE.test(hash))) {
+      return (
+        <div data-content-error="VideoPlayer" className="my-8 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          Vimeo video needs the numeric <code className="font-mono">videoId</code> (and, for an unlisted video, the
+          letters-and-digits <code className="font-mono">privacyHash</code>).
+        </div>
+      );
+    }
+    iframeSrc = `https://player.vimeo.com/video/${id}${hash ? `?h=${hash}` : ""}`;
   } else if (props.provider === "cloudflare") {
-    const id = props.playbackId.trim();
-    if (!id) {
+    const id = String(props.playbackId ?? "").trim();
+    if (!CLOUDFLARE_ID_RE.test(id)) {
       return (
         <figure className="my-8">
           {props.title ? (
             <figcaption className="mb-2 text-sm font-medium text-zinc-800">{props.title}</figcaption>
           ) : null}
           <div data-content-error="VideoPlayer" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-            Cloudflare Stream needs a non-empty <code className="font-mono">playbackId</code>. Set it in
+            Cloudflare Stream needs the 32-character <code className="font-mono">playbackId</code>. Set it in
             MDX (<code className="font-mono">VideoPlayer</code> direct mode) or under{" "}
             <code className="font-mono">videos.yaml</code> for that asset id.
           </div>

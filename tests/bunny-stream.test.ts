@@ -101,8 +101,8 @@ describe("VideoPlayer with provider bunny", () => {
   it("keeps vimeo and cloudflare working", () => {
     const vimeo = renderToStaticMarkup(createElement(VideoPlayer, { provider: "vimeo", videoId: "76979871" }));
     assert.ok(vimeo.includes("https://player.vimeo.com/video/76979871"));
-    const cf = renderToStaticMarkup(createElement(VideoPlayer, { provider: "cloudflare", playbackId: "abc" }));
-    assert.ok(cf.includes("https://iframe.videodelivery.net/abc"));
+    const cf = renderToStaticMarkup(createElement(VideoPlayer, { provider: "cloudflare", playbackId: "0123456789abcdef0123456789abcdef" }));
+    assert.ok(cf.includes("https://iframe.videodelivery.net/0123456789abcdef0123456789abcdef"));
   });
 });
 
