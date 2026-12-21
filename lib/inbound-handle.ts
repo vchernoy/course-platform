@@ -31,6 +31,7 @@ import { recordEmailUsage } from "@/lib/email-budget";
 import { contactMessageInSource, enrollmentsWritable, questionInSource } from "@/lib/enrollment-writer";
 import {
   autoReplyReason,
+  fullBody,
   isPlatformSender,
   normalizeHeaders,
   parseAddress,
@@ -403,11 +404,12 @@ async function processEmail(id: string, deps: HandleDeps, env: Env, mark: (h: Ha
   if (isPlatformSender(from, config.domain, env)) return { status: 200, result: "dropped: own sender" };
   if (!ref) return { status: 200, result: "dropped: no thread" };
 
-  const { full, reply } = replyBody(email);
+  // The text is read only when needed: an email forwarded as unverified is not split into reply and quote.
+  let full: string | undefined;
   const forward = async (reason: ForwardReason): Promise<InboundOutcome> => {
     const day = new Date().toISOString().slice(0, 10);
     if (!(await mayForward(deps.store, ref.customer, day))) return { status: 200, result: `dropped: ${reason}, forward limit` };
-    const mail = composeForward({ from, subject: email.subject }, full, reason);
+    const mail = composeForward({ from, subject: email.subject }, (full ??= fullBody(email)), reason);
     const sent = await sendQuestionEmail(ref.customer, { ...mail, to: [fallbackRecipient(ref.customer, env)], replyTo: from }, { env, fetch: deps.fetch, priority: "normal", idempotencyKey: `inbound-forward:${id}` });
     if (sent === "skipped-budget") {
       // Over today's email budget: Resend retries the event later; this try isn't counted.
@@ -427,6 +429,9 @@ async function processEmail(id: string, deps: HandleDeps, env: Env, mark: (h: Ha
   if (!auth || (auth.dkim !== "pass" && auth.dmarc !== "pass")) return forward("unverified");
   if (!enrollmentsWritable(ref.customer)) return forward("unavailable");
 
+  const body = replyBody(email);
+  full = body.full;
+  const { reply } = body;
   const attachments = (email.attachments ?? []).filter((a) => a?.content_disposition !== "inline").length;
   const raw = attachments && reply ? `${reply}\n\n${ATTACHMENTS_NOTE}` : reply;
   const after: AfterWrite = { onRecorded: (r) => mark({ what: "recorded", reply: r }), ...(existing ? { existing } : {}) };
