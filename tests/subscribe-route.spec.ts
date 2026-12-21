@@ -1,6 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({ email: undefined as string | undefined, kit: "ok" as string, throws: false, calls: [] as unknown[], copies: [] as unknown[] }));
+const redis = vi.hoisted(() => {
+  const counts = new Map<string, number>();
+  return {
+    counts,
+    store: {
+      incr: async (k: string) => counts.set(k, (counts.get(k) ?? 0) + 1).get(k)!,
+      decr: async (k: string) => counts.set(k, (counts.get(k) ?? 0) - 1).get(k)!,
+      expire: async () => 1,
+    },
+  };
+});
+
+// Limits are covered in subscribe-limits.spec.ts; here a counting store stands in for Redis.
+vi.mock("@/lib/contact-throttle", async (orig) => ({
+  ...(await orig<typeof import("@/lib/contact-throttle")>()),
+  contactHashSecret: () => "test-secret",
+  throttleStore: () => redis.store,
+}));
 
 vi.mock("@/lib/authz", () => ({ getCurrentUserEmail: async () => state.email }));
 vi.mock("@/lib/content-roots", () => ({
@@ -35,6 +53,7 @@ const loc = (r: Response) => r.headers.get("location")?.replace("https://site.te
 
 beforeEach(() => {
   Object.assign(state, { email: undefined, kit: "ok", throws: false, calls: [], copies: [] });
+  redis.counts.clear();
 });
 
 describe("POST /api/subscribe", () => {
@@ -68,9 +87,11 @@ describe("POST /api/subscribe", () => {
     expect(state.calls).toHaveLength(0);
   });
 
-  it("tells someone who unsubscribed earlier that they can't be re-added from here", async () => {
+  // Changed with the limits: an anonymous visitor gets "ok" for such an address too (see subscribe-limits.spec.ts).
+  it("tells the signed-in owner of an address that unsubscribed earlier that it can't be re-added from here", async () => {
     state.kit = "not-active";
-    expect(loc(await POST(req({ email: "a@x.com", offering: "course", return: "/p/course" })))).toBe("/p/course?subscribed=inactive");
+    state.email = "me@verified.com";
+    expect(loc(await POST(req({ offering: "course", return: "/p/course" })))).toBe("/p/course?subscribed=inactive");
     expect(state.copies).toHaveLength(0);
   });
 

@@ -8,7 +8,8 @@
  * DISTINCT_CODES_PER_HOUR codes: parallel requests can't all slip under the limit, and trying the
  * same code again (a reload, an old link) doesn't count again. Codes that worked are taken back out,
  * so only codes that didn't work use the allowance. Upstash Redis (lib/redis-env.ts); without
- * Redis, or when it fails, codes are checked as before.
+ * Redis configured, codes are checked as before; when Redis is configured but fails, codes are not
+ * checked (the limit can't be counted), the same as when the limit is reached.
  */
 import type { Redis } from "@upstash/redis";
 import { redisFromEnv } from "@/lib/redis-env";
@@ -38,7 +39,7 @@ export async function mayTryCodes(userId: string, codes: readonly string[], stor
     const n = Number(await store.eval(ADD, [keyOf(userId)], [String(WINDOW_SECONDS), ...codes.map((c) => c.toUpperCase())]));
     return !(n > DISTINCT_CODES_PER_HOUR);
   } catch {
-    return true;
+    return false;
   }
 }
 

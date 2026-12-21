@@ -81,7 +81,7 @@ export function contactThrottleSlots(who: ContactThrottleWho, atIso: string, sec
   ];
 }
 
-async function giveBack(store: ThrottleStore, keys: readonly string[]): Promise<void> {
+export async function giveBack(store: ThrottleStore, keys: readonly string[]): Promise<void> {
   for (const k of keys) {
     try {
       // A DECR on a key that expired meanwhile would go negative: undo it.
@@ -92,10 +92,13 @@ async function giveBack(store: ThrottleStore, keys: readonly string[]): Promise<
   }
 }
 
-/** "ok" (a slot of each limit taken), "limit" (nothing taken), or "error" (Redis failed; nothing taken). */
-export async function contactThrottle(who: ContactThrottleWho, atIso: string, store: ThrottleStore, secret: string): Promise<"ok" | "limit" | "error"> {
+/**
+ * Takes one slot of each counter in order: "ok" (all taken), "limit" (one is full; nothing stays
+ * taken) or "error" (the store failed; nothing stays taken). `label` names the caller in the log.
+ */
+export async function takeThrottleSlots(slots: readonly { key: string; limit: number }[], store: ThrottleStore, label: string): Promise<"ok" | "limit" | "error"> {
   const taken: string[] = [];
-  for (const { key, limit } of contactThrottleSlots(who, atIso, secret)) {
+  for (const { key, limit } of slots) {
     let count: number;
     try {
       count = await store.incr(key);
@@ -103,7 +106,7 @@ export async function contactThrottle(who: ContactThrottleWho, atIso: string, st
       // Every time, not only after the first INCR: a lost EXPIRE must not keep the key forever.
       await store.expire(key, TTL);
     } catch (e) {
-      console.error(`[contact] throttle unavailable: ${e instanceof Error ? e.message : "error"}`);
+      console.error(`[${label}] throttle unavailable: ${e instanceof Error ? e.message : "error"}`);
       await giveBack(store, taken);
       return "error";
     }
@@ -113,6 +116,11 @@ export async function contactThrottle(who: ContactThrottleWho, atIso: string, st
     }
   }
   return "ok";
+}
+
+/** "ok" (a slot of each limit taken), "limit" (nothing taken), or "error" (Redis failed; nothing taken). */
+export async function contactThrottle(who: ContactThrottleWho, atIso: string, store: ThrottleStore, secret: string): Promise<"ok" | "limit" | "error"> {
+  return takeThrottleSlots(contactThrottleSlots(who, atIso, secret), store, "contact");
 }
 
 /** Gives back the slots contactThrottle took, when the message was not recorded. */

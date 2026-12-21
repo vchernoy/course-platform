@@ -57,7 +57,7 @@ describe("discount code tries per user (lib/code-throttle.ts)", () => {
     assert.equal(await mayTryCodes("user_a", codes(DISTINCT_CODES_PER_HOUR + 1), store), false);
   });
 
-  it("allows codes without Redis, without codes, or when Redis fails", async () => {
+  it("allows codes without Redis or without codes; refuses them when Redis is configured but fails", async () => {
     assert.equal(await mayTryCodes("user_a", ["X"], null), true);
     const { store, sets } = fakeStore();
     assert.equal(await mayTryCodes("user_a", [], store), true);
@@ -70,7 +70,8 @@ describe("discount code tries per user (lib/code-throttle.ts)", () => {
         throw new Error("down");
       },
     } as unknown as CodeThrottleStore;
-    assert.equal(await mayTryCodes("user_a", ["X"], failing), true);
+    assert.equal(await mayTryCodes("user_a", ["X"], failing), false);
+    assert.equal(await mayTryCodes("user_a", [], failing), true);
     await codesWorked("user_a", ["X"], failing);
     await codesWorked("user_a", ["X"], null);
   });
