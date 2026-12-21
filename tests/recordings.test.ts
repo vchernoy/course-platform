@@ -16,10 +16,38 @@ describe("time-limited recordings (#37)", () => {
     assert.deepEqual(course({ recordings: "4 months" }).access, { recordings: { count: 4, unit: "month" } });
     assert.equal(course({ recordings: "90 days", from: "joined" }).access?.from, "joined");
     assert.throws(() => course({ recordings: "soon" }), /access.recordings/);
-    assert.throws(() => course({ recordings: "4 months", from: "start" }), /access.from/);
+    assert.throws(() => course({ recordings: "4 months", from: "unknown" }), /access.from/);
     assert.throws(() => course({ from: "end" }), /needs access.recordings/);
     assert.throws(() => validateOfferingContent({ ...base, endDate: undefined, access: { recordings: "4 months" } }), /needs endDate/);
     assert.doesNotThrow(() => validateOfferingContent({ ...base, endDate: undefined, access: { recordings: "4 months", from: "joined" } }));
+  });
+
+  it("requires a valid start date for the start rule except on an unscheduled waitlist", () => {
+    const access = { recordings: "4 months", from: "start" };
+    const pending = validateOfferingContent({ ...base, access, enrollment: { status: "waitlist" } });
+    assert.deepEqual(viewerRecordings("student@example.com", pending, { students: [] }, "spring", {
+      canEdit: false, today: "2027-01-01",
+    }), { until: null, open: false });
+    assert.throws(() => validateOfferingContent({ ...base, access, enrollment: { status: "open", amount: 480 } }), /needs startDate/);
+    assert.throws(() => validateOfferingContent({
+      ...base, startDate: "2027-02-30", access, enrollment: { status: "waitlist" },
+    }), /needs startDate/);
+  });
+
+  it("counts four calendar months from the start for early, late and just-paid students", () => {
+    const c = validateOfferingContent({
+      ...base, startDate: "2027-01-31", endDate: undefined, access: { recordings: "4 months", from: "start" },
+    });
+    for (const joined of ["2026-12-20", "2027-03-20"]) {
+      assert.equal(recordingsUntil(c, [{ joined }], null), "2027-05-31");
+    }
+    const students = { students: [] };
+    assert.deepEqual(viewerRecordings("new@example.com", c, students, "spring", {
+      canEdit: false, today: "2027-05-31", justPaid: true,
+    }), { until: "2027-05-31", open: true });
+    assert.deepEqual(viewerRecordings("new@example.com", c, students, "spring", {
+      canEdit: false, today: "2027-06-01", justPaid: true,
+    }), { until: "2027-05-31", open: false });
   });
 
   it("the issue's example: early and late joiners, a manual date", () => {

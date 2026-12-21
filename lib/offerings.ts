@@ -58,8 +58,8 @@ export type OfferingEnrollment = {
   /** Extra line under the button, e.g. "Includes recordings for 3 months". */
   note?: string;
 };
-export type RecordingsFrom = "end" | "joined" | "later-of-end-or-joined";
-const RECORDINGS_FROM = new Set<RecordingsFrom>(["end", "joined", "later-of-end-or-joined"]);
+export type RecordingsFrom = "start" | "end" | "joined" | "later-of-end-or-joined";
+const RECORDINGS_FROM = new Set<RecordingsFrom>(["start", "end", "joined", "later-of-end-or-joined"]);
 
 export type OfferingVisibility = "private" | "public" | "unlisted";
 
@@ -454,12 +454,17 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
     }
     if (a.from !== undefined) {
       if (typeof a.from !== "string" || !RECORDINGS_FROM.has(a.from.trim() as RecordingsFrom)) {
-        throw new Error(prefix("access.from must be end, joined or later-of-end-or-joined"));
+        throw new Error(prefix("access.from must be start, end, joined or later-of-end-or-joined"));
       }
       if (!access.recordings) throw new Error(prefix("access.from needs access.recordings (how long recordings stay open)"));
       access.from = a.from.trim() as RecordingsFrom;
     }
-    if (access.recordings && (access.from ?? "later-of-end-or-joined") !== "joined" && !(out.endDate && isIsoCalendarDate(out.endDate))) {
+    if (access.from === "start") {
+      const awaitingSchedule = !out.startDate && out.enrollment?.status === "waitlist";
+      if (!awaitingSchedule && (!out.startDate || !isIsoCalendarDate(out.startDate))) {
+        throw new Error(prefix("access.recordings counted from the course's start needs startDate as YYYY-MM-DD"));
+      }
+    } else if (access.recordings && access.from !== "joined" && !(out.endDate && isIsoCalendarDate(out.endDate))) {
       throw new Error(prefix(`access.recordings counted from the course's end needs endDate as YYYY-MM-DD (or access.from: joined)`));
     }
     if (Object.keys(access).length) out.access = access;
