@@ -6,7 +6,7 @@ import { writeEnrollmentRecord, writeRefundRecord } from "@/lib/enrollment-write
 import { kitSubscribe, kitTags } from "@/lib/kit";
 import { loadOffering } from "@/lib/offerings";
 import { loadWelcomeIntro, sendWelcomeEmail } from "@/lib/welcome-email";
-import { stripeClient, stripeWebhookSecret } from "@/lib/stripe";
+import { eventMatchesKeyMode, stripeClient, stripeWebhookSecret } from "@/lib/stripe";
 import { recordZoomPayment, zoomAfterRefund } from "@/lib/zoom-join";
 
 export const runtime = "nodejs";
@@ -31,6 +31,12 @@ export async function POST(request: Request) {
     event = stripe.webhooks.constructEvent(payload, signature, secret);
   } catch {
     return new Response("Bad signature", { status: 400 });
+  }
+  // Only events of the mode this deployment's key is for (live or test) are recorded; 200, so Stripe
+  // doesn't retry what will never be ours.
+  if (!eventMatchesKeyMode(event)) {
+    console.info(`[stripe] ${event.id} ${event.type}: ignored (other Stripe mode)`);
+    return Response.json({ received: true, result: "ignored" });
   }
 
   try {

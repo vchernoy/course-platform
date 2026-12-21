@@ -26,3 +26,22 @@ export function stripeWebhookSecret(): string | null {
 export function stripeCheckoutConfigured(): boolean {
   return Boolean(process.env.STRIPE_SECRET_KEY?.trim() && stripeWebhookSecret());
 }
+
+/**
+ * Whether the configured secret key is for live or test mode, from its prefix (sk_/rk_ + live|test);
+ * null when there is no key or its prefix is not recognised.
+ */
+export function stripeKeyMode(key: string | undefined = process.env.STRIPE_SECRET_KEY): "live" | "test" | null {
+  const m = /^(?:sk|rk)_(live|test)_/.exec(key?.trim() ?? "");
+  return m ? (m[1] as "live" | "test") : null;
+}
+
+/**
+ * True when an event belongs to the same Stripe mode as the configured key. Events of the other mode
+ * (e.g. a sandbox endpoint pointed at a live deployment) are not ours to act on. With a key whose mode
+ * can't be told from its prefix, events are let through as before: a real payment must never be dropped.
+ */
+export function eventMatchesKeyMode(event: { livemode?: boolean }, key: string | undefined = process.env.STRIPE_SECRET_KEY): boolean {
+  const mode = stripeKeyMode(key);
+  return mode === null || event.livemode === (mode === "live");
+}
