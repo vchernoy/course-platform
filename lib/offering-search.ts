@@ -62,9 +62,17 @@ const getOfferingMiniSearch = cache((offeringSlug: string) => {
   return buildMiniSearchForOffering(offeringSlug, offering);
 });
 
+/** The longest search text used; the rest of a longer one is ignored. */
+export const MAX_SEARCH_QUERY_CHARS = 100;
+
+/** The query as searched: trimmed and at most MAX_SEARCH_QUERY_CHARS long. */
+export function normalizeSearchQuery(query: string): string {
+  return query.trim().slice(0, MAX_SEARCH_QUERY_CHARS).trim();
+}
+
 /** Scoped full-text search over one offering's lesson MDX (titles, headings, body, fenced code). */
 export function searchOfferingLessons(offeringSlug: string, query: string): OfferingLessonSearchHit[] {
-  const q = query.trim();
+  const q = normalizeSearchQuery(query);
   if (!q) return [];
 
   const mini = getOfferingMiniSearch(offeringSlug);
