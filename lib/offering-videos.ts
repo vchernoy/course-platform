@@ -49,6 +49,12 @@ function prefix(msg: string) {
 }
 
 export const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+/** A Vimeo video id: digits only. */
+export const VIMEO_ID_RE = /^\d{1,15}$/;
+/** A Vimeo unlisted-video hash (the `h` query parameter). */
+export const VIMEO_HASH_RE = /^[A-Za-z0-9]{1,64}$/;
+/** A Cloudflare Stream video id: 32 hex digits. */
+export const CLOUDFLARE_ID_RE = /^[0-9a-f]{32}$/i;
 
 function parseOneEntry(assetId: string, raw: unknown): OfferingVideoEntry {
   const row = parseProviderEntry(assetId, raw);
