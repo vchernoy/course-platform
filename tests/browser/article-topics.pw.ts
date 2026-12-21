@@ -100,7 +100,7 @@ test("search stays local, combines with topics, and shares reading marks across 
   expect(await page.evaluate(() => Object.keys(localStorage))).toEqual(["activepress:read:v1:/s/demo/roth"]);
   await open("ru/");
   await expect(page.getByRole("checkbox", { name: "Прочитано · Roth" })).toBeChecked();
-  await expect(page.locator("details").first().locator("a").last()).toHaveAttribute("href", "/s/demo/ru/roth");
+  await expect(page.locator("details").first().locator("a").last()).toHaveAttribute("href", "/s/demo/ru/roth#guide=Basics");
   page.once("dialog", dialog => dialog.accept());
   await page.getByText("Сбросить отметки").click();
   await expect(page.locator("summary")).toHaveText(["Basics 0 / 2", "Tax 0 / 1"]);
@@ -108,4 +108,54 @@ test("search stays local, combines with topics, and shares reading marks across 
   await page.evaluate(() => Object.defineProperty(window, "localStorage", { get() { throw new Error("storage blocked"); } }));
   await page.getByRole("checkbox", { name: "Прочитано · Roth" }).check();
   await expect(page.getByText(/Хранилище недоступно/)).toBeVisible();
+});
+
+test("public reading context follows guide links and keeps bookmarks and opt-in history local", async ({ page }) => {
+  const bundle = await build({
+    stdin: {
+      contents: `
+        import { createRoot } from "react-dom/client";
+        import { ArticleReader, ReaderShelf } from "./components/mdx/ReaderShelf";
+        const pages = ["one", "two"].map(name => ({ title: name, id: "/s/demo/"+name, href: "/s/demo/"+name }));
+        const index = "/s/demo/articles";
+        const guides = [{title: "Путь A", pages}];
+        createRoot(document.body).render(location.pathname === index ? <ReaderShelf pages={pages} ru={false} /> :
+          <><ArticleReader page={location.pathname} index={index} guides={guides} ru={false} />
+          <article>Test</article><div id="article-reader-footer" /></>);
+      `,
+      resolveDir: process.cwd(), loader: "tsx",
+    }, jsx: "automatic", write: false, bundle: true,
+  });
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.route("https://catalog.test/**", route => route.fulfill({
+    contentType: "text/html", body: "<!doctype html><body></body>",
+  }));
+  const open = async (target: string) => {
+    await page.goto("https://catalog.test/s/demo/" + target);
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  };
+  await open("one");
+  await expect(page.getByText("Bookmark", { exact: true })).toBeVisible();
+  await expect(page.getByRole("navigation")).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.length)).toBe(0);
+  await page.getByText("Bookmark", { exact: true }).click();
+  await open("articles");
+  await expect(page.getByRole("link", { name: "one" })).toHaveAttribute("href", "/s/demo/one");
+  await page.getByRole("checkbox").check();
+  await open("one?utm_source=example#guide=" + encodeURIComponent("Путь A"));
+  await expect(page.getByRole("navigation")).toHaveCount(2);
+  await page.getByRole("checkbox").last().check();
+  await expect(page.getByRole("checkbox").first()).toBeChecked();
+  await page.getByText("Next →").first().click();
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await expect(page.getByText("← Previous").first()).toBeVisible();
+  await expect(page.locator("progress").last()).toHaveAttribute("value", "1");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await open("articles");
+  await expect(page.getByRole("link")).toHaveText(["one", "two", "one"]);
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(/utm_source|guide=/);
+  await page.getByRole("checkbox").uncheck();
+  await expect(page.getByText("Continue reading")).toHaveCount(0);
+  await page.getByRole("button", { name: "Remove · one" }).click();
+  await expect(page.getByRole("link")).toHaveCount(0);
 });

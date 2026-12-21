@@ -377,3 +377,20 @@ values** requires confirmation before replacing the local snapshot for the
 current block. Named blocks store local values by page path and scenario ID, even
 after reordering. They ignore older positional snapshots because those cannot
 identify the original calculator. Only unnamed blocks still use page order.
+
+### My scenarios
+
+An eligible public calculator with a unique `scenario` also offers **My scenarios**.
+**Save a copy** records the current accepted inputs and a private label on this
+device. Readers can rename a copy, delete it after confirmation, or open a
+temporary preview. **Return to my values** restores the live calculator.
+Preview edits and resets leave both the copy and ordinary browser settings
+intact. To share, open the copy and review **Share this calculation** as usual.
+
+Each canonical page and calculator ID has room for ten named copies in
+localStorage. Each uses the same 2,048-character v2 link budget, strict
+validation and revision notices as a shared link. Titles are plain text and
+never appear in links. Opening a copy leaves the address and history alone.
+Anyone using the same browser profile can see the saved values. Blocked,
+malformed or full storage does not prevent the calculator from working.
+Clear site data to remove all local copies and other browser progress.

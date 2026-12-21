@@ -1,8 +1,10 @@
 import Link from "next/link";
+import { articleGuides } from "@/lib/article-guides";
+import { ArticleReader } from "@/components/mdx/ReaderShelf";
 import { PLATFORM_URL } from "@/lib/brand";
 import { sitePageView, SIGNED_OUT_SITE_VIEWER } from "@/lib/site-access";
-import { publicSitePath, siteHomePage } from "@/lib/site-mount";
-import { sitePageLanguage, type SiteMeta } from "@/lib/sites";
+import { publicSitePath, siteHomePage, siteAlternates } from "@/lib/site-mount";
+import { sitePageLanguage, loadSitePageSource, type SiteMeta } from "@/lib/sites";
 import { CopyPageLink } from "./CopyPageLink";
 
 export function ArticleNavigation({ site, slug, page, now, headline }: {
@@ -23,12 +25,24 @@ export function ArticleNavigation({ site, slug, page, now, headline }: {
   const homeLabel = ru ? "Главная" : "Home";
   const base = (process.env.SITE_URL || PLATFORM_URL).replace(/\/+$/, "");
   const url = (id: string) => base + publicSitePath(slug, id);
+  function guides() {
+    try {
+      return articleGuides(loadSitePageSource(slug, group!.index),
+        id => group!.pages.includes(id) && !!visible(id), page).map(path => ({
+          title: path.title,
+          pages: path.pages.map(id => {
+            const { canonical: href, languages } = siteAlternates(slug, id);
+            return { href, id: languages?.en ?? href };
+          }),
+        }));
+    } catch { return []; } // Missing or malformed metadata must not break reading.
+  }
   const structured = {
     "@context": "https://schema.org",
     "@graph": [
       {
         "@type": "Article", headline, url: url(page), mainEntityOfPage: url(page),
-        inLanguage: site.pages?.[page]?.language ?? site.language,
+        inLanguage: language,
       },
       {
         "@type": "BreadcrumbList",
@@ -48,6 +62,8 @@ export function ArticleNavigation({ site, slug, page, now, headline }: {
         <Link prefetch={false} className="inline-flex min-h-10 items-center hover:underline" href={publicSitePath(slug, group.index)}>{label}</Link>
       </nav>
       <CopyPageLink key={page} path={publicSitePath(slug, page)} language={language} />
+      <ArticleReader key={url(page)} page={publicSitePath(slug, page)}
+        index={publicSitePath(slug, group.index)} ru={ru} guides={guides()} />
     </div>
   );
 }
