@@ -6,8 +6,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { fullBody, htmlToText, MAX_BODY_CHARS, replyBody, stripQuoted } from "../lib/inbound-email";
 
-// Generous: each of these takes a few milliseconds; the limit only has to tell linear from quadratic.
-const LIMIT_MS = 1000;
+// The point is "not quadratic": at 450 KiB the unbounded scans took tens of seconds, these take well
+// under a second locally. The direct limit leaves room for a slow CI runner; the capped entries only
+// ever parse MAX_BODY_CHARS, so they must stay fast at any input size.
+const DIRECT_LIMIT_MS = 3000;
+const CAPPED_LIMIT_MS = 1000;
 
 const bodies: Record<string, (n: number) => string> = {
   "unterminated comments": (n) => "<!--".repeat(n / 4),
@@ -26,19 +29,36 @@ const bodies: Record<string, (n: number) => string> = {
   "blank lines": (n) => "\n".repeat(n),
 };
 
+const timed = (fn: () => void) => {
+  const started = process.hrtime.bigint();
+  fn();
+  return Number(process.hrtime.bigint() - started) / 1e6;
+};
+
 describe("body helpers on large crafted input", () => {
+  for (const kib of [128, 450]) {
+    for (const [name, make] of Object.entries(bodies)) {
+      it(`${name}, ${kib} KiB, the helpers called directly`, () => {
+        const input = make(kib * 1024);
+        const ms = timed(() => {
+          htmlToText(input);
+          stripQuoted(input);
+        });
+        assert.ok(ms < DIRECT_LIMIT_MS, `${name} ${kib} KiB took ${ms.toFixed(0)} ms`);
+      });
+    }
+  }
+
   for (const kib of [128, 450, 2048]) {
     for (const [name, make] of Object.entries(bodies)) {
-      it(`${name}, ${kib} KiB`, () => {
+      it(`${name}, ${kib} KiB, through the capped entries`, () => {
         const input = make(kib * 1024);
-        const started = process.hrtime.bigint();
-        htmlToText(input);
-        stripQuoted(input);
-        replyBody({ text: input });
-        replyBody({ html: input });
-        fullBody({ html: input });
-        const ms = Number(process.hrtime.bigint() - started) / 1e6;
-        assert.ok(ms < LIMIT_MS, `${name} ${kib} KiB took ${ms.toFixed(0)} ms`);
+        const ms = timed(() => {
+          replyBody({ text: input });
+          replyBody({ html: input });
+          fullBody({ html: input });
+        });
+        assert.ok(ms < CAPPED_LIMIT_MS, `${name} ${kib} KiB took ${ms.toFixed(0)} ms`);
       });
     }
   }

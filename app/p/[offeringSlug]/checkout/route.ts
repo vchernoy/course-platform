@@ -125,9 +125,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   // At most a few Checkout Sessions per user in a short while (lib/checkout-throttle.ts); a try that
   // doesn't end in a session gives its slot back, so pressing "Pay" again after a failure works.
   const slot = await checkoutThrottle(userId);
-  if (slot !== "ok") return failed(slot === "limit" ? "rate-limit" : "unavailable");
+  if (slot.result !== "ok") return failed(slot.result === "limit" ? "rate-limit" : "unavailable");
   const giveBackSlot = async (reason: string) => {
-    await releaseCheckoutSlot(userId);
+    await releaseCheckoutSlot(slot.slot);
     return failed(reason);
   };
   try {

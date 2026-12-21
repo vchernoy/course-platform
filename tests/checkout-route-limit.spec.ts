@@ -54,13 +54,14 @@ vi.mock("@/lib/credit-welcome", () => ({ welcomeCreditEnrollment: async () => un
 vi.mock("@/lib/zoom-join", () => ({ recordZoomPayment: async () => undefined }));
 vi.mock("@/lib/redis-env", () => ({
   redisFromEnv: () => ({
-    eval: async (_s: string, keys: string[]) => {
+    eval: async (script: string, keys: string[]) => {
       if (state.redisFails) throw new Error("redis down");
-      state.counts.set(keys[0]!, (state.counts.get(keys[0]!) ?? 0) + 1);
-      return state.counts.get(keys[0]!);
+      const k = keys[0]!;
+      const n = state.counts.get(k) ?? 0;
+      if (script.includes("INCR")) return state.counts.set(k, n + 1).get(k);
+      if (n > 0) state.counts.set(k, n - 1);
+      return 0;
     },
-    decr: async (k: string) => state.counts.set(k, (state.counts.get(k) ?? 0) - 1).get(k),
-    incr: async (k: string) => state.counts.set(k, (state.counts.get(k) ?? 0) + 1).get(k),
   }),
 }));
 
