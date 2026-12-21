@@ -1,0 +1,19 @@
+# Dependabot opens weekly update PRs. Minor and patch updates are grouped
+# into one PR per ecosystem; major updates arrive as separate PRs.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
