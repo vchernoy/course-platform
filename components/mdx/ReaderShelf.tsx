@@ -40,6 +40,11 @@ function useLocal(snapshot: () => string) {
 
 export function ReaderShelf({ pages, ru }: { pages: Page[]; ru: boolean }) {
   const [failed, setFailed] = useState(false);
+  // The switch goes under the list when the page has a place for it there (site-routes.tsx).
+  const [footer, setFooter] = useState<HTMLElement | null>(null);
+  const attach = useCallback((section: HTMLElement | null) => {
+    if (section) setFooter(document.getElementById("article-index-footer"));
+  }, []);
   const snapshot = useLocal(() => JSON.stringify({
     saved: pages.filter(page => read(savedKey(page.href)) === "1"),
     history: read(recentKey(location.pathname)),
@@ -48,8 +53,16 @@ export function ReaderShelf({ pages, ru }: { pages: Page[]; ru: boolean }) {
   const { saved, history }: { saved: Page[]; history: string | null } = JSON.parse(snapshot);
   // Stored strings are never treated as links or titles. Resolve against currently visible cards only.
   const visited = recent(history).flatMap(path => pages.filter(page => page.href === path));
+  const remember = (
+    <label className="flex items-center gap-2 py-2 text-sm text-zinc-800">
+      <input type="checkbox" className="size-5 shrink-0" checked={history !== null}
+        onChange={e => setFailed(!save(recentKey(location.pathname), e.currentTarget.checked ? "[]" : null))} />
+      {ru ? "Запоминать шесть последних статей в этом браузере. Отключите, чтобы очистить список."
+        : "Remember six recent articles in this browser. Uncheck to clear the list."}
+    </label>
+  );
   return (
-    <section className="not-prose mt-3 text-sm">
+    <section ref={attach} className="not-prose mt-3 text-sm">
       {saved.length > 0 && <h3 className="font-semibold">{ru ? "Закладки" : "Bookmarks"}</h3>}
       {saved.map(item => <div key={item.href} className="flex justify-between gap-2 py-1">
         <a className="text-blue-700 underline" href={item.href}>{item.title}</a>
@@ -60,12 +73,7 @@ export function ReaderShelf({ pages, ru }: { pages: Page[]; ru: boolean }) {
         <h3 className="mt-2 font-semibold">{ru ? "Продолжить чтение" : "Continue reading"}</h3>
         {visited.map(item => <a key={item.href} className="block py-1 text-blue-700 underline" href={item.href}>{item.title}</a>)}
       </>}
-      <label className="flex items-center gap-2 py-2">
-        <input type="checkbox" className="size-5 shrink-0" checked={history !== null}
-          onChange={e => setFailed(!save(recentKey(location.pathname), e.currentTarget.checked ? "[]" : null))} />
-        {ru ? "Запоминать шесть последних статей в этом браузере. Отключите, чтобы очистить список."
-          : "Remember six recent articles in this browser. Uncheck to clear the list."}
-      </label>
+      {footer ? createPortal(remember, footer) : remember}
       {failed && <p role="status">{ru ? "Не удалось сохранить" : "Could not save in this browser"}</p>}
     </section>
   );

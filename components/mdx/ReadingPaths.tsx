@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { guidedHref, readKey as key } from "./ReaderShelf";
 
 type Step = { id: string; title: string; href: string; order: number };
@@ -27,6 +27,8 @@ export function readingPaths(rows: HTMLElement[]): Path[] {
 
 
 export function ReadingPaths({ paths, ru }: { paths: Path[]; ru: boolean }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const panel = useId();
   const [ids] = useState(() => Array.from(new Set(paths.flatMap(path => path.steps.map(step => step.id)))));
   const [progress, setProgress] = useState(() => {
     const done = new Set<string>();
@@ -65,42 +67,48 @@ export function ReadingPaths({ paths, ru }: { paths: Path[]; ru: boolean }) {
     setProgress({ done, temporary });
   }
 
+  const current = paths.find(path => path.title === open);
   return (
-    <section className="not-prose mt-4 rounded-lg border border-teal-200 bg-teal-50/40 px-4 py-3 text-zinc-800">
-      <strong>{ru ? "Маршруты чтения" : "Learning paths"}</strong>
-      <p className="my-1 text-sm text-zinc-600" role="status">
-        {progress.temporary
-          ? (ru ? "Хранилище недоступно. Новые отметки могут исчезнуть после перезагрузки." : "Storage unavailable. New marks may disappear on reload.")
-          : (ru ? "Отмечайте прочитанное. Отметки сохраняются в этом браузере для всех маршрутов и обоих языков."
-            : "Check off articles as you read. Marks stay in this browser across paths and both languages.")}
-      </p>
-      {paths.map(({ title, steps }) => {
-        const count = steps.filter(step => progress.done.has(step.id)).length;
-        return (
-          <details key={title} className="border-t border-teal-100">
-            <summary className="cursor-pointer py-2 font-medium">
-              {title} <span className="whitespace-nowrap text-sm text-teal-800">{count} / {steps.length}</span>
-            </summary>
-            <ol className="mb-2 ml-5 list-decimal text-sm">
-              {steps.map(step => (
-                <li key={step.id}>
-                  <div className="flex items-start gap-2 py-2">
-                    <input type="checkbox" className="size-5 shrink-0 accent-teal-700"
-                      aria-label={(ru ? "Прочитано · " : "Completed · ") + step.title}
-                      checked={progress.done.has(step.id)}
-                      onChange={event => change([step.id], event.target.checked)} />
-                    <a className="min-w-0 wrap-break-word text-blue-700 underline" href={guidedHref(step.href, title)}>{step.title}</a>
-                  </div>
-                </li>
-              ))}
-            </ol>
-          </details>
-        );
-      })}
-      {progress.done.size > 0 &&
-        <button type="button" className="mt-1 text-sm underline" onClick={() => {
-          if (window.confirm(ru ? "Сбросить отметки этих маршрутов на обоих языках?" : "Reset these paths in both languages?")) change(ids, false);
-        }}>{ru ? "Сбросить отметки" : "Reset progress"}</button>}
+    <section className="not-prose mt-4 text-zinc-800">
+      <strong className="text-sm font-semibold">{ru ? "Маршруты чтения" : "Learning paths"}</strong>
+      <div className="-mx-4 mt-1 flex gap-2.5 overflow-x-auto px-4 py-1 sm:mx-0 sm:grid sm:grid-cols-[repeat(auto-fit,minmax(7.5rem,1fr))] sm:px-0">
+        {paths.map(({ title, steps }) => (
+          <button key={title} type="button" aria-expanded={title === open} aria-controls={title === open ? panel : undefined}
+            onClick={() => setOpen(title === open ? null : title)}
+            className="flex w-36 shrink-0 flex-col items-start wrap-break-word hyphens-auto rounded-lg border border-teal-200 bg-teal-50/40 px-3 py-2 text-left text-sm font-medium leading-snug hover:bg-teal-50 aria-expanded:border-teal-700 aria-expanded:bg-teal-50 sm:w-auto">
+            <span className="max-w-full">{title}</span>{" "}
+            <span className="mt-0.5 whitespace-nowrap text-teal-800">{steps.filter(step => progress.done.has(step.id)).length} / {steps.length}</span>
+          </button>
+        ))}
+      </div>
+      {current && (
+        <div id={panel} className="mt-2 rounded-lg border border-teal-200 bg-teal-50/40 px-4 py-3">
+          <strong>{current.title}</strong>
+          <p className="my-1 text-sm text-zinc-600" role="status">
+            {progress.temporary
+              ? (ru ? "Хранилище недоступно. Новые отметки могут исчезнуть после перезагрузки." : "Storage unavailable. New marks may disappear on reload.")
+              : (ru ? "Отмечайте прочитанное. Отметки сохраняются в этом браузере для всех маршрутов и обоих языков."
+                : "Check off articles as you read. Marks stay in this browser across paths and both languages.")}
+          </p>
+          <ol className="mb-2 ml-5 list-decimal text-sm">
+            {current.steps.map(step => (
+              <li key={step.id}>
+                <div className="flex items-start gap-2 py-2">
+                  <input type="checkbox" className="size-5 shrink-0 accent-teal-700"
+                    aria-label={(ru ? "Прочитано · " : "Completed · ") + step.title}
+                    checked={progress.done.has(step.id)}
+                    onChange={event => change([step.id], event.target.checked)} />
+                  <a className="min-w-0 wrap-break-word text-blue-700 underline" href={guidedHref(step.href, current.title)}>{step.title}</a>
+                </div>
+              </li>
+            ))}
+          </ol>
+          {progress.done.size > 0 &&
+            <button type="button" className="mt-1 text-sm underline" onClick={() => {
+              if (window.confirm(ru ? "Сбросить отметки этих маршрутов на обоих языках?" : "Reset these paths in both languages?")) change(ids, false);
+            }}>{ru ? "Сбросить отметки" : "Reset progress"}</button>}
+        </div>
+      )}
     </section>
   );
 }

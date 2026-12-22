@@ -5,7 +5,7 @@ import sharp from "sharp";
 import { findCollectionItem } from "@/lib/content-roots";
 import { SIGNED_OUT_SITE_VIEWER, sitePageView } from "@/lib/site-access";
 import { safeSiteAssetFilePath } from "@/lib/site-assets";
-import { SITE_OG_ALIASES, SITE_OG_DIRECTORY, SITE_OG_MANIFEST, siteOgKey, type SiteOgManifest } from "@/lib/site-og-images";
+import { SITE_OG_ALIASES, SITE_OG_DIRECTORY, SITE_OG_MANIFEST, siteCardFile, siteOgKey, type SiteOgManifest } from "@/lib/site-og-images";
 import { listSiteSlugs, loadSite } from "@/lib/sites";
 
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -42,6 +42,15 @@ export async function siteOgFile(bytes: Buffer): Promise<{ name: string; bytes: 
     }
   }
   return { name: `${sha256(bytes)}.${extension}`, bytes };
+}
+
+/** The same cover for an article card; one sharp cannot decode is copied, so the file always exists. */
+async function siteCardBytes(cover: Buffer): Promise<Buffer> {
+  try {
+    return await sharp(cover).resize(640, 336, { fit: "cover" }).flatten({ background: "#ffffff" }).jpeg({ quality: 80, mozjpeg: true }).toBuffer();
+  } catch {
+    return cover;
+  }
 }
 
 /**
@@ -81,6 +90,7 @@ export async function buildSiteOgImages(nowMs = Date.now()): Promise<SiteOgManif
 
       // No original asset paths or site/page slugs go into the publicly served directory.
       fs.writeFileSync(path.join(output, file.name), file.bytes);
+      fs.writeFileSync(path.join(output, siteCardFile(file.name)), await siteCardBytes(file.bytes));
       manifest[siteOgKey(siteSlug, pageSlug)] = file.name;
       if (file.legacyName) aliases[file.legacyName] = file.name;
     }

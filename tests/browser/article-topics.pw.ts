@@ -9,6 +9,7 @@ test("topic selection preserves rows, jump links and matching counts", async ({ 
         import { ArticleTopics } from "./components/mdx/ArticleTopics";
         createRoot(document.body).render(<article>
           <a href="#налоги">Jump</a>
+          <p id="jumps"><a href="#налоги">Tax topic</a> · <a href="#market">Market topic</a></p>
           <ArticleTopics language="ru" />
           <h2 id="налоги">Налоги</h2>
           <a data-site-article-row="">Tax</a>
@@ -24,32 +25,38 @@ test("topic selection preserves rows, jump links and matching counts", async ({ 
   });
   await page.setContent("<style>[data-site-article-row]{display:grid}</style><body></body>");
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
-  const select = page.getByRole("combobox", { name: "Тема" });
-  await expect(select.locator("option")).toHaveText(["Все темы (3)", "Налоги (1)", "Market (2)"]);
+  const topics = page.getByRole("group", { name: "Тема" }).getByRole("button");
+  await expect(topics).toHaveText(["Все 3", "Налоги 1", "Market 2"]);
+  const [all, taxes, market] = [0, 1, 2].map(n => topics.nth(n));
+  const pressed = page.locator('[data-topic][aria-pressed="true"]');
+  await expect(pressed).toHaveText("Все 3");
+  // The buttons replace the author's row of jump links, which stays for readers without JavaScript.
+  await expect(page.locator("#jumps")).toBeHidden();
   const rows = page.locator("[data-site-article-row]:visible");
   for (let i = 0; i < 2; i++) {
-    await select.selectOption("market");
+    await market.click();
+    await expect(pressed).toHaveText("Market 2");
     // Simulate delivery of the previous jump's queued event after a new selection.
     await page.evaluate(() => window.dispatchEvent(new HashChangeEvent("hashchange")));
     await expect(rows).toHaveText(["Funds", "Stocks"]);
     await expect(page.locator("#налоги")).toBeHidden();
     await page.getByText("Jump").click();
-    await expect(select).toHaveValue("");
+    await expect(pressed).toHaveText("Все 3");
     await expect(rows).toHaveText(["Tax", "Funds", "Stocks"]);
   }
   // Follow the selected heading, then return to the earlier hidden heading.
-  await select.selectOption("market");
+  await market.click();
   for (const id of ["market", "налоги"]) {
     await page.evaluate(id => new Promise<void>(resolve => {
       window.addEventListener("hashchange", () => resolve(), { once: true });
       window.location.hash = id;
     }), id);
   }
-  await expect(select).toHaveValue("");
+  await expect(pressed).toHaveText("Все 3");
   await expect(rows).toHaveCount(3);
-  await select.selectOption("налоги");
+  await taxes.click();
   await expect(rows).toHaveText(["Tax"]);
-  await select.selectOption("");
+  await all.click();
   await expect(rows).toHaveCount(3);
 });
 
@@ -81,29 +88,31 @@ test("search stays local, combines with topics, and shares reading marks across 
   async function open(prefix: string) {
     await page.goto("https://catalog.test/s/demo/" + prefix + "articles");
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
-    await page.locator("summary").first().click();
+    await page.locator("button[aria-expanded]").first().click();
   }
   await open("");
   const rows = page.locator("[data-site-article-row]:visible");
+  const paths = page.locator("button[aria-expanded]");
   const query = page.getByRole("searchbox");
   await query.fill("СЧЕТ ira");
   await expect(rows).toHaveText(["Roth"]);
-  await page.getByRole("combobox").selectOption("savings");
+  await page.getByRole("button", { name: "Savings 1" }).click();
   await expect(rows).toHaveCount(0);
   await expect(page.locator("output")).toHaveText("No articles found");
   await page.getByText("Clear filters").click();
   await expect(rows).toHaveCount(2);
-  await expect(page.locator("details").first().locator("a")).toHaveText(["First", "Roth"]);
+  await expect(page.locator("ol a")).toHaveText(["First", "Roth"]);
   await page.getByRole("checkbox", { name: "Completed · Roth" }).check();
-  await expect(page.locator("summary")).toHaveText(["Basics 1 / 2", "Tax 1 / 1"]);
+  await expect(paths).toHaveText(["Basics 1 / 2", "Tax 1 / 1"]);
+  await expect(paths.first()).toHaveAttribute("aria-expanded", "true");
   expect(requests).toEqual(["https://catalog.test/s/demo/articles"]);
   expect(await page.evaluate(() => Object.keys(localStorage))).toEqual(["activepress:read:v1:/s/demo/roth"]);
   await open("ru/");
   await expect(page.getByRole("checkbox", { name: "Прочитано · Roth" })).toBeChecked();
-  await expect(page.locator("details").first().locator("a").last()).toHaveAttribute("href", "/s/demo/ru/roth#guide=Basics");
+  await expect(page.locator("ol a").last()).toHaveAttribute("href", "/s/demo/ru/roth#guide=Basics");
   page.once("dialog", dialog => dialog.accept());
   await page.getByText("Сбросить отметки").click();
-  await expect(page.locator("summary")).toHaveText(["Basics 0 / 2", "Tax 0 / 1"]);
+  await expect(paths).toHaveText(["Basics 0 / 2", "Tax 0 / 1"]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await page.evaluate(() => Object.defineProperty(window, "localStorage", { get() { throw new Error("storage blocked"); } }));
   await page.getByRole("checkbox", { name: "Прочитано · Roth" }).check();
@@ -119,7 +128,7 @@ test("public reading context follows guide links and keeps bookmarks and opt-in 
         const pages = ["one", "two"].map(name => ({ title: name, id: "/s/demo/"+name, href: "/s/demo/"+name }));
         const index = "/s/demo/articles";
         const guides = [{title: "Путь A", pages}];
-        createRoot(document.body).render(location.pathname === index ? <ReaderShelf pages={pages} ru={false} /> :
+        createRoot(document.body).render(location.pathname === index ? <><ReaderShelf pages={pages} ru={false} /><div id="article-index-footer" /></> :
           <><ArticleReader page={location.pathname} index={index} guides={guides} ru={false} />
           <article>Test</article><div id="article-reader-footer" /></>);
       `,
@@ -141,7 +150,7 @@ test("public reading context follows guide links and keeps bookmarks and opt-in 
   await page.getByText("Bookmark", { exact: true }).click();
   await open("articles");
   await expect(page.getByRole("link", { name: "one" })).toHaveAttribute("href", "/s/demo/one");
-  await page.getByRole("checkbox").check();
+  await page.locator("#article-index-footer").getByRole("checkbox").check();
   await open("one?utm_source=example#guide=" + encodeURIComponent("Путь A"));
   await expect(page.getByRole("navigation")).toHaveCount(2);
   await page.getByRole("checkbox").last().check();

@@ -233,6 +233,22 @@
 .glossary-entry-note { display: block; font-size: 0.92em; opacity: 0.8; }
 .glossary-entry-link { margin-left: 0.4em; font-size: 0.85em; text-decoration: underline; }
 @media (max-width: 30rem) { .glossary-entry { grid-template-columns: 1fr; } }
+/* An index with <ArticleTopics /> shows its rows as cards: one per line on a phone, then as many
+   columns as fit. Its whole site frame gets wider, so the header lines up; other pages keep 48rem. */
+.site-frame { --site-width: 48rem; }
+.site-frame:has([data-site-article-topics]) { --site-width: 64rem; }
+.lesson-mdx:has(> [data-site-article-topics]) { max-width: none; }
+.lesson-mdx:has(> [data-site-article-topics]) > :is(h1, p) { max-width: 48rem; }
+.lesson-mdx > h2[data-count]::after { content: attr(data-count); margin-inline-start: 0.4em; font-size: 0.75em; font-weight: 400; color: #71717a; }
+@media (min-width: 40rem) {
+  .lesson-mdx:has(> [data-site-article-topics]) {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+    column-gap: 1.125rem;
+  }
+  .lesson-mdx:has(> [data-site-article-topics]) > :not([data-site-article-row]) { grid-column: 1 / -1; min-width: 0; }
+}
+
 /* Admin preview: a <Term> that isn't in glossary.yaml (readers see plain text). */
 .ru-preview [data-term-missing] { text-decoration: underline wavy #dc2626; text-underline-offset: 0.2em; }
 

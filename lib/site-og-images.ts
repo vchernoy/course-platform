@@ -44,6 +44,17 @@ export function siteOgImage(siteSlug: string, pageSlug: string) {
   };
 }
 
+/** The 640 px wide rendition written next to an exported cover: for cards that show it at 2x or a wide column. */
+export function siteCardFile(cover: string) {
+  return cover.replace(/\.(?:jpg|png)$/, "-640.jpg");
+}
+
+/** Undefined for closed pages, mutable sources and builds without the generated index. */
+export function siteCardImage(siteSlug: string, pageSlug: string): string | undefined {
+  const { url } = siteOgImage(siteSlug, pageSlug);
+  return url === DEFAULT_SITE_OG_IMAGE.url ? undefined : siteCardFile(url);
+}
+
 /** Keep already-shared URLs usable without ever rendering an image on request. */
 export function legacySiteOgRedirect(siteSlug: string, pageSlug: string) {
   return new Response(null, {

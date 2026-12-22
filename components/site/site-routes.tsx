@@ -65,9 +65,9 @@ export async function SiteFrame({ siteSlug, viewer: viewerIn, children }: { site
   // Links here don't prefetch: each prefetch of a dynamic page is a server render, on every view of
   // every page, and most visitors never follow the header or footer links.
   return (
-    <div className="min-h-screen bg-zinc-50">
+    <div className="site-frame min-h-screen bg-zinc-50">
       <header lang={sitePageLanguage(site, siteHomePage(site))} className="border-b border-zinc-200 bg-white">
-        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2 sm:px-6 sm:py-4">
+        <div className="mx-auto flex max-w-(--site-width) flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2 sm:px-6 sm:py-4">
           <Link prefetch={false} href={publicSitePath(siteSlug, siteHomePage(site))} className="text-lg font-semibold text-zinc-900 hover:underline">
             {site.title}
           </Link>
@@ -95,8 +95,8 @@ export async function SiteFrame({ siteSlug, viewer: viewerIn, children }: { site
           </div>
         </div>
       </header>
-      <div className="mx-auto max-w-3xl px-4 py-4 sm:px-6 sm:py-8 [&_article.lesson-mdx>h1:first-child]:mt-0">{children}</div>
-      <footer className="mx-auto max-w-3xl px-6 pb-10 text-xs text-zinc-500">
+      <div className="mx-auto max-w-(--site-width) px-4 py-4 sm:px-6 sm:py-8 [&_article.lesson-mdx>h1:first-child]:mt-0">{children}</div>
+      <footer className="mx-auto max-w-(--site-width) px-6 pb-10 text-xs text-zinc-500">
         Powered by{" "}
         <Link prefetch={false} href="/" className="font-medium text-zinc-600 underline-offset-2 hover:underline">
           {PLATFORM_NAME}
@@ -208,6 +208,7 @@ export async function SitePageArticle({
           legacyPath={path === previous ? legacyInputPath(path) : previous}>{content}</LegacyInputsProvider>
       </article>
       {hit.view.indexable && hit.site.articleNavigation?.pages.includes(pageSlug) && <div id="article-reader-footer" lang={language} />}
+      {hit.site.articleNavigation?.index === pageSlug && <div id="article-index-footer" lang={language} />}
     </>
   );
 }
