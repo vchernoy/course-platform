@@ -243,7 +243,11 @@ do not change.
 ### Local article search and reading paths
 
 Place `<ArticleTopics />` once before the first category. Keep each H2 and its rows as
-siblings of this marker. Readers can combine a topic with words from titles, summaries,
+siblings of this marker. The page then gets wider and shows its rows as cards: a compact row on
+a phone, a picture on top and up to three columns on a larger screen. Topic buttons come from the
+H2s. A paragraph of nothing but links to those H2s right above the marker is hidden once the
+buttons work, and stays for readers without JavaScript. The build makes a sharper 640-pixel
+picture for these cards from each public page's cover. Readers can combine a topic with words from titles, summaries,
 notes and optional `keywords`. Checks ignore case, punctuation and the distinction
 between ё and е. Search runs entirely in the browser without adding the query to the URL.
 

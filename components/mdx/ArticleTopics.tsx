@@ -7,20 +7,34 @@ import { readingPaths, ReadingPaths } from "./ReadingPaths";
 const normalize = (value: string) => value.toLowerCase().replaceAll("ё", "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 type Group = { heading: HTMLElement; rows: HTMLElement[] };
+type Topic = { id: string; label: string; count: number };
+
+/** A paragraph of nothing but links to this page's topics says the same as the buttons that replace it. */
+function topicLinks(el: Element | null, ids: Set<string>): HTMLElement | null {
+  if (!(el instanceof HTMLParagraphElement)) return null;
+  const links = Array.from(el.querySelectorAll("a"));
+  const known = links.every(link => {
+    const href = link.getAttribute("href") ?? "";
+    try { return href.startsWith("#") && ids.has(decodeURIComponent(href.slice(1))); } catch { return false; }
+  });
+  const between = links.reduce((text, link) => text.replace(link.textContent, ""), el.textContent);
+  return links.length > 1 && known && /^[\s·|,•]*$/.test(between) ? el : null;
+}
 
 /** Enhance only the ArticleRows already admitted by the server, under their existing h2s. */
 export function ArticleTopics({ language }: { language: "en" | "ru" }) {
   const ru = language === "ru";
   const [pages, setPages] = useState<{ href: string; title: string }[]>([]);
   const [paths, setPaths] = useState<ReturnType<typeof readingPaths>>([]);
+  const [topics, setTopics] = useState<Topic[]>([]);
+  const [selected, setSelected] = useState("");
   const attach = useCallback((marker: HTMLDivElement | null) => {
-    const select = marker?.querySelector("select");
     const search = marker?.querySelector<HTMLInputElement>("input[type=search]");
     const status = marker?.querySelector("output");
     const reset = marker?.querySelector("button");
     const guides = marker?.querySelector<HTMLElement>("[data-guides]");
     const container = marker?.parentElement;
-    if (!marker || !select || !container || !status || !search || !reset || !guides) return;
+    if (!marker || !container || !status || !search || !reset || !guides) return;
 
     const groups: Group[] = [];
     for (let el = marker.nextElementSibling; el; el = el.nextElementSibling) {
@@ -28,9 +42,9 @@ export function ArticleTopics({ language }: { language: "en" | "ru" }) {
       if (el.matches("h2[id]")) groups.push({ heading: el, rows: [] });
       else if (el.hasAttribute("data-site-article-row")) groups.at(-1)?.rows.push(el);
     }
-    const topics = groups.filter(group => group.rows.length);
-    if (!topics.length) return;
-    const cards = topics.flatMap(group => group.rows);
+    const filled = groups.filter(group => group.rows.length);
+    if (!filled.length) return;
+    const cards = filled.flatMap(group => group.rows);
     setPaths(readingPaths(cards));
     setPages(cards.flatMap(card => {
       const href = card.getAttribute("href");
@@ -41,12 +55,14 @@ export function ArticleTopics({ language }: { language: "en" | "ru" }) {
       card.getAttribute("aria-label"), card.innerText || card.textContent, card.dataset.keywords,
     ].join(" "))]));
 
-    const total = topics.reduce((count, group) => count + group.rows.length, 0);
-    select.add(new Option(`${ru ? "Все темы" : "All topics"} (${total})`, ""));
-    for (const { heading, rows } of topics) {
-      select.add(new Option(`${heading.textContent.trim()} (${rows.length})`, heading.id));
-    }
+    setTopics([
+      { id: "", label: ru ? "Все" : "All", count: cards.length },
+      ...filled.map(({ heading, rows }) => ({ id: heading.id, label: heading.textContent.trim(), count: rows.length })),
+    ]);
+    const jumps = topicLinks(marker.previousElementSibling, new Set(filled.map(group => group.heading.id)));
+    if (jumps) jumps.style.display = "none";
     marker.hidden = false;
+    let topic = "";
 
     const filter = () => {
       const words = normalize(search.value).split(" ").filter(Boolean);
@@ -54,16 +70,17 @@ export function ArticleTopics({ language }: { language: "en" | "ru" }) {
       for (const { heading, rows } of groups) {
         let hits = 0;
         for (const row of rows) {
-          const show = (!select.value || heading.id === select.value) &&
+          const show = (!topic || heading.id === topic) &&
             words.every(word => index.get(row)?.includes(word));
           // The article grid can override the native hidden attribute.
           row.style.display = show ? "" : "none";
           if (show) hits++;
         }
         heading.style.display = hits ? "" : "none";
+        heading.dataset.count = String(hits);
         count += hits;
       }
-      const filtered = !!select.value || !!search.value;
+      const filtered = !!topic || !!search.value;
       reset.hidden = !filtered;
       guides.hidden = filtered;
       status.textContent = !filtered ? "" : count
@@ -80,8 +97,16 @@ export function ArticleTopics({ language }: { language: "en" | "ru" }) {
     };
     const clear = () => {
       search.value = "";
-      select.value = "";
+      topic = "";
+      setSelected(topic);
       filter();
+    };
+    const pick = (event: MouseEvent) => {
+      const button = event.target instanceof Element && event.target.closest<HTMLElement>("button[data-topic]");
+      if (!button) return;
+      topic = button.dataset.topic ?? "";
+      setSelected(topic);
+      change();
     };
     const reveal = (hash: string) => {
       if (!hash) return;
@@ -101,33 +126,35 @@ export function ArticleTopics({ language }: { language: "en" | "ru" }) {
     };
     reset.addEventListener("click", clear);
     search.addEventListener("input", change);
-    select.addEventListener("change", change);
+    marker.addEventListener("click", pick);
     container.addEventListener("click", click);
     window.addEventListener("hashchange", hashChange);
     return () => {
       reset.removeEventListener("click", clear);
       search.removeEventListener("input", change);
-      select.removeEventListener("change", change);
+      marker.removeEventListener("click", pick);
       container.removeEventListener("click", click);
       window.removeEventListener("hashchange", hashChange);
       clear();
+      for (const { heading } of groups) delete heading.dataset.count;
+      if (jumps) jumps.style.display = "";
       marker.hidden = true;
-      select.replaceChildren();
     };
   }, [ru]);
 
+  const searchLabel = ru ? "Поиск по статьям" : "Search articles";
   return (
-    <div ref={attach} hidden>
-      <div className="not-prose grid gap-3 sm:grid-cols-2">
-        <label className="min-w-0">
-          <span className="mb-1 block text-sm font-medium">{ru ? "Тема" : "Topic"}</span>
-          <select className="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-zinc-800" />
-        </label>
-        <label className="min-w-0">
-          <span className="mb-1 block text-sm font-medium">{ru ? "Поиск по статьям" : "Search articles"}</span>
-          <input type="search" autoComplete="off" maxLength={120}
-            className="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-zinc-800" />
-        </label>
+    <div ref={attach} data-site-article-topics="" hidden>
+      <input type="search" autoComplete="off" maxLength={120} aria-label={searchLabel} placeholder={searchLabel}
+        className="w-full rounded-lg border border-zinc-300 bg-white px-3.5 py-2.5 text-base text-zinc-800 placeholder:text-zinc-500" />
+      <div role="group" aria-label={ru ? "Тема" : "Topic"}
+        className="-mx-4 mt-3 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:px-0">
+        {topics.map(({ id, label, count }) => (
+          <button key={id} type="button" data-topic={id} aria-pressed={id === selected}
+            className="min-h-9 shrink-0 rounded-full border border-zinc-300 bg-white px-3.5 py-1 text-sm text-zinc-700 hover:border-zinc-400 aria-pressed:border-blue-700 aria-pressed:bg-blue-700 aria-pressed:text-white">
+            {label} <span className="opacity-75">{count}</span>
+          </button>
+        ))}
       </div>
       <output className="mr-3 text-sm" />
       <button type="button" hidden className="text-sm underline">{ru ? "Сбросить фильтры" : "Clear filters"}</button>

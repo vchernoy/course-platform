@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import sharp from "sharp";
 import { buildSiteOgImages, siteOgFile } from "../lib/build-site-og-images";
-import { DEFAULT_SITE_OG_IMAGE, legacySiteOgRedirect, siteOgAliasRedirects, siteOgImage } from "../lib/site-og-images";
+import { DEFAULT_SITE_OG_IMAGE, legacySiteOgRedirect, siteCardFile, siteCardImage, siteOgAliasRedirects, siteOgImage } from "../lib/site-og-images";
 
 const NOW = Date.parse("2027-01-05T12:00:00Z");
 const CONFIG = `
@@ -62,7 +62,7 @@ test("published covers have content-addressed URLs; closed pages and mutable sou
     assert.equal(first["public-site/index"], oldName);
     const withdrawn = first["public-site/withdrawn"];
     assert.deepEqual(Object.keys(first).sort(), ["public-site/article", "public-site/index", "public-site/withdrawn"]);
-    assert.deepEqual(fs.readdirSync("public/site-og").sort(), [oldName, withdrawn].sort());
+    assert.deepEqual(fs.readdirSync("public/site-og").sort(), [oldName!, withdrawn!].flatMap((name) => [name, siteCardFile(name)]).sort());
     // The PNG URL #262 published for the same cover redirects to the JPEG.
     const pngHash = (bytes: Buffer) => `${createHash("sha256").update(bytes).digest("hex")}.png`;
     assert.deepEqual(
@@ -77,7 +77,7 @@ test("published covers have content-addressed URLs; closed pages and mutable sou
     const second = await buildSiteOgImages(NOW);
     const newName = second["public-site/article"];
     assert.notEqual(newName, oldName);
-    assert.deepEqual(fs.readdirSync("public/site-og"), [newName]);
+    assert.deepEqual(fs.readdirSync("public/site-og").sort(), [newName!, siteCardFile(newName!)].sort());
     const served = fs.readFileSync(path.join("public/site-og", newName!));
     assert.ok(served.length < updated.length);
     assert.equal((await sharp(served).metadata()).format, "jpeg");
@@ -87,6 +87,10 @@ test("published covers have content-addressed URLs; closed pages and mutable sou
     const image = siteOgImage("public-site", "article");
     assert.equal(image.url, `/site-og/${newName}`);
     assert.equal(image.type, "image/jpeg");
+    const card = siteCardImage("public-site", "article");
+    assert.equal(card, `/site-og/${siteCardFile(newName!)}`);
+    const cardMeta = await sharp(fs.readFileSync(path.join("public", card!))).metadata();
+    assert.deepEqual([cardMeta.format, cardMeta.width, cardMeta.height], ["jpeg", 640, 336]);
     const legacy = legacySiteOgRedirect("public-site", "article");
     assert.equal(legacy.status, 307);
     assert.equal(legacy.headers.get("Location"), image.url);
@@ -94,6 +98,7 @@ test("published covers have content-addressed URLs; closed pages and mutable sou
     assert.equal(await legacy.text(), "");
     for (const slug of ["members", "group", "draft", "scheduled", "hidden", "unlisted", "no-cover", "withdrawn", "missing"]) {
       assert.equal(siteOgImage("public-site", slug), DEFAULT_SITE_OG_IMAGE, slug);
+      assert.equal(siteCardImage("public-site", slug), undefined, slug);
       assert.equal(legacySiteOgRedirect("public-site", slug).headers.get("Location"), DEFAULT_SITE_OG_IMAGE.url, slug);
     }
     assert.equal(siteOgImage("local", "index"), DEFAULT_SITE_OG_IMAGE);

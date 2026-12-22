@@ -86,14 +86,14 @@ function siteMdxOptions(): NonNullable<MDXRemoteProps["options"]> {
   };
 }
 
-type SitePageContext = { pageSlug?: string; language?: "en" | "ru"; signedOut?: boolean };
+type SitePageContext = { pageSlug?: string; language?: "en" | "ru"; signedOut?: boolean; cards?: boolean };
 
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 
 function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageContext = {}) {
   return {
     Anchor,
-    ...createSiteArticlePreviews(siteSlug, page.pageSlug),
+    ...createSiteArticlePreviews(siteSlug, page.pageSlug, page.cards),
     ArticleTopics: () => <ArticleTopics language={page.language ?? "en"} />,
     // ActiveMD calculators for promo/blog pages: site-local ../assets/*.md or fenced active-md blocks.
     ActiveDocument: createSiteActiveDocument(siteSlug, preview),
@@ -166,7 +166,7 @@ export async function compileSitePageMdx(params: CompileSitePageMdxParams): Prom
   const { content } = await compileMDX({
     source: mdxSource,
     options: siteMdxOptions(),
-    components: siteMdxComponents(siteSlug, preview, { pageSlug, language, signedOut }) as ComponentProps<typeof MDXProvider>["components"],
+    components: siteMdxComponents(siteSlug, preview, { pageSlug, language, signedOut, cards: /^\s*<ArticleTopics\b/m.test(source) }) as ComponentProps<typeof MDXProvider>["components"],
   });
   return content;
 }

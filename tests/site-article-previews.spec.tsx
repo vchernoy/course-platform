@@ -147,7 +147,7 @@ describe("site article previews", () => {
 it("keeps the complete public index and anchor targets available before topic filtering hydrates", async () => {
   const source = '# Index\n\n<ArticleTopics />\n\n## Налоги\n\n<ArticleRow page="post" steps="Start=1" keywords="ETF" />\n\n<ArticleRow page="members" steps="Private=2" keywords="secret" />\n\n## Funds\n\n<ArticleRow page="plain" />';
   const html = renderToStaticMarkup(await compileSitePageMdx({ siteSlug: "blog", source, language: "ru" }));
-  expect(html).toMatch(/<div hidden="">.*Тема.*<select.*Поиск по статьям.*<\/div>\s*<h2 id="налоги">/);
+  expect(html).toMatch(/<div data-site-article-topics="" hidden="">.*Поиск по статьям.*aria-label="Тема".*<\/div>\s*<h2 id="налоги">/);
   expect(html).toContain('data-progress-id="/s/blog/post"');
   expect(html).toContain('data-steps="Start=1"');
   expect(html).toContain('data-keywords="ETF"');
@@ -156,4 +156,14 @@ it("keeps the complete public index and anchor targets available before topic fi
   expect(html).toContain('id="funds"');
   expect(html.match(/data-site-article-row/g)).toHaveLength(2);
   expect(html).not.toContain("Member headline");
+});
+
+it("offers the larger cover to the cards of a filterable index only", async () => {
+  const name = "a".repeat(64);
+  put("generated/site-og-images.json", JSON.stringify({ "blog/post": `${name}.jpg` }));
+  const row = '<ArticleRow page="post" />';
+  const cards = await render(`<ArticleTopics />\n\n## Savings\n\n${row}`, "index");
+  expect(cards).toContain(`srcSet="/api/site-assets/blog/previews/post.thumb.jpg 288w, /site-og/${name}-640.jpg 640w"`);
+  expect(cards).toContain('src="/api/site-assets/blog/previews/post.thumb.jpg"');
+  expect(await render(row, "index")).not.toContain("srcSet");
 });
