@@ -46,7 +46,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Check out the platform
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: vchernoy/course-platform
           ref: ${{ inputs.platform-ref }}
@@ -55,12 +55,12 @@ jobs:
 
       # In a reusable workflow `github` is the caller's context: this is the pull request's code.
       - name: Check out the content under review
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: content-under-check
           persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
