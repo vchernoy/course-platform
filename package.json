@@ -27,7 +27,7 @@
     "@vchernoy/active-runtime": "0.37.0",
     "@vchernoy/calc": "0.37.0",
     "@vchernoy/remark-active": "0.37.0",
-    "@vercel/blob": "^2.9.0",
+    "@vercel/blob": "^3.0.0",
     "hast-util-to-string": "^3.0.0",
     "katex": "0.19.1",
     "minisearch": "^7.2.0",
