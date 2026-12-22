@@ -9,6 +9,12 @@ updates:
     groups:
       npm-minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # tsx 4.23.1 and later break every JSON import under `--conditions=import`, which the
+      # prebuild scripts use: Node parses tsx's JS output for the .json file as JSON, so
+      # `npm run build` fails on Vercel. Lift this once a release imports package.json again.
+      - dependency-name: tsx
+        versions: [">=4.23.1"]
 
   - package-ecosystem: github-actions
     directory: /
