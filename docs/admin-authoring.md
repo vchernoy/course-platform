@@ -109,13 +109,24 @@ Frontmatter includes **`updatedAt`**, **`updatedBy`**, **`baseHash`** (hex SHA-2
 
 Otherwise the action returns an error and **does not write**. The UI may disable **Publish locally** when stale, but **never** rely on client state for safety.
 
-If the check passes, the action writes **draft body only** (plain MDX, **no** YAML frontmatter) to the single target path, then **deletes** the draft via **`DraftRepository`**. It **does not** modify `offering.yaml`, `site.yaml`, `videos.yaml`, `resources.yaml` or assets. With a `publish:` source, the write is one commit of that file to the content repository; otherwise it is a filesystem write.
+Then it runs the [content check](#publish-check) on the draft. If that passes too, the action writes **draft body only** (plain MDX, **no** YAML frontmatter) to the single target path, then **deletes** the draft via **`DraftRepository`**. It **does not** modify `offering.yaml`, `site.yaml`, `videos.yaml`, `resources.yaml` or assets. With a `publish:` source, the write is one commit of that file to the content repository; otherwise it is a filesystem write.
 
 **Stale** means the published file on disk no longer matches the hash frozen on the draft — e.g. another process edited Git-tracked content. Message shown in UI and server:
 
 `Published file changed since this draft was created. Discard or manually reconcile before publishing.`
 
 Status helper for the edit UI: [`getDraftStatus`](../lib/drafts/draft-status.ts) (**async** — reads via **`DraftRepository`**).
+
+### Content check before publishing
+
+<a id="publish-check"></a>
+
+After the hash checks and before anything is written, the draft goes through the same page checks as `npm run check:content` ([`lib/page-check.ts`](../lib/page-check.ts), called by [`lib/drafts/publish-check.ts`](../lib/drafts/publish-check.ts)): MDX that doesn't compile, unknown components, broken calculators and self-tests, unsupported ActiveMD quizzes, error boxes of videos and resource links. Saving a draft is never checked.
+
+- **Errors stop the publish**, also on a lesson or page that isn't open yet. Nothing is written and the draft stays. The message names the page and its file and lists each mistake with its line, when known, and how to fix it.
+- **Warnings don't.** They are shown together with the success message, for example a `<Term>` missing from `glossary.yaml`.
+- **Files outside the page.** The server sees the content of its own build. When publishing makes a commit, the repository may already hold a newer calculator file, dataset, `videos.yaml` or `resources.yaml` that goes live with the page, so a mistake that may lie in one of them is only a warning. When publishing writes to this server's disk, it is an error.
+- **What it can't check.** The server renders the page with the admin preview's placeholders, so a badly written `<Quiz>` or `<ContactForm>` is found only by `npm run check:content`. If the page can't be rendered there at all, or the check itself fails, the page is published and the message says that it wasn't (fully) checked.
 
 ### Publishing as a commit to the content repository
 

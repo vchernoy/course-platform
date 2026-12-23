@@ -174,7 +174,13 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
           return;
         }
         setNoticeTone("ok");
-        setNotice(r.message ?? "Published locally: content MDX updated and draft removed.");
+        const done = r.message ?? "Published locally: content MDX updated and draft removed.";
+        if (r.warnings) {
+          // Refreshing starts the editor afresh, without this notice: leave that to the reader.
+          setNotice(`${done}\n\n${r.warnings}\n\nReload the page before editing it again.`);
+          return;
+        }
+        setNotice(done);
         router.refresh();
       }, showFailure);
     });
@@ -234,8 +240,8 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
           role="status"
           className={
             noticeTone === "ok"
-              ? "rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950"
-              : "rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950"
+              ? "whitespace-pre-line rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950"
+              : "whitespace-pre-line rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950"
           }
         >
           {notice}

@@ -349,3 +349,39 @@ describe("authored scenario IDs", () => {
     expect((await lines()).lines.join(" ")).toContain("expected a single");
   });
 });
+
+describe("ActiveMD quiz directives (pages show them as source text)", () => {
+  const QUIZ = ":::question{type=single}\nTwo plus two?\n\n::choice[Three]\n::choice[Four]{correct}\n:::\n\n::quiz-submit[Check]\n";
+
+  it("in an active-md block of a lesson: an error with the page line and the self-test to use", async () => {
+    course("module-1/calc.mdx", `Some text.\n\n\`\`\`\`active-md\nTry it.\n\n${QUIZ}\`\`\`\`\n`);
+    expect((await lines()).lines).toEqual([
+      "error acme/course/module-1/calc.mdx: active-md block at line 3: ActiveMD quizzes (:::question, ::choice, ::quiz-submit) don't work here, readers see their source text; use a ```selftest block instead (page line 6)",
+    ]);
+  });
+
+  it("in an <ActiveDocument> file: the line of that file; a number question's :answer too", async () => {
+    course("module-1/calc.mdx", '<ActiveDocument source="../assets/savings.md" />\n');
+    course("assets/savings.md", "Text\n\n:::question{type=number}\nTwo plus two?\n:answer[4]\n:::\n\n::quiz-submit\n");
+    expect((await lines()).lines).toEqual([
+      expect.stringMatching(/^error acme\/course\/module-1\/calc\.mdx: <ActiveDocument .* at line 1: ActiveMD quizzes \(:::question, :answer, ::quiz-submit\) .*selftest.* \(file line 3\)$/),
+    ]);
+  });
+
+  it("on a site page, which has no self-tests", async () => {
+    site("pages/index.mdx", `\`\`\`\`active-md\n${QUIZ}\`\`\`\`\n`);
+    expect((await lines()).lines).toEqual([expect.stringMatching(/^error acme\/blog\/pages\/index\.mdx: active-md block at line 1: .*move it to a lesson.* \(page line 2\)$/)]);
+  });
+
+  it("examples and plain words are not quizzes", async () => {
+    const shown = `Write \`:::question\` or \\:answer like this:\n\n\`\`\`text\n${QUIZ}\`\`\`\n\nQuestion: which answer? A choice: three.\n`;
+    course("module-1/calc.mdx", `\`\`\`\`active-md\n${shown}\`\`\`\`\n\n\`\`\`\`md\n${QUIZ}\`\`\`\`\n\n${SELFTEST}`);
+    expect((await lines()).lines).toEqual([]);
+  });
+
+  it("in a draft lesson: a warning, like its other mistakes", async () => {
+    course("offering.yaml", OFFERING.replace("      - slug: calc\n", "      - slug: calc\n        draft: true\n"));
+    course("module-1/calc.mdx", `\`\`\`\`active-md\n${QUIZ}\`\`\`\`\n`);
+    expect((await lines()).lines).toEqual([expect.stringMatching(/^warning acme\/course\/module-1\/calc\.mdx \[draft\]: .*ActiveMD quizzes/)]);
+  });
+});

@@ -166,6 +166,15 @@ export async function publishLessonDraftLocally(
     onDeleteDraft: () => repo.deleteDraft(target, from),
     // No email in the commit message: repositories (and their history) may be shared.
     ...(git.target ? { git: { target: git.target, message: `Publish lesson ${offeringSlug}/${lessonSlug} from the admin` } } : {}),
+    // Loaded here, so saving never needs it and a check that fails to load doesn't stop a publish.
+    check: async (source) =>
+      (await import("@/lib/drafts/publish-check")).checkLessonDraft({
+        offeringSlug,
+        title: hit.title,
+        file: `${hit.moduleSlug}/${lessonSlug}.mdx`,
+        source,
+        contentMayBeOlder: git.target !== null,
+      }),
   });
   // A direct write changes what the page shows now: re-index its files on the next request.
   if (result.ok) invalidateAssetIndex("offerings", offeringSlug);
