@@ -23,7 +23,7 @@ import {
   localPublishDisabledReason,
   sitePageFilesystemMutationBlockedReason,
 } from "../lib/drafts/deployment-policy";
-import type { SiteMeta } from "../lib/sites";
+import { validateSiteContent, type SiteMeta, type SitePageSettings } from "../lib/sites";
 
 function withEnv(vars: Record<string, string | undefined>, fn: () => void | Promise<void>) {
   const prev: Record<string, string | undefined> = {};
@@ -242,6 +242,250 @@ describe("site.yaml rewrites keep visibility settings (#73)", () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+/** A site.yaml with every setting there is, and comments. */
+const FULL_SITE_YAML = `# Notes for the team: keep this order.
+title: "Full site" # shown in the header
+
+visibility: private
+draft: true
+opensAt: 2027-03-01
+sharedWith: [ a@example.com ]
+access: [ group:alumni, group:vip ]
+language: ru
+messenger: m.me/SomePage
+navigation:
+  - title: Home
+    page: index
+  # the library
+  - { title: Articles, page: articles }
+  - { title: Fees, page: fees } # menu entry of fees
+articleNavigation:
+  index: articles
+  pages: [ fees, bonds ]
+  shareInputs: [ fees, bonds ]
+# Old links people still have
+redirects:
+  old-fees: other-site/fees
+mount: parent/ru
+mountPages:
+  home: index
+  index: course
+mountTranslations: [ ru-bonds ]
+pages:
+  # not ready yet
+  fees:
+    draft: true
+  # for reviewers
+  bonds:
+    visibility: private
+    draft: true
+    opensAt: 2027-04-01
+    sharedWith: [ b@example.com ]
+    access: members
+    language: en
+    image: previews/bonds.png # 1200x630
+futureSetting: kept # a field this code doesn't know
+
+# the end
+`;
+
+/** `Required`: a setting added to SiteMeta later must be added here and to the text above. */
+const FULL_BONDS: Required<SitePageSettings> = {
+  visibility: "private",
+  draft: true,
+  opensAt: "2027-04-01",
+  sharedWith: ["b@example.com"],
+  access: { kind: "members" },
+  language: "en",
+  image: "previews/bonds.png",
+};
+const FULL_SITE: Required<SiteMeta> = {
+  title: "Full site",
+  visibility: "private",
+  draft: true,
+  opensAt: "2027-03-01",
+  sharedWith: ["a@example.com"],
+  access: { kind: "groups", groups: ["alumni", "vip"] },
+  language: "ru",
+  messenger: "https://m.me/SomePage",
+  navigation: [
+    { title: "Home", page: "index" },
+    { title: "Articles", page: "articles" },
+    { title: "Fees", page: "fees" },
+  ],
+  articleNavigation: { index: "articles", pages: ["fees", "bonds"], shareInputs: ["fees", "bonds"] },
+  redirects: { "old-fees": "other-site/fees" },
+  mount: "parent/ru",
+  mountPages: { home: "index", index: "course" },
+  mountTranslations: ["ru-bonds"],
+  pages: { fees: { draft: true }, bonds: FULL_BONDS },
+};
+
+/** Runs `fn` with `put` writing files of a customer's own content folder, which is the current one. */
+function withContent(fn: (dir: string, put: (file: string, body: string) => void) => void) {
+  const cwd = process.cwd();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "site-crud-"));
+  const put = (file: string, body: string) => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), body);
+  };
+  try {
+    process.chdir(dir);
+    put("config/sources.yaml", "customers:\n  - id: demo\n    sources: [{self: true}]\n");
+    fn(dir, put);
+  } finally {
+    process.chdir(cwd);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe("site.yaml edits change only what they must (#330)", () => {
+  const file = "content/sites/full/site.yaml";
+  const read = () => fs.readFileSync(file, "utf8");
+  const page = (slug: string) => `content/sites/full/pages/${slug}.mdx`;
+  const seed = (put: (file: string, body: string) => void, text = FULL_SITE_YAML) => {
+    put(file, text);
+    for (const p of ["index", "home", "articles", "fees", "bonds", "ru-bonds"]) put(page(p), "# Page\n");
+  };
+
+  it("the sample has every setting", () => {
+    assert.deepEqual(validateSiteContent(yaml.parse(FULL_SITE_YAML)), FULL_SITE);
+  });
+
+  it("create adds one menu line and nothing else", () => {
+    withContent((dir, put) => {
+      seed(put);
+      assert.deepEqual(createSitePageOnDisk(dir, "full", { title: "Taxes: a start", slug: "taxes", addToNavigation: true }), { ok: true });
+      const line = "  - { title: Fees, page: fees } # menu entry of fees\n";
+      assert.equal(read(), FULL_SITE_YAML.replace(line, `${line}  - { title: "Taxes: a start", page: taxes }\n`));
+      assert.deepEqual(tryReadSiteMetaFromYaml(dir, "full"), {
+        ...FULL_SITE,
+        navigation: [...FULL_SITE.navigation, { title: "Taxes: a start", page: "taxes" }],
+      });
+    });
+  });
+
+  it("create without a menu entry leaves the file alone", () => {
+    withContent((dir, put) => {
+      seed(put);
+      assert.deepEqual(createSitePageOnDisk(dir, "full", { title: "Taxes", slug: "taxes", addToNavigation: false }), { ok: true });
+      assert.equal(read(), FULL_SITE_YAML);
+    });
+  });
+
+  it("delete drops the page's menu entry, settings and article entries, and nothing else", () => {
+    withContent((dir, put) => {
+      seed(put);
+      assert.deepEqual(deleteSitePageOnDisk(dir, "full", "fees"), { ok: true });
+      assert.equal(fs.existsSync(page("fees")), false);
+      assert.equal(
+        read(),
+        FULL_SITE_YAML.replace("  - { title: Fees, page: fees } # menu entry of fees\n", "")
+          .replace("  pages: [ fees, bonds ]", "  pages: [ bonds ]")
+          .replace("  shareInputs: [ fees, bonds ]", "  shareInputs: [ bonds ]")
+          .replace("  fees:\n    draft: true\n", "")
+      );
+      assert.deepEqual(tryReadSiteMetaFromYaml(dir, "full"), {
+        ...FULL_SITE,
+        navigation: FULL_SITE.navigation.slice(0, 2),
+        articleNavigation: { index: "articles", pages: ["bonds"], shareInputs: ["bonds"] },
+        pages: { bonds: FULL_BONDS },
+      });
+    });
+  });
+
+  it("the last menu entry and the last page settings can go too", () => {
+    withContent((dir, put) => {
+      seed(put, "title: T\nnavigation:\n- title: Fees\n  page: fees\npages:\n  fees:\n    draft: true\n");
+      assert.deepEqual(deleteSitePageOnDisk(dir, "full", "fees"), { ok: true });
+      assert.deepEqual(tryReadSiteMetaFromYaml(dir, "full"), { title: "T", navigation: [], pages: {} });
+      assert.deepEqual(createSitePageOnDisk(dir, "full", { title: "New", slug: "new", addToNavigation: true }), { ok: true });
+      assert.deepEqual(tryReadSiteMetaFromYaml(dir, "full")?.navigation, [{ title: "New", page: "new" }]);
+    });
+  });
+
+  it("a file it can't edit faithfully is left as it is, with its page", () => {
+    withContent((dir, put) => {
+      // The menu is an alias of another list, so there is no list of its own to change.
+      const text = "menu: &menu\n  - { title: Fees, page: fees }\ntitle: T\nnavigation: *menu\n";
+      seed(put, text);
+      for (const r of [
+        deleteSitePageOnDisk(dir, "full", "fees"),
+        createSitePageOnDisk(dir, "full", { title: "New", slug: "new", addToNavigation: true }),
+      ]) {
+        assert.equal(r.ok, false);
+        assert.match(r.error, /Edit it by hand/);
+      }
+      assert.equal(read(), text);
+      assert.equal(fs.existsSync(page("fees")), true);
+      assert.equal(fs.existsSync(page("new")), false);
+    });
+  });
+
+  it("a delete that fails gives the page its settings back", (t) => {
+    withContent((dir, put) => {
+      seed(put);
+      t.mock.method(fs, "unlinkSync", () => {
+        throw new Error("EACCES");
+      });
+      assert.deepEqual(deleteSitePageOnDisk(dir, "full", "fees"), { ok: false, error: "EACCES" });
+      t.mock.restoreAll();
+      assert.equal(read(), FULL_SITE_YAML);
+      assert.equal(fs.existsSync(page("fees")), true);
+    });
+  });
+});
+
+describe("a page something else depends on is not deleted, nor its address reused (#330)", () => {
+  it("refuses with what to change first, and writes nothing", () => {
+    withContent((dir, put) => {
+      const main =
+        "title: Main\nvisibility: public\nnavigation: [{ title: Articles, page: articles }]\n" +
+        "articleNavigation: { index: articles, pages: [free] }\nredirects: { old: main/moved }\n";
+      const ru = "title: Ru\nvisibility: public\nnavigation: []\nmount: main/ru\nmountPages: { index: course, start: index, ru-pair: pair }\nmountTranslations: [ru-pair]\n";
+      put("content/sites/main/site.yaml", main);
+      for (const p of ["index", "articles", "free", "moved", "linked", "pair", "sale"]) put(`content/sites/main/pages/${p}.mdx`, "# P\n");
+      put("content/sites/ru/site.yaml", ru);
+      for (const p of ["index", "start", "ru-pair", "other"]) put(`content/sites/ru/pages/${p}.mdx`, "# P\n");
+      put("content/sites/third/site.yaml", "title: Third\nnavigation: []\nredirects: { gone: main/linked }\n");
+      put("content/sites/third/pages/index.mdx", "# P\n");
+      put("content/sites/broken/site.yaml", "title: [\n");
+      put("content/offerings/course-a/offering.yaml", "title: A\nformat: course\nmodules: [{ slug: m, title: M, lessons: [{ slug: l, title: L }] }]\nsalesPage: { site: main, page: sale }\n");
+
+      for (const [site, slug, why] of [
+        ["main", "index", /home page/],
+        ["main", "articles", /article library/],
+        ["main", "moved", /"main\/old" redirects to it/],
+        ["main", "linked", /"third\/gone" redirects to it/],
+        ["main", "pair", /site "ru" has its translation/],
+        ["main", "sale", /sales page of course "course-a"/],
+        ["ru", "start", /mountPages/],
+        ["ru", "ru-pair", /mountPages/],
+      ] as const) {
+        const r = deleteSitePageOnDisk(dir, site, slug);
+        assert.equal(r.ok, false, `${site}/${slug}`);
+        assert.match(r.error, why);
+        assert.equal(fs.existsSync(`content/sites/${site}/pages/${slug}.mdx`), true);
+      }
+      for (const [site, slug, why] of [
+        ["main", "old", /redirects to another page/],
+        ["main", "ru", /site "ru" is published at this address/],
+        ["ru", "course", /already has this public address/],
+      ] as const) {
+        const r = createSitePageOnDisk(dir, site, { title: "New", slug, addToNavigation: true });
+        assert.equal(r.ok, false, `${site}/${slug}`);
+        assert.match(r.error, why);
+        assert.equal(fs.existsSync(`content/sites/${site}/pages/${slug}.mdx`), false);
+      }
+      assert.equal(fs.readFileSync("content/sites/main/site.yaml", "utf8"), main);
+      assert.equal(fs.readFileSync("content/sites/ru/site.yaml", "utf8"), ru);
+
+      assert.deepEqual(deleteSitePageOnDisk(dir, "main", "free"), { ok: true });
+      assert.deepEqual(deleteSitePageOnDisk(dir, "ru", "other"), { ok: true });
+    });
   });
 });
 
