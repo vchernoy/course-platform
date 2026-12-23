@@ -1,9 +1,21 @@
+import { startTransition, use, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AdminMdxDraftEditor } from "../../components/admin/AdminMdxDraftEditor";
-// /editor?draft: with a saved draft that can be published (see editor-failure-stubs.ts for ?summary).
-const draftStatus = new URLSearchParams(location.search).has("draft")
-  ? { hasDraft: true, isStale: false, baseHash: "h", currentHash: "h", updatedAt: "2027-01-01", updatedBy: "owner@example.com" }
-  : { hasDraft: false, isStale: false, baseHash: null, currentHash: "h", updatedAt: null, updatedBy: null };
-createRoot(document.querySelector("#root")!).render(
-  <AdminMdxDraftEditor variant="site" siteSlug="s" pageSlug="p" initialSource="# Page" initialPreview={{ ok: true, html: "<p>Old preview</p>" }} draftStatus={draftStatus} helpText="" publishMode="git" />
-);
+import { EditorNotice } from "../../components/admin/EditorNotice";
+import { onServer, onRefresh, type OnServer } from "./editor-failure-stubs";
+
+/** Like the edit pages: the editor starts afresh when the draft the server sends is another one. */
+function Page() {
+  const [answer, setAnswer] = useState<OnServer | Promise<OnServer>>(onServer);
+  useEffect(() => onRefresh((next) => startTransition(() => setAnswer(next))), []);
+  const { source, draftAt } = answer instanceof Promise ? use(answer) : answer;
+  const draftStatus = draftAt
+    ? { hasDraft: true, isStale: false, baseHash: "h", currentHash: "h", updatedAt: draftAt, updatedBy: "owner@example.com" }
+    : { hasDraft: false, isStale: false, baseHash: null, currentHash: "h", updatedAt: null, updatedBy: null };
+  return (
+    <EditorNotice>
+      <AdminMdxDraftEditor key={draftAt ?? "published"} variant="site" siteSlug="s" pageSlug="p" initialSource={source} initialPreview={{ ok: true, html: "<p>Old preview</p>" }} draftStatus={draftStatus} helpText="" publishMode="git" />
+    </EditorNotice>
+  );
+}
+createRoot(document.querySelector("#root")!).render(<Page />);

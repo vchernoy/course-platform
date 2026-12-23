@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { CONFLICT_MSG } from "../lib/drafts/publish-messages";
-import { assertWritablePublishedMdxPath, CHECK_FAILED_MSG, tryPublishLocalDraft } from "../lib/drafts/publish-local";
+import { assertWritablePublishedMdxPath, CHECK_FAILED_MSG, GIT_PUBLISHED_MSG, NEWER_DRAFT_KEPT_MSG, tryPublishLocalDraft } from "../lib/drafts/publish-local";
 import { LocalFileDraftRepository } from "../lib/drafts/local-file-draft-repository";
 import { hashPublishedMdxSource } from "../lib/drafts/source-hash";
 
@@ -121,7 +121,7 @@ describe("tryPublishLocalDraft", () => {
     });
   });
 
-  it("a draft saved while the publish runs is kept; the version read at the start is published", async () => {
+  it("a draft saved while the publish runs is kept, and the author is told; the version read at the start is published", async () => {
     await withTempProject(async () => {
       const p = path.join(process.cwd(), "content", "sites", "s", "pages", "about.mdx");
       fs.mkdirSync(path.dirname(p), { recursive: true });
@@ -136,18 +136,46 @@ describe("tryPublishLocalDraft", () => {
           onDeleteDraft: (hash) => repo.deleteDraft(target, "a@x.com", hash),
           check,
         });
-        assert.deepEqual(result, { ok: true });
+        return result;
       };
       await repo.saveDraft(target, "a@x.com", "# First\n", "# Original\n");
-      await publish(async () => {
+      const kept = await publish(async () => {
         await repo.saveDraft(target, "a@x.com", "# Second\n", "# Original\n");
         return { error: null, warnings: null };
       });
+      assert.deepEqual(kept, { ok: true, message: `Published locally: content MDX updated.\n\n${NEWER_DRAFT_KEPT_MSG}` });
       assert.equal(fs.readFileSync(p, "utf8"), "# First\n");
       assert.equal((await repo.getDraft(target, "a@x.com"))?.source, "# Second\n");
-      await publish();
+      assert.deepEqual(await publish(), { ok: true });
       assert.equal(fs.readFileSync(p, "utf8"), "# Second\n");
       assert.equal(await repo.getDraft(target, "a@x.com"), null);
+    });
+  });
+
+  it("the same when publishing is a commit; a delete that fails says nothing about a newer draft", async (t) => {
+    await withTempProject(async () => {
+      const p = path.join(process.cwd(), "content", "sites", "s", "pages", "about.mdx");
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, "# Original\n", "utf8");
+      t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) =>
+        init?.method === "PUT" ? Response.json({}) : Response.json({ sha: "s", encoding: "base64", content: Buffer.from("# Original\n").toString("base64") })
+      );
+      process.env.TEST_PUBLISH_TOKEN = "t";
+      const publish = (onDeleteDraft: Parameters<typeof tryPublishLocalDraft>[0]["onDeleteDraft"]) =>
+        tryPublishLocalDraft({
+          draft: { source: "# Draft\n", updatedAt: "t", updatedBy: "u", baseHash: hashPublishedMdxSource("# Original\n") },
+          publishedSource: "# Original\n",
+          publishedFilePath: p,
+          onDeleteDraft,
+          git: { target: { repo: "o/r", repoPath: "about.mdx", tokenEnv: "TEST_PUBLISH_TOKEN" }, message: "m" },
+        });
+      try {
+        assert.deepEqual(await publish(async () => "kept-newer" as const), { ok: true, message: `${GIT_PUBLISHED_MSG}\n\n${NEWER_DRAFT_KEPT_MSG}` });
+        assert.deepEqual(await publish(async () => "deleted" as const), { ok: true, message: GIT_PUBLISHED_MSG });
+        assert.deepEqual(await publish(async () => Promise.reject(new Error("down"))), { ok: true, message: GIT_PUBLISHED_MSG });
+      } finally {
+        delete process.env.TEST_PUBLISH_TOKEN;
+      }
     });
   });
 

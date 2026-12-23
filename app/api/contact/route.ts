@@ -1,5 +1,6 @@
 import { logicalRequestPath } from "@/lib/site-mount";
 import { NextResponse, type NextRequest } from "next/server";
+import { clientIp } from "@/lib/client-ip";
 import { contactPagePath } from "@/lib/contact";
 import { submitContactForm } from "@/lib/contact-submit";
 
@@ -23,7 +24,7 @@ export async function POST(request: NextRequest) {
   }
   if (!form) return new NextResponse("Bad request", { status: 400 });
 
-  const state = await submitContactForm(form, { ip: clientIp(request), origin: request.nextUrl.origin });
+  const state = await submitContactForm(form, { ip: clientIp(request.headers), origin: request.nextUrl.origin });
 
   if (wantsJson) return NextResponse.json({ state });
   // Back to the page the form is on, built from the slugs (never a URL from the form).
@@ -79,10 +80,4 @@ async function readSmallForm(request: NextRequest): Promise<FormData | "too-larg
   }
   const type = request.headers.get("content-type") ?? "";
   return new Response(body, { headers: { "content-type": type } }).formData().catch(() => null);
-}
-
-/** The client's address as the platform's proxy reports it (Vercel sets x-forwarded-for). */
-function clientIp(request: NextRequest): string | null {
-  const first = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return first || request.headers.get("x-real-ip")?.trim() || null;
 }

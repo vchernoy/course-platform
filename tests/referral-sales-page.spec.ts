@@ -290,7 +290,9 @@ describe("which clicks are counted", () => {
 
   it("up to the daily limit of one address; past it the click is still kept for attribution", async () => {
     state.throttle = counters();
-    state.headers["x-forwarded-for"] = "198.51.100.7";
+    state.headers["x-real-ip"] = "198.51.100.7"; // the same address, however it is reported
+    await visit();
+    state.headers["x-forwarded-for"] = "198.51.100.7, 10.0.0.1";
     for (let i = 0; i < CLICK_IP_DAILY_LIMIT + 3; i++) await visit();
     expect(state.clicks).toHaveLength(CLICK_IP_DAILY_LIMIT);
     const kept = signedIn();

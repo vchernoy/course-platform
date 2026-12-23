@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ThrottleStore } from "../lib/contact-throttle";
-import { CLICK_IP_DAILY_LIMIT, CLICK_LINK_DAILY_LIMIT, clientIp, referralClickSlots, referralClickThrottle } from "../lib/referral-click-throttle";
+import { CLICK_IP_DAILY_LIMIT, CLICK_LINK_DAILY_LIMIT, referralClickSlots, referralClickThrottle } from "../lib/referral-click-throttle";
 
 const SECRET = "test-secret";
 const AT = "2027-01-02T10:00:00.000Z";
@@ -63,11 +63,5 @@ describe("daily limits on counting referral clicks (lib/referral-click-throttle.
     } finally {
       console.error = log;
     }
-  });
-
-  it("the client's address: the first forwarded one, else x-real-ip, else none", () => {
-    assert.equal(clientIp(new Headers({ "x-forwarded-for": "198.51.100.7, 10.0.0.1", "x-real-ip": "10.0.0.2" })), "198.51.100.7");
-    assert.equal(clientIp(new Headers({ "x-real-ip": "10.0.0.2" })), "10.0.0.2");
-    assert.equal(clientIp(new Headers()), null);
   });
 });

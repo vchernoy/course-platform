@@ -425,6 +425,52 @@ describe("site.yaml edits change only what they must (#330)", () => {
     });
   });
 
+  it("a list shared with a field this code doesn't know is left as it is too", () => {
+    withContent((dir, put) => {
+      // Editing the menu, the library or the page settings would also change what the alias stands for.
+      const menu = "title: T\nnavigation: &menu\n  - { title: Fees, page: fees }\nfooter: *menu\n";
+      const articles = "title: T\nnavigation: [{ title: Home, page: index }]\narticleNavigation:\n  index: index\n  pages: &all [ fees, bonds ]\nfeatured: *all\n";
+      for (const text of [menu, articles]) {
+        seed(put, text);
+        const r = deleteSitePageOnDisk(dir, "full", "fees");
+        assert.equal(r.ok, false);
+        assert.match(r.error, /Edit it by hand/);
+        assert.equal(read(), text);
+        assert.equal(fs.existsSync(page("fees")), true);
+      }
+      seed(put, menu);
+      assert.equal(createSitePageOnDisk(dir, "full", { title: "New", slug: "new", addToNavigation: true }).ok, false);
+      assert.equal(read(), menu);
+      assert.equal(fs.existsSync(page("new")), false);
+      // An alias elsewhere is no obstacle.
+      const elsewhere = "title: T\nnavigation:\n  - { title: Fees, page: fees }\nnote: &note hello\nfooter: *note\n";
+      seed(put, elsewhere);
+      assert.deepEqual(deleteSitePageOnDisk(dir, "full", "fees"), { ok: true });
+      assert.equal(read(), "title: T\nnavigation: []\nnote: &note hello\nfooter: *note\n");
+    });
+  });
+
+  it("line endings stay as they are", () => {
+    withContent((dir, put) => {
+      const crlf = (s: string) => s.replace(/\n/g, "\r\n");
+      seed(put, crlf(FULL_SITE_YAML));
+      assert.deepEqual(createSitePageOnDisk(dir, "full", { title: "Taxes", slug: "taxes", addToNavigation: true }), { ok: true });
+      const line = "  - { title: Fees, page: fees } # menu entry of fees\n";
+      assert.equal(read(), crlf(FULL_SITE_YAML.replace(line, `${line}  - { title: Taxes, page: taxes }\n`)));
+    });
+  });
+
+  it("comments of a deleted entry go with it; one above the first entry stays", () => {
+    withContent((dir, put) => {
+      seed(put, "title: T\nnavigation:\n  # the menu\n  - { title: Fees, page: fees } # fees\n  # the library\n  - { title: Articles, page: articles }\n");
+      assert.deepEqual(deleteSitePageOnDisk(dir, "full", "articles"), { ok: true });
+      assert.equal(read(), "title: T\nnavigation:\n  # the menu\n  - { title: Fees, page: fees } # fees\n");
+      assert.deepEqual(createSitePageOnDisk(dir, "full", { title: "Taxes", slug: "taxes", addToNavigation: true }), { ok: true });
+      assert.deepEqual(deleteSitePageOnDisk(dir, "full", "fees"), { ok: true });
+      assert.equal(read(), "title: T\nnavigation:\n  # the menu\n  - { title: Taxes, page: taxes }\n");
+    });
+  });
+
   it("a delete that fails gives the page its settings back", (t) => {
     withContent((dir, put) => {
       seed(put);

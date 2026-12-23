@@ -272,10 +272,10 @@ describe("BlobDraftRepository (mock SDK)", () => {
     down = true;
     assert.equal((await repo.getDraft(target, "a@x.com", { fresh: true }))!.source.trim(), "published");
     down = false;
-    await repo.deleteDraft(target, "a@x.com", hash);
+    assert.equal(await repo.deleteDraft(target, "a@x.com", hash), "kept-newer");
     assert.match(bodies.get(pathname)!, /newer/);
     bodies.set(pathname, first);
-    await repo.deleteDraft(target, "a@x.com", hash);
+    assert.equal(await repo.deleteDraft(target, "a@x.com", hash), "deleted");
     assert.equal(bodies.size, 0);
     // Deleted, though the cache still has it: nothing to publish.
     assert.ok(await repo.getDraft(target, "a@x.com"));
@@ -285,6 +285,15 @@ describe("BlobDraftRepository (mock SDK)", () => {
     bodies.set(legacy, serializeDraftMdxFile({ updatedAt: "2026-01-01T00:00:00.000Z", updatedBy: "a@x.com", baseHash: "abc" }, "old"));
     await repo.deleteDraft(target, "a@x.com", hash);
     assert.ok(bodies.has(legacy));
+    // Deleted by a save elsewhere, though the cache still has it: nothing to publish either.
+    cache.clear();
+    cache.set(legacy, bodies.get(legacy)!);
+    const old = bodies.get(legacy)!;
+    bodies.delete(legacy);
+    assert.ok(await repo.getDraft(target, "a@x.com"));
+    assert.equal(await repo.getDraft(target, "a@x.com", { fresh: true }), null);
+    bodies.set(legacy, old);
+    assert.equal((await repo.getDraft(target, "a@x.com", { fresh: true }))!.source.trim(), "old");
     cache.clear();
     await repo.deleteDraft(target, "a@x.com", hashPublishedMdxSource((await repo.getDraft(target, "a@x.com"))!.source));
     assert.equal(bodies.size, 0);

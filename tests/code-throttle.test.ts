@@ -78,18 +78,22 @@ describe("discount code tries per user (lib/code-throttle.ts)", () => {
 });
 
 describe("many codes that don't work for one course in an hour", () => {
-  // Simulates the Lua script: 0 once the number was reached, else SADD, EXPIRE and SCARD.
+  // Simulates the Lua script: 0 once the number was reached, else SADD and EXPIRE; 1 for the first
+  // call of the hour that reaches it (SET NX of the second key).
   function counter() {
     const sets = new Map<string, Set<string>>();
+    const alerted = new Set<string>();
     const ttl = new Map<string, number>();
     const store = {
-      eval: async (_script: string, [key]: string[], [limit, seconds, ...tries]: string[]) => {
+      eval: async (_script: string, [key, alertedKey]: string[], [limit, seconds, ...tries]: string[]) => {
         const set = sets.get(key!) ?? new Set<string>();
         sets.set(key!, set);
         if (set.size >= Number(limit)) return 0;
         for (const t of tries) set.add(t);
         ttl.set(key!, Number(seconds));
-        return set.size;
+        if (set.size < Number(limit) || alerted.has(alertedKey!)) return 0;
+        alerted.add(alertedKey!);
+        return 1;
       },
     } as unknown as CodeThrottleStore;
     const alerts: { title: string; details?: Record<string, string | undefined> }[] = [];
@@ -101,7 +105,7 @@ describe("many codes that don't work for one course in an hour", () => {
   }
   const at = (iso: string) => Date.parse(iso);
 
-  it("alerts the owner once per course and hour, from 100 different tries over all users", async () => {
+  it("alerts the owner once an hour, from 100 different tries over all users", async () => {
     const c = counter();
     const note = (slug: string, user: string, list: string[], iso: string) => noteWrongCodes(slug, user, list, { store: c.store, alert: c.alert, now: at(iso) });
     for (let u = 0; u < 9; u++) for (let i = 0; i < 11; i++) await note("course-a", `user_${u}`, [`C${i}`], "2027-03-02T10:05:00Z");
@@ -121,6 +125,17 @@ describe("many codes that don't work for one course in an hour", () => {
     await note("course-a", "user_9", ["X1"], "2027-03-02T11:00:00Z");
     assert.equal(c.alerts.length, 1);
     assert.deepEqual([...new Set(c.ttl.values())], [7200]);
+  });
+
+  it("the same codes tried on several courses alert once in the hour, and again in the next", async () => {
+    const c = counter();
+    const round = async (slug: string, iso: string) => {
+      for (let u = 0; u < WRONG_CODES_ALERT / 2; u++) await noteWrongCodes(slug, `user_${u}`, ["OLD10", "OLD20"], { store: c.store, alert: c.alert, now: at(iso) });
+    };
+    for (const slug of ["course-a", "course-b", "course-c"]) await round(slug, "2027-03-02T10:30:00Z");
+    assert.deepEqual(c.alerts.map((a) => a.details?.Offering), ["course-a"]);
+    await round("course-b", "2027-03-02T11:30:00Z");
+    assert.deepEqual(c.alerts.map((a) => a.details?.Offering), ["course-a", "course-b"]);
   });
 
   it("never gets in the buyer's way: no codes, no Redis, a failing Redis or a failing alert", async () => {

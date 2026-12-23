@@ -16,7 +16,8 @@ import { salesPageClickCounts } from "@/lib/referral-sales-page";
 import { isSafeSlug } from "@/lib/slug";
 import { verifyReferralCode } from "@/lib/referrals";
 import { contactHashSecret, throttleStore } from "@/lib/contact-throttle";
-import { clientIp, referralClickThrottle } from "@/lib/referral-click-throttle";
+import { clientIp } from "@/lib/client-ip";
+import { referralClickThrottle } from "@/lib/referral-click-throttle";
 import { referrerMayShare, syncReferralProfile } from "@/lib/referral-profile";
 import { recordClick, statsStore } from "@/lib/referral-stats";
 

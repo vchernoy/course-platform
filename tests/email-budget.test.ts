@@ -387,6 +387,28 @@ describe("email budget: the real Redis client when Redis is unreachable", () => 
     assert.equal((await emailBudgetStatus({ env: {}, store: null, now })).count, 0);
   });
 
+  it("a quota refusal marks the day in Redis, also when Redis was away or too slow for the count", async () => {
+    const quota = () => new Response(JSON.stringify({ name: "daily_quota_exceeded" }), { status: 429 });
+    for (const away of ["down", "slow"] as const) {
+      resetEmailBudgetMemory();
+      const r = fakeRedis({ [DAY]: 5 });
+      let is: "down" | "slow" | "back" = away;
+      const wrap = <T extends (...a: never[]) => Promise<unknown>>(f: T) => (async (...a: never[]) => {
+        if (is === "down") throw new Error("redis down");
+        if (is === "slow") await new Promise(() => undefined); // no answer: uses up the send's Redis time
+        return f(...a);
+      }) as never;
+      const store: BudgetStore = { get: wrap(r.store.get), incrby: wrap(r.store.incrby), decrby: wrap(r.store.decrby), expire: wrap(r.store.expire), set: wrap(r.store.set) };
+      const refuses = (async () => ((is = "back"), quota())) as unknown as typeof fetch;
+      await sendViaResend(mail(), { apiKey: "k", priority: "essential", env: {}, fetch: refuses, store, now });
+      assert.equal(r.values.get(`${DAY}:full`), 1, away);
+      assert.equal(r.values.get(DAY), 5, away);
+      // Another instance skips at once.
+      resetEmailBudgetMemory();
+      assert.equal(await sendViaResend(mail(), { apiKey: "k", priority: "essential", env: {}, fetch: recorder().f, store: r.store, now }), "skipped-budget");
+    }
+  });
+
   it("a count Redis accepted is used even when setting its expiry fails", async () => {
     const r = fakeRedis({ [DAY]: 80 });
     const store: BudgetStore = { ...r.store, expire: failingRedis().expire };

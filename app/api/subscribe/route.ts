@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getCurrentUserEmail } from "@/lib/authz";
+import { clientIp } from "@/lib/client-ip";
 import { contactHashSecret, throttleStore } from "@/lib/contact-throttle";
 import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
 import { enrollmentsWritable, writeSubscriberRecord } from "@/lib/enrollment-writer";
@@ -49,7 +50,7 @@ export async function POST(request: NextRequest) {
   const secret = contactHashSecret();
   const store = secret ? throttleStore() : null;
   if (store && secret) {
-    const t = await subscribeThrottle({ customer, ip: clientIp(request), email, verified: Boolean(accountEmail) }, new Date().toISOString(), store, secret);
+    const t = await subscribeThrottle({ customer, ip: clientIp(request.headers), email, verified: Boolean(accountEmail) }, new Date().toISOString(), store, secret);
     if (t !== "ok") return back("error");
   } else if (!accountEmail) {
     return back("error");
@@ -74,10 +75,4 @@ export async function POST(request: NextRequest) {
     );
   }
   return back("ok");
-}
-
-/** The client's address as the platform's proxy reports it (Vercel sets x-forwarded-for). */
-function clientIp(request: NextRequest): string | null {
-  const first = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return first || request.headers.get("x-real-ip")?.trim() || null;
 }

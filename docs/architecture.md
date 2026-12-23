@@ -151,6 +151,15 @@ Unauthorized requests receive 401/403, and a file of a lesson or page the viewer
 
 Full semantics: [Auth and visibility](./auth-and-visibility.md).
 
+## Isolation between courses
+
+All customers, courses and sites run in **one Next.js app**: one build, one deployment, one set of environment variables. A course has no server, process or sign-in system of its own ([#5](https://github.com/vchernoy/course-platform/issues/5)). What keeps them apart:
+
+- **By customer:** every offering and site belongs to exactly one customer ([`lib/content-roots.ts`](../lib/content-roots.ts)), and that customer's students and admins files apply to nothing else ([content sources](./content-sources.md)).
+- **By access checks:** within a customer, each request is checked for the course, site, page or file it asks for ([Auth and visibility](./auth-and-visibility.md)), and every admin action checks the caller's role for that course or site ([`tests/rbac-matrix.test.ts`](../tests/rbac-matrix.test.ts)).
+
+So what is shared is shared by all: a deploy, an outage or a used-up limit of a common service (Redis, the daily email budget) concerns every course. A course that needs infrastructure of its own needs a deployment of its own.
+
 ## Git-native architecture
 
 - **Source of truth:** repository files (`content/`, `config/students.yaml`, enrollment records), not a database. Per-student state (progress, self-tests, last opened pages, Telegram, live payment state, referral clicks) is the exception: Upstash Redis keyed by verified email, backed up daily into each customer's users repository ([student state](./user-state.md)). Each customer lists its sources (this repo, GitHub repos, local folders) in [`config/sources.yaml`](../config/sources.yaml); [`lib/sources.ts`](../lib/sources.ts) and [`scripts/sync-sources.ts`](../scripts/sync-sources.ts) fetch and combine them at build time ([content sources](./content-sources.md)).

@@ -3,12 +3,19 @@ import path from "path";
 import { allCollectionDirs, assertNoCrossSourceLink } from "@/lib/content-roots";
 import type { DraftMutationResult } from "@/lib/draft-action-result";
 import { CONFLICT_MSG, DRAFT_CHANGED_MSG, PUBLISHED_CHANGED_MSG } from "@/lib/drafts/publish-messages";
-import type { DraftStored } from "@/lib/drafts/types";
+import type { DraftDeletion, DraftStored } from "@/lib/drafts/types";
 import { hashPublishedMdxSource } from "@/lib/drafts/source-hash";
 import type { PublishCheckResult } from "@/lib/drafts/publish-check";
 import { publishToGitHub, type GitPublishTarget } from "@/lib/drafts/git-publish";
 
 export const GIT_PUBLISHED_MSG = "Published to the course repository. It goes live with the next deploy, in about 15 minutes.";
+/**
+ * A version saved while the publish ran stays with its old base hash, so it counts as stale once the
+ * published one is live. It isn't rebased here: it may come from an editor opened before the version
+ * just published, and would then silently undo it.
+ */
+export const NEWER_DRAFT_KEPT_MSG =
+  "A newer version of this draft was saved meanwhile. It was kept and isn't published. Once the published version is live, the kept draft shows as out of date: its author can then copy its text, discard the draft, paste the text back and save it, and it can be published.";
 export const GIT_CHANGED_MSG =
   "The file changed in the repository since this version of the site was built (another publish or a commit). Nothing was published. Reload after the next deploy (about 15 minutes) and publish again.";
 
@@ -55,7 +62,7 @@ export async function tryPublishLocalDraft(params: {
   publishedSource: string;
   publishedFilePath: string;
   /** Deletes the published draft, given the hash of its source: a newer save of it must stay. */
-  onDeleteDraft: (publishedDraftHash: string) => void | Promise<void>;
+  onDeleteDraft: (publishedDraftHash: string) => void | Promise<DraftDeletion | void>;
   /** Publish as a commit to the content source's GitHub repository (lib/drafts/git-publish.ts). */
   git?: { target: GitPublishTarget; message: string };
   /** The content check of the draft (lib/drafts/publish-check.ts), run just before anything is written. */
@@ -90,22 +97,24 @@ export async function tryPublishLocalDraft(params: {
       console.error(`[publish] ${git.target.repo}: ${e instanceof Error ? e.message : String(e)}`);
       return { ok: false, error: "Publishing to the course repository failed; nothing was changed. Try again in a minute." };
     }
+    let kept = false;
     try {
-      await Promise.resolve(onDeleteDraft(draftHash));
+      kept = (await onDeleteDraft(draftHash)) === "kept-newer";
     } catch {
       // Published; a leftover draft is harmless (it shows as published content once deployed).
     }
-    return { ok: true, message: GIT_PUBLISHED_MSG, ...warnings };
+    return { ok: true, message: kept ? `${GIT_PUBLISHED_MSG}\n\n${NEWER_DRAFT_KEPT_MSG}` : GIT_PUBLISHED_MSG, ...warnings };
   }
 
+  let kept = false;
   try {
     assertWritablePublishedMdxPath(publishedFilePath);
     fs.writeFileSync(publishedFilePath, draft.source, "utf8");
-    await Promise.resolve(onDeleteDraft(draftHash));
+    kept = (await onDeleteDraft(draftHash)) === "kept-newer";
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     return { ok: false, error: msg };
   }
 
-  return { ok: true, ...warnings };
+  return { ok: true, ...(kept ? { message: `Published locally: content MDX updated.\n\n${NEWER_DRAFT_KEPT_MSG}` } : {}), ...warnings };
 }

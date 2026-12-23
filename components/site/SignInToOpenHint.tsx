@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
 
 /**
@@ -12,6 +13,7 @@ import { useAuth } from "@clerk/nextjs";
  */
 export function SignInToOpenHint() {
   const { isLoaded, isSignedIn } = useAuth();
+  const router = useRouter();
   if (!isLoaded || isSignedIn) return null;
   return (
     <p className="mt-3 text-sm text-zinc-600">
@@ -22,7 +24,7 @@ export function SignInToOpenHint() {
           const here = window.location.pathname + window.location.search;
           if (!here.startsWith("/") || here.startsWith("//")) return;
           e.preventDefault();
-          window.location.assign(`/sign-in?redirect_url=${encodeURIComponent(here)}`);
+          router.push(`/sign-in?redirect_url=${encodeURIComponent(here)}`);
         }}
         className="font-medium text-zinc-900 underline underline-offset-2"
       >

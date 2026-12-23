@@ -1,5 +1,6 @@
 "use client";
 
+import { useEditorNotice } from "@/components/admin/EditorNotice";
 import { InsertStarter } from "@/components/admin/InsertStarter";
 import { PublishDialog } from "@/components/admin/PublishDialog";
 import { ActiveDocumentClient } from "@/components/mdx/ActiveDocumentClient";
@@ -86,8 +87,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
   const [saved, setSaved] = useState(initialSource);
   const [confirming, setConfirming] = useState(false);
   const [preview, setPreview] = useState<AdminMdxPreviewResult>(initialPreview);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [noticeTone, setNoticeTone] = useState<"ok" | "err">("ok");
+  const { notice, setNotice, noticeTone, setNoticeTone } = useEditorNotice();
   const [pending, startTransition] = useTransition();
   const editorRef = useRef<HTMLTextAreaElement>(null);
 
@@ -163,12 +163,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
   function published(r: { message?: string; warnings?: string }) {
     setNoticeTone("ok");
     const done = r.message ?? "Published locally: content MDX updated and draft removed.";
-    if (r.warnings) {
-      // Refreshing starts the editor afresh, without this notice: leave that to the reader.
-      setNotice(`${done}\n\n${r.warnings}\n\nReload the page before editing it again.`);
-      return;
-    }
-    setNotice(done);
+    setNotice(r.warnings ? `${done}\n\n${r.warnings}` : done);
     router.refresh();
   }
 

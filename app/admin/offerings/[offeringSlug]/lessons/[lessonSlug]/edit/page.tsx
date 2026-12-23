@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
 import { AdminMdxDraftEditor } from "@/components/admin/AdminMdxDraftEditor";
+import { EditorNotice } from "@/components/admin/EditorNotice";
 import { OthersDraftsPanel } from "@/components/admin/OthersDraftsPanel";
 import { othersDrafts } from "@/lib/others-drafts";
 import { canAdminMutateOffering, canAdminPublishOffering, offeringDraftAuthors } from "@/lib/admin-auth";
@@ -179,26 +180,28 @@ export default async function AdminLessonDraftEditPage({ params }: Props) {
       </p>
 
       <div className="mt-10">
-        <AdminMdxDraftEditor
-          key={`${draft ? `draft:${draft.updatedAt}` : "published"}:${draftStatus.currentHash}:${draftStatus.baseHash ?? "nobase"}`}
-          variant="lesson"
-          offeringSlug={offeringSlug}
-          lessonSlug={lessonSlug}
-          initialSource={editorSource}
-          initialPreview={initialPreview}
-          draftStatus={draftStatus}
-          localPublishDisabledReason={publishBlockedReason}
-          publishMode={publishMode}
-          helpText={
-            `Save draft stores YAML-frontmatter in ${storagePhrase} with a base hash of the published file (Phase 3B). ` +
-            (publishMode === "git"
-              ? "Publish commits this file to the course repository; it goes live with the next deploy (about 15 minutes). If the file changed there in the meantime, nothing is published. "
-              : sourceBlocked
-                ? `${sourceBlocked} `
-                : "Publish overwrites this file on this server when the hash still matches (local development or self-hosting; no Git commit). ") +
-            "See docs/admin-authoring.md."
-          }
-        />
+        <EditorNotice key={`${offeringSlug}/${lessonSlug}`}>
+          <AdminMdxDraftEditor
+            key={`${draft ? `draft:${draft.updatedAt}` : "published"}:${draftStatus.currentHash}:${draftStatus.baseHash ?? "nobase"}`}
+            variant="lesson"
+            offeringSlug={offeringSlug}
+            lessonSlug={lessonSlug}
+            initialSource={editorSource}
+            initialPreview={initialPreview}
+            draftStatus={draftStatus}
+            localPublishDisabledReason={publishBlockedReason}
+            publishMode={publishMode}
+            helpText={
+              `Save draft stores YAML-frontmatter in ${storagePhrase} with a base hash of the published file (Phase 3B). ` +
+              (publishMode === "git"
+                ? "Publish commits this file to the course repository; it goes live with the next deploy (about 15 minutes). If the file changed there in the meantime, nothing is published. "
+                : sourceBlocked
+                  ? `${sourceBlocked} `
+                  : "Publish overwrites this file on this server when the hash still matches (local development or self-hosting; no Git commit). ") +
+              "See docs/admin-authoring.md."
+            }
+          />
+        </EditorNotice>
       </div>
       <OthersDraftsPanel variant="lesson" offeringSlug={offeringSlug} lessonSlug={lessonSlug} drafts={others} publishDisabledReason={sourceBlocked} publishMode={publishMode} />
     </main>
