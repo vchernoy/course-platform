@@ -15,6 +15,11 @@ updates:
       # `npm run build` fails on Vercel. Lift this once a release imports package.json again.
       - dependency-name: tsx
         versions: [">=4.23.1"]
+      # typescript-eslint (through eslint-config-next) supports TypeScript below 6.1 and needs
+      # its JavaScript API, which TypeScript 7 no longer ships, so `npm run lint` can't run on 7.
+      # Lift this once typescript-eslint and eslint-config-next support TypeScript 7.
+      - dependency-name: typescript
+        versions: [">=6.1.0"]
 
   - package-ecosystem: github-actions
     directory: /
