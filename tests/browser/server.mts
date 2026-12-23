@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { build } from "esbuild";
 import postcss from "postcss";
 import tailwind from "@tailwindcss/postcss";
+import { prepareModules, type ModuleEntry } from "@vchernoy/calc";
 import { renderActive } from "@vchernoy/remark-active";
 import { createRequire } from "node:module";
 const { readActiveDocument } = createRequire(import.meta.url)("../../lib/active-document.ts");
@@ -143,6 +144,18 @@ const foldScan = renderActive([
   ":edit[N]{input=n format=int} Total :value[total]{format=int} Last step :value[last_step]{format=int}",
 ].join("\n"), { locale: "en-US" }).html;
 const generatedCss = activeCss + "\n" + readFileSync("node_modules/@vchernoy/active-runtime/style.css", "utf8");
+// For the editor's preview of blocks with data="market" and shared="tax" (live-preview.pw.ts). The
+// real action, with its access checks and files, is in tests/admin-preview-active.spec.ts.
+const LIVE_MODULES: Record<string, ModuleEntry[]> = {
+  "data market": [{ kind: "value", name: "market", value: { price: 17 } }],
+  "shared tax": [{ kind: "value", name: "rates", value: { amount: 5 } }, { kind: "calc", name: "rules", source: "import rates\nfn cost(n) n * rates.amount\nexport {cost}" }],
+};
+function liveBlock({ source, selection: { kind, name } }: { source: string; selection: { kind: string; name: string } }) {
+  const modules = prepareModules(LIVE_MODULES[`${kind} ${name}`] ?? []);
+  if (!modules.ok || !LIVE_MODULES[`${kind} ${name}`]) return { ok: false, error: `Cannot load ${name}.`, messages: [] };
+  const { html, messages } = renderActive(source, { locale: "en-US", modules });
+  return messages.some((m) => m.severity === "error") ? { ok: false, error: "ActiveDocument: a mistake", messages } : { ok: true, html, messages };
+}
 async function start() {
 const bundle = await build({ entryPoints: ["tests/browser/entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
 const numericChecks = renderActive([
@@ -177,9 +190,9 @@ const checkboxFixture = (extra?: "qty" | "wrap") => renderActive([
   ...(extra === "qty" ? ["", ":edit[Quantity]{input=qty}"] : []),
 ].join("\n"), { locale: "en-US" }).html;
 const persistBundle = await build({ entryPoints: ["tests/browser/persist-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
-// The admin editor with every server action throwing; esbuild swaps the action modules for stubs.
+// The admin editor with its server actions throwing, all but one; esbuild swaps the action modules for stubs.
 const stub = { name: "editor-failure-stubs", setup(b: import("esbuild").PluginBuild) {
-  b.onResolve({ filter: /^(@\/lib\/(admin-preview-(site|lesson)-action|draft-(site|lesson)-actions)|next\/navigation)$/ }, () => ({ path: new URL("./editor-failure-stubs.ts", import.meta.url).pathname }));
+  b.onResolve({ filter: /^(@\/lib\/(admin-preview-(site|lesson|active)-action|draft-(site|lesson)-actions)|next\/navigation)$/ }, () => ({ path: new URL("./editor-failure-stubs.ts", import.meta.url).pathname }));
 } };
 const editorBundle = await build({ entryPoints: ["tests/browser/editor-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", plugins: [stub], define: { "process.env.NODE_ENV": '"development"' } });
 // The editor's own renderer (live-preview.pw.ts): the same samples, drawn here on the server.
@@ -267,6 +280,15 @@ createServer((req, res) => {
   }
   if (req.url?.startsWith("/fake-bunny/embed/")) { res.setHeader("Content-Type", "text/html"); res.end(fakePlayer); return; }
   if (req.url === "/editor.js") { res.setHeader("Content-Type", "text/javascript"); res.end(editorBundle.outputFiles[0].text); return; }
+  if (req.url === "/live-block") {
+    let body = "";
+    req.on("data", (part) => { body += part; });
+    req.on("end", () => {
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify(liveBlock(JSON.parse(body))));
+    });
+    return;
+  }
   if (req.url === "/live-parity.js") { res.setHeader("Content-Type", "text/javascript"); res.end(parityBundle.outputFiles[0].text); return; }
   if (req.url === "/live-parity") {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
