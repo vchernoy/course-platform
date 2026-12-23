@@ -25,7 +25,14 @@ export function legacyInputPath(pathname: string, moves = readMoves()) {
 
 export const SITE_MOUNTS = "generated/site-mounts.json";
 
-export function readSiteMounts(): { routes: Record<string, string>; languages: Record<string, Record<string, string>> } {
+export type SiteMounts = {
+  routes: Record<string, string>;
+  languages: Record<string, Record<string, string>>;
+  /** Addresses of a section that this build couldn't publish → the pages' own (lib/build-site-mounts.ts). */
+  moved?: Record<string, string>;
+};
+
+export function readSiteMounts(): SiteMounts {
   const file = path.join(/*turbopackIgnore: true*/ process.cwd(), SITE_MOUNTS);
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { routes: {}, languages: {} };
 }
@@ -39,6 +46,19 @@ export function siteMountRedirects(routes: Record<string, string>) {
     if (destination.split("/").length === 4) {
       const site = source.split("/").slice(0, 3).join("/");
       moves.push({ source: site + "/feed.xml", destination: destination + "/feed.xml", permanent: false });
+    }
+    return moves;
+  });
+}
+
+/** A section that isn't published in this build: its pages and its feed are at the site's own address. */
+export function unpublishedMountRedirects(moved: Record<string, string> = {}) {
+  return Object.entries(moved).flatMap(([source, destination]) => {
+    const moves = [{ source, destination, permanent: false }];
+    // The section's root, as in siteMountRedirects.
+    if (source.split("/").length === 4) {
+      const site = destination.split("/").slice(0, 3).join("/");
+      moves.push({ source: source + "/feed.xml", destination: site + "/feed.xml", permanent: false });
     }
     return moves;
   });

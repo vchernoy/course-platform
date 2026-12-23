@@ -13,7 +13,8 @@
  *
  * Besides that, the codes that didn't work are counted per course and clock hour over all users, and
  * the owner hears when an hour has many of them, at most once an hour over all courses
- * (noteWrongCodes). That count blocks nobody.
+ * (noteWrongCodes); other courses that get there in that hour are in the server log. That count
+ * blocks nobody.
  */
 import type { Redis } from "@upstash/redis";
 import { sendAlert } from "@/lib/alerts";
@@ -62,15 +63,16 @@ export async function codesWorked(userId: string, codes: readonly string[], stor
 export const WRONG_CODES_ALERT = 100;
 
 // Adds the tries (none once the number was reached, so the set stays small). 1 for the one call an
-// hour, over all courses, that is to alert: the number is reached and KEYS[2] wasn't set yet.
+// hour, over all courses, that is to alert: the number is reached and KEYS[2] wasn't set yet. 2 when
+// this call reached it but another course's alert went out: once an hour per course, as later calls get 0.
 const NOTE =
-  'if redis.call("SCARD", KEYS[1]) >= tonumber(ARGV[1]) then return 0 end redis.call("SADD", KEYS[1], unpack(ARGV, 3)) redis.call("EXPIRE", KEYS[1], ARGV[2]) if redis.call("SCARD", KEYS[1]) < tonumber(ARGV[1]) then return 0 end if redis.call("SET", KEYS[2], "1", "NX", "EX", ARGV[2]) then return 1 end return 0';
+  'if redis.call("SCARD", KEYS[1]) >= tonumber(ARGV[1]) then return 0 end redis.call("SADD", KEYS[1], unpack(ARGV, 3)) redis.call("EXPIRE", KEYS[1], ARGV[2]) if redis.call("SCARD", KEYS[1]) < tonumber(ARGV[1]) then return 0 end if redis.call("SET", KEYS[2], "1", "NX", "EX", ARGV[2]) then return 1 end return 2';
 
 /**
  * Counts codes that didn't work for this course (the same code by the same user once an hour), and
  * alerts the owner when an hour reaches WRONG_CODES_ALERT, for the first such course only: the same
- * codes are often tried on several courses. Best effort: never throws, and changes nothing for the
- * buyer.
+ * codes are often tried on several courses. The others are logged. Best effort: never throws, and
+ * changes nothing for the buyer.
  */
 export async function noteWrongCodes(
   offeringSlug: string,
@@ -83,14 +85,16 @@ export async function noteWrongCodes(
   const hour = new Date(opts.now ?? Date.now()).toISOString().slice(0, 13);
   try {
     const tries = codes.map((c) => `${userId}|${c.toUpperCase()}`);
-    const first = Number(await store.eval(NOTE, [`ap:codewrong:${offeringSlug}:${hour}`, `ap:codewrong-alerted:${hour}`], [String(WRONG_CODES_ALERT), String(2 * WINDOW_SECONDS), ...tries]));
-    if (first !== 1) return;
+    const reached = Number(await store.eval(NOTE, [`ap:codewrong:${offeringSlug}:${hour}`, `ap:codewrong-alerted:${hour}`], [String(WRONG_CODES_ALERT), String(2 * WINDOW_SECONDS), ...tries]));
+    // The course and the hour only, never the codes or who tried them.
+    if (reached === 2) console.warn(`[discounts] ${offeringSlug}: ${WRONG_CODES_ALERT} or more codes that don't work since ${hour.slice(11)}:00 UTC; not alerted, as another course's alert went out this hour`);
+    if (reached !== 1) return;
     await (opts.alert ?? sendAlert)({
       title: "Many discount codes that don't work",
       details: {
         Offering: offeringSlug,
         "How many": `${WRONG_CODES_ALERT} or more since ${hour.slice(11)}:00 UTC`,
-        "What it means": "Perhaps an old or misspelled code is being shared. Nobody was blocked and no discount changed. The course's codes are in Admin → Enrollments. If other courses reach this number in the same hour, there is no further alert.",
+        "What it means": "Perhaps an old or misspelled code is being shared. Nobody was blocked and no discount changed. The course's codes are in Admin → Enrollments. If other courses reach this number in the same hour, there is no further alert; the server log names them.",
       },
     });
   } catch (e) {

@@ -301,6 +301,14 @@ restricted, unlisted and scheduled pages stay on their original paths until
 public at build time. Rebuild after publishing new pages or changing visibility.
 A section can be rolled back by reverting the content change and rebuilding.
 
+A mistake in the mount itself (another customer's site, a taken name, a missing page)
+stops the build. A mistake in the parent's own `site.yaml` doesn't, like any other
+content problem: the log and the content check name both sites, and until the next
+build with the mistake fixed the section isn't published. Its pages stay open at the site's own
+addresses (`/s/<site>/…`) under their own access rules, and the section's addresses
+redirect there (307), so shared links keep working. A redirect to a page of a site
+with a broken `site.yaml` is left out in the same way.
+
 ### Navigation on public articles
 
 To show a breadcrumb and a Copy link button, list logical article page IDs and

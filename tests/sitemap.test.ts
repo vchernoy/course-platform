@@ -48,6 +48,9 @@ pages:
   copied: { canonical: https://example.com/copied }
   moved: { canonical: "${base}/s/blog/copied" }
   own: { canonical: "${base}/s/blog/own", originals: [https://example.com/own] }
+  slash: { canonical: "${base}/s/blog/slash/" }
+  www: { canonical: "${base.replace("://", "://www.")}/s/blog/www" }
+  query: { canonical: "${base}/s/blog/query?copy=1" }
 `);
-  assert.deepEqual(indexablePaths({ offerings: [], sites: [{ slug: "blog", meta, pages: ["copied", "moved", "own"] }] }, NOW), ["/", "/s/blog/own"]);
+  assert.deepEqual(indexablePaths({ offerings: [], sites: [{ slug: "blog", meta, pages: ["copied", "moved", "own", "slash", "www", "query"] }] }, NOW), ["/", "/s/blog/own", "/s/blog/slash", "/s/blog/www"]);
 });

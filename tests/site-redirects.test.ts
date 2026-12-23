@@ -36,6 +36,12 @@ test("one hop to public content of the same customer, never a page override", ()
     for (const [from, to] of [["post", "b/post"], ["x", "b/hidden"], ["x", "b/missing"], ["x", "c/post"], ["x", "a/old"]] as const) {
       assert.throws(() => siteRedirectsFor("a", { title: "Site", navigation: [], redirects: { [from]: to } }));
     }
+    // The target's own site.yaml is broken: that redirect is left out and the build goes on.
+    const skipped: string[] = [];
+    put("content/sites/b/site.yaml", "title: Site\nnavigation: []\nvisibility: everyone\n");
+    assert.deepEqual(buildSiteRedirects((site, why) => skipped.push(`${site}: ${why}`)), []);
+    assert.equal(skipped.length, 1);
+    assert.match(skipped[0]!, /^a: old doesn't redirect to b\/post, because site "b" can't be loaded: site\.yaml/);
   } finally {
     process.chdir(cwd);
     fs.rmSync(dir, { recursive: true, force: true });

@@ -26,6 +26,25 @@ export function siteRedirectsFor(siteSlug: string, site: SiteMeta) {
   });
 }
 
-export function buildSiteRedirects() {
-  return listSiteSlugs().flatMap((slug) => siteRedirectsFor(slug, loadSite(slug)));
+/**
+ * Every site's redirects, for the build. One to a site of the same customer that can't be loaded is
+ * left out and `skip` hears about it: its pages don't open anyway, and a mistake in that site.yaml
+ * must not stop the build. Any other mistake throws.
+ */
+export function buildSiteRedirects(skip?: (site: string, why: string) => void) {
+  return listSiteSlugs().flatMap((slug) => {
+    const site = loadSite(slug);
+    const redirects = Object.entries(site.redirects ?? {}).filter(([page, to]) => {
+      const target = to.split("/")[0]!;
+      if (customerOfSite(target) !== customerOfSite(slug)) return true;
+      try {
+        loadSite(target);
+        return true;
+      } catch (e) {
+        skip?.(slug, `${page} doesn't redirect to ${to}, because site "${target}" can't be loaded: ${e instanceof Error ? e.message : String(e)}`);
+        return false;
+      }
+    });
+    return siteRedirectsFor(slug, { ...site, redirects: Object.fromEntries(redirects) });
+  });
 }
