@@ -1,11 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { assertSafeAssetSegments, assertSafeSlug } from "./slug";
+import { ACTIVE_DOCUMENT_MAX_BYTES } from "./active-limits";
 import { containedFileRealPath, offeringDir, siteDir } from "./content-roots";
 
-/** Largest ActiveDocument source, in bytes: room for a long multi-year calculator (an ActiveMD
- * calc block is itself capped at 64K characters) plus its Russian prose. */
-export const ACTIVE_DOCUMENT_MAX_BYTES = 128 * 1024;
+export { ACTIVE_DOCUMENT_MAX_BYTES };
 const MAX_BYTES = ACTIVE_DOCUMENT_MAX_BYTES;
 
 /** `EFBIG`, the system's code for "file too large": the content check tells it from a wrong `source`. */

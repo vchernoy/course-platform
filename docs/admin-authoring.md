@@ -103,6 +103,15 @@ Frontmatter includes **`updatedAt`**, **`updatedBy`**, **`baseHash`** (hex SHA-2
 
 **Insert starter** (above the text) puts a ready-made piece into the draft: a page with a calculator, a page with a self-test (lessons only) or bilingual text. It goes to the cursor's line when that is empty, otherwise after the line, or to the end of the text when the cursor was never in it. Existing text is never replaced, and the browser's undo takes the piece out again. The pieces are in [`lib/drafts/starters.ts`](../lib/drafts/starters.ts), written in the syntax of [mdx-authoring.md](./mdx-authoring.md); `tests/draft-starters.spec.ts` runs each through the content check.
 
+<a id="live-calculator-preview"></a>
+
+**Calculator at the cursor** ([#198](https://github.com/vchernoy/course-platform/issues/198)) appears under the text while the cursor is in an ` ```active-md ` block, and shows that one calculator as you type, about a third of a second after the last key. Nothing appears while the cursor is anywhere else.
+
+- **A mistake** keeps the last version that worked, dimmed, and lists ActiveMD's messages, each with its line in the page. A line number inside a message counts within the calculator. A block without a closing line is reported too.
+- **Its controls work, but nothing is saved**: what you enter there changes neither the text nor the draft, and any change to the block starts it again from the values in the text.
+- **What it leaves to the Preview button:** a block with `data="…"` or `shared="…"`, and `<ActiveDocument source="…">`. Their data, modules and text are on the server, so one line says to press **Preview**. The rest of the page (components, self-tests, notes) is never shown here.
+- **How:** [`LiveActivePreview`](../components/admin/LiveActivePreview.tsx) finds the block ([`lib/active-block-at.ts`](../lib/active-block-at.ts)) and draws it in the browser with [`lib/active-render-core.ts`](../lib/active-render-core.ts), the same options, limits and sanitizing as the server's `renderActiveSource`. The renderer is a separate download of about 90 KB, fetched when the cursor first enters a block; import it in client code only with a dynamic `import()`, so that readers' pages don't carry it (`tests/live-active-preview.spec.ts` checks this). A very large calculator can hold up typing for a moment while it is drawn.
+
 **Preview** compiles the **current textarea** via the same pipelines as learners (then HTML serialization for display — see below).
 
 ### Publish and conflict detection

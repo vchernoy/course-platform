@@ -2,6 +2,8 @@
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { build } from "esbuild";
+import postcss from "postcss";
+import tailwind from "@tailwindcss/postcss";
 import { renderActive } from "@vchernoy/remark-active";
 import { createRequire } from "node:module";
 const { readActiveDocument } = createRequire(import.meta.url)("../../lib/active-document.ts");
@@ -10,6 +12,7 @@ const { VideoPlayer } = createRequire(import.meta.url)("../../components/mdx/Vid
 const { createElement } = createRequire(import.meta.url)("react");
 const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server");
 const katex = createRequire(import.meta.url)("katex");
+const { ACTIVE_SAMPLES } = createRequire(import.meta.url)("../active-samples.ts");
 const { parseSelfTest } = createRequire(import.meta.url)("../../lib/self-test.ts");
 const selfTest = JSON.stringify(parseSelfTest(`
 title: Check yourself
@@ -179,6 +182,15 @@ const stub = { name: "editor-failure-stubs", setup(b: import("esbuild").PluginBu
   b.onResolve({ filter: /^(@\/lib\/(admin-preview-(site|lesson)-action|draft-(site|lesson)-actions)|next\/navigation)$/ }, () => ({ path: new URL("./editor-failure-stubs.ts", import.meta.url).pathname }));
 } };
 const editorBundle = await build({ entryPoints: ["tests/browser/editor-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", plugins: [stub], define: { "process.env.NODE_ENV": '"development"' } });
+// The editor's own renderer (live-preview.pw.ts): the same samples, drawn here on the server.
+const parityBundle = await build({ entryPoints: ["tests/browser/live-parity-entry.ts"], bundle: true, write: false, format: "esm" });
+const paritySamples = JSON.stringify(Object.entries(ACTIVE_SAMPLES as Record<string, string>).map(([name, source]) => {
+  const { html, messages } = renderActive(source, { locale: "en-US" });
+  return { name, source, html, messages };
+}));
+// The site's real stylesheet, in the order app/layout.tsx imports it, for the editor's own layout.
+const siteCss = (await postcss([tailwind()]).process(readFileSync("app/globals.css", "utf8"), { from: "app/globals.css" })).css
+  + "\n" + readFileSync("node_modules/@vchernoy/active-runtime/style.css", "utf8") + "\n" + readFileSync("app/styles.css", "utf8");
 const generatedBundle = await build({ entryPoints: ["tests/browser/generated-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
 const selfTestBundle = await build({ entryPoints: ["tests/browser/self-test-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
 // The admin's Students table (#167) with sample rows.
@@ -255,6 +267,17 @@ createServer((req, res) => {
   }
   if (req.url?.startsWith("/fake-bunny/embed/")) { res.setHeader("Content-Type", "text/html"); res.end(fakePlayer); return; }
   if (req.url === "/editor.js") { res.setHeader("Content-Type", "text/javascript"); res.end(editorBundle.outputFiles[0].text); return; }
+  if (req.url === "/live-parity.js") { res.setHeader("Content-Type", "text/javascript"); res.end(parityBundle.outputFiles[0].text); return; }
+  if (req.url === "/live-parity") {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.end('<!doctype html><meta charset="utf-8"><pre id="result">Loading</pre><script type="application/json" id="payload">' + paritySamples.replace(/</g, "\\u003c") + '</script><script type="module" src="/live-parity.js"></script>');
+    return;
+  }
+  if (req.url === "/editor?styled") {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>' + siteCss + '</style><main style="padding:16px"><div id="root"></div></main><script type="module" src="/editor.js"></script>');
+    return;
+  }
   if (req.url === "/editor" || req.url?.startsWith("/editor?")) {
     res.setHeader("Content-Type", "text/html");
     res.end('<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module" src="/editor.js"></script>');
