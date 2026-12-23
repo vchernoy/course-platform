@@ -9,6 +9,10 @@ export const PLATFORM_TAGLINE = "Publish interactive courses, pages and lessons"
 export const PLATFORM_DOMAIN = "activepress.app";
 /** The platform's address. activepress.net, activepress.dev and the www variants redirect here (308). */
 export const PLATFORM_URL = `https://${PLATFORM_DOMAIN}`;
+/** This deployment's address without a trailing slash, for absolute links (SITE_URL, else the platform's). */
+export function platformOrigin(): string {
+  return (process.env.SITE_URL || PLATFORM_URL).replace(/\/+$/, "");
+}
 /** Contact address on the privacy and terms pages (forwarded by the owner, e.g. Cloudflare Email Routing). */
 export const PLATFORM_CONTACT_EMAIL = `privacy@${PLATFORM_DOMAIN}`;
 /** Default support address: replies to student emails, and the contact on the no-access page. */

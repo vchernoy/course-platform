@@ -102,5 +102,7 @@ export const config = {
     "/((?!.*\\..*|_next).*)",
     "/",
     "/(api|trpc)(.*)",
+    // The RSS feed of a mounted site: the only path with a dot that is rewritten here (lib/site-mount.ts).
+    "/s/:site/:section/feed.xml",
   ],
 };

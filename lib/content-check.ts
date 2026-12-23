@@ -304,6 +304,11 @@ async function checkSite(customer: string, slug: string, nowMs: number, out: Col
     out.add("error", customer, slug, "site.yaml", e);
     return;
   }
+  for (const [page, settings] of Object.entries(site.pages ?? {})) {
+    if (settings.date && !site.articleNavigation?.pages.includes(page)) {
+      out.add("warning", customer, slug, "site.yaml", `pages.${page}.date: ${page} is not listed in articleNavigation.pages, so the page doesn't show its date and the RSS feed leaves it out`);
+    }
+  }
   const siteRelease = itemRelease(site, nowMs);
   const plugins = [...siteRemarkPlugins()] as PluggableList;
   for (const page of listSitePageSlugs(slug)) {

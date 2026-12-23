@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import yaml from "yaml";
 import { sitePageLanguage, validateSiteContent } from "../lib/sites";
 
 describe("validateSiteContent", () => {
@@ -69,6 +70,31 @@ describe("validateSiteContent", () => {
     assert.equal(sitePageLanguage(mixed, "fund-fees"), "en");
     assert.equal(sitePageLanguage(validateSiteContent({ ...base, language: "ru" }), "x"), "ru");
     assert.throws(() => validateSiteContent({ ...base, pages: { index: { language: "fr" } } }), /language/);
+  });
+
+  it("accepts an article's dates, canonical link and old addresses (#47)", () => {
+    const base = { title: "Hello", navigation: [{ title: "Home", page: "index" }] };
+    const page = (settings: Record<string, unknown>) => validateSiteContent({ ...base, pages: { fees: settings } }).pages?.fees;
+    // As site.yaml has them: YAML 1.2 keeps an unquoted date as text.
+    const fromYaml = yaml.parse("date: 2026-05-01\nupdated: 2026-05-01\ncanonical: https://example.com/fees\noriginals: [https://example.com/a]\n");
+    assert.deepEqual(page(fromYaml), {
+      date: "2026-05-01", updated: "2026-05-01", canonical: "https://example.com/fees", originals: ["https://example.com/a"],
+    });
+    assert.deepEqual(page({ draft: true }), { draft: true });
+    assert.deepEqual(page({ updated: "2026-05-01" }), { updated: "2026-05-01" });
+
+    for (const date of ["2026-02-29", "2026-13-01", "May 1, 2026", "2026-5-1", "2026-05-01T09:00:00Z", 2026, null, ""]) {
+      assert.throws(() => page({ date }), /site\.yaml: pages\.fees\.date must be a real date written as YYYY-MM-DD/, String(date));
+      assert.throws(() => page({ updated: date }), /pages\.fees\.updated must be a real date/, String(date));
+    }
+    assert.throws(() => page({ date: "2026-05-02", updated: "2026-05-01" }), /pages\.fees\.updated \(2026-05-01\) is before pages\.fees\.date \(2026-05-02\)/);
+
+    for (const url of ["http://example.com/a", "//example.com/a", "/s/blog/fees", "example.com", "https://", "https:\\\\example.com", "https://a b.com/", "https://user:pw@example.com/", "javascript:alert(1)", 7, null]) {
+      assert.throws(() => page({ canonical: url }), /pages\.fees\.canonical must be a full https:\/\/ address/, String(url));
+      assert.throws(() => page({ originals: ["https://example.com/a", url] }), /pages\.fees\.originals\[1\] must be a full https:\/\/ address/, String(url));
+    }
+    assert.throws(() => page({ originals: "https://example.com/a" }), /pages\.fees\.originals must be a list/);
+    assert.throws(() => page({ originals: ["https://example.com/a", "https://example.com/a"] }), /lists https:\/\/example\.com\/a twice/);
   });
 
   it("accepts a page's link preview picture under assets/, and rejects other paths", () => {

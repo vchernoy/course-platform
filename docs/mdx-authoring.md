@@ -285,6 +285,27 @@ it off clears the list. These features store canonical paths locally. They omit 
 strings, calculator values and fragments. Lists only show cards currently visible in
 the catalog. Hiding an article does not erase prior browser history on a reader's device.
 
+## Article dates and copies on other sites
+
+An article's dates, and its addresses on other sites, go in `site.yaml`, not in the MDX file:
+
+```yaml
+pages:
+  compound-interest:
+    date: 2026-05-01
+    updated: 2026-06-02
+    originals: [https://example.com/compound-interest]
+```
+
+- With a `date`, an article listed in `articleNavigation.pages` shows "Published May 1, 2026" ("Опубликовано
+  1 мая 2026 г." on a Russian page) above the text and appears in the site's RSS feed, with its title and first
+  prose paragraph.
+- Set `updated` after a real change to the text, not for a typo.
+- Add `canonical: https://…` only when search engines should prefer the copy on another site. The page here then
+  leaves the sitemap.
+
+All settings: [Content layout](./content-layout.md#article-dates-canonical-links-and-the-rss-feed).
+
 ## A Russian site with optional English
 
 A site can be written in Russian: set `language: ru` in its `site.yaml`, or for one page only

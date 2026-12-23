@@ -37,3 +37,17 @@ pages:
   );
   assert.deepEqual(paths, ["/", "/p/open", "/s/blog/articles"]);
 });
+
+test("a page whose main copy is elsewhere leaves the sitemap; its own address written out doesn't", () => {
+  const base = (process.env.SITE_URL || "https://activepress.app").replace(/\/+$/, "");
+  const meta = site(`
+title: Blog
+visibility: public
+navigation: []
+pages:
+  copied: { canonical: https://example.com/copied }
+  moved: { canonical: "${base}/s/blog/copied" }
+  own: { canonical: "${base}/s/blog/own", originals: [https://example.com/own] }
+`);
+  assert.deepEqual(indexablePaths({ offerings: [], sites: [{ slug: "blog", meta, pages: ["copied", "moved", "own"] }] }, NOW), ["/", "/s/blog/own"]);
+});

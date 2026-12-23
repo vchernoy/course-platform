@@ -54,8 +54,20 @@ export function publicSitePath(site: string, page = "index"): string {
   return published.get(path) ?? path;
 }
 
+/** The RSS feed's file name, next to the site's pages (app/s/[siteSlug]/feed.xml). A page slug has no dots. */
+const FEED = "feed.xml";
+
+/** The public path of a site's feed: beside its home page, so inside the section of a mounted site. */
+export function publicFeedPath(site: string, meta: SiteMount): string {
+  return `${published.get(logicalSitePath(site, siteHomePage(meta))) ?? logicalSitePath(site)}/${FEED}`;
+}
+
 /** Resolve before cache and referral decisions. All authorization still uses the original site and page. */
 export function logicalRequestPath(pathname: string): string {
+  // A mounted section's feed: /s/<site>/<section>/feed.xml. The section root is the mounted home page.
+  const section = /^(\/s\/[^/]+\/[^/]+)\/feed\.xml$/.exec(pathname)?.[1];
+  const home = section && incoming.get(section);
+  if (home) return `${logicalSitePath(home.split("/")[2]!)}/${FEED}`;
   return incoming.get(pathname) ?? pathname;
 }
 

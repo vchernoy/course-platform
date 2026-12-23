@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { ArticleNavigation } from "@/components/site/ArticleNavigation";
-import { logicalSitePath, mountedPageSlug, publicSitePath, siteAlternates, siteHomePage } from "@/lib/site-mount";
+import { logicalSitePath, mountedPageSlug, publicFeedPath, publicSitePath, siteHomePage } from "@/lib/site-mount";
 import { LegacyInputsProvider } from "@/components/mdx/LegacyInputsProvider";
 import { legacyInputPath } from "@/lib/site-redirect-manifest";
 import type { Metadata } from "next";
@@ -20,6 +20,8 @@ import { hasEnNotes, hasRuNotes } from "@/lib/ru-notes";
 import { canEnterSite, SIGNED_OUT_SITE_VIEWER, siteNowMs, sitePageOwnLabel, sitePageView, type SiteViewer } from "@/lib/site-access";
 import { DEFAULT_SITE_OG_IMAGE, siteOgImage } from "@/lib/site-og-images";
 import { loadSitePageForViewer, sitePageSourceOrNull } from "@/lib/site-page-load";
+import { siteFeedPages } from "@/lib/site-feed";
+import { siteSearchLinks } from "@/lib/site-canonical";
 import { currentSiteViewer } from "@/lib/site-viewer";
 import { sitePageDescription, sitePageTitle } from "@/lib/site-page-meta";
 import { loadSite, sitePageLanguage } from "@/lib/sites";
@@ -114,16 +116,24 @@ export async function SiteFrame({ siteSlug, viewer: viewerIn, children }: { site
 export async function sitePageMetadata(siteSlug: string, pageSlug: string, viewer?: SiteViewer): Promise<Metadata> {
   const hit = await loadSitePageForViewer(siteSlug, pageSlug, viewer);
   if (!hit) return { title: "Not found" };
-  const publicView = sitePageView(hit.site, pageSlug, SIGNED_OUT_SITE_VIEWER, siteNowMs());
+  const now = siteNowMs();
+  const publicView = sitePageView(hit.site, pageSlug, SIGNED_OUT_SITE_VIEWER, now);
   const images = [publicView?.indexable ? siteOgImage(siteSlug, pageSlug) : DEFAULT_SITE_OG_IMAGE];
   const robots = hit.view.indexable ? undefined : ({ index: false, follow: false } satisfies Metadata["robots"]);
   const source = sitePageSourceOrNull(siteSlug, pageSlug);
   const description = sitePageDescription(source);
-  const alternates = publicView?.indexable ? siteAlternates(siteSlug, pageSlug) : undefined;
+  const alternates = publicView?.indexable ? {
+    ...siteSearchLinks(siteSlug, pageSlug, hit.site),
+    // Feed readers find the feed from any public page; a site without dated articles has none to offer.
+    ...(siteFeedPages(hit.site, now).length > 0 ? {
+      types: { "application/rss+xml": [{ url: publicFeedPath(siteSlug, hit.site), title: hit.site.title }] },
+    } : {}),
+  } : undefined;
   // Next resolves this path against metadataBase. Never share a proxy path, query or private URL.
   const language = hit.site.pages?.[pageSlug]?.language ?? hit.site.language;
   const social = alternates ? {
-    url: alternates.canonical,
+    // Our own address even when `canonical` is elsewhere: a shared link should open this page.
+    url: publicSitePath(siteSlug, pageSlug),
     locale: language && (language === "ru" ? "ru_RU" : "en_US"),
   } : {};
   if (pageSlug === siteHomePage(hit.site)) {
@@ -137,13 +147,15 @@ export async function sitePageMetadata(siteSlug: string, pageSlug: string, viewe
     };
   }
   const pageTitle = sitePageTitle(hit.site, pageSlug, source);
+  const { date, updated } = hit.site.pages?.[pageSlug] ?? {};
+  const times = { ...(date ? { publishedTime: date } : {}), ...(updated ? { modifiedTime: updated } : {}) };
   return {
     title: `${pageTitle} · ${hit.site.title}`,
     description,
     alternates,
     robots,
     // The author's site is the brand here, not the platform (the site footer credits ActivePress).
-    openGraph: { ...social, title: pageTitle, description, siteName: hit.site.title, type: "article", images },
+    openGraph: { ...social, title: pageTitle, description, siteName: hit.site.title, type: "article", ...times, images },
     twitter: { images },
   };
 }
