@@ -48,7 +48,7 @@ function renderChecked(source: string, snapshot?: ActiveModules, cachePolicy: Ca
     return { ok: false, error: "ActiveDocument and its modules must fit within 128 KiB.", messages: [] };
   }
   // Private lesson documents using public modules never enter the public HTML cache, and neither does
-  // what an author is still typing (lib/admin-preview-active-action.ts).
+  // what an author is still typing (lib/admin-preview-active.ts).
   if (cachePolicy === "no-store") return renderActiveUncached(source, snapshot);
   // Separate namespaces prevent plain Markdown from impersonating a serialized snapshot.
   const key = snapshot

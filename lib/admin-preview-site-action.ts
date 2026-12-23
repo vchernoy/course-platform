@@ -1,8 +1,8 @@
 "use server";
 
-import { forbidden } from "next/navigation";
 import { canAdminAccessSite } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
+import { notAllowedMessage } from "@/lib/drafts/publish-messages";
 import type { SiteMdxPreviewSerialization } from "@/lib/mdx-site-preview-serialize";
 import { serializeSiteMdxPreviewHtml } from "@/lib/mdx-site-preview-serialize";
 import { listSitePageSlugs, loadSite } from "@/lib/sites";
@@ -15,7 +15,7 @@ export async function previewSiteMdxAction(
 ): Promise<SiteMdxPreviewSerialization> {
   const email = await getCurrentUserEmail();
   if (!email || !canAdminAccessSite(email, siteSlug)) {
-    forbidden();
+    return { ok: false, error: notAllowedMessage("preview") };
   }
 
   if (!isSafeSlug(siteSlug)) {

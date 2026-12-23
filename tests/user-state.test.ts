@@ -536,6 +536,22 @@ describe("putEnrollmentsFile", () => {
 });
 
 describe("user state alerts", () => {
+  it("a failed copy for a list of everyone isn't reported as a student's failed save", async (t) => {
+    const logged: string[] = [];
+    t.mock.method(console, "error", (...args: unknown[]) => void logged.push(args.join(" ")));
+    resetUserStateAlerts();
+    const store = new FakeRedis();
+    store.cas = async () => Promise.reject(new Error("redis down"));
+    const users = [clerkUser(A, "one@example.com", { selftests: { c1: { abcdef0123: [1, 2, 3] } } })];
+    await everyonesState(["selftests"], { store, users: async () => users });
+    const alerts = logged.filter((l) => l.startsWith("[alert]"));
+    assert.equal(alerts.length, 1);
+    assert.match(alerts[0]!, /migration failed/);
+    assert.match(alerts[0]!, /No student saw an error/);
+    assert.doesNotMatch(alerts[0]!, /A student's save/);
+    resetUserStateAlerts();
+  });
+
   it("a payment alert says when Stripe retries and when nothing does", (t) => {
     const logged: string[] = [];
     t.mock.method(console, "error", (...args: unknown[]) => void logged.push(args.join(" ")));

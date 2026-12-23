@@ -127,6 +127,37 @@ test("pause and resume continue the same upload; leaving meanwhile asks first", 
   expect(w.ops).toEqual(["start", "finish"]);
 });
 
+test("a paused upload can be cancelled; what it shows is what was sent, and never the whole file", async ({ page }) => {
+  const w = await open(page);
+  w.patch = "hold";
+  await startUpload(page);
+  await expect.poll(() => w.tus.map((r) => r.method)).toEqual(["POST", "PATCH"]);
+  await expect(slot(page).getByRole("button", { name: /Cancel/ })).toHaveCount(0);
+  await slot(page).getByRole("button", { name: "Pause" }).click();
+  await expect(slot(page)).toContainText(/Paused at \d\d?% \([\d.]+ MB of 2\.0 MB sent\)\. Bunny may have received a little less/);
+  // Bunny never answered, so however much was sent, this isn't the end.
+  expect(Number(await slot(page).getByRole("progressbar").getAttribute("value"))).toBeLessThan(100);
+
+  const cancel = slot(page).getByRole("button", { name: "Cancel the upload for Lesson 1 · Intro" });
+  page.once("dialog", (d) => void d.dismiss());
+  await cancel.click();
+  await expect(slot(page)).toContainText("Paused at");
+  // From then on it is one of the unfinished uploads, and the page can be left.
+  w.recordings = [{ videoId: VIDEO, slot: SLOT, title: "Lesson 1 · Intro", createdAt: "2027-01-10T12:00:00Z", progress: 0, published: false, live: false, state: "empty" }];
+  page.once("dialog", (d) => void d.accept());
+  await cancel.click();
+  await expect(slot(page).getByRole("button", { name: /Upload recording/ })).toBeVisible();
+  await expect(slot(page)).toContainText("hasn't finished");
+  expect(await leavingAsks(page)).toBe(false);
+  // Coming back online doesn't bring it back, and another one can start.
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  w.patch = "ok";
+  await startUpload(page);
+  await expect(slot(page)).toContainText("Published.");
+  expect(w.tus.map((r) => r.method)).toEqual(["POST", "PATCH", "POST", "PATCH"]);
+  expect(w.ops).toEqual(["start", "start", "finish"]);
+});
+
 test("a dropped connection pauses the upload, and it goes on when the browser is back online", async ({ page }) => {
   const w = await open(page);
   w.patch = "drop";

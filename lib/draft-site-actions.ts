@@ -1,6 +1,5 @@
 "use server";
 
-import { forbidden } from "next/navigation";
 import type { PluggableList } from "unified";
 import { canAdminMutateSite, canAdminPublishSite } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
@@ -14,7 +13,7 @@ import { createDraftRepository, tryPublishLocalDraft } from "@/lib/drafts";
 import { unseenText } from "@/lib/drafts/draft-status";
 import { usableGitPublishTarget } from "@/lib/drafts/git-publish";
 import { changedSinceShown, publishRefusal } from "@/lib/drafts/publish-local";
-import { DRAFT_CHANGED_MSG } from "@/lib/drafts/publish-messages";
+import { DRAFT_CHANGED_MSG, notAllowedMessage } from "@/lib/drafts/publish-messages";
 import type { DraftMutationResult, PublishSummaryResult, SeenTexts } from "@/lib/draft-action-result";
 import type { DraftRepository, DraftTarget } from "@/lib/drafts/types";
 import { sitePageTitle } from "@/lib/site-page-meta";
@@ -47,7 +46,7 @@ export async function saveSitePageDraftAction(
 
   const email = await getCurrentUserEmail();
   if (!email || !canAdminMutateSite(email, siteSlug)) {
-    forbidden();
+    return { ok: false, error: notAllowedMessage("edit") };
   }
 
   if (!isSafeSlug(siteSlug)) {
@@ -182,7 +181,7 @@ export async function summarizeSitePageDraftAction(
 ): Promise<PublishSummaryResult> {
   const email = await getCurrentUserEmail();
   if (!email || !canAdminPublishSite(email, siteSlug)) {
-    forbidden();
+    return { ok: false, error: notAllowedMessage("publish") };
   }
   const p = await loadPublish(email, siteSlug, pageSlug, author);
   if (p.error !== undefined) return { ok: false, error: p.error };
@@ -219,7 +218,7 @@ export async function publishSitePageDraftLocally(
 ): Promise<DraftMutationResult> {
   const email = await getCurrentUserEmail();
   if (!email || !canAdminPublishSite(email, siteSlug)) {
-    forbidden();
+    return { ok: false, error: notAllowedMessage("publish") };
   }
   const p = await loadPublish(email, siteSlug, pageSlug, author);
   if (p.error !== undefined) return { ok: false, error: p.error };
@@ -252,7 +251,7 @@ export async function discardSitePageDraftAction(
 
   const email = await getCurrentUserEmail();
   if (!email || !canAdminMutateSite(email, siteSlug)) {
-    forbidden();
+    return { ok: false, error: notAllowedMessage("edit") };
   }
 
   if (!isSafeSlug(siteSlug)) {

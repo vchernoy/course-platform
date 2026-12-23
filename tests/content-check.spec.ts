@@ -459,6 +459,31 @@ describe("authored scenario IDs", () => {
   });
 });
 
+describe("the live note while the module's first pages aren't open", () => {
+  const fence = CALC.replace("active-md", 'active-md scenario="growth"');
+  const says = (level: string, page: string, label = "") =>
+    `${level} acme/course/module-1/live.mdx${label}: calculator at line 1: scenario must be unique on a page; "growth" is already used at line 1 of module-1/${page}.mdx, the page that shows this note; give the newer calculator another name`;
+
+  it("students have it on the first open page, the team on the first one", async () => {
+    course("module-1/live.mdx", fence);
+    for (const [closed, label] of [["draft: true", "draft"], ['opensAt: "2099-01-01T00:00:00Z"', "scheduled"]]) {
+      course("offering.yaml", OFFERING.replace("title: Intro\n", `title: Intro\n        ${closed}\n`));
+      course("module-1/intro.mdx", "Hello\n");
+      course("module-1/calc.mdx", fence);
+      expect((await lines()).lines).toEqual([says("error", "calc")]);
+      // On a page that isn't open yet, a mistake is a warning, as everywhere.
+      course("module-1/intro.mdx", fence);
+      course("module-1/calc.mdx", "Hello\n");
+      expect((await lines()).lines).toEqual([says("warning", "intro", ` [${label}]`)]);
+    }
+    // In a draft module the first page is still the first one.
+    course("offering.yaml", OFFERING.replace("title: One\n", "title: One\n    draft: true\n"));
+    course("module-1/intro.mdx", "Hello\n");
+    course("module-1/calc.mdx", fence);
+    expect((await lines()).lines).toEqual([]);
+  });
+});
+
 describe("ActiveMD quiz directives (pages show them as source text)", () => {
   const QUIZ = ":::question{type=single}\nTwo plus two?\n\n::choice[Three]\n::choice[Four]{correct}\n:::\n\n::quiz-submit[Check]\n";
 

@@ -130,6 +130,7 @@ Frontmatter includes **`updatedAt`**, **`updatedBy`**, **`baseHash`** (hex SHA-2
 - **After a publish**, text typed since then can be saved as a new draft. When publishing makes a commit, a draft saved before the next deploy counts as stale after it, like a draft kept by a [publish](#publish-and-conflict-detection). Saved after the deploy, it doesn't.
 - **Discard draft** drops unsaved text too, after a question.
 - **Closing the tab** or reloading asks first while there is unsaved text.
+- **If you lose your rights here** while the page is open, **Preview**, **Save draft**, **Publish** and **Discard draft** say so and change nothing. The refusal is an answer (`notAllowedMessage` in [`lib/drafts/publish-messages.ts`](../lib/drafts/publish-messages.ts)), not `forbidden()`, which would replace the page and lose unsaved text. The pages themselves still answer 403.
 
 **Insert starter** (above the text) puts a ready-made piece into the draft: a page with a calculator, a page with a self-test (lessons only) or bilingual text. It goes to the cursor's line when that is empty, otherwise after the line, or to the end of the text when the cursor was never in it. Existing text is never replaced, and the browser's undo takes the piece out again. The pieces are in [`lib/drafts/starters.ts`](../lib/drafts/starters.ts), written in the syntax of [mdx-authoring.md](./mdx-authoring.md); `tests/draft-starters.spec.ts` runs each through the content check.
 
@@ -139,11 +140,11 @@ Frontmatter includes **`updatedAt`**, **`updatedBy`**, **`baseHash`** (hex SHA-2
 
 - **A mistake** keeps the last version that worked, dimmed, and lists ActiveMD's messages, each with its line in the page. A line number inside a message counts within the calculator. A block without a closing line is reported too.
 - **Its controls work, but nothing is saved**: what you enter there changes neither the text nor the draft, and any change to the block starts it again from the values in the text.
-- **A block with `data="…"` or `shared="…"`** is drawn by the server, which has the dataset and the modules, 0.8 seconds after the last key plus the time the answer takes. You see the same calculator, or the same error, as with **Preview**. A dataset or a bundle that can't be loaded, or that isn't allowed here, is reported with the block's first line. If the server can't be reached or refuses (you were signed out, for example), the pane says so, the last version stays, dimmed, and the editor keeps your text.
+- **A block with `data="…"` or `shared="…"`** is drawn by the server, which has the dataset and the modules, 0.8 seconds after the last key plus the time the answer takes. You see the same calculator, or the same error, as with **Preview**. A dataset or a bundle that can't be loaded, or that isn't allowed here, is reported with the block's first line. If the server can't be reached, gives no answer within 30 seconds or refuses (you were signed out, for example), the pane says so, the last version stays, dimmed, and the editor keeps your text.
 - **What it leaves to the Preview button:** `<ActiveDocument source="…">`, whose text is in another file. The rest of the page (components, self-tests, notes) is never shown here.
 - **How, in the browser:** [`LiveActivePreview`](../components/admin/LiveActivePreview.tsx) finds the block ([`lib/active-block-at.ts`](../lib/active-block-at.ts)) and draws it in the browser with [`lib/active-render-core.ts`](../lib/active-render-core.ts), the same options, limits and sanitizing as the server's `renderActiveSource`. The renderer is a separate download of about 167 KB (compressed; 91 KB of it is ActiveMD’s renderer), fetched when the cursor first enters a block; import it in client code only with a dynamic `import()`, so that readers' pages don't carry it (`tests/live-active-preview.spec.ts` checks this). While a very large calculator is drawn, typing waits. An unexpected error in the preview is shown in its place and leaves the editor and its text.
-- **How, on the server:** the action [`previewActiveBlockAction`](../lib/admin-preview-active-action.ts) gets the page, the block's text and the name in `data` or `shared`. It makes the checks of the full preview (`canAdminAccessOffering` / `canAdminAccessSite`, and that the lesson or page exists), then calls the functions that draw the block on the page ([`lib/site-dataset.ts`](../lib/site-dataset.ts)), so the bundle's allowlist and the limits (128 KiB of text, together with the data; 4 MiB of HTML) are the same. It writes nothing and stays out of the render cache that readers' pages use. A refusal is an answer, not `forbidden()`, which would replace the page and lose unsaved text. The browser gets the calculator's HTML (with the data inside it, as on the page) and ActiveMD's messages, never a file by itself.
-- **One request at a time:** an editor never has two of these requests out ([`lib/one-at-a-time.ts`](../lib/one-at-a-time.ts)). While one is out only the newest text waits, and an answer for an older text is dropped. Next.js runs the server actions of a page one after another, so **Save draft** pressed meanwhile waits for that one answer.
+- **How, on the server:** [`previewActiveBlock`](../lib/admin-preview-active.ts), asked through `POST /api/admin-active-preview` (same-origin JSON only), gets the page, the block's text and the name in `data` or `shared`. It makes the checks of the full preview (`canAdminAccessOffering` / `canAdminAccessSite`, and that the lesson or page exists), then calls the functions that draw the block on the page ([`lib/site-dataset.ts`](../lib/site-dataset.ts)), so the bundle's allowlist and the limits (128 KiB of text, together with the data; 4 MiB of HTML) are the same. It writes nothing and stays out of the render cache that readers' pages use. A refusal is an answer, not `forbidden()`, which would replace the page and lose unsaved text. The browser gets the calculator's HTML (with the data inside it, as on the page) and ActiveMD's messages, never a file by itself.
+- **One request at a time:** an editor never has two of these requests out ([`lib/one-at-a-time.ts`](../lib/one-at-a-time.ts)). While one is out only the newest text waits, and an answer for an older text is dropped. Next.js runs the server actions of a page one after another, so this is a route and not an action: a preview without an answer never holds up **Save draft**.
 
 **Preview** compiles the **current textarea** via the same pipelines as learners (then HTML serialization for display — see below).
 
@@ -172,7 +173,7 @@ Status helper for the edit UI: [`getDraftStatus`](../lib/drafts/draft-status.ts)
 **Publish** opens a dialog ([`PublishDialog`](../components/admin/PublishDialog.tsx)) that first asks the server what the draft would change: `summarizeLessonDraftAction` / `summarizeSitePageDraftAction`, for the same people and under the same conditions as publishing. They write nothing. The owner sees:
 
 - the file that is replaced (and the repository, when publishing makes a commit), and how many lines are added and removed;
-- the calculators added, changed and removed, by their heading, scenario or file. Moving one isn't a change. A changed calculator file isn't seen here, since publishing doesn't change it;
+- the calculators added, changed and removed, by their heading, scenario or file (both, when a file has a scenario). Moving one isn't a change. A changed calculator file isn't seen here, since publishing doesn't change it;
 - what the [content check](#publish-check) finds. With errors there is no Publish button, since publishing would be refused.
 
 Confirming sends back the hashes of the draft and of the published file the summary was made of. If either is another text by then, nothing is published, and the dialog says so and shows a new summary. The checks above still run after that. A change in the content repository that this build doesn't have yet is found only when publishing (see [below](#git-backed-publish)).
@@ -191,6 +192,7 @@ After the hash checks and before anything is written, the draft goes through the
 - **Warnings don't.** They are shown together with the success message, for example a `<Term>` missing from `glossary.yaml`.
 - **Files outside the page.** The server sees the content of its own build. When publishing makes a commit, the repository may already hold a newer (or smaller) calculator file, dataset, `videos.yaml` or `resources.yaml` that goes live with the page, so a mistake that may lie in one of them is only a warning. When publishing writes to this server's disk, it is an error.
 - **The site's addresses.** A redirect or a mounted section that the next build would leave out ([content sources](./content-sources.md#when-an-address-cant-be-published)) is a warning here, on every page of that site: `npm run check:content` calls it an error, but it is in `site.yaml`, which the draft can't correct.
+- **The live-session note** (`live.mdx`) is on the same page as the module's first lesson, so a calculator ID that both have is reported here too, as a mistake that may lie in another file.
 - **What it can't check.** The server renders the page with the admin preview's placeholders, so a badly written `<Quiz>` or `<ContactForm>` is found only by `npm run check:content`. If the page can't be rendered there at all, or the check itself fails, the page is published and the message says that it wasn't (fully) checked.
 
 ### Publishing as a commit to the content repository
@@ -206,7 +208,8 @@ Vercel. The site serves the build's clone, so the change goes live with the next
 - Same checks as above (owner only, the draft's **`baseHash`**), and one more: the file in the repository must still be
   exactly what this build serves. If it changed there (another publish, a commit by hand), nothing is written and the
   draft stays: reload after the next deploy and publish again. GitHub's **`sha`** check covers a change between the read
-  and the write.
+  and the write. When GitHub refuses the commit for another reason (a missing branch, a rule of the repository), the message says
+  that publishing failed, and the log has the HTTP status.
 - Commit message: `Publish lesson <course>/<lesson> from the admin` (or `page <site>/<page>`), no email. The commit's
   author is the token's owner.
 - **Setup:** a fine-grained GitHub token with **Contents: Read and write** on that one repository, in Vercel as
@@ -228,7 +231,10 @@ last and never by force, so a failure on the way leaves the repository as it was
   the deploy (about 15 minutes).
 - **`site.yaml` and the page's own file are both checked every time**, also when only one of them changes: hiding a page changes
   only `site.yaml`, but its file must still be there. So of two such changes to the same page before a deploy, one always waits, and
-  hiding or deleting a page whose text was just published waits too.
+  opening or deleting a page whose text was just published waits too.
+- **Hiding a page works minutes after its text was published.** For hiding alone the page's file must be there, but may have a newer
+  text than this build (`anyText`); the commit leaves it as it is. `site.yaml` must still be the same. A file that a commit writes,
+  creates or deletes is always compared.
 - **If the branch moved meanwhile**, the files are checked again on top of the new commit, once.
 - **The same change twice** (a double click, or a second try after an answer that got lost) makes one commit.
 - **Only that site's (or course's) own pages and settings** can be in it. The paths come from slugs the server has checked, never from

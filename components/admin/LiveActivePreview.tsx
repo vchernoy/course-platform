@@ -70,7 +70,7 @@ function useCursor(editorRef: RefObject<HTMLTextAreaElement | null>): number {
  * The calculator the author's cursor is in, drawn in the browser as they type with the page's own
  * renderer and options (lib/active-render-core.ts). Nothing shows while the cursor is elsewhere.
  * One with a dataset or shared modules is drawn by the server, which has them: `renderOnServer`
- * (lib/admin-preview-active-action.ts). A calculator in a file is left to the Preview button.
+ * (lib/active-block-preview.ts). A calculator in a file is left to the Preview button.
  */
 export function LiveActivePreview({
   editorRef,
@@ -233,7 +233,7 @@ function ServerPreview({ line, source, closed, fence, kind, name, askServer }: S
       callOff = askServer({ source, selection: { kind, name } }, (result) => {
         clearTimeout(slow);
         if (!result) {
-          setProblems([{ text: "The server can’t be reached. Your text is still in the editor; the preview asks again when you type." }]);
+          setProblems([{ text: "The server can’t be reached, or you were signed out (check in another tab). Your text is still in the editor; the preview asks again when you type." }]);
         } else if ("refused" in result) {
           setProblems([{ text: `${result.refused} Your text is still in the editor.` }]);
         } else {

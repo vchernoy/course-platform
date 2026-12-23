@@ -119,6 +119,34 @@ describe("one commit for several files", () => {
     }
   });
 
+  it("a file that only has to exist may have any text, stays as it is, and is never written that way", async () => {
+    const exists = { path: OLD, expected: "# Old\n", content: "# Old\n", anyText: true as const };
+    const yaml = CREATE[1]!;
+    const repo = new FakeGitRepo(START);
+    repo.push({ [OLD]: "# Newer\n" });
+    assert.equal(await commit(repo, [exists, yaml]), "committed");
+    assert.equal(repo.files[OLD], "# Newer\n");
+    assert.equal(await commit(repo, [exists, yaml]), "committed");
+    assert.equal(repo.log.length, 2);
+    // Gone, also when it goes between the check and the commit; and the other file is compared as always.
+    const gone = new FakeGitRepo(START);
+    gone.push({ [OLD]: undefined });
+    assert.equal(await commit(gone, [exists, yaml]), "changed");
+    const going = new FakeGitRepo(START);
+    going.before = (method) => void (isMove(method) && going.files[OLD] && going.push({ [OLD]: undefined }));
+    assert.equal(await commit(going, [exists, yaml]), "changed");
+    const edited = new FakeGitRepo(START);
+    edited.push({ [YAML]: "title: Edited\n" });
+    assert.equal(await commit(edited, [exists, yaml]), "changed");
+    for (const r of [gone, going, edited]) assert.deepEqual(r.log, ["someone else"]);
+    // Not a way to write over, create or delete a file without comparing it.
+    for (const change of [{ expected: "# Old\n", content: "x" }, { expected: null, content: "x" }, { expected: "# Old\n", content: null }, { expected: null, content: null }]) {
+      const none = new FakeGitRepo(START);
+      await assert.rejects(commit(none, [{ path: OLD, ...change, anyText: true }]), /isn't written/);
+      assert.deepEqual(none.calls, []);
+    }
+  });
+
   it("a failure at any step leaves the branch as it was", async () => {
     for (const step of ["/git/ref/heads/main", `/contents/${YAML}`, "/git/trees", "/git/commits", "/git/refs/heads/main"]) {
       for (const status of [403, 500]) {
@@ -273,6 +301,58 @@ describe("site pages on a source that publishes to GitHub", () => {
     deploy(files);
     for (const what of ["delete", "hide"] as const) assert.deepEqual(act[what]("new"), { ok: false, error: "Page not found." });
     assert.match(JSON.stringify(act.create("plain")), /already exists/);
+  });
+
+  it("a page published minutes ago can be hidden at once; opening and deleting it wait for the deploy", async () => {
+    const files = { ...repoFiles(), [`${FOLDER}/pages/plain.mdx`]: "# Plain\n" };
+    fs.writeFileSync(local("pages/plain.mdx"), "# Plain\n");
+    const waits = { ok: false, error: CONTENT_CHANGED_MSG };
+    const done = { ok: true, live: "next-deploy" };
+    const plans = {
+      hide: (page: string) => planHideSitePage(root(), "s", page, true),
+      open: (page: string) => planHideSitePage(root(), "s", page, false),
+      delete: (page: string) => planDeleteSitePage(root(), "s", page),
+    };
+    // "old" is named in site.yaml, "plain" isn't.
+    for (const page of ["old", "plain"]) {
+      const file = `${FOLDER}/pages/${page}.mdx`;
+      const published = () => {
+        const repo = new FakeGitRepo(files);
+        repo.push({ [file]: "# Published minutes ago\n" });
+        const run = (what: keyof typeof plans) => applyContentChanges("sites", "s", planned(plans[what](page)), "m", { fetch: repo.fetch, env });
+        return { repo, run };
+      };
+      const { repo, run } = published();
+      assert.deepEqual(await run("hide"), done, page);
+      assert.equal(repo.files[file], "# Published minutes ago\n");
+      assert.match(repo.files[YAML]!, /draft: true/);
+      // A double click is still one commit; a delete still finds that both files changed.
+      assert.deepEqual(await run("hide"), done);
+      assert.deepEqual(await run("delete"), waits);
+      assert.equal(repo.log.length, 2);
+
+      const other = published();
+      assert.deepEqual(await other.run("delete"), waits);
+      assert.deepEqual(other.repo.log, ["someone else"]);
+
+      // Both at once, whichever comes first: never a site.yaml that names a missing page.
+      const both = published();
+      await Promise.all([both.run("hide"), both.run("delete")]);
+      assert.equal(both.repo.files[file], "# Published minutes ago\n");
+
+      // Gone from the repository since the build: there is nothing to hide.
+      const gone = new FakeGitRepo(files);
+      gone.push({ [file]: undefined });
+      assert.deepEqual(await applyContentChanges("sites", "s", planned(plans.hide(page)), "m", { fetch: gone.fetch, env }), waits);
+      assert.deepEqual(gone.log, ["someone else"]);
+    }
+
+    // The page is hidden here and got a new text since: opening it would show a text nobody checked.
+    fs.writeFileSync(local("site.yaml"), SITE_YAML.replace("{ language: ru }", "{ draft: true }"));
+    const hidden = new FakeGitRepo({ ...files, [YAML]: fs.readFileSync(local("site.yaml"), "utf8") });
+    hidden.push({ [OLD]: "# Published minutes ago\n" });
+    assert.deepEqual(await applyContentChanges("sites", "s", planned(plans.open("old")), "m", { fetch: hidden.fetch, env }), waits);
+    assert.deepEqual(hidden.log, ["someone else"]);
   });
 
   it("GitHub's failure is told without its details", async (t) => {

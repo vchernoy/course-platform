@@ -90,7 +90,15 @@ function headingText(heading: Heading): string {
   return text.trim();
 }
 
-type Calculator = { name: string; line: number; /** What a calculator must keep to be the same one. */ identity: string | null; content: string };
+type Calculator = {
+  name: string;
+  line: number;
+  /** Its ID, which saved values belong to: it stays the same calculator while it keeps that. */
+  scenario?: string;
+  /** The calculator is in a file of its own. */
+  file?: string;
+  content: string;
+};
 
 /** The page's calculators in order, found with its own parser; null when it has a syntax error. */
 function calculatorsOf(source: string, remarkPlugins: PluggableList): Calculator[] | null {
@@ -111,13 +119,17 @@ function calculatorsOf(source: string, remarkPlugins: PluggableList): Calculator
       found.push({
         name: scenario ?? heading ?? "Calculator",
         line,
-        identity: scenario ? `scenario ${scenario}` : null,
+        ...(scenario ? { scenario } : {}),
         content: `${node.meta ?? ""}\n${node.value}`,
       });
     } else if ((node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") && node.name === "ActiveDocument") {
       const attributes = node.attributes.flatMap((a) => (a.type === "mdxJsxAttribute" ? [`${a.name}=${typeof a.value === "string" ? a.value : ""}`] : []));
-      const file = attributes.find((a) => a.startsWith("source="))?.slice("source=".length) ?? "";
-      found.push({ name: file.split("/").at(-1) || "Calculator", line, identity: `file ${file}`, content: attributes.sort().join("\n") });
+      const value = (name: string) => attributes.find((a) => a.startsWith(`${name}=`))?.slice(name.length + 1);
+      const file = value("source") ?? "";
+      const scenario = value("scenario");
+      const name = file.split("/").at(-1) || "Calculator";
+      // One file can be on a page more than once, each time with an ID of its own.
+      found.push({ name: scenario ? `${name}, ${scenario}` : name, line, ...(scenario ? { scenario } : {}), file, content: attributes.sort().join("\n") });
     }
   });
   return found;
@@ -142,8 +154,9 @@ function similarity(a: string, b: string): number {
 }
 
 /**
- * Calculators added, changed and removed. Moving one isn't a change. One without a name of its own
- * counts as changed, rather than removed and added, when it keeps a good part of its lines.
+ * Calculators added, changed and removed. Moving one isn't a change. One keeps its place by its ID,
+ * then, unless both have an ID, by its file. One without a name of its own counts as changed, rather
+ * than removed and added, when it keeps a good part of its lines.
  */
 export function calculatorChanges(before: string, after: string, remarkPlugins: PluggableList): CalculatorChange[] | null {
   const old = calculatorsOf(before, remarkPlugins);
@@ -157,12 +170,13 @@ export function calculatorChanges(before: string, after: string, remarkPlugins: 
     now.splice(now.indexOf(c), 1);
     return true;
   };
-  for (const c of [...now]) take(c, (o) => o.identity === c.identity && o.content === c.content);
+  for (const c of [...now]) take(c, (o) => o.scenario === c.scenario && o.file === c.file && o.content === c.content);
   const changed = (c: Calculator) => changes.push({ change: "changed", name: c.name, line: c.line });
-  for (const c of [...now]) if (c.identity && take(c, (o) => o.identity === c.identity)) changed(c);
+  for (const c of [...now]) if (c.scenario && take(c, (o) => o.scenario === c.scenario)) changed(c);
+  for (const c of [...now]) if (c.file !== undefined && take(c, (o) => o.file === c.file && !(o.scenario && c.scenario))) changed(c);
   // The rest by likeness, the most alike first.
   const pairs = now
-    .flatMap((c) => old.map((o) => ({ c, o, like: c.identity?.startsWith("file ") || o.identity?.startsWith("file ") ? 0 : similarity(o.content, c.content) })))
+    .flatMap((c) => old.map((o) => ({ c, o, like: c.file !== undefined || o.file !== undefined ? 0 : similarity(o.content, c.content) })))
     .filter((p) => p.like >= 0.4)
     .sort((a, b) => b.like - a.like);
   for (const { c, o } of pairs) if (now.includes(c) && take(c, (x) => x === o)) changed(c);

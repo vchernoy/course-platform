@@ -8,12 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * admin's publish actions on a temp project, like tests/content-check.spec.ts.
  */
 const state = vi.hoisted(() => ({ renderError: null as Error | null }));
-vi.mock("next/navigation", async (orig) => ({
-  ...(await orig<object>()),
-  forbidden: () => {
-    throw new Error("FORBIDDEN");
-  },
-}));
 vi.mock("@/lib/authz", () => ({ getCurrentUserEmail: async () => "owner@example.com" }));
 vi.mock("@/lib/admin-auth", () => ({
   canAdminMutateOffering: () => true,
@@ -126,6 +120,27 @@ describe("publishing a draft runs the content check on it", () => {
       expect(error).toContain("found a mistake in");
       expect(await publish(block)).toEqual({ ok: true });
     }
+  });
+
+  it("an ID that the live note on the same page has too is named with both lines", async () => {
+    const block = '````active-md scenario="mine"\n```calc\ninput x = 1\n```\n:value[x]\n````\n';
+    put("repo/content/offerings/course/module-1/live.mdx", `Before class\n\n${block}`);
+    const said = 'calculator at line 3: scenario must be unique on a page; "mine" is already used at line 3 of module-1/live.mdx, the live-session note this page shows; give the newer calculator another name';
+    expect(errorOf(await publishLesson(`Hello\n\n${block}`))).toContain(`• ${said}`);
+    expect(read(LESSON)).toBe("# First steps\n\nHello\n");
+    // When publishing makes a commit, the repository may hold a corrected note already.
+    const check = (over: object) => checkLessonDraft({ offeringSlug: "course", title: "T", file: "module-1/intro.mdx", source: `Hello\n\n${block}`, contentMayBeOlder: true, ...over });
+    expect(await check({})).toMatchObject({ error: null, warnings: expect.stringContaining(said) });
+    // The note is on the first page a reader has: here the second one, while the first is a draft.
+    const lessons = (first: string) => put("repo/content/offerings/course/offering.yaml", `title: Course\nformat: course\nmodules:\n  - slug: module-1\n    title: One\n    lessons:\n      - slug: start\n        title: Start\n${first}      - slug: intro\n        title: First steps\n`);
+    lessons("        draft: true\n");
+    expect((await check({})).warnings).toContain(said);
+    lessons("");
+    expect(await check({})).toMatchObject({ error: null, warnings: null });
+    expect((await check({ file: "module-1/start.mdx" })).warnings).toContain(said);
+    // Another ID, or a mistake in the note itself, isn't this page's.
+    put("repo/content/offerings/course/module-1/live.mdx", `${block.replace("mine", "other")}\n<Oops`);
+    expect(await check({ file: "module-1/start.mdx" })).toMatchObject({ error: null, warnings: null });
   });
 
   it("warnings don't block and are shown", async () => {

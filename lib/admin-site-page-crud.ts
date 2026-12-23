@@ -214,6 +214,7 @@ export function planCreateSitePage(projectRoot: string, siteSlug: string, input:
  * plan for it lists both files, also one that stays the same (`before` equal to `after`): both must
  * still be what this server has. Otherwise hiding a page and deleting it, before a deploy shows the
  * first of the two here, could each succeed and leave a site.yaml that names a missing file.
+ * One exception, for hiding alone: the page's file must still be there, but its text may be newer.
  */
 function existingPage(projectRoot: string, siteSlug: string, pageSlug: string) {
   if (!isSafeSlug(siteSlug)) return { error: "Invalid site slug." };
@@ -253,6 +254,10 @@ export function planDeleteSitePage(projectRoot: string, siteSlug: string, pageSl
 /**
  * Hides a page from everyone but the site's team, or opens it. A page that a redirect, a mount or a
  * course needs can't be hidden, for the same reasons it can't be deleted.
+ *
+ * A page can be hidden minutes after its text was published, before a deploy brings that text here:
+ * hiding doesn't depend on the text and never writes it. Opening one does: it was this server's text
+ * that was checked for mistakes (lib/admin-site-page-actions.ts).
  */
 export function planHideSitePage(projectRoot: string, siteSlug: string, pageSlug: string, hidden: boolean): ContentPlan {
   try {
@@ -271,7 +276,7 @@ export function planHideSitePage(projectRoot: string, siteSlug: string, pageSlug
     return {
       ok: true,
       changes: [
-        { ...page, after: page.before },
+        { ...page, after: page.before, ...(hidden ? { anyText: true as const } : {}) },
         { path: "site.yaml", before: site.text, after: nextYaml },
       ],
     };
