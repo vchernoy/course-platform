@@ -13,7 +13,10 @@ import { commitFilesToGitHub } from "@/lib/drafts/git-commit";
 import { usableGitPublishTarget, type GitPublishDeps } from "@/lib/drafts/git-publish";
 import { isSafeSlug } from "@/lib/slug";
 
-/** `path` inside the course's or site's folder. `before` null: a new file. `after` null: delete it. */
+/**
+ * `path` inside the course's or site's folder. `before` null: a new file. `after` null: delete it.
+ * `after` equal to `before`: the file isn't written, but nothing is unless it still holds that.
+ */
 export type ContentChange = { path: string; before: string | null; after: string | null };
 export type ContentPlan = { ok: true; changes: ContentChange[] } | { ok: false; error: string };
 
@@ -53,10 +56,10 @@ function restore(undo: () => void): void {
 export function writeContentChanges(dir: string, changes: readonly ContentChange[]): { ok: true } | { ok: false; error: string } {
   // New files first, then the YAML that names them; the YAML that drops a file before the file goes.
   const rank = (c: ContentChange) => (c.before === null ? 0 : c.after === null ? 2 : 1);
-  const steps = [...changes].sort((a, b) => rank(a) - rank(b)).map((c) => ({ ...c, file: path.join(/*turbopackIgnore: true*/ dir, c.path) }));
+  const steps = changes.filter((c) => c.after !== c.before).sort((a, b) => rank(a) - rank(b)).map((c) => ({ ...c, file: path.join(/*turbopackIgnore: true*/ dir, c.path) }));
   const done: (() => void)[] = [];
   try {
-    if (steps.some((s) => readOrNull(s.file) !== s.before)) return { ok: false, error: CONTENT_CHANGED_ON_DISK_MSG };
+    if (changes.some((c) => readOrNull(path.join(/*turbopackIgnore: true*/ dir, c.path)) !== c.before)) return { ok: false, error: CONTENT_CHANGED_ON_DISK_MSG };
     for (const { file, before, after } of steps) {
       done.unshift(before === null ? () => fs.unlinkSync(file) : () => fs.writeFileSync(file, before, "utf8"));
       if (after === null) fs.unlinkSync(file);

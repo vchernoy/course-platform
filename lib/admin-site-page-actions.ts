@@ -27,9 +27,13 @@ import { isSafeSlug } from "@/lib/slug";
 
 type Prepared = { ok: true; root: string; commits: boolean } | { ok: false; error: string };
 
-/** What every action here needs after the caller's rights are checked: a site that loads and can be changed. */
-function prepare(siteSlug: string): Prepared {
-  if (!isSafeSlug(siteSlug)) return { ok: false, error: "Invalid site slug." };
+/**
+ * What every action here needs after the caller's rights are checked: a site that loads and can be
+ * changed. The arguments come from a browser, so they may be anything, whatever their types say.
+ */
+function prepare(siteSlug: unknown, pageSlug: unknown): Prepared {
+  if (typeof siteSlug !== "string" || !isSafeSlug(siteSlug)) return { ok: false, error: "Invalid site slug." };
+  if (typeof pageSlug !== "string") return { ok: false, error: "Invalid page slug." };
   const blocked = contentChangesBlockedReason("sites", siteSlug);
   if (blocked) return { ok: false, error: blocked };
   try {
@@ -66,7 +70,7 @@ export async function createSitePageAction(siteSlug: string, input: CreateSitePa
   if (!email || !canAdminPublishSite(email, siteSlug)) {
     forbidden();
   }
-  const site = prepare(siteSlug);
+  const site = prepare(siteSlug, input?.slug);
   if (!site.ok) return site;
   const plan = planCreateSitePage(site.root, siteSlug, {
     title: input?.title,
@@ -86,7 +90,7 @@ export async function hideSitePageAction(siteSlug: string, pageSlug: string, hid
   if (!email || !canAdminPublishSite(email, siteSlug)) {
     forbidden();
   }
-  const site = prepare(siteSlug);
+  const site = prepare(siteSlug, pageSlug);
   if (!site.ok) return site;
   if (typeof hidden !== "boolean") return { ok: false, error: "Say whether to hide or open the page." };
   const plan = planHideSitePage(site.root, siteSlug, pageSlug, hidden);
@@ -106,7 +110,7 @@ export async function deleteSitePageAction(siteSlug: string, pageSlug: string): 
   if (!email || !canAdminPublishSite(email, siteSlug)) {
     forbidden();
   }
-  const site = prepare(siteSlug);
+  const site = prepare(siteSlug, pageSlug);
   if (!site.ok) return site;
   const result = await apply(siteSlug, planDeleteSitePage(site.root, siteSlug, pageSlug), `Delete page ${siteSlug}/${pageSlug}`, `Page "${pageSlug}" was deleted.`);
   if (result.ok) await deleteOrphanDrafts({ kind: "sitePage", parentSlug: siteSlug, pageOrLessonSlug: pageSlug }, siteDraftAuthors(siteSlug));

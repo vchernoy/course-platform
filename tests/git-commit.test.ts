@@ -4,8 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { applyContentChanges, CONTENT_CHANGED_MSG, CONTENT_COMMIT_FAILED_MSG, contentChangesBlockedReason } from "../lib/drafts/content-changes";
-import { planCreateSitePage, planDeleteSitePage } from "../lib/admin-site-page-crud";
+import { planCreateSitePage, planDeleteSitePage, planHideSitePage } from "../lib/admin-site-page-crud";
 import { commitFilesToGitHub } from "../lib/drafts/git-commit";
+import { loadSite } from "../lib/sites";
 import { FakeGitRepo } from "./fake-git-repo";
 
 const FOLDER = "classes/content/sites/s";
@@ -103,6 +104,19 @@ describe("one commit for several files", () => {
     const results = await Promise.all([commit(repo), commit(repo, other)]);
     assert.deepEqual(results.sort(), ["changed", "committed"]);
     assert.equal(repo.log.length, 1);
+  });
+
+  it("a file listed only to be checked must be as expected, and isn't written", async () => {
+    const check = { path: OLD, expected: "# Old\n", content: "# Old\n" };
+    const repo = new FakeGitRepo({ ...START, [OLD]: "# Old\r\n" });
+    assert.equal(await commit(repo, [...CREATE, check]), "committed");
+    assert.equal(repo.files[OLD], "# Old\r\n");
+    for (const other of ["# Edited\n", undefined]) {
+      const changed = new FakeGitRepo(START);
+      changed.push({ [OLD]: other });
+      assert.equal(await commit(changed, [...CREATE, check]), "changed");
+      assert.deepEqual(changed.log, ["someone else"]);
+    }
   });
 
   it("a failure at any step leaves the branch as it was", async () => {
@@ -203,6 +217,62 @@ describe("site pages on a source that publishes to GitHub", () => {
     assert.deepEqual(Object.keys(fresh.files).sort(), [`${FOLDER}/pages/index.mdx`, YAML]);
     assert.equal(fresh.log.length, 1);
     assert.equal(fs.existsSync(local("pages/old.mdx")), true);
+  });
+
+  it("two changes before the deploy: the site in the repository still loads, whichever comes first", async () => {
+    const files = { ...repoFiles(), [`${FOLDER}/pages/plain.mdx`]: "# Plain\n" };
+    const deploy = (state: Record<string, string>) => {
+      fs.rmSync(path.join(root(), "content"), { recursive: true, force: true });
+      for (const [file, text] of Object.entries(state)) {
+        const to = local(path.relative(FOLDER, file));
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.writeFileSync(to, text);
+      }
+    };
+    // Each is planned from the deployed copy, which stays the same until the next deploy.
+    const act = {
+      create: (page: string) => planCreateSitePage(root(), "s", { title: "New", slug: page, addToNavigation: true }),
+      delete: (page: string) => planDeleteSitePage(root(), "s", page),
+      hide: (page: string) => planHideSitePage(root(), "s", page, true),
+    };
+    type Step = [keyof typeof act, string];
+    // "plain" is not named in site.yaml, "old" is. `both`: neither change touches what the other
+    // relies on (deleting "plain" leaves site.yaml as it is), so nothing has to wait.
+    const pairs: { steps: [Step, Step]; both?: boolean }[] = [
+      { steps: [["hide", "plain"], ["delete", "plain"]] },
+      { steps: [["delete", "plain"], ["hide", "plain"]] },
+      { steps: [["hide", "old"], ["delete", "old"]] },
+      { steps: [["delete", "old"], ["hide", "old"]] },
+      { steps: [["create", "new"], ["delete", "plain"]] },
+      { steps: [["create", "new"], ["delete", "old"]] },
+      { steps: [["delete", "old"], ["create", "new"]] },
+      { steps: [["hide", "old"], ["delete", "plain"]] },
+      { steps: [["delete", "plain"], ["create", "new"]], both: true },
+      { steps: [["delete", "plain"], ["delete", "old"]], both: true },
+    ];
+    const waits = { ok: false, error: CONTENT_CHANGED_MSG };
+    for (const { steps, both } of pairs) {
+      const [first, second] = steps;
+      for (const atOnce of [false, true]) {
+        const name = `${first.join(" ")}, ${second.join(" ")}${atOnce ? ", at once" : ""}`;
+        deploy(files);
+        const repo = new FakeGitRepo(files);
+        const run = ([what, page]: Step) => applyContentChanges("sites", "s", planned(act[what](page)), "m", { fetch: repo.fetch, env });
+        const results = atOnce ? await Promise.all([run(first), run(second)]) : [await run(first), await run(second)];
+        const refused = results.filter((r) => !r.ok);
+        if (!atOnce) assert.deepEqual(results, [{ ok: true, live: "next-deploy" }, both ? { ok: true, live: "next-deploy" } : waits], name);
+        // At once, either one may come first; two changes to the same page never both go through.
+        else if (first[1] === second[1]) assert.deepEqual(refused, [waits], name);
+        assert.equal(repo.log.length, 2 - refused.length, name);
+        deploy(repo.files);
+        assert.equal(loadSite("s").title, "S", name);
+      }
+    }
+
+    // A page this server doesn't have yet can't be deleted or hidden, nor a deleted one made again.
+    deploy(files);
+    for (const what of ["delete", "hide"] as const) assert.deepEqual(act[what]("new"), { ok: false, error: "Page not found." });
+    assert.match(JSON.stringify(act.create("plain")), /already exists/);
   });
 
   it("GitHub's failure is told without its details", async (t) => {
