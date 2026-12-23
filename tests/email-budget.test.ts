@@ -372,6 +372,21 @@ describe("email budget: the real Redis client when Redis is unreachable", () => 
     assert.equal(r.values.get(DAY), 80);
   });
 
+  it("Redis back during a failed send: what was counted in memory isn't taken off Redis", async () => {
+    const r = fakeRedis({ [DAY]: 5 });
+    let down = true;
+    const flaky = <T extends (...a: never[]) => Promise<unknown>>(f: T) => (async (...a: never[]) => {
+      if (down) throw new Error("redis down");
+      return f(...a);
+    }) as never;
+    const store: BudgetStore = { get: flaky(r.store.get), incrby: flaky(r.store.incrby), decrby: flaky(r.store.decrby), expire: flaky(r.store.expire), set: flaky(r.store.set) };
+    const refuses = (async () => ((down = false), new Response("{}", { status: 500 }))) as unknown as typeof fetch;
+    const res = await sendViaResend(mail(), { apiKey: "k", priority: "essential", env: {}, fetch: refuses, store, now });
+    assert.equal((res as Response).status, 500);
+    assert.equal(r.values.get(DAY), 5);
+    assert.equal((await emailBudgetStatus({ env: {}, store: null, now })).count, 0);
+  });
+
   it("a count Redis accepted is used even when setting its expiry fails", async () => {
     const r = fakeRedis({ [DAY]: 80 });
     const store: BudgetStore = { ...r.store, expire: failingRedis().expire };

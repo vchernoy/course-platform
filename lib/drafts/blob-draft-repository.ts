@@ -58,8 +58,8 @@ export class BlobDraftRepository implements DraftRepository {
     }
     try {
       return await readableStreamToUtf8(got.stream);
-    } catch {
-      if (fresh) return null; // the fallback below may answer from the cache
+    } catch (e) {
+      if (fresh) throw e; // the fallback below may answer from the cache
       try {
         const meta = await this.sdk.head(pathname, opts);
         const token = opts.token;
@@ -110,9 +110,15 @@ export class BlobDraftRepository implements DraftRepository {
   }
 
   async getDraft(target: DraftTarget, adminEmail: string, opts: { fresh?: boolean } = {}): Promise<DraftStored | null> {
-    // If reading past the cache fails, the usual way still may work.
-    const latest = opts.fresh ? await this.ownCurrentDraft(target, adminEmail, true) : null;
-    return latest ?? (await this.ownCurrentDraft(target, adminEmail)) ?? (await this.ownLegacyDraft(target, adminEmail));
+    if (opts.fresh) {
+      try {
+        // No draft there is an answer too: the cache may still hold one that was deleted.
+        return (await this.ownCurrentDraft(target, adminEmail, true)) ?? (await this.ownLegacyDraft(target, adminEmail));
+      } catch {
+        // Reading past the cache failed; the usual way may still work.
+      }
+    }
+    return (await this.ownCurrentDraft(target, adminEmail)) ?? (await this.ownLegacyDraft(target, adminEmail));
   }
 
   async saveDraft(

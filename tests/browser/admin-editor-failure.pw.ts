@@ -66,6 +66,7 @@ test("Escape doesn't close the dialog while it is publishing, so a failure is se
   const dialog = page.getByRole("dialog", { name: "Publish this draft?" });
   await expect(dialog).toContainText("1 line added, 0 removed.");
   await dialog.getByRole("button", { name: "Publish" }).click();
+  await dialog.getByText("1 line added, 0 removed.").click(); // the focus leaves the button
   for (let i = 0; i < 3; i++) await page.keyboard.press("Escape");
   await expect(dialog.getByRole("alert")).toContainText("The repository refused the commit.");
   await page.keyboard.press("Escape");

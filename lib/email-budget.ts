@@ -157,8 +157,11 @@ function logRedis(e: unknown): void {
   console.error(`[email-budget] Redis unavailable, counting on this instance only: ${e instanceof Error ? e.message : "error"}`);
 }
 
-/** One send. `redisMs`: the time its Redis calls may still take; null store: count in memory. */
-type Ctx = { store: BudgetStore | null; day: string; redisMs: number };
+/**
+ * One send. `redisMs`: the time its Redis calls may still take; null store: count in memory.
+ * `reservedInRedis`: Redis confirmed the reservation (otherwise it is in memory).
+ */
+type Ctx = { store: BudgetStore | null; day: string; redisMs: number; reservedInRedis?: boolean };
 
 /** Runs one Redis call of a send; null when it fails or the send's Redis time is used up (count in memory). */
 async function tryRedis<T>(ctx: Ctx, call: (store: BudgetStore) => Promise<T>): Promise<{ value: T } | null> {
@@ -187,6 +190,7 @@ const flagKey = (day: string, flag: string) => `ap:mail:${day}:${flag}`;
 async function add(ctx: Ctx, n: number): Promise<number> {
   const key = countKey(ctx.day);
   const r = await tryRedis(ctx, (store) => (n >= 0 ? store.incrby(key, n) : store.decrby(key, -n)));
+  if (n > 0) ctx.reservedInRedis = r !== null;
   if (r) {
     await tryRedis(ctx, (store) => store.expire(key, TTL_S)); // counted already; the next send sets it again
     return Number(r.value);
@@ -201,7 +205,8 @@ async function add(ctx: Ctx, n: number): Promise<number> {
  * up the send's: a reservation left in Redis would count against the whole day.
  */
 async function giveBack(ctx: Ctx, n: number): Promise<number> {
-  ctx.redisMs = Math.max(ctx.redisMs, GIVE_BACK_LIMIT_MS);
+  // Counted in memory: Redis never got it, so it isn't taken off there either.
+  ctx.redisMs = ctx.reservedInRedis ? Math.max(ctx.redisMs, GIVE_BACK_LIMIT_MS) : 0;
   return add(ctx, -n);
 }
 
