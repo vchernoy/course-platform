@@ -16,7 +16,8 @@ export type DraftStored = {
 export type DraftRecord = DraftTarget & DraftStored;
 
 export interface DraftRepository {
-  getDraft(target: DraftTarget, adminEmail: string): Promise<DraftStored | null>;
+  /** `fresh`: the last saved version, for publishing; otherwise it may be some seconds old (Blob's cache). */
+  getDraft(target: DraftTarget, adminEmail: string, opts?: { fresh?: boolean }): Promise<DraftStored | null>;
   /** New drafts record {@link hashPublishedMdxSource}(publishedSourceBody); existing drafts keep original baseHash. */
   saveDraft(target: DraftTarget, adminEmail: string, source: string, publishedSourceBody: string): Promise<void>;
   /**

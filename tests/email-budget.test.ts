@@ -364,6 +364,14 @@ describe("email budget: the real Redis client when Redis is unreachable", () => 
     assert.ok(performance.now() - started < 2500);
   });
 
+  it("answers slowly: what was reserved for an email that wasn't sent is still given back", async () => {
+    const r = fakeRedis({ [DAY]: 80 });
+    const late = <T extends (...a: never[]) => Promise<unknown>>(f: T) => (async (...a: never[]) => (await new Promise((done) => setTimeout(done, 450)), f(...a))) as never;
+    const store: BudgetStore = { get: late(r.store.get), incrby: late(r.store.incrby), decrby: late(r.store.decrby), expire: late(r.store.expire), set: late(r.store.set) };
+    assert.equal(await sendViaResend(mail(), { apiKey: "k", priority: "low", env: {}, fetch: recorder().f, store, now }), "skipped-budget");
+    assert.equal(r.values.get(DAY), 80);
+  });
+
   it("a count Redis accepted is used even when setting its expiry fails", async () => {
     const r = fakeRedis({ [DAY]: 80 });
     const store: BudgetStore = { ...r.store, expire: failingRedis().expire };

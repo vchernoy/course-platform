@@ -109,8 +109,10 @@ export class BlobDraftRepository implements DraftRepository {
     if (d && !draftIsOwn(d.updatedBy, adminEmail)) throw new Error("The draft at this path belongs to another admin.");
   }
 
-  async getDraft(target: DraftTarget, adminEmail: string): Promise<DraftStored | null> {
-    return (await this.ownCurrentDraft(target, adminEmail)) ?? (await this.ownLegacyDraft(target, adminEmail));
+  async getDraft(target: DraftTarget, adminEmail: string, opts: { fresh?: boolean } = {}): Promise<DraftStored | null> {
+    // If reading past the cache fails, the usual way still may work.
+    const latest = opts.fresh ? await this.ownCurrentDraft(target, adminEmail, true) : null;
+    return latest ?? (await this.ownCurrentDraft(target, adminEmail)) ?? (await this.ownLegacyDraft(target, adminEmail));
   }
 
   async saveDraft(

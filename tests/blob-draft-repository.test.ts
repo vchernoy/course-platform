@@ -265,6 +265,8 @@ describe("BlobDraftRepository (mock SDK)", () => {
     const hash = hashPublishedMdxSource((await repo.getDraft(target, "a@x.com"))!.source);
     cache.set(pathname, first);
     await repo.saveDraft(target, "a@x.com", "newer", "# P\n");
+    assert.equal((await repo.getDraft(target, "a@x.com"))!.source.trim(), "published");
+    assert.equal((await repo.getDraft(target, "a@x.com", { fresh: true }))!.source.trim(), "newer"); // what publishing reads
     await repo.deleteDraft(target, "a@x.com", hash);
     assert.match(bodies.get(pathname)!, /newer/);
     bodies.set(pathname, first);

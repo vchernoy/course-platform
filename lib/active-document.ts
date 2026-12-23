@@ -8,6 +8,9 @@ import { containedFileRealPath, offeringDir, siteDir } from "./content-roots";
 export const ACTIVE_DOCUMENT_MAX_BYTES = 128 * 1024;
 const MAX_BYTES = ACTIVE_DOCUMENT_MAX_BYTES;
 
+/** `EFBIG`, the system's code for "file too large": the content check tells it from a wrong `source`. */
+const tooLarge = () => Object.assign(new Error("ActiveDocument must be a file of at most 128 KiB"), { code: "EFBIG" });
+
 /**
  * Read `../assets/<file>.md` from an offering's or site's own assets folder. Server-only; the
  * caller must already have authorized the page. No symlinks inside assets/ (nor assets/ itself),
@@ -34,10 +37,11 @@ function readFromItemAssets(itemDir: string | null, kind: "offering" | "site", s
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
   try {
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.size > MAX_BYTES) throw new Error("ActiveDocument must be a file of at most 128 KiB");
+    if (!stat.isFile()) throw new Error("ActiveDocument source must be a regular file");
+    if (stat.size > MAX_BYTES) throw tooLarge();
     const buffer = Buffer.alloc(MAX_BYTES + 1);
     const size = fs.readSync(fd, buffer, 0, buffer.length, 0);
-    if (size > MAX_BYTES) throw new Error("ActiveDocument exceeds 128 KiB");
+    if (size > MAX_BYTES) throw tooLarge();
     return buffer.subarray(0, size).toString("utf8");
   } finally {
     fs.closeSync(fd);

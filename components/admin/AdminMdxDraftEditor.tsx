@@ -1,5 +1,7 @@
 "use client";
 
+import { InsertStarter } from "@/components/admin/InsertStarter";
+import { PublishDialog } from "@/components/admin/PublishDialog";
 import { ActiveDocumentClient } from "@/components/mdx/ActiveDocumentClient";
 
 import { previewLessonMdxAction } from "@/lib/admin-preview-lesson-action";
@@ -8,20 +10,28 @@ import {
   discardLessonDraftAction,
   publishLessonDraftLocally,
   saveLessonDraftAction,
+  summarizeLessonDraftAction,
 } from "@/lib/draft-lesson-actions";
 import {
   discardSitePageDraftAction,
   publishSitePageDraftLocally,
   saveSitePageDraftAction,
+  summarizeSitePageDraftAction,
 } from "@/lib/draft-site-actions";
 import type { DraftStatus } from "@/lib/drafts/draft-status";
-import { CONFLICT_MSG } from "@/lib/drafts/publish-messages";
+import { CONFLICT_MSG, serverFailureMessage } from "@/lib/drafts/publish-messages";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 
 export type AdminMdxPreviewResult =
   | { ok: true; html: string }
   | { ok: false; error: string };
+
+/** As `hashPublishedMdxSource` (lib/drafts/source-hash.ts). Undefined where the browser can't, on plain http. */
+async function sha256(text: string): Promise<string | undefined> {
+  const digest = await globalThis.crypto?.subtle?.digest("SHA-256", new TextEncoder().encode(text));
+  return digest && Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 function shortHash(hex: string): string {
   if (hex.length <= 12) return hex;
@@ -59,12 +69,6 @@ export type AdminMdxDraftEditorProps =
       helpText: string;
     };
 
-/** A server action that threw or never answered (timeout, network, deploy) instead of returning an error. */
-function failureMessage(what: string, err: unknown): string {
-  const detail = err instanceof Error && err.message ? ` (${err.message})` : "";
-  return `${what} failed${detail}. Reload the page to see what was saved, then try again.`;
-}
-
 export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
   const {
     initialSource,
@@ -79,10 +83,13 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
 
   const router = useRouter();
   const [mdx, setMdx] = useState(initialSource);
+  const [saved, setSaved] = useState(initialSource);
+  const [confirming, setConfirming] = useState(false);
   const [preview, setPreview] = useState<AdminMdxPreviewResult>(initialPreview);
   const [notice, setNotice] = useState<string | null>(null);
   const [noticeTone, setNoticeTone] = useState<"ok" | "err">("ok");
   const [pending, startTransition] = useTransition();
+  const editorRef = useRef<HTMLTextAreaElement>(null);
 
   const editingDraft = draftStatus.hasDraft;
   const publishDisabledInUi =
@@ -93,7 +100,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
 
   function showFailure(err: unknown) {
     setNoticeTone("err");
-    setNotice(failureMessage("The server request", err));
+    setNotice(serverFailureMessage("The server request", err));
   }
 
   function runPreview() {
@@ -103,7 +110,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
         props.variant === "lesson"
           ? previewLessonMdxAction(props.offeringSlug, props.lessonSlug, mdx)
           : previewSiteMdxAction(props.siteSlug, props.pageSlug, mdx);
-      void promise.then(setPreview, (err: unknown) => setPreview({ ok: false, error: failureMessage("Preview", err) }));
+      void promise.then(setPreview, (err: unknown) => setPreview({ ok: false, error: serverFailureMessage("Preview", err) }));
     });
   }
 
@@ -120,9 +127,12 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
           setNotice(r.error);
           return;
         }
+        setSaved(mdx);
         setNoticeTone("ok");
         setNotice("Draft saved (not published).");
-        router.refresh();
+        // The new draft starts the editor afresh. As a transition it keeps Publish disabled until then,
+        // so the publish dialog can't open on an editor that is about to be replaced.
+        startTransition(() => router.refresh());
       }, showFailure);
     });
   }
@@ -150,44 +160,41 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
     });
   }
 
-  function runPublish() {
-    if (localPublishDisabledReason) return;
-    if (
-      !window.confirm(
-        publishMode === "git"
-          ? "Publish this draft to the course repository (a commit) and delete the draft? It goes live with the next deploy, in about 15 minutes."
-          : "Overwrite the published MDX file under content/ with this draft and delete the draft? This does not create a Git commit."
-      )
-    ) {
+  function published(r: { message?: string; warnings?: string }) {
+    setNoticeTone("ok");
+    const done = r.message ?? "Published locally: content MDX updated and draft removed.";
+    if (r.warnings) {
+      // Refreshing starts the editor afresh, without this notice: leave that to the reader.
+      setNotice(`${done}\n\n${r.warnings}\n\nReload the page before editing it again.`);
       return;
     }
-    setNotice(null);
-    startTransition(() => {
-      const promise =
-        props.variant === "lesson"
-          ? publishLessonDraftLocally(props.offeringSlug, props.lessonSlug)
-          : publishSitePageDraftLocally(props.siteSlug, props.pageSlug);
-      void promise.then((r) => {
-        if (!r.ok) {
-          setNoticeTone("err");
-          setNotice(r.error);
-          return;
-        }
-        setNoticeTone("ok");
-        const done = r.message ?? "Published locally: content MDX updated and draft removed.";
-        if (r.warnings) {
-          // Refreshing starts the editor afresh, without this notice: leave that to the reader.
-          setNotice(`${done}\n\n${r.warnings}\n\nReload the page before editing it again.`);
-          return;
-        }
-        setNotice(done);
-        router.refresh();
-      }, showFailure);
-    });
+    setNotice(done);
+    router.refresh();
   }
 
   return (
     <div className="space-y-8">
+      {confirming ? (
+        <PublishDialog
+          title="Publish this draft?"
+          mode={publishMode}
+          note={mdx === saved ? null : "The editor has changes that aren’t saved in the draft. They won’t be published, and publishing discards them: to keep them, cancel and save the draft first."}
+          summarize={() =>
+            sha256(saved).then((seen) =>
+              props.variant === "lesson"
+                ? summarizeLessonDraftAction(props.offeringSlug, props.lessonSlug, undefined, seen)
+                : summarizeSitePageDraftAction(props.siteSlug, props.pageSlug, undefined, seen)
+            )
+          }
+          publish={(shown) =>
+            props.variant === "lesson"
+              ? publishLessonDraftLocally(props.offeringSlug, props.lessonSlug, undefined, shown?.sourceHash, shown?.publishedHash)
+              : publishSitePageDraftLocally(props.siteSlug, props.pageSlug, undefined, shown?.sourceHash, shown?.publishedHash)
+          }
+          onPublished={published}
+          onClose={() => setConfirming(false)}
+        />
+      ) : null}
       <section
         aria-label="Draft status"
         className="rounded-lg border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-800 shadow-sm"
@@ -264,7 +271,10 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
             </button>
             <button
               type="button"
-              onClick={runPublish}
+              onClick={() => {
+                setNotice(null);
+                setConfirming(true);
+              }}
               disabled={pending || publishDisabledInUi}
               title={
                 localPublishDisabledReason
@@ -297,7 +307,9 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
             </button>
           </div>
         </div>
+        <InsertStarter variant={props.variant} editorRef={editorRef} onInserted={setMdx} />
         <textarea
+          ref={editorRef}
           name="mdx"
           value={mdx}
           onChange={(e) => setMdx(e.target.value)}

@@ -93,8 +93,14 @@ const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageContext = {}) {
   return {
     Anchor,
-    ...createSiteArticlePreviews(siteSlug, page.pageSlug, page.cards),
-    ArticleTopics: () => <ArticleTopics language={page.language ?? "en"} />,
+    ...createSiteArticlePreviews(siteSlug, page.pageSlug, page.cards, preview),
+    // A client component, which the admin's preview and content check can't run on the server.
+    ArticleTopics: () =>
+      preview ? (
+        <p className="rounded-md border border-dashed border-zinc-300 p-3 text-sm text-zinc-500">[Article search and topics]</p>
+      ) : (
+        <ArticleTopics language={page.language ?? "en"} />
+      ),
     // ActiveMD calculators for promo/blog pages: site-local ../assets/*.md or fenced active-md blocks.
     ActiveDocument: createSiteActiveDocument(siteSlug, preview),
     ActiveDocumentInline: createInlineActiveDocument({ collection: "sites", slug: siteSlug }, preview),

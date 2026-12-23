@@ -18,9 +18,11 @@ const CARD = "mb-2.5 grid items-start gap-x-3 gap-y-1 rounded-xl border border-z
 
 /**
  * Opt-in site MDX components. All three kinds of preview use the page's configured image.
- * `cards`: the page has <ArticleTopics />, so its rows are laid out as cards.
+ * `cards`: the page has <ArticleTopics />, so its rows are laid out as cards. `preview`: the admin's
+ * preview and content check render on the server, where next/link (a client component) can't run,
+ * so a row is a plain link there.
  */
-export function createSiteArticlePreviews(siteSlug: string, pageSlug?: string, cards = false) {
+export function createSiteArticlePreviews(siteSlug: string, pageSlug?: string, cards = false, preview = false) {
   // Share one on-disk site lookup across all cards in the same MDX document.
   let site: SiteMeta | null | undefined;
   function getSite() {
@@ -75,10 +77,11 @@ export function createSiteArticlePreviews(siteSlug: string, pageSlug?: string, c
       const thumb = smaller && safeSiteAssetFilePath(target.siteSlug, smaller.split("/")) ? smaller : image;
       const large = cards && thumb ? siteCardImage(target.siteSlug, target.page) : undefined;
       const { canonical: href, languages } = siteAlternates(target.siteSlug, target.page);
+      const RowLink = preview ? "a" : Link;
       return (
-        <Link
+        <RowLink
           href={href}
-          prefetch={false}
+          {...(preview ? {} : { prefetch: false })}
           data-site-article-row=""
           data-keywords={copy(keywords) || undefined}
           data-steps={copy(steps) || undefined}
@@ -111,7 +114,7 @@ export function createSiteArticlePreviews(siteSlug: string, pageSlug?: string, c
               {description}
             </span>
           ) : null}
-        </Link>
+        </RowLink>
       );
     },
   };

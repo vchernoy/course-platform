@@ -57,6 +57,8 @@ export type BudgetStore = Pick<Redis, "incrby" | "decrby" | "expire" | "get" | "
 export const RESEND_URL = "https://api.resend.com/emails";
 const TTL_S = 3 * 24 * 3600;
 const REDIS_LIMIT_MS = 1500;
+/** At least this long for giving back a reservation (`giveBack`). */
+const GIVE_BACK_LIMIT_MS = 700;
 
 /** The JSON body of a Resend send (only the recipient fields matter here). */
 export type ResendPayload = { to: string | readonly string[]; cc?: string | readonly string[]; bcc?: string | readonly string[] } & Record<string, unknown>;
@@ -192,6 +194,15 @@ async function add(ctx: Ctx, n: number): Promise<number> {
   const m = mem(ctx.day);
   m.count = Math.max(0, m.count + n);
   return m.count;
+}
+
+/**
+ * Gives back n reserved for an email that wasn't sent. It gets its own time even when slow calls used
+ * up the send's: a reservation left in Redis would count against the whole day.
+ */
+async function giveBack(ctx: Ctx, n: number): Promise<number> {
+  ctx.redisMs = Math.max(ctx.redisMs, GIVE_BACK_LIMIT_MS);
+  return add(ctx, -n);
 }
 
 /** Emails received today; from this instance's memory on a Redis error. */
@@ -333,7 +344,7 @@ export async function sendViaResend(payload: ResendPayload, opts: SendViaResendO
   // Reserve first (atomic), give back if over the cap or not accepted.
   const after = await add(ctx, n);
   if (!budgetAllows(opts.priority, after - n, n, config, received)) {
-    await add(ctx, -n);
+    await giveBack(ctx, n);
     const before = after - n;
     console.warn(`[email-budget] ${label}: skipped (${opts.priority}, ${n} recipient(s)): ${before} sent and ${received} received of ${config.limit} today (UTC)`);
     if (alerts && config.limit !== null) {
@@ -348,11 +359,11 @@ export async function sendViaResend(payload: ResendPayload, opts: SendViaResendO
   try {
     res = await post();
   } catch (e) {
-    await add(ctx, -n);
+    await giveBack(ctx, n);
     throw e;
   }
   if (!res.ok) {
-    const count = await add(ctx, -n);
+    const count = await giveBack(ctx, n);
     if (await quotaRefusal(res)) {
       await setFlagOnce(ctx, "full");
       console.error(`[email-budget] ${label}: Resend refused for quota (HTTP ${res.status}); emails are skipped for the rest of the day (UTC)`);
