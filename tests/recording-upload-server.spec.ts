@@ -195,7 +195,7 @@ describe("finishing", () => {
 
   it("waits for the whole file, and refuses one Bunny can't use or no longer has", async () => {
     const { ticket } = await started();
-    expect((await finishRecordingUpload(ticket)).result).toMatchObject({ ok: false, retry: true });
+    expect((await finishRecordingUpload(ticket)).result).toMatchObject({ ok: false, retry: true, pending: true });
     world.videos.set(VIDEO, { status: 5 });
     expect((await finishRecordingUpload(ticket)).result).toMatchObject({ ok: false, error: expect.stringContaining("upload it again") });
     world.videos.clear();
@@ -211,6 +211,7 @@ describe("finishing", () => {
     world.putStatus = 403;
     const failed = await finishRecordingUpload(ticket);
     expect(failed.result).toMatchObject({ ok: false, retry: true, error: expect.stringContaining("HTTP 403") });
+    expect(failed.result).not.toHaveProperty("pending");
     expect(JSON.stringify(failed)).not.toContain(TOKEN);
     world.putStatus = 200;
     expect((await finishRecordingUpload(ticket)).result.ok).toBe(true);

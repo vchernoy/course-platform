@@ -107,7 +107,7 @@ function SlotUpload({ offering, slot, title, onVideo, onChange, onActive }: Slot
     if (!ticket) return;
     setPhase({ at: "saving" });
     let answer = await recordingRequest({ op: "finish", ticket });
-    for (let i = 1; i < FINISH_TRIES && !answer.ok && answer.retry && !gone.current; i++) {
+    for (let i = 1; i < FINISH_TRIES && !answer.ok && answer.pending && !gone.current; i++) {
       await wait(FINISH_WAIT_MS);
       if (gone.current) return;
       answer = await recordingRequest({ op: "finish", ticket });

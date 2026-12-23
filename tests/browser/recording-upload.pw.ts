@@ -141,21 +141,29 @@ test("a dropped connection pauses the upload, and it goes on when the browser is
 });
 
 test("a commit that fails keeps the ticket: trying again uploads nothing twice", async ({ page }) => {
-  await page.clock.install();
   const w = await open(page);
   w.finish = () => ({ ok: false, error: "The file is uploaded, but it couldn't be added to the course. GitHub didn't answer.", retry: true });
   await startUpload(page);
-  // It retries on its own for a while first.
-  await expect.poll(async () => {
-    await page.clock.runFor(5_000);
-    return slot(page).getByRole("alert").count();
-  }).toBe(1);
   await expect(slot(page).getByRole("alert")).toContainText("couldn't be added to the course");
   w.finish = () => ({ ok: true, videoId: VIDEO });
   await slot(page).getByRole("button", { name: "Try again" }).click();
   await expect(slot(page)).toContainText("Published.");
-  expect(new Set(w.finishTickets)).toEqual(new Set(["ticket-1"]));
+  expect(w.finishTickets).toEqual(["ticket-1", "ticket-1"]);
   expect(w.tus.map((r) => r.method)).toEqual(["POST", "PATCH"]);
+});
+
+test("waits by itself while Bunny hasn't noticed that the file is complete", async ({ page }) => {
+  await page.clock.install();
+  const w = await open(page);
+  let left = 2;
+  w.finish = () => (left-- > 0 ? { ok: false, error: "Bunny hasn't confirmed the whole file yet.", retry: true, pending: true } : { ok: true, videoId: VIDEO });
+  await startUpload(page);
+  await expect(slot(page)).toContainText("Adding it to the course");
+  await expect.poll(async () => {
+    await page.clock.runFor(5_000);
+    return w.finishTickets.length;
+  }).toBe(3);
+  await expect(slot(page)).toContainText("Published.");
 });
 
 test("lists what became of earlier uploads", async ({ page }) => {

@@ -11,7 +11,7 @@ export type RecordingRequest =
   | { op: "finish"; ticket: string }
   | { op: "list"; offering: string };
 
-export type Refused = { ok: false; error: string; /** Asking the same again later can work. */ retry?: boolean };
+export type Refused = { ok: false; error: string; /** Asking the same again later can work. */ retry?: boolean; /** Nothing is wrong: Bunny hasn't noticed yet that the file is complete. */ pending?: boolean };
 
 /** One upload into one video: Bunny's headers, and the ticket to finish with. */
 export type StartedUpload = { ok: true; libraryId: string; videoId: string; /** Unix seconds */ expires: number; signature: string; title: string; ticket: string };

@@ -176,7 +176,9 @@ export async function finishRecordingUpload(ticketValue: unknown): Promise<Answe
     const video = await bunnyVideoStatus(libraryId, setup.apiKey, videoId);
     if (!video) return refuse(409, "This video is no longer in the Bunny library. Upload the file again.");
     if (video.state === "failed") return refuse(409, "Bunny couldn't use this file. Check that it plays on your computer, then upload it again.");
-    if (video.state === "empty") return refuse(409, "Bunny hasn't confirmed the whole file yet. Try again in a moment.", true);
+    if (video.state === "empty") {
+      return { status: 409, result: { ok: false, error: "Bunny hasn't confirmed the whole file yet. Try again in a moment.", retry: true, pending: true } };
+    }
   } catch (e) {
     return refuse(502, bunnyError(e, libraryId), true);
   }
