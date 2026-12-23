@@ -170,7 +170,7 @@ test("follows an author who was in the text before the preview started", async (
 test("a calculator with a dataset or shared modules is drawn by the server when typing pauses", async ({ page }) => {
   const asked: { source: string; selection: unknown }[] = [];
   page.on("request", (request) => {
-    if (request.url().endsWith("/live-block")) asked.push(request.postDataJSON());
+    if (request.url().endsWith("/api/admin-active-preview")) asked.push(request.postDataJSON());
   });
   await page.goto("/editor");
   await editor(page).fill(`${SERVER_PAGE}\n\`\`\`active-md shared="tax"\n:value[rules.cost(3)]\n\`\`\`\n`);
@@ -181,7 +181,7 @@ test("a calculator with a dataset or shared modules is drawn by the server when 
   await expect(total).toHaveText("51,000");
   // One request for the first drawing, and not one for each key after it.
   expect(asked.length).toBeLessThan(7);
-  expect(asked.at(-1)).toEqual({ source: expect.stringContaining("market.price * 1000\n"), selection: { kind: "data", name: "market" } });
+  expect(asked.at(-1)).toEqual({ page: { collection: "sites", slug: "s", page: "p" }, source: expect.stringContaining("market.price * 1000\n"), selection: { kind: "data", name: "market" } });
   // Its controls work without the server.
   const before = asked.length;
   await region(page).getByRole("spinbutton", { name: "Years" }).fill("7");
@@ -195,7 +195,7 @@ test("a calculator with a dataset or shared modules is drawn by the server when 
 
 test("only one request is out at a time, and a late answer isn't shown", async ({ page }) => {
   const held: Route[] = [];
-  await page.route("**/live-block", (route) => void held.push(route));
+  await page.route("**/api/admin-active-preview", (route) => void held.push(route));
   await page.goto("/editor");
   await editor(page).fill(SERVER_PAGE);
   await cursorAfter(page, "total = years * market.price");
@@ -245,7 +245,7 @@ test("without the server the preview says so, and the editor keeps its text", as
   await cursorAfter(page, "total = years * market.price");
   const total = region(page).locator('[data-active-value="total"]');
   await expect(total).toHaveText("51");
-  await page.route("**/live-block", (route) => route.abort());
+  await page.route("**/api/admin-active-preview", (route) => route.abort());
   await page.keyboard.type(" * 2");
   await expect(region(page)).toContainText("The server can’t be reached.");
   await expect(region(page).locator("[data-stale]")).toHaveCount(1);
@@ -254,14 +254,33 @@ test("without the server the preview says so, and the editor keeps its text", as
   await expect(editor(page)).toHaveValue(SERVER_PAGE.replace("market.price", "market.price * 2"));
   await expect(editor(page)).toBeFocused();
   // Signed out meanwhile, for example.
-  await page.unroute("**/live-block");
-  await page.route("**/live-block", (route) => route.fulfill({ json: { ok: false, refused: "Your account can’t preview this page now." } }));
+  await page.unroute("**/api/admin-active-preview");
+  await page.route("**/api/admin-active-preview", (route) => route.fulfill({ json: { ok: false, refused: "Your account can’t preview this page now." } }));
   await page.keyboard.type("0");
   await expect(region(page)).toContainText("Your account can’t preview this page now. Your text is still in the editor.");
-  await page.unroute("**/live-block");
+  await page.unroute("**/api/admin-active-preview");
   await page.keyboard.type("0");
   await expect(total).toHaveText("10,200");
   await expect(region(page).locator("[data-stale]")).toHaveCount(0);
   await expect(editor(page)).toBeFocused();
   expect(errors).toEqual([]);
+});
+
+test("a request without an answer is given up, and the next change of the text asks again", async ({ page }) => {
+  // The real limit is half a minute.
+  await page.addInitScript(() => {
+    const real = AbortSignal.timeout.bind(AbortSignal);
+    AbortSignal.timeout = () => real(1500);
+  });
+  let asked = 0;
+  await page.route("**/api/admin-active-preview", async (route) => {
+    if (++asked > 1) await route.continue(); // the first one is never answered
+  });
+  await page.goto("/editor");
+  await editor(page).fill(SERVER_PAGE);
+  await cursorAfter(page, "total = years * market.price");
+  await expect(region(page)).toContainText("The server can’t be reached, or you were signed out");
+  await expect(editor(page)).toHaveValue(SERVER_PAGE);
+  await page.keyboard.type(" * 2");
+  await expect(region(page).locator('[data-active-value="total"]')).toHaveText("102");
 });

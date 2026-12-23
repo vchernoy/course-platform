@@ -719,15 +719,17 @@ input amount = 5000 in 0..100000
 
 - An ID is a lowercase letter, then up to 63 lowercase letters, digits or hyphens, unique on the page.
   The content check reports a repeated one with both lines; until then neither calculator saves values.
-  A live-session note (`live.mdx`) counts as part of the module's first page.
+  A live-session note (`live.mdx`) counts as part of the module's first page: the first open one, and any before it that isn't
+  open yet.
 - Keep the ID when you move the calculator or edit its text. Don't rename it or give it to another
   calculator. Use a new ID when a field changes its meaning or units.
 - **Adding an ID to a calculator in a published lesson:** each reader's old values move to it once, on
   their next visit. That happens only when the calculator is still at the same position, the names of
   its fields are the same, no other calculator on the page has the same fields, no other
   saved position holds them, and every value still fits. With any doubt it starts from the
-  author's values, so that nobody gets another calculator's numbers. So publish new IDs first, and
-  move or edit the calculators in a later change. Site pages don't carry old values over.
+  author's values. One case can't be seen: of two calculators with the same fields, you delete one and give
+  the other an ID in the same change. If it now stands where the deleted one was, it can take over the deleted one's
+  numbers. So publish new IDs first, and move, delete or edit the calculators in a later change. Site pages don't carry old values over.
 - In lessons an ID only names saved values. Shareable links and named copies stay on
   [public articles](content-sources.md#sharing-a-calculator-scenario).
 

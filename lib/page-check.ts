@@ -17,6 +17,7 @@ import { renderActiveSource, type ActiveRenderResult } from "@/lib/active-render
 import { maskEmails } from "@/lib/alerts"; // "[email]": content output carries no addresses
 import { type ActiveOptions, activeFence, activeJsxOptions } from "@/lib/mdx-active-blocks";
 import { stripDuplicateTitleHeading } from "@/lib/mdx-lesson-title";
+import { releaseState, type ReleaseFields } from "@/lib/offering-release";
 import { parseSelfTest } from "@/lib/self-test";
 import { renderPublicBundle, renderSiteDataset, type DocumentOwner } from "@/lib/site-dataset";
 
@@ -231,6 +232,21 @@ export function inspectPage(
       checkDocument(text, options, at);
     }
   });
+}
+
+/**
+ * The pages that can show a module's live note: it is on the first page a viewer has. For the
+ * course's team that is the first one of all; for students the first open one, and any page before
+ * it once that opens. The module's own release doesn't matter: it holds for all its pages alike.
+ */
+export function liveNotePages<L extends ReleaseFields>(lessons: readonly L[], nowMs: number): L[] {
+  const open = lessons.findIndex((l) => releaseState({}, l, nowMs).state === "open");
+  return open < 0 ? [...lessons] : lessons.slice(0, open + 1);
+}
+
+/** A live note is part of the page that shows it, so the two share one set of calculator IDs. */
+export function repeatedIdMessage(id: string, line: number, other: { line: number; file: string; what: string }): string {
+  return `calculator at line ${line || "?"}: scenario must be unique on a page; "${id}" is already used at line ${other.line || "?"} of ${other.file}, ${other.what}; give the newer calculator another name`;
 }
 
 /**

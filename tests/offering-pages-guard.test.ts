@@ -40,15 +40,18 @@ it("authorizes the viewer and checks lesson visibility before compiling calculat
 
 it("authorizes admin lesson previews before serialization", () => {
   const base = "app/admin/offerings/[offeringSlug]/lessons/[lessonSlug]";
-  for (const [file, guard] of [
-    [base + "/edit/page.tsx", "canAdminMutateOffering"],
-    [base + "/preview/page.tsx", "canAdminAccessOffering"],
-    ["lib/admin-preview-lesson-action.ts", "canAdminAccessOffering"],
+  const page = /forbidden\(\)|notFound\(\)/;
+  // An action refuses with an answer, right after the check: a 403 page would take unsaved text away.
+  const action = /^!canAdminAccessOffering\(email, offeringSlug\)\) \{\s+return \{ ok: false, error: notAllowedMessage\("preview"\) \};/;
+  for (const [file, guard, refusal] of [
+    [base + "/edit/page.tsx", "canAdminMutateOffering", page],
+    [base + "/preview/page.tsx", "canAdminAccessOffering", page],
+    ["lib/admin-preview-lesson-action.ts", "canAdminAccessOffering", action],
   ] as const) {
     const src = fs.readFileSync(file, "utf8");
     const check = src.indexOf("!" + guard + "(email, offeringSlug)");
     const render = src.indexOf("serializeLessonMdxPreviewHtml({");
     assert.ok(check >= 0 && check < render, file);
-    assert.match(src.slice(check, render), /forbidden\(\)|notFound\(\)/, file);
+    assert.match(src.slice(check, render), refusal, file);
   }
 });

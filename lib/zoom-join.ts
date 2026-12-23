@@ -216,7 +216,7 @@ export function cancelledOverPatch(stored: unknown, offeringSlug: string, meetin
  */
 export async function recordZoomClosure(email: string, offeringSlug: string, closed: boolean): Promise<void> {
   const now = new Date().toISOString();
-  await patchStateByEmail(email, (stored) => closurePatch(stored, offeringSlug, closed, now));
+  await patchStateByEmail(email, (stored) => closurePatch(stored, offeringSlug, closed, now), { alert: "zoom closure" });
 }
 
 /**
@@ -227,7 +227,7 @@ export async function recordZoomClosure(email: string, offeringSlug: string, clo
 async function patchStateByEmail(
   email: string,
   makePatch: (stored: unknown) => Record<string, unknown> | null,
-  opts: { alert?: "write" | "zoom mark"; verifiedOnly?: boolean } = {}
+  opts: { alert?: "zoom mark" | "zoom closure"; verifiedOnly?: boolean } = {}
 ): Promise<void> {
   const clerk = await clerkClient();
   const found = (await clerk.users.getUserList({ emailAddress: [email], limit: 10 })).data;

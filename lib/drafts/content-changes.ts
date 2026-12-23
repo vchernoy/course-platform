@@ -16,8 +16,9 @@ import { isSafeSlug } from "@/lib/slug";
 /**
  * `path` inside the course's or site's folder. `before` null: a new file. `after` null: delete it.
  * `after` equal to `before`: the file isn't written, but nothing is unless it still holds that.
+ * With `anyText` too, it only has to exist: its text may be another one by now, and stays.
  */
-export type ContentChange = { path: string; before: string | null; after: string | null };
+export type ContentChange = { path: string; before: string | null; after: string | null; anyText?: true };
 export type ContentPlan = { ok: true; changes: ContentChange[] } | { ok: false; error: string };
 
 export type ContentChangeResult = { ok: true; live: "now" | "next-deploy" } | { ok: false; error: string };
@@ -37,6 +38,9 @@ function allowedPath(collection: ContentCollection, rel: string): boolean {
   if (more.length || !name.endsWith(".mdx") || !isSafeSlug(name.slice(0, -4))) return false;
   return collection === "sites" ? dir === "pages" : isSafeSlug(dir);
 }
+
+/** Whether a change says "must exist" and nothing else: never a file to create, write or delete. */
+const onlyExists = (c: ContentChange) => c.anyText === true && c.before !== null && c.before === c.after;
 
 const readOrNull = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);
 
@@ -59,7 +63,11 @@ export function writeContentChanges(dir: string, changes: readonly ContentChange
   const steps = changes.filter((c) => c.after !== c.before).sort((a, b) => rank(a) - rank(b)).map((c) => ({ ...c, file: path.join(/*turbopackIgnore: true*/ dir, c.path) }));
   const done: (() => void)[] = [];
   try {
-    if (changes.some((c) => readOrNull(path.join(/*turbopackIgnore: true*/ dir, c.path)) !== c.before)) return { ok: false, error: CONTENT_CHANGED_ON_DISK_MSG };
+    const stillThere = (c: ContentChange) => {
+      const now = readOrNull(path.join(/*turbopackIgnore: true*/ dir, c.path));
+      return onlyExists(c) ? now !== null : now === c.before;
+    };
+    if (!changes.every(stillThere)) return { ok: false, error: CONTENT_CHANGED_ON_DISK_MSG };
     for (const { file, before, after } of steps) {
       done.unshift(before === null ? () => fs.unlinkSync(file) : () => fs.writeFileSync(file, before, "utf8"));
       if (after === null) fs.unlinkSync(file);
@@ -115,7 +123,7 @@ export async function applyContentChanges(
   try {
     const result = await commitFilesToGitHub(
       target,
-      changes.map((c) => ({ path: `${target.repoPath}/${c.path}`, expected: c.before, content: c.after })),
+      changes.map((c) => ({ path: `${target.repoPath}/${c.path}`, expected: c.before, content: c.after, ...(onlyExists(c) ? { anyText: true as const } : {}) })),
       message,
       deps
     );

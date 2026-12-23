@@ -461,7 +461,7 @@ export async function sweepClerkUsers(store: UserStateRedis, users: readonly Cle
 const lastAlert = new Map<string, number>();
 
 /** Alerts the owner about a Redis problem, at most once an hour per kind on this server. Never throws. */
-export function alertUserState(kind: "read" | "write" | "payment" | "zoom mark" | "backup", error: unknown, nowMs: number = Date.now()): void {
+export function alertUserState(kind: "read" | "write" | "payment" | "zoom mark" | "zoom closure" | "migration" | "backup", error: unknown, nowMs: number = Date.now()): void {
   const message = error instanceof Error ? error.message : String(error);
   console.error(`[user-state] ${kind} failed: ${message}`);
   const last = lastAlert.get(kind);
@@ -476,6 +476,11 @@ export function alertUserState(kind: "read" | "write" | "payment" | "zoom mark" 
     // Saving it (a refund, closed access) or clearing it (the lesson page) failed: lib/zoom-join.ts.
     "zoom mark":
       "The note of which Zoom registrations the platform cancelled could not be saved or cleared. No student saw an error, and a cancellation in Zoom still goes ahead. If one of these students gets access back, you may have to approve them in Zoom once.",
+    // An owner's change of someone's access (lib/zoom-join.ts recordZoomClosure).
+    "zoom closure":
+      "Someone's access was closed or given back in the admin, but the note of it in the live Zoom state could not be saved. The access change itself is saved, and no student saw an error. After a closure, their Zoom registration is still cancelled, but until the next deploy they could get a new link by opening the lesson. After access was given back, a course with Zoom registration may go on showing them no link: close their access and give it back once more.",
+    migration:
+      "A list of all students (for self-test results or Telegram) could not copy the state of some accounts from Clerk to Redis, so it may lack them. No student saw an error and nothing was lost: the next such list or the daily backup tries again.",
     backup: "The daily backup of student state to the users repositories did not complete.",
   }[kind];
   void sendAlert({ title: `Student state (Redis): ${kind} failed`, details: { "What happened": what, Error: message.slice(0, 300) } }).catch(() => undefined);
@@ -522,7 +527,7 @@ export async function patchState(
   owner: Owner,
   field: StateField,
   makePatch: (stored: unknown) => unknown,
-  opts: { alert?: "write" | "payment" | "zoom mark" | false } & StateDeps = {}
+  opts: { alert?: "write" | "payment" | "zoom mark" | "zoom closure" | false } & StateDeps = {}
 ): Promise<{ before: unknown; after: unknown }> {
   const store = opts.store === undefined ? userStateStore() : opts.store;
   const person = asPerson(owner);
@@ -567,7 +572,7 @@ export async function everyonesState(
   const users = await (opts.users ?? (() => allClerkUsers(opts.max)))();
   if (!store) return users.map((u) => ({ clerkId: u.id, key: null, email: verifiedAccountEmail(u) ?? null, values: fromMeta(u.privateMetadata, fields) }));
   const swept = await sweepClerkUsers(store, users);
-  if (swept.failed) alertUserState("write", new Error(`${swept.failed} account(s) could not be migrated`));
+  if (swept.failed) alertUserState("migration", new Error(`${swept.failed} account(s) could not be migrated`));
   const people = await listPeople(store, fields);
   return [
     ...people.map((p) => ({ clerkId: p.clerkId, key: p.key, email: p.email, values: p.values })),

@@ -80,7 +80,8 @@ describe("publishing drafts as commits to the content repository", () => {
     assert.equal(moved.calls.length, 1);
     assert.equal(await publishToGitHub(TARGET, "x", "Hello\n", "m", { fetch: fakeGitHub(null).fetchImpl, env }), "changed");
     assert.equal(await publishToGitHub(TARGET, "x", "Hello\n", "m", { fetch: fakeGitHub("Hello\n", 409).fetchImpl, env }), "changed");
-    await assert.rejects(publishToGitHub(TARGET, "x", "Hello\n", "m", { fetch: fakeGitHub("Hello\n", 403).fetchImpl, env }), /HTTP 403/);
+    // Refused for another reason than a change: a reload after the next deploy wouldn't help.
+    for (const status of [403, 422]) await assert.rejects(publishToGitHub(TARGET, "x", "Hello\n", "m", { fetch: fakeGitHub("Hello\n", status).fetchImpl, env }), new RegExp(`HTTP ${status}`));
     await assert.rejects(publishToGitHub(TARGET, "x", "Hello\n", "m", { fetch: gh.fetchImpl, env: {} }), /not set/);
   });
 

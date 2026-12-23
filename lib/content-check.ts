@@ -40,7 +40,7 @@ import { parseOpensAt, releaseState, type ReleaseFields } from "@/lib/offering-r
 import { loadOfferingResources, type OfferingResourceMap } from "@/lib/offering-resources";
 import { loadOfferingVideos, type OfferingVideoMap } from "@/lib/offering-videos";
 import { getLessonFilePath, loadLessonSource, loadOffering, type OfferingMeta } from "@/lib/offerings";
-import { checkPage, cleanMessage, inspectPage, withoutTitleHeading, type PageRenderer, type PageStats, type ProblemLevel } from "@/lib/page-check";
+import { checkPage, cleanMessage, inspectPage, liveNotePages, repeatedIdMessage, withoutTitleHeading, type PageRenderer, type PageStats, type ProblemLevel } from "@/lib/page-check";
 import { listSitePageSlugs, loadSite, loadSitePageSource, sitePageFilePath, sitePageLanguage, type SiteMeta } from "@/lib/sites";
 import { isSafeSlug } from "@/lib/slug";
 import { platformSymlinks } from "@/lib/source-prune";
@@ -263,7 +263,8 @@ async function checkOffering(customer: string, slug: string, nowMs: number, out:
 
   for (const [mi, mod] of offering.modules.entries()) {
     const listed = new Set<string>();
-    let firstPage: { file: string; scenarios: Map<string, number> } | undefined;
+    const withNote = new Set(liveNotePages(mod.lessons, nowMs));
+    const notePages: { file: string; scenarios: Map<string, number>; release: ReleaseLabel | undefined }[] = [];
     for (const [li, lesson] of mod.lessons.entries()) {
       listed.add(lesson.slug);
       const file = `${mod.slug}/${lesson.slug}.mdx`;
@@ -279,7 +280,7 @@ async function checkOffering(customer: string, slug: string, nowMs: number, out:
         continue;
       }
       const scenarios = await checkLessonSource(file, source, release);
-      if (li === 0) firstPage = { file, scenarios };
+      if (withNote.has(lesson)) notePages.push({ file, scenarios, release });
     }
     // The module's optional live-session note (<module>/live.mdx), shown with the live session.
     const moduleDir = path.dirname(getLessonFilePath(slug, mod.slug, "live"));
@@ -288,11 +289,12 @@ async function checkOffering(customer: string, slug: string, nowMs: number, out:
         const modRelease = releaseOf(offeringRelease, itemRelease(mod, nowMs));
         const file = `${mod.slug}/live.mdx`;
         const scenarios = await checkLessonSource(file, loadLessonSource(slug, mod.slug, "live"), modRelease);
-        // The note is part of the module's first page, so they share one set of IDs.
-        for (const [id, line] of scenarios) {
-          const other = firstPage?.scenarios.get(id);
-          if (other === undefined) continue;
-          out.add("error", customer, slug, file, `calculator at line ${line || "?"}: scenario must be unique on a page; "${id}" is already used at line ${other || "?"} of ${firstPage!.file}, the page that shows this note; give the newer calculator another name`, modRelease);
+        for (const page of notePages) {
+          for (const [id, line] of scenarios) {
+            const other = page.scenarios.get(id);
+            if (other === undefined) continue;
+            out.add("error", customer, slug, file, repeatedIdMessage(id, line, { line: other, file: page.file, what: "the page that shows this note" }), page.release);
+          }
         }
       } catch (e) {
         out.add("error", customer, slug, `${mod.slug}/live.mdx`, e);
