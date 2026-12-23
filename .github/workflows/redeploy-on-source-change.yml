@@ -39,18 +39,16 @@ jobs:
     timeout-minutes: 10
     env:
       SITE_URL: ${{ vars.SITE_URL || 'https://activepress.app' }}
-      SOURCES_READ_TOKEN: ${{ secrets.SOURCES_READ_TOKEN }}
-      HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
       DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
       FORCE: ${{ inputs.force && 'true' || 'false' }}
       HAS_CRON_SECRET: ${{ secrets.CRON_SECRET != '' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Don't leave this job's GitHub token in git config: it would be sent along with
           # SOURCES_READ_TOKEN when reading the private source repositories.
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -58,6 +56,8 @@ jobs:
 
       - name: Compare the sources with the live build
         id: compare
+        env:
+          SOURCES_READ_TOKEN: ${{ secrets.SOURCES_READ_TOKEN }}
         run: |
           set -euo pipefail
           current=$(npx tsx scripts/sources-fingerprint.ts)
@@ -75,7 +75,7 @@ jobs:
       # probably still running); after that, retry, e.g. when a deploy failed.
       - name: Recent trigger for this state?
         if: steps.compare.outputs.changed == 'true' && env.FORCE != 'true'
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .last-trigger
           key: deploy-trigger-${{ steps.compare.outputs.current }}-${{ github.run_id }}
@@ -84,6 +84,8 @@ jobs:
       - name: Call the Vercel deploy hook
         id: deploy
         if: steps.compare.outputs.changed == 'true'
+        env:
+          HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
         run: |
           set -euo pipefail
           if [ "$FORCE" != "true" ] && [ -f .last-trigger ] && [ $(( $(date +%s) - $(cat .last-trigger) )) -lt 1200 ]; then
@@ -98,7 +100,7 @@ jobs:
 
       - name: Remember the trigger
         if: steps.deploy.outputs.triggered == 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .last-trigger
           key: deploy-trigger-${{ steps.compare.outputs.current }}-${{ github.run_id }}

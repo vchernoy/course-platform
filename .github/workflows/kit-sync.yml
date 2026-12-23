@@ -33,22 +33,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      # sync-sources reads each private repo with the token named in sources.yaml.
-      GITHUB_TOKEN_VCHERNOY_USERS: ${{ secrets.SOURCES_READ_TOKEN }}
-      KIT_API_KEY_VCHERNOY: ${{ secrets.KIT_API_KEY_VCHERNOY }}
       CUSTOMER: ${{ inputs.customer }}
       APPLY: ${{ inputs.apply && '--apply' || '' }}
       LISTS: ${{ inputs.lists && '--lists' || '' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npx tsx scripts/sync-sources.ts
-      - run: |
+        env:
+          # sync-sources reads each private repo with the token named in sources.yaml.
+          GITHUB_TOKEN_VCHERNOY_USERS: ${{ secrets.SOURCES_READ_TOKEN }}
+      - env:
+          KIT_API_KEY_VCHERNOY: ${{ secrets.KIT_API_KEY_VCHERNOY }}
+        run: |
           case "$CUSTOMER" in *[!a-z0-9-]*|"") echo "bad customer id"; exit 1;; esac
           npx tsx scripts/kit-sync.ts "$CUSTOMER" $LISTS $APPLY
