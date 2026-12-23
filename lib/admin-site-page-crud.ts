@@ -1,8 +1,10 @@
 import fs from "fs";
 import path from "path";
-import yaml from "yaml";
+import { isDeepStrictEqual } from "node:util";
+import yaml, { isMap, isScalar, isSeq, type Document, type YAMLSeq } from "yaml";
 import { assertNoCrossSourceLink } from "@/lib/content-roots";
-import { validateSiteContent, type SiteAccess, type SiteMeta } from "@/lib/sites";
+import { validateSiteContent, type SiteMeta } from "@/lib/sites";
+import { siteCreatePageBlocker, siteDeletePageBlocker } from "@/lib/site-page-references";
 import { assertSafeSlug, isSafeSlug, SLUG_MAX_LENGTH } from "@/lib/slug";
 
 const PAGE_TITLE_MAX = 240;
@@ -49,59 +51,82 @@ export function siteYamlFilePath(projectRoot: string, siteSlug: string): string 
 }
 
 export function tryReadSiteMetaFromYaml(projectRoot: string, siteSlug: string): SiteMeta | null {
+  return readSiteYaml(projectRoot, siteSlug)?.meta ?? null;
+}
+
+/**
+ * The new text of a site.yaml after `edit` changes its nodes in place, so comments, the order of
+ * fields and every field this code doesn't know stay as they are (#330). `expected` is what the
+ * file must mean afterwards: anything else (an unusual file, say one built from YAML aliases)
+ * throws and nothing is written, so a setting can never be lost silently.
+ */
+function editedSiteYaml(text: string, edit: (doc: Document.Parsed) => void, expected: SiteMeta): string {
+  const doc = yaml.parseDocument(text);
+  if (doc.errors.length) throw doc.errors[0]!;
+  edit(doc);
+  const next = doc.toString({
+    lineWidth: 0, // never re-wrap long lines
+    indentSeq: !/^[\w-]+:[ \t]*(#.*)?\r?\n-[ \t]/m.test(text), // `- item` under its key, as the file has it
+  });
+  if (!isDeepStrictEqual(validateSiteContent(yaml.parse(next)), expected)) {
+    throw new Error("site.yaml can't be changed safely from here. Edit it by hand.");
+  }
+  return next;
+}
+
+/** A list in site.yaml, such as `navigation`; null when the file doesn't have it as a plain list. */
+function yamlList(doc: Document.Parsed, keys: string[]): YAMLSeq | null {
+  const node = doc.getIn(keys);
+  return isSeq(node) ? node : null;
+}
+
+function addMenuEntry(doc: Document.Parsed, title: string, page: string): void {
+  const list = yamlList(doc, ["navigation"]);
+  if (!list) return; // editedSiteYaml refuses the unchanged file
+  const entry = doc.createNode({ title, page });
+  // One line, `{ title: …, page: … }`, where the entry above is written so.
+  const last = list.items.at(-1);
+  if (isMap(last) && last.flow) entry.flow = true;
+  list.items.push(entry);
+}
+
+/** Removes what names the page and would otherwise point to a missing file. */
+function removePageFromYaml(doc: Document.Parsed, page: string): void {
+  const nav = yamlList(doc, ["navigation"]);
+  if (nav) nav.items = nav.items.filter((n) => !(isMap(n) && String(n.get("page")).trim() === page));
+  const settings = doc.get("pages");
+  if (isMap(settings)) settings.items = settings.items.filter((p) => String(isScalar(p.key) ? p.key.value : p.key) !== page);
+  for (const key of ["pages", "shareInputs"]) {
+    const list = yamlList(doc, ["articleNavigation", key]);
+    if (list) list.items = list.items.filter((n) => !(isScalar(n) && n.value === page));
+  }
+}
+
+function withoutPage(meta: SiteMeta, page: string): SiteMeta {
+  const next: SiteMeta = { ...meta, navigation: meta.navigation.filter((n) => n.page !== page) };
+  if (meta.pages) next.pages = Object.fromEntries(Object.entries(meta.pages).filter(([slug]) => slug !== page));
+  const articles = meta.articleNavigation;
+  if (articles) {
+    next.articleNavigation = {
+      ...articles,
+      pages: articles.pages.filter((p) => p !== page),
+      ...(articles.shareInputs ? { shareInputs: articles.shareInputs.filter((p) => p !== page) } : {}),
+    };
+  }
+  return next;
+}
+
+/** The site.yaml's path (inside the site's folder), text and parsed settings; null when it is missing or invalid. */
+function readSiteYaml(projectRoot: string, siteSlug: string): { file: string; text: string; meta: SiteMeta } | null {
   try {
-    const yamlPath = siteYamlFilePath(projectRoot, siteSlug);
-    if (!fs.existsSync(yamlPath)) return null;
-    const raw = yaml.parse(fs.readFileSync(yamlPath, "utf8"));
-    return validateSiteContent(raw);
+    const file = siteYamlFilePath(projectRoot, siteSlug);
+    if (!fs.existsSync(file)) return null;
+    assertPathUnderSitesRoot(path.resolve(path.join(projectSitesRoot(projectRoot), siteSlug)), file);
+    const text = fs.readFileSync(file, "utf8");
+    return { file, text, meta: validateSiteContent(yaml.parse(text)) };
   } catch {
     return null;
   }
-}
-
-/** `access` as written in site.yaml: `public`, `members`, or a list of `group:<id>`. */
-export function siteAccessToYaml(a: SiteAccess): string | string[] {
-  return a.kind === "groups" ? a.groups.map((g) => `group:${g}`) : a.kind;
-}
-
-export function writeSiteYaml(projectRoot: string, siteSlug: string, meta: SiteMeta): void {
-  assertSafeSlug("siteSlug", siteSlug);
-  const yamlPath = siteYamlFilePath(projectRoot, siteSlug);
-  const siteRoot = path.join(projectSitesRoot(projectRoot), siteSlug);
-  assertPathUnderSitesRoot(path.resolve(siteRoot), yamlPath);
-
-  const doc: Record<string, unknown> = {
-    title: meta.title,
-    navigation: meta.navigation.map((n) => ({ title: n.title, page: n.page })),
-  };
-  if (meta.visibility !== undefined) {
-    doc.visibility = meta.visibility;
-  }
-  // Keep every visibility setting (#73): dropping one would publish a draft or a private page.
-  if (meta.draft) doc.draft = true;
-  if (meta.opensAt !== undefined) doc.opensAt = meta.opensAt;
-  if (meta.sharedWith?.length) doc.sharedWith = [...meta.sharedWith];
-  if (meta.language) doc.language = meta.language;
-  // Who may read (#47): dropping it would open group-only pages to everyone.
-  if (meta.access) doc.access = siteAccessToYaml(meta.access);
-  if (meta.messenger) doc.messenger = meta.messenger;
-  if (meta.pages && Object.keys(meta.pages).length > 0) {
-    doc.pages = Object.fromEntries(
-      Object.entries(meta.pages).map(([slug, p]) => [
-        slug,
-        {
-          ...(p.visibility !== undefined ? { visibility: p.visibility } : {}),
-          ...(p.draft ? { draft: true } : {}),
-          ...(p.opensAt !== undefined ? { opensAt: p.opensAt } : {}),
-          ...(p.sharedWith?.length ? { sharedWith: [...p.sharedWith] } : {}),
-          ...(p.language ? { language: p.language } : {}),
-          ...(p.access ? { access: siteAccessToYaml(p.access) } : {}),
-          ...(p.image ? { image: p.image } : {}),
-        },
-      ])
-    );
-  }
-  fs.writeFileSync(yamlPath, yaml.stringify(doc), "utf8");
 }
 
 export function validateNewSitePageSlug(slug: string): string | null {
@@ -138,58 +163,56 @@ export function createSitePageOnDisk(
 
   const pageSlug = input.slug.trim();
 
-  let meta = tryReadSiteMetaFromYaml(projectRoot, siteSlug);
-  if (!meta) return { ok: false, error: "Site not found." };
-
   const siteRootResolved = path.resolve(path.join(projectSitesRoot(projectRoot), siteSlug));
   const pagePath = resolveSitePageFilePath(projectRoot, siteSlug, pageSlug);
   assertPathUnderSitesRoot(siteRootResolved, pagePath);
+  const site = readSiteYaml(projectRoot, siteSlug);
+  if (!site) return { ok: false, error: "Site not found." };
 
   if (fs.existsSync(pagePath)) {
     return { ok: false, error: `A page with slug "${pageSlug}" already exists.` };
   }
 
+  const title = input.title.trim();
   try {
-    const pagesDir = path.dirname(pagePath);
-    if (!fs.existsSync(pagesDir)) {
-      fs.mkdirSync(pagesDir, { recursive: true });
+    const blocked = siteCreatePageBlocker(siteSlug, site.meta, pageSlug);
+    if (blocked) return { ok: false, error: blocked };
+    // The new site.yaml is ready and checked before anything is written.
+    let nextYaml: string | null = null;
+    if (input.addToNavigation) {
+      if (site.meta.navigation.some((n) => n.page === pageSlug)) {
+        return { ok: false, error: `Navigation already includes page "${pageSlug}".` };
+      }
+      nextYaml = editedSiteYaml(site.text, (doc) => addMenuEntry(doc, title, pageSlug), {
+        ...site.meta,
+        navigation: [...site.meta.navigation, { title, page: pageSlug }],
+      });
     }
-    fs.writeFileSync(pagePath, buildStarterSitePageMdx(input.title.trim()), "utf8");
+    fs.mkdirSync(path.dirname(pagePath), { recursive: true });
+    fs.writeFileSync(pagePath, buildStarterSitePageMdx(title), "utf8");
+    if (nextYaml !== null) {
+      try {
+        fs.writeFileSync(site.file, nextYaml, "utf8");
+      } catch (e) {
+        restore(() => fs.unlinkSync(pagePath));
+        restore(() => fs.writeFileSync(site.file, site.text, "utf8"));
+        throw e;
+      }
+    }
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    return { ok: false, error: msg };
-  }
-
-  if (!input.addToNavigation) {
-    return { ok: true };
-  }
-
-  try {
-    meta = tryReadSiteMetaFromYaml(projectRoot, siteSlug);
-    if (!meta) {
-      fs.unlinkSync(pagePath);
-      return { ok: false, error: "Site not found." };
-    }
-    if (meta.navigation.some((n) => n.page === pageSlug)) {
-      fs.unlinkSync(pagePath);
-      return { ok: false, error: `Navigation already includes page "${pageSlug}".` };
-    }
-    const next: SiteMeta = {
-      ...meta,
-      navigation: [...meta.navigation, { title: input.title.trim(), page: pageSlug }],
-    };
-    writeSiteYaml(projectRoot, siteSlug, next);
-  } catch (e) {
-    try {
-      fs.unlinkSync(pagePath);
-    } catch {
-      /* best effort rollback */
-    }
-    const msg = e instanceof Error ? e.message : String(e);
-    return { ok: false, error: msg };
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
 
   return { ok: true };
+}
+
+/** Undo one step after a failed write; the write's own error is the one to report. */
+function restore(undo: () => void): void {
+  try {
+    undo();
+  } catch {
+    /* best effort */
+  }
 }
 
 export function deleteSitePageOnDisk(
@@ -205,27 +228,26 @@ export function deleteSitePageOnDisk(
   const pagePath = resolveSitePageFilePath(projectRoot, siteSlug, pageSlug);
   assertPathUnderSitesRoot(siteRootResolved, pagePath);
 
-  const meta = tryReadSiteMetaFromYaml(projectRoot, siteSlug);
-  if (!meta) return { ok: false, error: "Site not found." };
+  const site = readSiteYaml(projectRoot, siteSlug);
+  if (!site) return { ok: false, error: "Site not found." };
 
   try {
-    const nextNav = meta.navigation.filter((n) => n.page !== pageSlug);
-    // Drop the deleted page's own settings, or the site would fail validation (no page file).
-    const nextPages = meta.pages ? Object.fromEntries(Object.entries(meta.pages).filter(([slug]) => slug !== pageSlug)) : undefined;
-    const nextMeta: SiteMeta = { ...meta, navigation: nextNav, pages: nextPages };
-    writeSiteYaml(projectRoot, siteSlug, nextMeta);
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    return { ok: false, error: msg };
-  }
-
-  try {
-    if (fs.existsSync(pagePath)) {
-      fs.unlinkSync(pagePath);
+    const blocked = siteDeletePageBlocker(siteSlug, site.meta, pageSlug);
+    if (blocked) return { ok: false, error: blocked };
+    const expected = withoutPage(site.meta, pageSlug);
+    const nextYaml = isDeepStrictEqual(expected, site.meta)
+      ? null
+      : editedSiteYaml(site.text, (doc) => removePageFromYaml(doc, pageSlug), expected);
+    try {
+      if (nextYaml !== null) fs.writeFileSync(site.file, nextYaml, "utf8");
+      if (fs.existsSync(pagePath)) fs.unlinkSync(pagePath);
+    } catch (e) {
+      // The page is still there: give it back its settings, or a draft or private page would open.
+      if (nextYaml !== null) restore(() => fs.writeFileSync(site.file, site.text, "utf8"));
+      throw e;
     }
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    return { ok: false, error: msg };
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
 
   return { ok: true };
