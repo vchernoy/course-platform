@@ -108,6 +108,7 @@ Frontmatter includes **`updatedAt`**, **`updatedBy`**, **`baseHash`** (hex SHA-2
 - **When there is something newer on the server**, saving asks before it replaces it: your draft was saved in another tab, or, without a draft, the published file changed. The browser sends what the text builds on (`seen`), and `unseenText` in [`lib/drafts/draft-status.ts`](../lib/drafts/draft-status.ts) compares. On plain http, except on localhost, the browser can't compute the hash and nothing is asked.
 - **After a publish**, text typed since then can be saved as a new draft. When publishing makes a commit, a draft saved before the next deploy counts as stale after it, like a draft kept by a [publish](#publish-and-conflict-detection). Saved after the deploy, it doesn't.
 - **Discard draft** drops unsaved text too, after a question.
+- **Closing the tab** or reloading asks first while there is unsaved text.
 
 **Insert starter** (above the text) puts a ready-made piece into the draft: a page with a calculator, a page with a self-test (lessons only) or bilingual text. It goes to the cursor's line when that is empty, otherwise after the line, or to the end of the text when the cursor was never in it. Existing text is never replaced, and the browser's undo takes the piece out again. The pieces are in [`lib/drafts/starters.ts`](../lib/drafts/starters.ts), written in the syntax of [mdx-authoring.md](./mdx-authoring.md); `tests/draft-starters.spec.ts` runs each through the content check.
 

@@ -2,14 +2,14 @@ import { expect, test, type Page } from "@playwright/test";
 
 // Text typed in the admin editor while a save, or the refresh after a save or a publish, is on its
 // way. The stubs (editor-failure-stubs.ts) end each only when the test says so.
-type Hooks = { finishSave?: () => void; finishReload?: () => void; otherTab: (source: string) => void; savedDraft: () => string };
+type Hooks = { finishSave?: () => void; finishReload?: () => void; finishDiscard?: () => void; otherTab: (source: string) => void; savedDraft: () => string };
 const editor = (page: Page) => page.getByLabel("MDX source editor");
 const save = (page: Page) => page.getByRole("button", { name: "Save draft" });
 const updated = (page: Page) => page.getByRole("region", { name: "Draft status" });
 const notice = (page: Page) => page.getByRole("status").filter({ hasText: /\S/ }); // the starter list has an empty one
 const savedDraft = (page: Page) => page.evaluate(() => (window as unknown as Hooks).savedDraft());
-/** Waits until the save or the refresh is under way, then ends it. */
-async function finish(page: Page, what: "finishSave" | "finishReload") {
+/** Waits until the save, the refresh or the discard is under way, then ends it. */
+async function finish(page: Page, what: "finishSave" | "finishReload" | "finishDiscard") {
   await page.waitForFunction((what) => !!(window as unknown as Hooks)[what], what);
   await page.evaluate((what) => {
     const hooks = window as unknown as Hooks;
@@ -124,4 +124,28 @@ test("discarding asks first, then brings back the published text", async ({ page
   await editor(page).fill("# Not saved");
   await page.getByRole("button", { name: "Discard draft" }).click();
   await expect(editor(page)).toHaveValue("# Published");
+});
+
+test("nothing can be saved or published while a discard is on its way", async ({ page }) => {
+  await page.goto("/editor?draft&reload&hold");
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Discard draft" }).click();
+  await expect(save(page)).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Publish", exact: true })).toBeDisabled();
+  await finish(page, "finishDiscard");
+  await finish(page, "finishReload");
+  await expect(editor(page)).toHaveValue("# Published");
+  await expect(save(page)).toBeEnabled();
+});
+
+test("leaving the page asks first, only while there is unsaved text", async ({ page }) => {
+  const asks = () => page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+  await page.goto("/editor?draft&reload");
+  expect(await asks()).toBe(false);
+  await editor(page).fill("# Page 2");
+  expect(await asks()).toBe(true);
+  await save(page).click();
+  await finish(page, "finishReload");
+  await expect(updated(page)).toContainText("2027-01-02");
+  expect(await asks()).toBe(false);
 });

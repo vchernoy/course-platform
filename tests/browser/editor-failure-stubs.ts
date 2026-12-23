@@ -21,7 +21,7 @@ export const useRouter = () => ({
 let saves = 1;
 const saveDraft = (source: string) => void (current = { source, draftAt: `2027-01-0${++saves}` });
 const sha256 = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))), (b) => b.toString(16).padStart(2, "0")).join("");
-// With &hold, a save ends only once the test calls finishSave(). otherTab() saves in another tab.
+// With &hold, a save or a discard ends only once the test calls finishSave() or finishDiscard(). otherTab() saves in another tab.
 Object.assign(window, { otherTab: saveDraft, savedDraft: () => current.source });
 export const saveSitePageDraftAction = async (_site: string, _page: string, source: string, seen?: { sourceHash: string; publishedHash: string | null }) => {
   if (!has("reload")) return fail();
@@ -33,6 +33,7 @@ export const saveSitePageDraftAction = async (_site: string, _page: string, sour
 };
 export const discardSitePageDraftAction = async () => {
   if (!has("reload")) return fail();
+  if (has("hold")) await new Promise<void>((resolve) => Object.assign(window, { finishDiscard: resolve }));
   current = { source: "# Published", draftAt: null };
   return { ok: true };
 };

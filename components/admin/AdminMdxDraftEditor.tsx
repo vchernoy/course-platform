@@ -23,7 +23,7 @@ import type { DraftMutationResult, SeenTexts } from "@/lib/draft-action-result";
 import type { DraftStatus } from "@/lib/drafts/draft-status";
 import { CONFLICT_MSG, serverFailureMessage } from "@/lib/drafts/publish-messages";
 import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 
 export type AdminMdxPreviewResult =
   | { ok: true; html: string }
@@ -107,12 +107,22 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
   if (version !== shownVersion) {
     setShownVersion(version);
     setPreview(initialPreview);
-    const unsaved = mdx !== saved.source;
-    if (!unsaved) setMdx(initialSource);
+    const newer = mdx !== saved.source;
+    if (!newer) setMdx(initialSource);
     // Unsaved text that doesn't build on what the server has now (another tab saved, say) keeps its
     // old `saved`: that is how the next save finds out and asks before it replaces the other text.
-    if (!unsaved || initialSource === saved.source || initialSource === mdx) setSaved(sent);
+    if (!newer || initialSource === saved.source || initialSource === mdx) setSaved(sent);
   }
+
+  // Closing the tab asks first. So does the refresh after a save or a publish when it has to load the
+  // whole page, because the site was deployed again since this tab was opened.
+  const unsaved = mdx !== saved.source;
+  useEffect(() => {
+    if (!unsaved) return;
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [unsaved]);
 
   const editingDraft = draftStatus.hasDraft;
   const publishDisabledInUi =
@@ -179,7 +189,8 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
         props.variant === "lesson"
           ? discardLessonDraftAction(props.offeringSlug, props.lessonSlug)
           : discardSitePageDraftAction(props.siteSlug, props.pageSlug);
-      void promise.then((r) => {
+      // Returned, so Save stays off until the answer: a save in between would be shown as discarded.
+      return promise.then((r) => {
         if (!r.ok) {
           setNoticeTone("err");
           setNotice(r.error);
@@ -190,7 +201,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
         setSaved(sent);
         setNoticeTone("ok");
         setNotice("Draft discarded. Showing published source.");
-        router.refresh();
+        startTransition(() => router.refresh());
       }, showFailure);
     });
   }
@@ -208,7 +219,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
         <PublishDialog
           title="Publish this draft?"
           mode={publishMode}
-          note={mdx === saved.source ? null : "The editor has changes that aren’t saved in the draft. They won’t be published: they stay in the editor, still unsaved. To publish them too, cancel and save the draft first."}
+          note={!unsaved ? null : "The editor has changes that aren’t saved in the draft. They won’t be published: they stay in the editor, still unsaved. To publish them too, cancel and save the draft first."}
           summarize={() =>
             sha256(saved.source).then((seen) =>
               props.variant === "lesson"
@@ -282,7 +293,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
           }
         >
           {notice}
-          {noticeTone === "ok" && mdx !== saved.source ? "\n\nThe text below has newer changes that aren’t saved." : null}
+          {noticeTone === "ok" && unsaved ? "\n\nThe text below has newer changes that aren’t saved." : null}
         </div>
       ) : null}
 
