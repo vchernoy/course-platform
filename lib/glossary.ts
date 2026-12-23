@@ -2,7 +2,7 @@
  * A course's glossary: English terms with Russian equivalents and short explanations, in
  * `content/offerings/<slug>/glossary.yaml`. Lessons mark a term with `<Term>ETF</Term>` (the
  * reader taps it to see the explanation) and list them all with `<Glossary />`. See
- * docs/authoring-mdx.md, "Glossary".
+ * docs/mdx-authoring.md, "Glossary".
  *
  *   terms:
  *     - en: exchange-traded fund       # the main English name

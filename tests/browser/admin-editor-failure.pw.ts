@@ -13,6 +13,49 @@ test("preview shows the failure instead of the old preview", async ({ page }) =>
 test("save draft shows the failure", async ({ page }) => {
   await page.goto("/editor");
   await page.getByRole("button", { name: "Save draft" }).click();
-  await expect(page.getByRole("status")).toContainText("The server request failed (An unexpected response was received from the server.)");
+  await expect(page.getByRole("status").filter({ hasText: "failed" })).toContainText("The server request failed (An unexpected response was received from the server.)");
   await expect(page.getByRole("button", { name: "Save draft" })).toBeEnabled();
+});
+
+test("a starter goes in after the cursor's line, and undo takes it out", async ({ page }) => {
+  await page.goto("/editor");
+  const editor = page.getByLabel("MDX source editor");
+  await editor.fill("One\n\nTwo\n");
+  await editor.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(1, 2));
+  await page.getByLabel("Insert starter").selectOption("english-russian");
+  await page.getByRole("button", { name: "Insert at the cursor" }).click();
+  await expect(editor).toHaveValue(/^One\n\n## A topic in English\n[^]*\n:::\n\nTwo\n$/);
+  await expect(editor).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(editor).toHaveValue("One\n\nTwo\n");
+});
+
+test("publishing shows what changes, again when the draft changed, and Escape gives the focus back", async ({ page }) => {
+  await page.goto("/editor?draft&summary");
+  const open = page.getByRole("button", { name: "Publish", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Publish this draft?" });
+  await open.click();
+  await expect(dialog).toContainText("1 line added, 0 removed.");
+  await expect(dialog).not.toContainText("Another text");
+  await dialog.getByRole("button", { name: "Publish" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("The draft was saved again. This is a new summary.");
+  await expect(dialog).toContainText("2 lines added, 0 removed.");
+  await dialog.getByRole("button", { name: "Publish" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("status").filter({ hasText: "Published." })).toBeVisible();
+  await open.focus();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(open).toBeFocused();
+});
+
+test("without a summary, publishing is still offered, and its failure is shown", async ({ page }) => {
+  await page.goto("/editor?draft");
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Publish this draft?" });
+  await expect(dialog).toContainText("could not be prepared");
+  await dialog.getByRole("button", { name: "Publish without a summary" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Publishing failed (An unexpected response was received from the server.)");
 });

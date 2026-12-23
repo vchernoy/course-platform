@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import { allCollectionDirs, assertNoCrossSourceLink } from "@/lib/content-roots";
 import type { DraftMutationResult } from "@/lib/draft-action-result";
-import { CONFLICT_MSG } from "@/lib/drafts/publish-messages";
+import { CONFLICT_MSG, DRAFT_CHANGED_MSG, PUBLISHED_CHANGED_MSG } from "@/lib/drafts/publish-messages";
 import type { DraftStored } from "@/lib/drafts/types";
 import { hashPublishedMdxSource } from "@/lib/drafts/source-hash";
 import type { PublishCheckResult } from "@/lib/drafts/publish-check";
@@ -28,6 +28,24 @@ export function assertWritablePublishedMdxPath(filePath: string): void {
   }
 }
 
+/** Why this draft can't replace the published file, or null: also asked before a summary is shown. */
+export function publishRefusal(draft: DraftStored | null, publishedSource: string): string | null {
+  if (!draft) return "No draft to publish.";
+  const baseHash = draft.baseHash?.trim();
+  if (!baseHash) return "Draft is missing base hash metadata. Save the draft again, then publish.";
+  return hashPublishedMdxSource(publishedSource) === baseHash ? null : CONFLICT_MSG;
+}
+
+/** The texts the owner agreed to: hashes from the summary they confirmed (lib/drafts/publish-summary.ts). */
+export type PublishExpectation = { sourceHash?: string; publishedHash?: string };
+
+/** A draft or published file that is no longer what the owner saw. Both hashes come from the browser. */
+export function changedSinceShown(draft: DraftStored | null, publishedSource: string, expected: PublishExpectation): string | null {
+  if (draft && expected.sourceHash !== undefined && hashPublishedMdxSource(draft.source) !== expected.sourceHash) return DRAFT_CHANGED_MSG;
+  if (expected.publishedHash !== undefined && hashPublishedMdxSource(publishedSource) !== expected.publishedHash) return PUBLISHED_CHANGED_MSG;
+  return null;
+}
+
 /**
  * Server-side source of truth for local publish: reload draft + published source in the action,
  * then call this with those values. Never trust client-only stale flags.
@@ -40,26 +58,12 @@ export async function tryPublishLocalDraft(params: {
   /** Publish as a commit to the content source's GitHub repository (lib/drafts/git-publish.ts). */
   git?: { target: GitPublishTarget; message: string };
   /** The content check of the draft (lib/drafts/publish-check.ts), run just before anything is written. */
-  check?: (source: string) => Promise<PublishCheckResult>;
+  check?: (source: string) => Promise<Pick<PublishCheckResult, "error" | "warnings">>;
 }): Promise<DraftMutationResult> {
   const { draft, publishedSource, publishedFilePath, onDeleteDraft, git, check } = params;
 
-  if (!draft) {
-    return { ok: false, error: "No draft to publish." };
-  }
-
-  const baseHash = draft.baseHash?.trim();
-  if (!baseHash) {
-    return {
-      ok: false,
-      error: "Draft is missing base hash metadata. Save the draft again, then publish.",
-    };
-  }
-
-  const currentHash = hashPublishedMdxSource(publishedSource);
-  if (currentHash !== baseHash) {
-    return { ok: false, error: CONFLICT_MSG };
-  }
+  const refused = publishRefusal(draft, publishedSource);
+  if (refused !== null || !draft) return { ok: false, error: refused ?? "No draft to publish." };
 
   let warnings: { warnings?: string } = {};
   if (check) {

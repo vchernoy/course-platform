@@ -27,39 +27,46 @@ import { checkPage, cleanMessage, inspectPage, withoutTitleHeading, type PageFin
 import { sitePageTitle } from "@/lib/site-page-meta";
 import { loadSite, sitePageLanguage } from "@/lib/sites";
 
-/** Text for the author: `error` when the draft must not be published, `warnings` to show after publishing. */
-export type PublishCheckResult = { error: string | null; warnings: string | null };
+/**
+ * Text for the author: `error` when the draft must not be published, `warnings` to show after
+ * publishing. `found`: the same mistakes one by one, for the summary shown before publishing.
+ */
+export type PublishCheckResult = { error: string | null; warnings: string | null; found: { errors: string[]; warnings: string[] } };
 
 /** A long list doesn't help; the rest shows on the next try. */
 const MAX_LISTED = 10;
 
-function list(findings: PageFinding[]): string {
+function list(findings: PageFinding[]): string[] {
   const lines = findings.slice(0, MAX_LISTED).map((f) => {
     // The compiler gives its place as "(5:1-5:20)": say the line first, as the other messages do.
     const at = /^MDX does not compile: .*?\((\d+):\d+/.exec(f.message)?.[1];
     const message = f.message.replace("[next-mdx-remote] error compiling MDX: ", "");
-    return `• ${at ? `Line ${at}: ` : ""}${message}${f.fix ? `. To fix it: ${f.fix}.` : ""}`;
+    return `${at ? `Line ${at}: ` : ""}${message}${f.fix ? `. To fix it: ${f.fix}.` : ""}`;
   });
-  if (findings.length > MAX_LISTED) lines.push(`• and ${findings.length - MAX_LISTED} more`);
-  return lines.join("\n");
+  if (findings.length > MAX_LISTED) lines.push(`and ${findings.length - MAX_LISTED} more`);
+  return lines;
 }
+
+const bullets = (lines: string[]) => lines.map((l) => `• ${l}`).join("\n");
+const OLDER_NOTE = "If a file named here was changed in the repository after this version of the site was built, the next deploy brings it.";
 
 /** What the author reads, from the findings of one draft. */
 export function publishCheckResult(page: { title: string; file: string }, findings: PageFinding[], contentMayBeOlder: boolean): PublishCheckResult {
   const name = `"${page.title}" (${page.file})`;
   const blocks = (f: PageFinding) => f.level === "error" && !(contentMayBeOlder && f.otherFile);
   const errors = findings.filter(blocks);
+  const rest = list(findings.filter((f) => !blocks(f)));
+  const older = findings.some((f) => f.level === "error" && !blocks(f)) ? [OLDER_NOTE] : [];
+  const found = { errors: list(errors), warnings: [...rest, ...older] };
   if (errors.length) {
     return {
-      error: `Nothing was published: the content check found ${errors.length === 1 ? "a mistake" : `${errors.length} mistakes`} in ${name}. Your draft is kept. Correct it, save the draft and publish again.\n${list(errors)}`,
+      error: `Nothing was published: the content check found ${errors.length === 1 ? "a mistake" : `${errors.length} mistakes`} in ${name}. Your draft is kept. Correct it, save the draft and publish again.\n${bullets(found.errors)}`,
       warnings: null,
+      found,
     };
   }
-  if (!findings.length) return { error: null, warnings: null };
-  const older = findings.some((f) => f.level === "error")
-    ? "\nIf a file named here was changed in the repository after this version of the site was built, the next deploy brings it."
-    : "";
-  return { error: null, warnings: `The content check noticed in ${name}:\n${list(findings)}${older}` };
+  if (!findings.length) return { error: null, warnings: null, found };
+  return { error: null, warnings: [`The content check noticed in ${name}:`, bullets(rest), ...older].join("\n"), found };
 }
 
 /** Loaded on use, like the admin preview (lib/mdx-lesson-preview-serialize.tsx). */

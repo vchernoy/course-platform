@@ -101,6 +101,8 @@ Frontmatter includes **`updatedAt`**, **`updatedBy`**, **`baseHash`** (hex SHA-2
 - **Edit draft (lesson):** `/admin/offerings/[offeringSlug]/lessons/[lessonSlug]/edit` — loads published source unless this admin has a draft; **Save draft** / **Discard draft** touch **only** draft storage; **Publish** (owners) replaces **`content/offerings/.../<lesson>.mdx`**: a commit to the content repository when its source has `publish:`, otherwise a filesystem write (not on Vercel serverless).
 - **Edit draft (site page):** `/admin/sites/[siteSlug]/pages/[pageSlug]/edit` — same semantics for **`content/sites/.../pages/*.mdx`**.
 
+**Insert starter** (above the text) puts a ready-made piece into the draft: a page with a calculator, a page with a self-test (lessons only) or bilingual text. It goes to the cursor's line when that is empty, otherwise after the line, or to the end of the text when the cursor was never in it. Existing text is never replaced, and the browser's undo takes the piece out again. The pieces are in [`lib/drafts/starters.ts`](../lib/drafts/starters.ts), written in the syntax of [mdx-authoring.md](./mdx-authoring.md); `tests/draft-starters.spec.ts` runs each through the content check.
+
 **Preview** compiles the **current textarea** via the same pipelines as learners (then HTML serialization for display — see below).
 
 ### Publish and conflict detection
@@ -121,6 +123,22 @@ Then it runs the [content check](#publish-check) on the draft. If that passes to
 
 Status helper for the edit UI: [`getDraftStatus`](../lib/drafts/draft-status.ts) (**async** — reads via **`DraftRepository`**).
 
+### Summary before publishing
+
+<a id="publish-summary"></a>
+
+**Publish** opens a dialog ([`PublishDialog`](../components/admin/PublishDialog.tsx)) that first asks the server what the draft would change: `summarizeLessonDraftAction` / `summarizeSitePageDraftAction`, for the same people and under the same conditions as publishing. They write nothing. The owner sees:
+
+- the file that is replaced (and the repository, when publishing makes a commit), and how many lines are added and removed;
+- the calculators added, changed and removed, by their heading, scenario or file. Moving one isn't a change. A changed calculator file isn't seen here, since publishing doesn't change it;
+- what the [content check](#publish-check) finds. With errors there is no Publish button, since publishing would be refused.
+
+Confirming sends back the hashes of the draft and of the published file the summary was made of. If either is another text by then, nothing is published, and the dialog says so and shows a new summary. The checks above still run after that. A change in the content repository that this build doesn't have yet is found only when publishing (see [below](#git-backed-publish)).
+
+**Drafts by other admins** work the same way. If the author saved again after the owner opened the page, the summary comes with the new text to read.
+
+If the summary can't be prepared, for example because the request failed, the dialog says so and offers to publish without it. Another admin's draft is then published only if it is still the text shown on the page.
+
 ### Content check before publishing
 
 <a id="publish-check"></a>
@@ -129,7 +147,7 @@ After the hash checks and before anything is written, the draft goes through the
 
 - **Errors stop the publish**, also on a lesson or page that isn't open yet. Nothing is written and the draft stays. The message names the page and its file and lists each mistake with its line, when known, and how to fix it.
 - **Warnings don't.** They are shown together with the success message, for example a `<Term>` missing from `glossary.yaml`.
-- **Files outside the page.** The server sees the content of its own build. When publishing makes a commit, the repository may already hold a newer calculator file, dataset, `videos.yaml` or `resources.yaml` that goes live with the page, so a mistake that may lie in one of them is only a warning. When publishing writes to this server's disk, it is an error.
+- **Files outside the page.** The server sees the content of its own build. When publishing makes a commit, the repository may already hold a newer (or smaller) calculator file, dataset, `videos.yaml` or `resources.yaml` that goes live with the page, so a mistake that may lie in one of them is only a warning. When publishing writes to this server's disk, it is an error.
 - **What it can't check.** The server renders the page with the admin preview's placeholders, so a badly written `<Quiz>` or `<ContactForm>` is found only by `npm run check:content`. If the page can't be rendered there at all, or the check itself fails, the page is published and the message says that it wasn't (fully) checked.
 
 ### Publishing as a commit to the content repository

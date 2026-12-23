@@ -21,6 +21,9 @@ vi.mock("@/lib/admin-auth", () => ({
   canAdminMutateSite: () => true,
   canAdminPublishSite: () => true,
 }));
+// On the server, client components can't be called: here they throw as Next.js makes them do there.
+vi.mock("next/link", () => ({ default: () => { throw new Error("Attempted to call the default export of link.js from the server"); } }));
+vi.mock("@/components/mdx/ArticleTopics", () => ({ ArticleTopics: () => { throw new Error("Attempted to call ArticleTopics() from the server"); } }));
 vi.mock("react-dom/server", async (orig) => {
   const real = await orig<typeof import("react-dom/server")>();
   return {
@@ -110,6 +113,19 @@ describe("publishing a draft runs the content check on it", () => {
     expect(read(PAGE)).toBe("About.\n");
   });
 
+  it("a site's article index, whose search and cards are client components, is checked in full", async () => {
+    const page = '<ArticleTopics />\n\n## Start\n\n<ArticleRow page="index" />\n';
+    expect(await publishPage(page)).toEqual({ ok: true });
+  });
+
+  it("a scenario on a lesson's calculator: lessons don't have them yet", async () => {
+    const block = '````active-md scenario="mine"\n```calc\ninput x = 1\n```\n:value[x]\n````\n';
+    const error = errorOf(await publishLesson(block));
+    expect(error).toContain('• active-md block at line 1: scenario="mine" works on site pages only; lessons don\'t support it yet. To fix it: remove it from the block\'s first line.');
+    expect(error).toContain("found a mistake in");
+    expect(await publishPage(block)).toEqual({ ok: true });
+  });
+
   it("warnings don't block and are shown", async () => {
     const r = await publishLesson("We cover <Term>ETF</Term> later.\n");
     expect(r).toEqual({ ok: true, warnings: 'The content check noticed in "First steps" (module-1/intro.mdx):\n• <Term>ETF</Term> is not in glossary.yaml (shown as plain text)' });
@@ -140,6 +156,15 @@ describe("files the page uses, when publishing makes a commit (this build's cont
     expect(local.error).toMatch(/at line 3: could not load the file .* To fix it: check the name in source/);
     expect((await check('<VideoPlayer assetId="new" />\n', false)).error).toMatch(/Unknown video new/);
     expect((await check('<VideoPlayer assetId="new" />\n', true)).warnings).toMatch(/Unknown video new/);
+  });
+
+  it("a calculator file over the size limit too: the repository may hold a smaller one", async () => {
+    put("repo/content/offerings/course/assets/big.md", "x".repeat(128 * 1024 + 1));
+    const big = '<ActiveDocument source="../assets/big.md" />\n';
+    const commit = await check(big, true);
+    expect(commit.error).toBeNull();
+    expect(commit.warnings).toMatch(/could not load the file \(.* at most 128 KiB\)\. To fix it: make the file smaller.*\n.*the next deploy brings it/);
+    expect((await check(big, false)).error).toMatch(/at most 128 KiB/);
   });
 
   it("the page's own mistakes are errors either way", async () => {

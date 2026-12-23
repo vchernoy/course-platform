@@ -368,6 +368,18 @@ describe("ActiveMD quiz directives (pages show them as source text)", () => {
     ]);
   });
 
+  it("a misplaced directive: said once, and that readers see an error", async () => {
+    course("module-1/calc.mdx", "````active-md\nTwo plus two?\n\n:answer[4]\n````\n");
+    expect((await lines()).lines).toEqual([
+      "error acme/course/module-1/calc.mdx: active-md block at line 1: ActiveMD quizzes (:answer) don't work here, readers see an error instead of the calculator; use a ```selftest block instead (page line 4)",
+    ]);
+    // The calculator's other mistakes are still listed.
+    course("module-1/calc.mdx", "````active-md\n```calc\ny = rate * 2\n```\n\n:answer[4]\n````\n");
+    const both = (await lines()).lines;
+    expect(both).toHaveLength(2);
+    expect(both.join("\n")).toMatch(/ActiveMD quizzes \(:answer\)[^]*unknown name "rate"/);
+  });
+
   it("on a site page, which has no self-tests", async () => {
     site("pages/index.mdx", `\`\`\`\`active-md\n${QUIZ}\`\`\`\`\n`);
     expect((await lines()).lines).toEqual([expect.stringMatching(/^error acme\/blog\/pages\/index\.mdx: active-md block at line 1: .*move it to a lesson.* \(page line 2\)$/)]);

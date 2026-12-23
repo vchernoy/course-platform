@@ -57,11 +57,15 @@ function lineNote(line: number | undefined, startLine: number | undefined): stri
   return line === undefined ? "" : startLine !== undefined ? ` (page line ${startLine + line})` : ` (file line ${line})`;
 }
 
-function activeFindings(r: ActiveRenderResult, at: string, findings: PageFinding[], startLine?: number): void {
+/** ActiveMD's own messages about how a quiz is written; quizFindings says what matters here. */
+const ACTIVE_QUIZ_MESSAGE_RE = /^(?:(?:choice|numeric) )?quiz\b/;
+
+function activeFindings(r: ActiveRenderResult, at: string, findings: PageFinding[], startLine?: number, hasQuiz = false): void {
   if (!r.ok && r.messages.every((m) => m.severity !== "error")) {
     findings.push({ level: "error", message: `${at}: ${r.error}` });
   }
   for (const m of r.messages) {
+    if (hasQuiz && ACTIVE_QUIZ_MESSAGE_RE.test(m.message)) continue;
     findings.push({ level: m.severity === "error" ? "error" : "warning", message: `${at}: ${m.message}${lineNote(m.line, startLine)}` });
   }
 }
@@ -74,15 +78,17 @@ const DIRECTIVE_COLONS: Record<string, string> = { containerDirective: ":::", le
  * (lib/active-render.ts passes no `quizManifest`), and ActiveMD then leaves the directives as
  * source text without a message: readers get no controls and can read the right answers. Parsed with
  * the Markdown syntax ActiveMD uses, so an example inside a code fence or code span doesn't count.
- * Misplaced ones (`:answer` outside a question) are ActiveMD errors already.
+ * With a misplaced one (`:answer` outside a question) ActiveMD refuses the document instead, and
+ * readers see an error box; putting it into a question, as ActiveMD says, wouldn't help here, so
+ * this finding replaces ActiveMD's own (activeFindings).
  */
-function quizFindings(source: string, owner: DocumentOwner, at: string, findings: PageFinding[], startLine?: number): void {
-  if (!/:(?:question|answer|choice|quiz-submit)/.test(source) || Buffer.byteLength(source, "utf8") > ACTIVE_DOCUMENT_MAX_BYTES) return;
+function quizFindings(source: string, renders: boolean, owner: DocumentOwner, at: string, findings: PageFinding[], startLine?: number): boolean {
+  if (!/:(?:question|answer|choice|quiz-submit)/.test(source) || Buffer.byteLength(source, "utf8") > ACTIVE_DOCUMENT_MAX_BYTES) return false;
   let tree: Root;
   try {
     tree = createProcessor({ format: "md", remarkPlugins: [remarkGfm, remarkDirective, remarkMath] }).parse(source) as Root;
   } catch {
-    return;
+    return false;
   }
   const names = new Set<string>();
   let first: number | undefined;
@@ -93,12 +99,13 @@ function quizFindings(source: string, owner: DocumentOwner, at: string, findings
     names.add(colons + name);
     first ??= node.position?.start.line;
   });
-  if (!names.size) return;
+  if (!names.size) return false;
   const fix = owner.collection === "offerings" ? "use a ```selftest block instead" : "site pages have no self-tests, so remove it or move it to a lesson as a ```selftest block";
   findings.push({
     level: "error",
-    message: `${at}: ActiveMD quizzes (${[...names].join(", ")}) don't work here, readers see their source text; ${fix}${lineNote(first, startLine)}`,
+    message: `${at}: ActiveMD quizzes (${[...names].join(", ")}) don't work here, readers see ${renders ? "their source text" : "an error instead of the calculator"}; ${fix}${lineNote(first, startLine)}`,
   });
+  return true;
 }
 
 function jsxAttribute(node: { attributes?: unknown[] }, name: string): string | undefined {
@@ -131,16 +138,19 @@ export function inspectPage(
   }
   function checkDocument(source: string, data: ActiveSelection | null | undefined, at: string, startLine?: number) {
     const before = findings.length;
-    quizFindings(source, owner, at, findings, startLine);
+    const report = (r: ActiveRenderResult, where: string) => {
+      const hasQuiz = quizFindings(source, r.ok, owner, at, findings, startLine);
+      activeFindings(r, where, findings, startLine, hasQuiz);
+    };
     if (data === undefined) {
-      activeFindings(renderActiveSource(source), at, findings, startLine);
+      report(renderActiveSource(source), at);
     } else if (!data) {
       findings.push({ level: "error", message: `${at}: expected a single data="name" or shared="name" on a calculator` });
       return;
     } else if (data.kind === "shared") {
-      activeFindings(renderPublicBundle(owner, source, data.name), `${at} (shared ${data.name})`, findings, startLine);
+      report(renderPublicBundle(owner, source, data.name), `${at} (shared ${data.name})`);
     } else if (owner.collection === "sites") {
-      activeFindings(renderSiteDataset(owner.slug, source, data.name), `${at} (dataset ${data.name})`, findings, startLine);
+      report(renderSiteDataset(owner.slug, source, data.name), `${at} (dataset ${data.name})`);
     } else {
       findings.push({ level: "error", message: `${at}: local datasets are only available on site pages` });
       return;
@@ -156,7 +166,13 @@ export function inspectPage(
         stats.calculators++;
         const fence = activeFence(node.meta);
         if (fence?.scenario) {
-          if (owner.collection !== "sites" || scenarios.has(fence.scenario)) {
+          if (owner.collection !== "sites") {
+            findings.push({
+              level: "error",
+              message: `active-md block at line ${line ?? "?"}: scenario="${fence.scenario}" works on site pages only; lessons don't support it yet`,
+              fix: "remove it from the block's first line",
+            });
+          } else if (scenarios.has(fence.scenario)) {
             findings.push({ level: "error", message: `active-md block at line ${line ?? "?"}: scenario must be unique on a site page` });
           }
           scenarios.add(fence.scenario);
@@ -187,11 +203,16 @@ export function inspectPage(
       try {
         text = readDocument(src ?? "");
       } catch (e) {
+        // Missing or too large: a newer version of the content may have it right.
+        const code = (e as NodeJS.ErrnoException | null)?.code;
         findings.push({
           level: "error",
           message: `${at}: could not load the file (${cleanMessage(e)})`,
-          fix: `check the name in source; the file must be in this ${owner.collection === "offerings" ? "course" : "site"}'s assets/ folder`,
-          ...((e as NodeJS.ErrnoException | null)?.code === "ENOENT" ? { otherFile: true as const } : {}),
+          fix:
+            code === "EFBIG"
+              ? "make the file smaller, or split it into two calculators"
+              : `check the name in source; the file must be in this ${owner.collection === "offerings" ? "course" : "site"}'s assets/ folder`,
+          ...(code === "ENOENT" || code === "EFBIG" ? { otherFile: true as const } : {}),
         });
         return;
       }
