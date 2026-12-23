@@ -496,7 +496,9 @@ The server uses the published sanitized `renderActive` pipeline and displays
 positioned author diagnostics. Numeric controls and math become live after
 hydration, with independent state per instance and listener cleanup on unmount.
 The locale is explicitly `en-US` on both server and client. No quiz attempts,
-reader values or results are persisted. Existing calculators and quizzes remain
+reader values or results are sent to the server. Changed inputs are remembered in the
+reader's browser, separately for each signed-in account
+([details](content-sources.md#several-people-on-one-browser)). Existing calculators and quizzes remain
 separate. See the compound-interest example in investing basics lesson 3.
 
 Admin HTML serialization renders the same sanitized defaults. Both the lesson

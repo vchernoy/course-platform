@@ -9,6 +9,14 @@ describe("active inputs (remembered reader values)", () => {
     assert.equal(inputsKey("", -1), "active-inputs:v1:/:0");
   });
 
+  it("keeps each signed-in reader's values under their own key, and signed-out keys as they were (#334)", () => {
+    assert.equal(inputsKey("/offerings/basics/intro", 0, "aaaa"), "active-inputs:v1:u.aaaa:/offerings/basics/intro:0");
+    assert.equal(inputsKey("/s/site/page", "savings", "aaaa"), "active-inputs:v1:u.aaaa:/s/site/page:scenario:savings");
+    assert.equal(inputsKey("/s/site/page", "savings"), "active-inputs:v1:/s/site/page:scenario:savings");
+    const keys = [undefined, "", "aaaa", "bbbb"].map(scope => inputsKey("/s/site/page", 0, scope));
+    assert.equal(new Set(keys).size, keys.length);
+  });
+
   it("round-trips the TypeBridge snapshot format", () => {
     const values = new Map([["principal", 20000], ["rate", 7.5]]);
     const text = serializeSnapshot(values)!;

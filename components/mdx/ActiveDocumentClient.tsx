@@ -1,7 +1,7 @@
 "use client";
 
 import { useContext, useEffect, useRef } from "react";
-import { LegacyInputsPath, ScenarioPage } from "./LegacyInputsProvider";
+import { InputsScope, LegacyInputsPath, ScenarioPage } from "./LegacyInputsProvider";
 import { mount, type Mounted } from "@vchernoy/active-runtime";
 import { inputsKey, parseSnapshot, sameInputs, sameValue, serializeSnapshot, type InputMap, type InputValue } from "../../lib/active-inputs";
 
@@ -62,7 +62,7 @@ function authoredDefaults(doc: HTMLElement) {
  * One remembered block: restores saved values, saves changes (debounced, and at once when the page is
  * hidden), follows other tabs, and adds a Reset button while the values differ from the author's.
  */
-function remember(doc: HTMLElement, key: string, legacyKey?: string, share?: ShareBlock): () => void {
+function remember(doc: HTMLElement, key: string, legacyKey?: string, share?: ShareBlock, scope?: string): () => void {
   const defaults = authoredDefaults(doc);
   const original = doc.cloneNode(true);
   // Stored arrays may be heterogeneous. The runtime checks every value against
@@ -118,7 +118,7 @@ function remember(doc: HTMLElement, key: string, legacyKey?: string, share?: Sha
         closePreview = undefined;
       };
       return true;
-    });
+    }, scope);
     if (library) controls.panel.after(library);
   }
   const sync = () => {
@@ -298,7 +298,7 @@ function temporary(doc: HTMLElement, incoming: Scenario, share: ShareBlock, key:
   };
 }
 
-function activate(element: HTMLElement, legacyPath?: string, page?: SharePage, revision?: string, scenario?: string) {
+function activate(element: HTMLElement, legacyPath?: string, page?: SharePage, revision?: string, scenario?: string, scope?: string) {
   const docs = [...element.querySelectorAll<HTMLElement>(".active-doc")];
   const all = [...document.querySelectorAll<HTMLElement>(`[${PERSIST_ATTR}] .active-doc`)];
   const blocks = [...document.querySelectorAll<HTMLElement>("[data-scenario-revision]")];
@@ -321,14 +321,14 @@ function activate(element: HTMLElement, legacyPath?: string, page?: SharePage, r
       return () => live.destroy();
     }
     const index = scenario ?? all.indexOf(doc);
-    const key = inputsKey(window.location.pathname, index);
-    const legacyKey = legacyPath ? inputsKey(legacyPath, index) : undefined;
+    const key = inputsKey(window.location.pathname, index, scope);
+    const legacyKey = legacyPath ? inputsKey(legacyPath, index, scope) : undefined;
     if (incoming && known && (target ? target === scenario : incoming.revision === revision)) {
       const cleanup = share && temporary(doc, incoming, share, key, legacyKey === key ? undefined : legacyKey);
       if (cleanup) return cleanup;
       invalid = true;
     }
-    return remember(doc, key, legacyKey === key ? undefined : legacyKey, share);
+    return remember(doc, key, legacyKey === key ? undefined : legacyKey, share, scope);
   });
   if (invalid) {
     const note = document.createElement("p");
@@ -347,6 +347,9 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
   const root = useRef<HTMLDivElement>(null);
   const legacyPath = useContext(LegacyInputsPath);
   const page = useContext(ScenarioPage);
+  // When another person signs in without a full reload, the page refreshes with their scope: the
+  // effect below saves pending edits under the previous key, then starts again from the author's HTML.
+  const scope = useContext(InputsScope);
   const enabled = persist && revision && page ? page : undefined;
   useEffect(() => {
     const element = root.current;
@@ -355,7 +358,7 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
     function restart(host: HTMLElement) {
       cleanups.forEach(done => done());
       host.innerHTML = html;
-      cleanups = persist ? activate(host, legacyPath, enabled, revision, scenario)
+      cleanups = persist ? activate(host, legacyPath, enabled, revision, scenario, scope)
         : [...host.querySelectorAll<HTMLElement>(".active-doc")].map(doc => {
           const live = mount(doc, { locale: "en-US" });
           return () => live.destroy();
@@ -373,7 +376,7 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
       cleanups.forEach(done => done());
       element.innerHTML = html;
     };
-  }, [html, persist, legacyPath, enabled, revision, scenario]);
+  }, [html, persist, legacyPath, enabled, revision, scenario, scope]);
   return <div className={className} ref={root} {...(persist ? { [PERSIST_ATTR]: "" } : {})}
     data-scenario-revision={enabled ? revision : undefined} data-scenario-id={persist ? scenario : undefined} dangerouslySetInnerHTML={{ __html: html }} />;
 }
