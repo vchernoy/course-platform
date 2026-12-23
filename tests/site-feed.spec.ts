@@ -184,7 +184,9 @@ it("doesn't link a feed that answers 404: the home page and the menu are held ba
   site("blog", `${HEAD}articleNavigation: { index: articles, pages: [fees] }\npages:\n  index: { visibility: unlisted }\n  articles: { visibility: unlisted }\n  fees: { date: 2026-05-01 }\n`,
     { index: "Welcome.\n", articles: "# Articles\n", fees: article("Fees") });
   expect(siteFeedXml("blog", NOW)).toBeNull();
-  expect((await metadata("blog", "fees")).alternates).toEqual({ canonical: "/s/blog/fees" });
+  const { alternates } = await metadata("blog", "fees");
+  expect(alternates?.canonical).toBe("/s/blog/fees");
+  expect(alternates).not.toHaveProperty("types");
 });
 
 it("puts the dates in the page's metadata", async () => {
