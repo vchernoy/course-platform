@@ -438,7 +438,7 @@ describe("authored scenario IDs", () => {
       expect((await lines()).lines).toEqual([]);
       put(page, `${fence}\n${file('scenario="growth"')}`);
       expect((await lines()).lines).toEqual([
-        `error acme/${name}: <ActiveDocument source="../assets/savings.md"> at line 12: scenario must be unique on a page; "growth" is already used at line 1`,
+        `error acme/${name}: <ActiveDocument source="../assets/savings.md"> at line 12: scenario must be unique on a page; "growth" is already used at line 1; give the newer calculator another name`,
       ]);
       for (const wrong of ['scenario="Growth"', "scenario", "scenario={'growth'}", 'scenario="a" scenario="b"']) {
         put(page, file(wrong));
@@ -454,7 +454,7 @@ describe("authored scenario IDs", () => {
     expect((await lines()).lines).toEqual([]);
     course("module-1/intro.mdx", `Hello\n\n${fence}`);
     expect((await lines()).lines).toEqual([
-      'error acme/course/module-1/live.mdx: calculator at line 1: scenario must be unique on a page; "growth" is already used at line 3 of module-1/intro.mdx, the page that shows this note; give one of them another name',
+      'error acme/course/module-1/live.mdx: calculator at line 1: scenario must be unique on a page; "growth" is already used at line 3 of module-1/intro.mdx, the page that shows this note; give the newer calculator another name',
     ]);
   });
 });

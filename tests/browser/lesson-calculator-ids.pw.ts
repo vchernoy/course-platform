@@ -2,12 +2,24 @@ import { expect, test, type Page } from "@playwright/test";
 
 // Calculators with an ID in a lesson (#294). `?blocks=savings:plan,gift` is the lesson's text: two
 // kinds of calculators, in order, the first with the ID `plan`. `?user=` is the signed-in reader.
-const open = (page: Page, blocks: string, user = "anna") => page.goto(`/persist-lesson?user=${user}&blocks=${blocks}`);
+// React starts the calculators after the page's load event. Until then the author's HTML already shows
+// 10000, and a calculator would still read, or drop, what a test writes to its key: wait for them.
+const started = (page: Page) => page.locator("body[data-started]").waitFor();
+const open = async (page: Page, blocks: string, user = "anna") => {
+  await page.goto(`/persist-lesson?user=${user}&blocks=${blocks}`);
+  await started(page);
+};
 const amount = (page: Page, block: string) => page.getByTestId(block).locator('[data-active-input="principal"]');
 const key = (block: number | string, user = "anna") => `active-inputs:v1:u.${user}:/persist-lesson:${block}`;
 const stored = (page: Page, k: string) => page.evaluate(name => localStorage.getItem(name), k);
-const save = (page: Page, k: string, values: Record<string, number>) => page.evaluate(([name, entries]) =>
-  localStorage.setItem(name, JSON.stringify({ version: 1, values: entries })), [k, Object.entries(values)] as const);
+/** The reader's browser holds only this. Written on a page without remembered calculators. */
+const saveOnly = async (page: Page, k: string, values: Record<string, number>) => {
+  await page.goto("/formatted-inputs");
+  await page.evaluate(([name, entries]) => {
+    localStorage.clear();
+    localStorage.setItem(name, JSON.stringify({ version: 1, values: entries }));
+  }, [k, Object.entries(values)] as const);
+};
 const fill = async (page: Page, block: string, value: string, k: string) => {
   await amount(page, block).fill(value);
   await expect.poll(() => stored(page, k)).toContain(value);
@@ -50,22 +62,19 @@ test("old values move to a new ID once; Reset doesn't bring them back", async ({
 });
 
 test("with any doubt whose the old values are, the calculator starts from the author's", async ({ page }) => {
-  await open(page, "gift");
   const mine = { years: 12, principal: 33000, rate: 0 };
-  await save(page, key(0), mine);
+  await saveOnly(page, key(0), mine);
   await open(page, "savings:plan,savings"); // The same fields twice.
   await expect(amount(page, "plan")).toHaveValue("10000");
   await expect(amount(page, "block-1")).toHaveValue("10000");
   expect(await stored(page, key(0))).toContain("33000");
 
-  await page.evaluate(() => localStorage.clear());
-  await save(page, key(0), { principal: 33000, rate: 0 }); // Other fields.
+  await saveOnly(page, key(0), { principal: 33000, rate: 0 }); // Other fields.
   await open(page, "savings:plan");
   await expect(amount(page, "plan")).toHaveValue("10000");
   expect(await stored(page, key(0))).toContain("33000");
 
-  await page.evaluate(() => localStorage.clear());
-  await save(page, key(0), { ...mine, principal: -5 }); // A value the calculator doesn't take.
+  await saveOnly(page, key(0), { ...mine, principal: -5 }); // A value the calculator doesn't take.
   await open(page, "savings:plan");
   await expect(amount(page, "plan")).toHaveValue("10000");
   await expect(page.getByTestId("plan").locator('[data-active-input="years"]')).toHaveValue("10");
@@ -108,6 +117,7 @@ test("a lesson's IDs bring no sharing, named copies or links, and one ID twice s
   const payload = ["/persist-lesson", "a".repeat(32), [["years", 10], ["principal", 20000], ["rate", 0]], "plan", "d".repeat(32)];
   await page.evaluate(h => { location.hash = h; }, "#state=2." + Buffer.from(JSON.stringify(payload)).toString("base64url"));
   await page.reload();
+  await started(page);
   await expect(amount(page, "plan")).toHaveValue("10000");
   await expect(page.locator(".active-scenario")).toHaveCount(0);
 

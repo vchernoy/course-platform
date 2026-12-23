@@ -122,7 +122,7 @@ describe("publishing a draft runs the content check on it", () => {
     const block = '````active-md scenario="mine"\n```calc\ninput x = 1\n```\n:value[x]\n````\n';
     for (const publish of [publishLesson, publishPage]) {
       const error = errorOf(await publish(`${block}\n${block}`));
-      expect(error).toContain('• active-md block at line 8: scenario must be unique on a page; "mine" is already used at line 1. To fix it: give this calculator another name');
+      expect(error).toContain('• active-md block at line 8: scenario must be unique on a page; "mine" is already used at line 1; give the newer calculator another name');
       expect(error).toContain("found a mistake in");
       expect(await publish(block)).toEqual({ ok: true });
     }

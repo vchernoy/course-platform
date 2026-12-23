@@ -22,6 +22,8 @@ function Page() {
   useEffect(() => {
     const change = (e: Event) => setScope((e as CustomEvent<string | null>).detail ?? undefined);
     window.addEventListener("test-user", change);
+    // The calculators' effects ran before this one: they have read their saved values.
+    document.body.dataset.started = "";
     return () => window.removeEventListener("test-user", change);
   }, []);
   return <LegacyInputsProvider scope={scope} share={share} legacyPath={location.pathname === "/persist-moved" ? "/persist" : undefined}>

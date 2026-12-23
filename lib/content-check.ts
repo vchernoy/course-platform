@@ -291,7 +291,7 @@ async function checkOffering(customer: string, slug: string, nowMs: number, out:
         for (const [id, line] of scenarios) {
           const other = firstPage?.scenarios.get(id);
           if (other === undefined) continue;
-          out.add("error", customer, slug, file, `calculator at line ${line || "?"}: scenario must be unique on a page; "${id}" is already used at line ${other || "?"} of ${firstPage!.file}, the page that shows this note; give one of them another name`, modRelease);
+          out.add("error", customer, slug, file, `calculator at line ${line || "?"}: scenario must be unique on a page; "${id}" is already used at line ${other || "?"} of ${firstPage!.file}, the page that shows this note; give the newer calculator another name`, modRelease);
         }
       } catch (e) {
         out.add("error", customer, slug, `${mod.slug}/live.mdx`, e);

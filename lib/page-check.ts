@@ -173,8 +173,7 @@ export function inspectPage(
     if (scenarios.has(id)) {
       findings.push({
         level: "error",
-        message: `${at}: scenario must be unique on a page; "${id}" is already used at line ${scenarios.get(id) || "?"}`,
-        fix: "give this calculator another name, and keep the name of the older one",
+        message: `${at}: scenario must be unique on a page; "${id}" is already used at line ${scenarios.get(id) || "?"}; give the newer calculator another name`,
       });
     } else {
       scenarios.set(id, line ?? 0);
