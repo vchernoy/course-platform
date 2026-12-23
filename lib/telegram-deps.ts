@@ -1,9 +1,11 @@
 import { clerkClient } from "@clerk/nextjs/server";
 import { sendAlert } from "@/lib/alerts";
+import { customerOfOffering } from "@/lib/content-roots";
 import { listOfferingSlugs, loadOffering, offeringReleased } from "@/lib/offerings";
+import { telegramChatOwner } from "@/lib/sources";
 import { emailHasOfferingAccess } from "@/lib/students";
-import { parseTelegramLink, TelegramApi, type TelegramConfig } from "@/lib/telegram";
-import { sharedChats, type BotDeps, type BotUser, type GroupOffering } from "@/lib/telegram-bot";
+import { parseTelegramLink, TelegramApi, telegramLinkSecret, type TelegramConfig } from "@/lib/telegram";
+import { assignedElsewhere, pausedChats, type BotDeps, type BotUser, type GroupOffering } from "@/lib/telegram-bot";
 import { everyonesState, metaField, patchState, readState, userStateStore, type Person, type StateValues } from "@/lib/user-state";
 import { verifiedAccountEmail } from "@/lib/verified-email";
 
@@ -26,20 +28,60 @@ export function toBotUser(user: ClerkUser, state: StateValues = { telegram: meta
  */
 const listedPeople = new Map<string, Person>();
 
-/** Offerings with a Telegram group in offering.yaml. A broken offering never stops the others. */
+/** Customer of an offering that names a group; null (which only ever pauses an assigned group) when it can't be read. */
+function customerOrNull(slug: string): string | null {
+  try {
+    return customerOfOffering(slug);
+  } catch {
+    return null;
+  }
+}
+
+/** The offering's folder is there, but its offering.yaml can't be loaded. A deleted offering is not "unreadable". */
+export function offeringUnreadable(slug: string): boolean {
+  if (!listOfferingSlugs().includes(slug)) return false;
+  try {
+    loadOffering(slug);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/** Groups already reported as not assigned to a customer: once per process, not on every bot update. */
+const reportedUnassigned = new Set<string>();
+
+/**
+ * Offerings with a Telegram group in offering.yaml, each with its customer and the customer the group
+ * is assigned to. A broken offering never stops the others.
+ */
 export function telegramGroups(): GroupOffering[] {
   const out: GroupOffering[] = [];
   for (const slug of listOfferingSlugs()) {
+    let group: Pick<GroupOffering, "title" | "chatId"> | undefined;
     try {
       const o = loadOffering(slug);
-      if (o.telegram) out.push({ slug, title: o.title, chatId: o.telegram.chatId });
+      if (o.telegram) group = { title: o.title, chatId: o.telegram.chatId };
     } catch {
       // logged where offerings are loaded for pages
     }
+    // Outside the try: once an offering names a group, the group stays in the list whatever happens
+    // next. The daily cleanup reads a missing one as a group no offering uses any more.
+    if (group) out.push({ slug, ...group, customer: customerOrNull(slug), chatOwner: telegramChatOwner(group.chatId) });
   }
-  for (const chatId of sharedChats(out)) {
-    const slugs = out.filter((g) => g.chatId === chatId).map((g) => g.slug);
-    console.error(`[telegram] group ${chatId} is named by several offerings (${slugs.join(", ")}); it is paused until only one names it`);
+  for (const chatId of pausedChats(out)) {
+    const named = out.filter((g) => g.chatId === chatId);
+    if (named.length > 1) {
+      console.error(`[telegram] group ${chatId} is named by several offerings (${named.map((g) => g.slug).join(", ")}); it is paused until only one names it`);
+    }
+    for (const g of named.filter(assignedElsewhere)) {
+      console.error(`[telegram] group ${chatId} is assigned to customer ${g.chatOwner} (telegramChats in sources.yaml), but offering ${g.slug} of ${g.customer ?? "an unknown customer"} names it; it is paused until one of them is corrected`);
+    }
+  }
+  for (const g of out) {
+    if (g.chatOwner || reportedUnassigned.has(g.chatId)) continue;
+    reportedUnassigned.add(g.chatId);
+    console.warn(`[telegram] group ${g.chatId} (offering ${g.slug}) is not assigned to a customer yet; it works as before. Add it to telegramChats in sources.yaml`);
   }
   return out;
 }
@@ -76,6 +118,7 @@ export async function botDeps(config: TelegramConfig): Promise<BotDeps> {
       }
     },
     groups: () => (groups ??= telegramGroups()),
+    offeringUnreadable,
     notifyOwner: async (text) => {
       if (config.ownerChatId) {
         await api.sendMessage(config.ownerChatId, text).catch((e) => console.error(`[telegram] owner note failed: ${e instanceof Error ? e.message : "error"}`));
@@ -84,7 +127,7 @@ export async function botDeps(config: TelegramConfig): Promise<BotDeps> {
         await sendAlert({ title: "Telegram group", details: { Note: text } });
       }
     },
-    linkSecret: config.webhookSecret,
+    linkSecret: telegramLinkSecret(config),
     nowSeconds: () => Math.floor(Date.now() / 1000),
   };
 }

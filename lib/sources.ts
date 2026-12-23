@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import yaml from "yaml";
 import { isSafeSlug } from "./slug"; // relative: also loaded by scripts/sync-sources.ts
+import { parseTelegramChatId } from "./telegram";
 
 /**
  * Registry of content sources: `config/sources.yaml` in this repository.
@@ -56,6 +57,12 @@ export type CustomerSpec = {
    * offering's own customer, so one customer's content can't mint links to another's recordings.
    */
   bunnyLibraries?: string[];
+  /**
+   * Telegram group ids this customer owns (#116). One platform bot serves every customer: a group
+   * listed here is paused while an offering of another customer names it. A group nobody lists
+   * keeps working; the admin Telegram page says it isn't assigned yet.
+   */
+  telegramChats?: string[];
 };
 
 export type SourcesConfig = { customers: CustomerSpec[] };
@@ -204,6 +211,7 @@ export function validateSourcesContent(raw: unknown): SourcesConfig {
   const customerIds = new Set<string>();
   let selfOwner: string | null = null;
   const libraryOwner = new Map<string, string>();
+  const chatOwner = new Map<string, string>();
 
   root.customers.forEach((rawCustomer, ci) => {
     const where = `customers[${ci}]`;
@@ -264,7 +272,33 @@ export function validateSourcesContent(raw: unknown): SourcesConfig {
       });
     }
 
-    customers.push({ id, ...(title ? { title } : {}), sources, ...(bunnyLibraries ? { bunnyLibraries } : {}) });
+    let telegramChats: string[] | undefined;
+    if (c.telegramChats !== undefined) {
+      if (!Array.isArray(c.telegramChats)) {
+        throw new Error(prefix(`${where}.telegramChats must be a list of Telegram group ids`));
+      }
+      telegramChats = c.telegramChats.map((raw, ti) => {
+        // A number too long to be exact would name another group: such an id must be quoted.
+        const chat = typeof raw === "number" && !Number.isSafeInteger(raw) ? null : parseTelegramChatId(raw);
+        if (!chat) {
+          throw new Error(prefix(`${where}.telegramChats[${ti}] must be a Telegram group id like "-1001234567890"`));
+        }
+        const prev = chatOwner.get(chat);
+        if (prev && prev !== id) {
+          throw new Error(prefix(`Telegram group ${chat} is listed by both "${prev}" and "${id}"; a group belongs to one customer`));
+        }
+        chatOwner.set(chat, id);
+        return chat;
+      });
+    }
+
+    customers.push({
+      id,
+      ...(title ? { title } : {}),
+      sources,
+      ...(bunnyLibraries ? { bunnyLibraries } : {}),
+      ...(telegramChats ? { telegramChats } : {}),
+    });
   });
 
   return { customers };
@@ -315,6 +349,14 @@ export function sourceRootDir(projectRoot: string, customerId: string, source: S
 export function bunnyLibraryOwner(libraryId: string, projectRoot: string = process.cwd()): string | null {
   for (const c of loadSourcesConfig(projectRoot).customers) {
     if (c.bunnyLibraries?.includes(libraryId)) return c.id;
+  }
+  return null;
+}
+
+/** Customer that lists the Telegram group `chatId` under `telegramChats`, or null. */
+export function telegramChatOwner(chatId: string, projectRoot: string = process.cwd()): string | null {
+  for (const c of loadSourcesConfig(projectRoot).customers) {
+    if (c.telegramChats?.includes(chatId)) return c.id;
   }
   return null;
 }
