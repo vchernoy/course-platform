@@ -27,6 +27,12 @@ export type AdminMdxPreviewResult =
   | { ok: true; html: string }
   | { ok: false; error: string };
 
+/** As `hashPublishedMdxSource` (lib/drafts/source-hash.ts). Undefined where the browser can't, on plain http. */
+async function sha256(text: string): Promise<string | undefined> {
+  const digest = await globalThis.crypto?.subtle?.digest("SHA-256", new TextEncoder().encode(text));
+  return digest && Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 function shortHash(hex: string): string {
   if (hex.length <= 12) return hex;
   return `${hex.slice(0, 8)}…${hex.slice(-4)}`;
@@ -124,7 +130,9 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
         setSaved(mdx);
         setNoticeTone("ok");
         setNotice("Draft saved (not published).");
-        router.refresh();
+        // The new draft starts the editor afresh. As a transition it keeps Publish disabled until then,
+        // so the publish dialog can't open on an editor that is about to be replaced.
+        startTransition(() => router.refresh());
       }, showFailure);
     });
   }
@@ -170,9 +178,13 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
         <PublishDialog
           title="Publish this draft?"
           mode={publishMode}
-          note={mdx === saved ? null : "The editor has changes that aren’t saved in the draft. They won’t be published: to include them, cancel and save the draft first."}
+          note={mdx === saved ? null : "The editor has changes that aren’t saved in the draft. They won’t be published, and publishing discards them: to keep them, cancel and save the draft first."}
           summarize={() =>
-            props.variant === "lesson" ? summarizeLessonDraftAction(props.offeringSlug, props.lessonSlug) : summarizeSitePageDraftAction(props.siteSlug, props.pageSlug)
+            sha256(saved).then((seen) =>
+              props.variant === "lesson"
+                ? summarizeLessonDraftAction(props.offeringSlug, props.lessonSlug, undefined, seen)
+                : summarizeSitePageDraftAction(props.siteSlug, props.pageSlug, undefined, seen)
+            )
           }
           publish={(shown) =>
             props.variant === "lesson"

@@ -170,7 +170,7 @@ export async function summarizeSitePageDraftAction(
   siteSlug: string,
   pageSlug: string,
   author?: string,
-  /** With `author`: hash of the draft text on the owner's page. */
+  /** Hash of the draft text on the owner's page; another text comes with the summary. */
   seenSourceHash?: string
 ): Promise<PublishSummaryResult> {
   const email = await getCurrentUserEmail();
@@ -192,7 +192,7 @@ export async function summarizeSitePageDraftAction(
       draft: p.draft.source,
       remarkPlugins: [...(await import("@/lib/mdx-site-compile")).siteRemarkPlugins()] as PluggableList,
       check: p.check,
-      seenSourceHash: p.others ? seenSourceHash : undefined,
+      seenSourceHash,
     }),
   };
 }

@@ -173,6 +173,17 @@ describe("only what the summary showed is published", () => {
     expect(read(PAGE)).toBe("Someone else.\n");
   });
 
+  it("the owner's own draft, saved again in another tab: the new text comes with the summary", async () => {
+    await saveAs("owner@example.com", "First tab\n");
+    const onPage = (await lessonSummary()).sourceHash;
+    expect(await lessonSummary(undefined, onPage)).not.toHaveProperty("source");
+    await saveAs("owner@example.com", "Other tab\n");
+    expect((await lessonSummary(undefined, onPage)).source).toBe("Other tab\n");
+    await saveSitePageDraftAction("blog", "about", "First tab\n");
+    await saveSitePageDraftAction("blog", "about", "Other tab\n");
+    expect(await summarizeSitePageDraftAction("blog", "about", undefined, onPage)).toMatchObject({ ok: true, summary: { source: "Other tab\n" } });
+  });
+
   it("another admin's draft: needs a text the owner saw, and the new text comes with the summary", async () => {
     await saveAs("editor@example.com", "By the editor\n");
     const onPage = (await lessonSummary("editor@example.com")).sourceHash;

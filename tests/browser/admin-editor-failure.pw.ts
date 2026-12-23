@@ -36,6 +36,7 @@ test("publishing shows what changes, again when the draft changed, and Escape gi
   const dialog = page.getByRole("dialog", { name: "Publish this draft?" });
   await open.click();
   await expect(dialog).toContainText("1 line added, 0 removed.");
+  await expect(dialog).not.toContainText("Another text");
   await dialog.getByRole("button", { name: "Publish" }).click();
   await expect(dialog.getByRole("alert")).toContainText("The draft was saved again. This is a new summary.");
   await expect(dialog).toContainText("2 lines added, 0 removed.");
