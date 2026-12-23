@@ -342,6 +342,17 @@ describe.each(["Redis", "account metadata"])("a full refund, state in %s", (wher
     expect(statuses(z)).toEqual({ [PAYER]: "cancelled", [KID]: "approved" });
   });
 
+  it("a meeting that fails, say deleted in Zoom, doesn't keep anyone in the others; the retry is still asked for", async () => {
+    await addMember(KID, S1);
+    const other = "83299999999";
+    const two = { modules: [{ live }, { live: { ...live, zoomRegistration: { meetingId: other } } }] };
+    const z = zoomWith([PAYER, OTHER, KID]);
+    zoomDown = (c) => (c.includes(MEETING) ? 404 : null);
+    await expect(zoomAfterRefund("acme", "c", two, { email: PAYER, userId: "user_payer", stripeSession: S1 })).rejects.toThrow();
+    expect(statuses(z)).toEqual({ [PAYER]: "cancelled", [OTHER]: "cancelled", [KID]: "cancelled" });
+    expect(z.calls.filter((c) => c.startsWith("PUT")).every((c) => c.includes(other))).toBe(true);
+  });
+
   it("a partial refund cancels nobody", async () => {
     await addMember(KID, S1);
     const z = zoomWith([PAYER, OTHER, KID]);

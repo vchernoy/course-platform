@@ -139,15 +139,21 @@ async function cancelAndRemember(api: ZoomClient, offeringSlug: string, meetingI
 
 /**
  * After a full refund or closed access (#68): cancel this email's registration in every registration
- * meeting of the offering, so their link stops working. No-op without registration; throws when
- * Zoom's credentials are missing. A registration the host denied is left as it is.
+ * meeting of the offering, so their link stops working. One meeting failing (say, deleted in Zoom)
+ * doesn't keep them in the others; then it throws. No-op without registration; throws when Zoom's
+ * credentials are missing. A registration the host denied is left as it is.
  */
 export async function cancelZoomForRefund(customer: string, offeringSlug: string, offering: WithLive, email: string): Promise<void> {
   const meetings = registrationMeetings(offering);
   if (!meetings.length) return;
   const api = clientFor(customer);
   if (!api) throw new Error("Zoom registration is on but Zoom credentials are not set");
-  for (const id of meetings) await cancelAndRemember(api, offeringSlug, id, email);
+  const errors = new Map<string, unknown>();
+  for (const id of meetings) {
+    await cancelAndRemember(api, offeringSlug, id, email).catch((e) => errors.set(e instanceof Error ? e.message : String(e), e));
+  }
+  if (errors.size > 1) throw new Error([...errors.keys()].join("; "));
+  if (errors.size) throw [...errors.values()][0];
 }
 
 /**
