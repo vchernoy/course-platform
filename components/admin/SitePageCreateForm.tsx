@@ -2,7 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import { ActionResult } from "@/components/admin/ConfirmActionButton";
 import { createSitePageAction } from "@/lib/admin-site-page-actions";
+import type { DraftMutationResult } from "@/lib/draft-action-result";
+import { serverFailureMessage } from "@/lib/drafts/publish-messages";
 
 type Props = {
   siteSlug: string;
@@ -16,7 +19,7 @@ export function SitePageCreateForm({ siteSlug, disabled, disabledReason }: Props
   const [title, setTitle] = useState("");
   const [slug, setSlug] = useState("");
   const [addToNavigation, setAddToNavigation] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<DraftMutationResult | null>(null);
 
   function resetForm() {
     setTitle("");
@@ -25,21 +28,18 @@ export function SitePageCreateForm({ siteSlug, disabled, disabledReason }: Props
   }
 
   function submit() {
-    setError(null);
-    startTransition(() => {
-      void (async () => {
-        const result = await createSitePageAction(siteSlug, {
-          title,
-          slug,
-          addToNavigation,
-        });
-        if (!result.ok) {
-          setError(result.error);
-          return;
-        }
-        resetForm();
-        router.refresh();
-      })();
+    setResult(null);
+    startTransition(async () => {
+      let r: DraftMutationResult;
+      try {
+        r = await createSitePageAction(siteSlug, { title, slug, addToNavigation });
+      } catch (e) {
+        r = { ok: false, error: serverFailureMessage("The server request", e) };
+      }
+      setResult(r);
+      if (!r.ok) return;
+      resetForm();
+      router.refresh();
     });
   }
 
@@ -83,16 +83,17 @@ export function SitePageCreateForm({ siteSlug, disabled, disabledReason }: Props
             onChange={(e) => setAddToNavigation(e.target.checked)}
             disabled={disabled || pending}
           />
-          Add to navigation (site.yaml)
+          Add to the site&apos;s menu (visitors see it there once the page is open)
         </label>
-        {error ? <p className="text-xs text-red-600">{error}</p> : null}
+        <p className="text-xs text-zinc-500">The new page is hidden: only the site&apos;s team sees it until you open it.</p>
+        {result ? <ActionResult result={result} /> : null}
         <button
           type="button"
           onClick={() => submit()}
           disabled={disabled || pending}
           className="rounded bg-emerald-800 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {pending ? "Creating…" : "Create published page"}
+          {pending ? "Creating…" : "Create hidden page"}
         </button>
       </div>
     </div>

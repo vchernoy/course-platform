@@ -3,11 +3,12 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
 import { SitePageCreateForm } from "@/components/admin/SitePageCreateForm";
-import { SitePageDeleteButton } from "@/components/admin/SitePageDeleteButton";
+import { ConfirmActionButton } from "@/components/admin/ConfirmActionButton";
 import { canAdminAccessSite, canAdminMutateSite, canAdminPublishSite } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { getSitePageDisplayTitle } from "@/lib/admin-site-pages";
-import { sitePageFilesystemMutationBlockedReason } from "@/lib/drafts/deployment-policy";
+import { deleteSitePageAction, hideSitePageAction } from "@/lib/admin-site-page-actions";
+import { contentChangesBlockedReason } from "@/lib/drafts/content-changes";
 import {
   effectiveSiteVisibility,
   isPublicSite,
@@ -64,11 +65,10 @@ export default async function AdminSiteDetailPage({ params }: Props) {
   const canMutatePages = Boolean(email && canAdminMutateSite(email, siteSlug));
   // Create/delete change published files directly: owners only, like publishing a draft (#118).
   const canPublishPages = Boolean(email && canAdminPublishSite(email, siteSlug));
-  const siteFsBlocked = sitePageFilesystemMutationBlockedReason();
-  const createDeleteDisabledReason: string | null =
-    siteFsBlocked ??
-    (!canPublishPages ? "Only site owners can create or delete published pages." : null);
-  const mutateControlsDisabled = createDeleteDisabledReason !== null;
+  const structureDisabledReason: string | null = canPublishPages
+    ? contentChangesBlockedReason("sites", siteSlug)
+    : "Only site owners can create, open, hide or delete pages.";
+  const structureDisabled = structureDisabledReason !== null;
 
   return (
     <main>
@@ -157,14 +157,14 @@ export default async function AdminSiteDetailPage({ params }: Props) {
       <section className="mt-10">
         <h2 className="text-lg font-semibold text-zinc-900">Create page</h2>
         <p className="mt-1 text-xs text-zinc-500">
-          Creates <span className="font-medium text-zinc-700">Git-tracked</span> <code className="text-[11px]">pages/&lt;slug&gt;.mdx</code> under{" "}
-          <code className="text-[11px]">content/sites/{siteSlug}/</code> (local / self-hosted only).
+          Adds <code className="text-[11px]">pages/&lt;slug&gt;.mdx</code> under <code className="text-[11px]">content/sites/{siteSlug}/</code> and its
+          settings in <code className="text-[11px]">site.yaml</code>.
         </p>
         <div className="mt-3 max-w-md">
           <SitePageCreateForm
             siteSlug={siteSlug}
-            disabled={mutateControlsDisabled}
-            disabledReason={createDeleteDisabledReason}
+            disabled={structureDisabled}
+            disabledReason={structureDisabledReason}
           />
         </div>
       </section>
@@ -177,6 +177,7 @@ export default async function AdminSiteDetailPage({ params }: Props) {
             const href = publicSitePath(siteSlug, p);
             const view = sitePageView(site, p, team, now);
             const stateLabel = view ? sitePageOwnLabel(site, view, now) : null;
+            const hidden = site.pages?.[p]?.draft === true;
             return (
               <li
                 key={p}
@@ -200,14 +201,40 @@ export default async function AdminSiteDetailPage({ params }: Props) {
                       Edit draft
                     </Link>
                   ) : null}
-                  {p !== "index" ? (
-                    <SitePageDeleteButton
-                      siteSlug={siteSlug}
-                      pageSlug={p}
-                      pageLabel={displayTitle}
-                      disabled={mutateControlsDisabled}
-                      disabledReason={createDeleteDisabledReason}
-                    />
+                  {p !== "index" && canPublishPages ? (
+                    <>
+                      {/* A key per state: after the change, the button for the next one starts afresh. */}
+                      {hidden ? (
+                        <ConfirmActionButton
+                          key="open"
+                          action={hideSitePageAction.bind(null, siteSlug, p, false)}
+                          label="Open to visitors"
+                          busyLabel="Opening…"
+                          accessibleName={`Open page ${p} to visitors`}
+                          question={`Open page "${displayTitle}" (${p})? It will no longer be hidden: everyone who may read this site can open it, and it shows in the menu if it is listed there.`}
+                          disabled={structureDisabled}
+                        />
+                      ) : (
+                        <ConfirmActionButton
+                          key="hide"
+                          action={hideSitePageAction.bind(null, siteSlug, p, true)}
+                          label="Hide"
+                          busyLabel="Hiding…"
+                          accessibleName={`Hide page ${p}`}
+                          question={`Hide page "${displayTitle}" (${p})? Visitors will get "not found" at its address, and it leaves the menu. Its text stays, and you can open it again.`}
+                          disabled={structureDisabled}
+                        />
+                      )}
+                      <ConfirmActionButton
+                        action={deleteSitePageAction.bind(null, siteSlug, p)}
+                        label="Delete page"
+                        busyLabel="Deleting…"
+                        accessibleName={`Delete page ${p}`}
+                        question={`Delete page "${displayTitle}" (${p})? Its text, its menu entry and settings, and everyone's saved drafts of it are removed. Links to it will stop working. To take it off the site and keep the text, hide it instead.`}
+                        danger
+                        disabled={structureDisabled}
+                      />
+                    </>
                   ) : null}
                   <Link href={href} className="text-xs font-medium text-emerald-700 underline-offset-2 hover:underline">
                     {stateLabel ? "Open page" : "Open public page"}
@@ -220,13 +247,10 @@ export default async function AdminSiteDetailPage({ params }: Props) {
       </section>
 
       <p className="mt-10 rounded-lg border border-dashed border-zinc-200 bg-zinc-50/80 p-4 text-sm text-zinc-600">
-        Use <span className="font-medium text-zinc-800">Edit draft</span> for local MDX drafts under{" "}
-        <code className="rounded bg-zinc-100 px-1 text-xs">.data/drafts/</code> (dev / self-hosted — not durable on
-        typical serverless hosts). <span className="font-medium text-zinc-800">Create page</span> and{" "}
-        <span className="font-medium text-zinc-800">Delete page</span> edit published files under{" "}
-        <code className="rounded bg-zinc-100 px-1 text-xs">content/sites/</code> directly; they use the same Vercel
-        restriction as <span className="font-medium text-zinc-800">Publish locally</span>. Deleting a page does not
-        remove drafts. See <span className="font-medium text-zinc-800">docs/admin-authoring.md</span>.
+        <span className="font-medium text-zinc-800">Edit draft</span> changes a page&apos;s text: a draft is saved first and an owner
+        publishes it. Creating, opening, hiding and deleting a page change the published files right away, without a draft. A page
+        that a redirect, a section address or a course needs can&apos;t be hidden or deleted; the message says what to change first.
+        See <span className="font-medium text-zinc-800">docs/admin-authoring.md</span>.
       </p>
     </main>
   );
