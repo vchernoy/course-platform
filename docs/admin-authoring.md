@@ -71,7 +71,7 @@ A **reference copy** of an all-legacy admins file (same shape as an earlier `con
 - **How `site.yaml` changes:** only those entries ([#330](https://github.com/vchernoy/course-platform/issues/330), [`lib/yaml-edit.ts`](../lib/yaml-edit.ts)). Every other field, the order, the comments and the line endings (Unix or Windows) stay; spacing may be tidied. A comment beside or above a deleted entry goes with it, except one above the first entry of a list, which stays. The new text is checked before anything is written: read again, it must differ from the old one only in those entries, fields the platform doesn't know included. A file that can't be changed safely (for example, a menu that is a YAML alias, or that another field repeats through one) is left alone, and the admin asks to edit it by hand.
 - **When it refuses:** the admin says what to change first ([`lib/site-page-references.ts`](../lib/site-page-references.ts)).
   - **Delete and hide:** the home page; the `articleNavigation` library page; a page in `mountPages` or `mountTranslations`, or whose translation another site lists; the target of a redirect; a course's `salesPage`. Links written in page text are not checked.
-  - **Create:** a slug that already redirects elsewhere or is another page's or site's public address (`mountPages`, `mount`).
+  - **Create:** a slug that already redirects elsewhere or is another page's or site's public address (`mountPages`, `mount`), and `opengraph-image`, the address of link preview pictures.
 - **Who:** [`canAdminPublishSite`](../lib/admin-auth.ts) plus signed-in user: **`owner`** on an assignment that grants this site (#118). These change published files with no draft step, so they need the same right as publishing; editors and viewers can't. Server actions: [`lib/admin-site-page-actions.ts`](../lib/admin-site-page-actions.ts); what each one changes: [`lib/admin-site-page-crud.ts`](../lib/admin-site-page-crud.ts).
 - **Where it runs:** where [publishing](#git-backed-publish) does: [one commit](#structural-commit) to the content repository when the source has `publish:`; otherwise a direct write, off Vercel only ([`lib/drafts/content-changes.ts`](../lib/drafts/content-changes.ts)).
 - **The slug never changes.** A new one would break links and orphan drafts, so it stays a manual job (site pages have `redirects` for it). The title is the page's heading, edited as text, and its menu entry in `site.yaml`.
@@ -208,6 +208,9 @@ last and never by force, so a failure on the way leaves the repository as it was
 - **Every file must be exactly what this build serves**, and a new one must not exist. Otherwise nothing is written and the
   admin says to reload after the next deploy. So after one such change to a site, the next change to the same files waits for
   the deploy (about 15 minutes).
+- **`site.yaml` and the page's own file are both checked every time**, also when only one of them changes: hiding a page changes
+  only `site.yaml`, but its file must still be there. So of two such changes to the same page before a deploy, one always waits, and
+  hiding or deleting a page whose text was just published waits too.
 - **If the branch moved meanwhile**, the files are checked again on top of the new commit, once.
 - **The same change twice** (a double click, or a second try after an answer that got lost) makes one commit.
 - **Only that site's (or course's) own pages and settings** can be in it. The paths come from the server's slugs, never from

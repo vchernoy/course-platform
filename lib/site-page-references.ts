@@ -72,8 +72,8 @@ export function siteCreatePageBlocker(siteSlug: string, meta: SiteMeta, pageSlug
   if (meta.redirects && Object.hasOwn(meta.redirects, pageSlug)) {
     return no("its address redirects to another page (redirects in site.yaml). Remove that redirect first.");
   }
-  if (meta.mount && (pageSlug === "opengraph-image" || Object.values(meta.mountPages ?? {}).includes(pageSlug))) {
-    return no("another page already has this public address (mountPages in site.yaml), or it is reserved. Choose another slug.");
+  if (meta.mount && Object.values(meta.mountPages ?? {}).includes(pageSlug)) {
+    return no("another page already has this public address (mountPages in site.yaml). Choose another slug.");
   }
   const section = otherSites(siteSlug).find((s) => s.meta.mount === `${siteSlug}/${pageSlug}`);
   if (section) return no(`site "${section.slug}" is published at this address (mount in its site.yaml). Choose another slug.`);

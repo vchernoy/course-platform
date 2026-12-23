@@ -13,7 +13,10 @@
  */
 import type { GitPublishDeps, GitPublishTarget } from "@/lib/drafts/git-publish";
 
-/** `expected` null: the file must not exist yet. `content` null: delete it. */
+/**
+ * `expected` null: the file must not exist yet. `content` null: delete it. `content` equal to
+ * `expected`: only checked, and left out of the commit.
+ */
 export type RepoFileChange = { path: string; expected: string | null; content: string | null };
 
 const TIMEOUT_MS = 20_000;
@@ -94,7 +97,7 @@ export async function commitFilesToGitHub(
       "making the tree",
       await send("POST", "/git/trees", {
         base_tree: baseTree,
-        tree: changes.map((c) => ({ path: c.path, mode: "100644", type: "blob", ...(c.content === null ? { sha: null } : { content: c.content }) })),
+        tree: changes.filter((c) => !same(c.expected, c.content)).map((c) => ({ path: c.path, mode: "100644", type: "blob", ...(c.content === null ? { sha: null } : { content: c.content }) })),
       }),
       (j) => j.sha
     );

@@ -80,6 +80,7 @@ describe("validateNewSitePageSlug / validatePageTitle", () => {
   it("rejects index and invalid slugs", () => {
     assert.equal(validateNewSitePageSlug(""), "Page slug is required.");
     assert.equal(validateNewSitePageSlug("index"), 'The "index" page cannot be created here.');
+    assert.match(validateNewSitePageSlug("opengraph-image") ?? "", /reserved for link previews/);
     assert.match(validateNewSitePageSlug("Bad") ?? "", /lowercase/);
     assert.equal(validateNewSitePageSlug("ok-page"), null);
   });
@@ -547,6 +548,20 @@ describe("site.yaml edits change only what they must (#330)", () => {
     });
   });
 
+  it("hide and delete of a page planned from the same files: the second changes nothing", () => {
+    withContent((dir, put) => {
+      for (const order of [["hide", "delete"], ["delete", "hide"]]) {
+        seed(put, "title: T\nnavigation: []\n");
+        const plans = { hide: planHideSitePage(dir, "full", "fees", true), delete: planDeleteSitePage(dir, "full", "fees") };
+        const [first, second] = order.map((what) => onDisk(dir, "full", plans[what as keyof typeof plans]));
+        assert.deepEqual(first, { ok: true });
+        assert.match(second!.ok ? "" : second!.error, /changed meanwhile/);
+        assert.equal(fs.existsSync(page("fees")), order[0] === "hide");
+        assert.equal(Boolean(tryReadSiteMetaFromYaml(dir, "full")!.pages?.fees), order[0] === "hide");
+      }
+    });
+  });
+
   it("a delete that fails gives the page its settings back", (t) => {
     withContent((dir, put) => {
       seed(put);
@@ -596,6 +611,8 @@ describe("a page something else depends on is not deleted, nor its address reuse
         ["main", "old", /redirects to another page/],
         ["main", "ru", /site "ru" is published at this address/],
         ["ru", "course", /already has this public address/],
+        ["ru", "opengraph-image", /reserved/],
+        ["main", "opengraph-image", /reserved/],
       ] as const) {
         const r = createSitePageOnDisk(dir, site, { title: "New", slug, addToNavigation: true });
         assert.equal(r.ok, false, `${site}/${slug}`);

@@ -120,6 +120,20 @@ describe("create, hide, open and delete site pages: site owners only", () => {
     ]);
   });
 
+  it("arguments that aren't text are refused", async () => {
+    state.email = "platform-owner@example.com";
+    for (const bad of [["old"], ["index"], null, undefined, 7, { toString: "old" }]) {
+      const page = bad as unknown as string;
+      expect((await deleteSitePageAction("site-s", page)).ok).toBe(false);
+      expect((await hideSitePageAction("site-s", page, true)).ok).toBe(false);
+      expect((await createSitePageAction("site-s", { title: "New", slug: page, addToNavigation: false })).ok).toBe(false);
+    }
+    expect((await createSitePageAction("site-s", null as unknown as { title: string; slug: string; addToNavigation: boolean })).ok).toBe(false);
+    expect((await hideSitePageAction("site-s", "old", "yes" as unknown as boolean)).ok).toBe(false);
+    expect(state.calls).toEqual([]);
+    expect(state.drafts).toEqual([]);
+  });
+
   it("says when the change shows, and removes drafts only of a page that was deleted", async () => {
     state.email = "site-owner@example.com";
     expect(await create()).toEqual({ ok: true, message: expect.stringMatching(/hidden: only the site's team can see it until you open it\.$/) });

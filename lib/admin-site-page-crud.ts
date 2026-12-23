@@ -3,7 +3,7 @@ import path from "path";
 import { isDeepStrictEqual } from "node:util";
 import yaml, { isMap, isScalar, type Document } from "yaml";
 import { assertNoCrossSourceLink } from "@/lib/content-roots";
-import type { ContentChange, ContentPlan } from "@/lib/drafts/content-changes";
+import type { ContentPlan } from "@/lib/drafts/content-changes";
 import { siteHomePage } from "@/lib/site-mount";
 import { validateSiteContent, type SiteMeta } from "@/lib/sites";
 import { siteCreatePageBlocker, siteDeletePageBlocker } from "@/lib/site-page-references";
@@ -140,6 +140,7 @@ export function validateNewSitePageSlug(slug: string): string | null {
   const t = slug.trim();
   if (!t) return "Page slug is required.";
   if (t === "index") return 'The "index" page cannot be created here.';
+  if (t === "opengraph-image") return 'The address "opengraph-image" is reserved for link previews. Choose another slug.';
   if (t.length > SLUG_MAX_LENGTH) return "Page slug is too long.";
   if (!isSafeSlug(t)) {
     return "Page slug must be lowercase letters, digits, and hyphen-separated segments.";
@@ -208,7 +209,12 @@ export function planCreateSitePage(projectRoot: string, siteSlug: string, input:
   }
 }
 
-/** An existing page of the site and its file, or why there is none. */
+/**
+ * An existing page of the site: its site.yaml and its own file's text, or why there is none. Every
+ * plan for it lists both files, also one that stays the same (`before` equal to `after`): both must
+ * still be what this server has. Otherwise hiding a page and deleting it, before a deploy shows the
+ * first of the two here, could each succeed and leave a site.yaml that names a missing file.
+ */
 function existingPage(projectRoot: string, siteSlug: string, pageSlug: string) {
   if (!isSafeSlug(siteSlug)) return { error: "Invalid site slug." };
   if (pageSlug !== "index" && !isSafeSlug(pageSlug)) return { error: "Invalid page slug." };
@@ -218,7 +224,7 @@ function existingPage(projectRoot: string, siteSlug: string, pageSlug: string) {
   const site = readSiteYaml(projectRoot, siteSlug);
   if (!site) return { error: "Site not found." };
   if (!fs.existsSync(pagePath)) return { error: "Page not found." };
-  return { site, pagePath };
+  return { site, page: { path: `pages/${pageSlug}.mdx`, before: fs.readFileSync(/*turbopackIgnore: true*/ pagePath, "utf8") } };
 }
 
 /** The page's file and everything in site.yaml that names it go together. */
@@ -227,15 +233,18 @@ export function planDeleteSitePage(projectRoot: string, siteSlug: string, pageSl
   try {
     const found = existingPage(projectRoot, siteSlug, pageSlug);
     if (found.error !== undefined) return { ok: false, error: found.error };
-    const { site, pagePath } = found;
+    const { site, page } = found;
     const blocked = siteDeletePageBlocker(siteSlug, site.meta, pageSlug);
     if (blocked) return { ok: false, error: blocked };
-    const changes: ContentChange[] = [{ path: `pages/${pageSlug}.mdx`, before: fs.readFileSync(/*turbopackIgnore: true*/ pagePath, "utf8"), after: null }];
-    if (!isDeepStrictEqual(withoutPage(site.meta, pageSlug), site.meta)) {
-      const nextYaml = editedSiteYaml(site.text, (doc) => removePageFromYaml(doc, pageSlug), (meta) => withoutPage(meta, pageSlug));
-      changes.push({ path: "site.yaml", before: site.text, after: nextYaml });
-    }
-    return { ok: true, changes };
+    const named = !isDeepStrictEqual(withoutPage(site.meta, pageSlug), site.meta);
+    const nextYaml = named ? editedSiteYaml(site.text, (doc) => removePageFromYaml(doc, pageSlug), (meta) => withoutPage(meta, pageSlug)) : site.text;
+    return {
+      ok: true,
+      changes: [
+        { ...page, after: null },
+        { path: "site.yaml", before: site.text, after: nextYaml },
+      ],
+    };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
@@ -249,7 +258,7 @@ export function planHideSitePage(projectRoot: string, siteSlug: string, pageSlug
   try {
     const found = existingPage(projectRoot, siteSlug, pageSlug);
     if (found.error !== undefined) return { ok: false, error: found.error };
-    const { site } = found;
+    const { site, page } = found;
     if (Boolean(site.meta.pages?.[pageSlug]?.draft) === hidden) {
       return { ok: false, error: hidden ? "This page is already hidden." : "This page is not hidden." };
     }
@@ -259,7 +268,13 @@ export function planHideSitePage(projectRoot: string, siteSlug: string, pageSlug
       if (blocked) return { ok: false, error: blocked };
     }
     const nextYaml = editedSiteYaml(site.text, (doc) => setPageDraft(doc, pageSlug, hidden), (meta) => withPageDraft(meta, pageSlug, hidden));
-    return { ok: true, changes: [{ path: "site.yaml", before: site.text, after: nextYaml }] };
+    return {
+      ok: true,
+      changes: [
+        { ...page, after: page.before },
+        { path: "site.yaml", before: site.text, after: nextYaml },
+      ],
+    };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
