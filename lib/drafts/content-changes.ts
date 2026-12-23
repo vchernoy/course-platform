@@ -53,7 +53,7 @@ function restore(undo: () => void): void {
 export function writeContentChanges(dir: string, changes: readonly ContentChange[]): { ok: true } | { ok: false; error: string } {
   // New files first, then the YAML that names them; the YAML that drops a file before the file goes.
   const rank = (c: ContentChange) => (c.before === null ? 0 : c.after === null ? 2 : 1);
-  const steps = [...changes].sort((a, b) => rank(a) - rank(b)).map((c) => ({ ...c, file: path.join(dir, c.path) }));
+  const steps = [...changes].sort((a, b) => rank(a) - rank(b)).map((c) => ({ ...c, file: path.join(/*turbopackIgnore: true*/ dir, c.path) }));
   const done: (() => void)[] = [];
   try {
     if (steps.some((s) => readOrNull(s.file) !== s.before)) return { ok: false, error: CONTENT_CHANGED_ON_DISK_MSG };
@@ -96,7 +96,7 @@ export async function applyContentChanges(
   if (blocked) return { ok: false, error: blocked };
   const item = findCollectionItem(collection, slug)!;
   for (const c of changes) {
-    const file = path.join(item.dir, c.path);
+    const file = path.join(/*turbopackIgnore: true*/ item.dir, c.path);
     if (!allowedPath(collection, c.path)) return { ok: false, error: "Refusing to change a file outside this course's or site's pages." };
     // A link could lead to another source, and a commit would replace the link with a file.
     assertNoCrossSourceLink(file);
