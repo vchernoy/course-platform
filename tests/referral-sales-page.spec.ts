@@ -13,6 +13,12 @@ const state = vi.hoisted(() => ({
   clicks: [] as { offering: string; referrer: string; visitor: string | null; source: string }[],
   metadataWrites: [] as { userId: string; meta: Record<string, unknown> }[],
   pending: [] as Promise<unknown>[],
+  /** Customer config files by name (referrals.yaml, students.yaml). */
+  config: {} as Record<string, string>,
+  /** The referrer's Clerk account; an Error is thrown by the lookup. */
+  referrer: null as null | Record<string, unknown> | Error,
+  lookups: 0,
+  throttle: null as null | Record<string, unknown>,
 }));
 
 vi.mock("@/lib/offerings", async (importOriginal) => {
@@ -32,6 +38,8 @@ vi.mock("@/lib/content-roots", async (importOriginal) => {
     ...real,
     customerOfOffering: (slug: string) => state.offeringCustomer[slug] ?? null,
     customerOfSite: (slug: string) => state.siteCustomer[slug] ?? null,
+    customerConfigFiles: (_customer: string, name: string) => (name in state.config ? [name] : []),
+    readContentFile: (file: string) => state.config[file] ?? real.readContentFile(file),
   };
 });
 vi.mock("@/lib/sites", async (importOriginal) => {
@@ -52,7 +60,14 @@ vi.mock("next/headers", () => ({
 vi.mock("next/server", () => ({ after: (fn: () => unknown) => void state.pending.push(Promise.resolve().then(fn)) }));
 vi.mock("@clerk/nextjs/server", () => {
   const users = {
-    getUser: async (id: string) => ({ id, privateMetadata: state.user?.id === id ? state.user.privateMetadata : {} }),
+    getUser: async (id: string) => {
+      if (id === "user_REFERRER0001") {
+        state.lookups++;
+        if (state.referrer instanceof Error) throw state.referrer;
+        return { id, privateMetadata: {}, ...state.referrer };
+      }
+      return { id, privateMetadata: state.user?.id === id ? state.user.privateMetadata : {} };
+    },
     updateUserMetadata: async (userId: string, { privateMetadata }: { privateMetadata: Record<string, unknown> }) => {
       state.metadataWrites.push({ userId, meta: privateMetadata });
       if (state.user?.id === userId) {
@@ -63,6 +78,10 @@ vi.mock("@clerk/nextjs/server", () => {
   };
   return { currentUser: async () => state.user, clerkClient: async () => ({ users }) };
 });
+vi.mock("@/lib/question-throttle", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/question-throttle")>()),
+  throttleStore: () => state.throttle,
+}));
 vi.mock("@/lib/referral-stats", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/referral-stats")>();
   return {
@@ -77,7 +96,8 @@ vi.mock("@/lib/referral-stats", async (importOriginal) => {
 
 import { offeringForSalesPage, referralLinkHref } from "@/lib/referral-sales-page";
 import { trackReferralVisit, trackSalesPageReferralVisit } from "@/lib/referral-visit";
-import { referralsWithCookie } from "@/lib/referral-profile";
+import { clearShareCache, referralsWithCookie } from "@/lib/referral-profile";
+import { CLICK_IP_DAILY_LIMIT } from "@/lib/referral-click-throttle";
 import { referralCode, referralSecret } from "@/lib/referrals";
 import { parseRefCookie, salesPageKey, serializeRefCookie, signedTouch, withClick } from "@/lib/referral-attribution";
 
@@ -129,6 +149,11 @@ beforeEach(() => {
   state.clicks = [];
   state.metadataWrites = [];
   state.pending = [];
+  state.config = { "referrals.yaml": "promoters: [referrer@example.com]\n" };
+  state.referrer = { primaryEmailAddress: { emailAddress: "referrer@example.com", verification: { status: "verified" } } };
+  state.lookups = 0;
+  state.throttle = null;
+  clearShareCache();
 });
 
 const SHOP = salesPageKey("shop", "buy", "spring");
@@ -203,11 +228,104 @@ describe("a click on the sales page", () => {
   });
 });
 
+describe("which clicks are counted", () => {
+  const visit = async () => {
+    await trackReferralVisit("spring", code);
+    await settle();
+  };
+  const signedIn = () => {
+    state.user = { id: VISITOR, createdAt: 0, privateMetadata: {} };
+    return () => Object.keys((state.user!.privateMetadata.referrals ?? {}) as object);
+  };
+  /** Counters in memory, like Redis INCR / DECR / EXPIRE. */
+  const counters = () => {
+    const counts = new Map<string, number>();
+    const add = (by: number) => async (k: string) => {
+      counts.set(k, (counts.get(k) ?? 0) + by);
+      return counts.get(k)!;
+    };
+    return { counts, incr: add(1), decr: add(-1), expire: async () => 1 };
+  };
+
+  it("only while the referrer may share the course; the click is kept for attribution either way", async () => {
+    const kept = signedIn();
+    state.config["referrals.yaml"] = "disabled: [referrer@example.com]\npromoters: [referrer@example.com]\n";
+    await visit();
+    expect(state.clicks).toEqual([]);
+    expect(kept()).toEqual(["spring"]);
+    // An address they haven't verified doesn't give share rights.
+    clearShareCache();
+    state.config["referrals.yaml"] = "promoters: [referrer@example.com]\n";
+    state.referrer = { primaryEmailAddress: { emailAddress: "referrer@example.com", verification: { status: "unverified" } } };
+    await visit();
+    expect(state.clicks).toEqual([]);
+  });
+
+  it("a burst of clicks looks the referrer up once", async () => {
+    for (let i = 0; i < 5; i++) await visit();
+    expect(state.clicks).toHaveLength(5);
+    expect(state.lookups).toBe(1);
+  });
+
+  it("when the referrer can't be looked up, nothing is counted or remembered and the visit goes on", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const kept = signedIn();
+    const account = state.referrer;
+    state.referrer = new Error("Clerk unavailable");
+    await visit();
+    expect(state.clicks).toEqual([]);
+    expect(kept()).toEqual(["spring"]);
+    state.referrer = account;
+    await visit();
+    expect(state.clicks).toHaveLength(1);
+    // A deleted account: an answer, not a failure.
+    clearShareCache();
+    log.mockClear();
+    state.referrer = Object.assign(new Error("not found"), { status: 404 });
+    await visit();
+    expect(state.clicks).toHaveLength(1);
+    expect(log).not.toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  it("up to the daily limit of one address; past it the click is still kept for attribution", async () => {
+    state.throttle = counters();
+    state.headers["x-forwarded-for"] = "198.51.100.7";
+    for (let i = 0; i < CLICK_IP_DAILY_LIMIT + 3; i++) await visit();
+    expect(state.clicks).toHaveLength(CLICK_IP_DAILY_LIMIT);
+    const kept = signedIn();
+    await visit();
+    expect(state.clicks).toHaveLength(CLICK_IP_DAILY_LIMIT);
+    expect(kept()).toEqual(["spring"]);
+    state.headers["x-forwarded-for"] = "198.51.100.8";
+    await visit();
+    expect(state.clicks).toHaveLength(CLICK_IP_DAILY_LIMIT + 1);
+  });
+
+  it("not when the limits can't be read, and the visit goes on", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const kept = signedIn();
+    state.throttle = { ...counters(), incr: async () => Promise.reject(new Error("redis down")) };
+    await visit();
+    expect(state.clicks).toEqual([]);
+    expect(state.lookups).toBe(0);
+    expect(kept()).toEqual(["spring"]);
+    log.mockRestore();
+  });
+});
+
 describe("clicks read at checkout and on the course page", () => {
   const buyer = () => ({ id: VISITOR, createdAt: 0, privateMetadata: {} });
   it("a sales page click counts for its course", async () => {
     const got = await referralsWithCookie(buyer(), await clickCookie(SHOP, 1000));
     expect(got).toEqual({ spring: { first: { referrer: REFERRER, at: 1000 }, last: { referrer: REFERRER, at: 1000 } } });
+  });
+  it("a /p click counts only for an offering that exists and has a landing page", async () => {
+    state.offerings.hidden = course({ visibility: "private" });
+    state.offerings.paused = course({ draft: true });
+    let cookie = await clickCookie("plain", 1000);
+    for (const slug of ["nosuch", "hidden", "paused"]) cookie = await clickCookie(slug, 1000, cookie);
+    expect(Object.keys(await referralsWithCookie(buyer(), cookie)).sort()).toEqual(["paused", "plain"]);
   });
   it("a click on any other site page, or for a course that page isn't the sales page of, is ignored", async () => {
     let cookie = await clickCookie(salesPageKey("blog", "index", "spring"), 1000);
