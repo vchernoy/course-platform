@@ -57,6 +57,8 @@ admin as commits to it, with that separate write token ([admin-authoring.md](./a
 
 Optional per customer: `bunnyLibraries: ["123456"]`, the Bunny Stream libraries whose lesson recordings this customer may sign ([Bunny Stream](./video-bunny.md)).
 
+Optional per customer: `telegramChats: ["-1001234567890"]`, the Telegram groups this customer owns. A listed group is paused while an offering of another customer names it; a group nobody lists works as before ([Telegram](./telegram.md#which-customer-a-group-belongs-to-116)).
+
 `tokenEnv` is the **name** of an environment variable, never the token itself. The file is validated, and a value that looks like a token is rejected.
 
 Without `config/sources.yaml`, this repository is the only source (customer `default`).

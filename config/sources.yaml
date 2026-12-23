@@ -16,6 +16,9 @@ customers:
     title: Investing classes
     # Bunny Stream libraries this customer owns (lesson videos are signed only for these):
     bunnyLibraries: ["824856"]
+    # Telegram groups this customer owns (docs/telegram.md). An offering of another customer that names
+    # one of them pauses the group; a group nobody lists works as before:
+    # telegramChats: ["-1001234567890"]
     sources:
       # This repository: sample offerings and sites, plus config/students.yaml and config/admins.yaml.
       - self: true

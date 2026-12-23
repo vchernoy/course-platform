@@ -45,20 +45,25 @@ The admin page `/admin/offerings/<slug>/telegram` shows the setup status, who is
 - One Telegram account per student. Linking another account replaces the old one, and the old one is removed from the groups.
 - What is stored: the Telegram id, the username and the groups joined, in the student's state ([user-state.md](user-state.md): Upstash Redis keyed by their email, or private Clerk metadata without Redis). The daily backup copies the link to the users repository of a customer only for people in one of that customer's groups.
 
-## Duplicate group IDs
+## Which customer a group belongs to (#116)
 
-Only one offering may reference a group. While a duplicate exists, the bot pauses
-invitations, approvals and removals for that group. The admin page shows a pause
-instead of looking up the group or showing its roster. The platform owner should
-verify the intended offering with the group administrator and correct the conflicting
-configuration before relying on automatic removals again.
+One bot serves every customer of the platform. List each customer's groups in
+[`config/sources.yaml`](../config/sources.yaml) of this repository, next to `bunnyLibraries`:
 
-### Proposed ownership check (#116)
+```yaml
+customers:
+  - id: acme-academy
+    telegramChats: ["-1001234567890"]   # quote the ids
+```
 
-A unique reference alone does not prove ownership. Before onboarding additional
-customers to one bot, assign chat IDs to customers in platform-managed configuration.
-Validate assignments across customers and reject unassigned groups before any chat
-lookup, membership action or cleanup. Roll out first with an inventory and validation
-report so the owner can verify existing mappings. A conflict must keep the group
-paused and must never reveal another customer's identity. This assignment scheme
-is a design proposal. Existing deployments still rely on reviewed configuration.
+- An id must look like a Telegram group id (`-100…`). Two customers can't list the same one: the file is then rejected.
+- A listed group works only for offerings of that customer. If an offering of another customer names it, the group is **paused** (below).
+- A group nobody lists **works as before**. The admin page shows "not assigned yet", and the log has one line about it. So groups can be added to the list one by one.
+
+To assign a group, take its id from the course's `offering.yaml` (or the admin page), check with the group's administrator that it is theirs, and add it to the customer's list. It takes effect with the next deploy.
+
+## Paused groups
+
+Only one offering may name a group, and only an offering of the customer the group is assigned to. While that isn't so, the bot pauses the group: no invitations, no approvals, and the daily job removes nobody from it. The records of who joined stay, so everything goes on where it was once the conflict is fixed.
+
+The admin page then says that the group is paused, without looking up the group, showing who is in it or naming the other offering or customer. The platform's log names them. The platform owner checks with the group's administrator which offering is the right one, and corrects the `chatId` in the other `offering.yaml`, or the `telegramChats` lists.
