@@ -1,6 +1,7 @@
 "use client";
 
 import { InsertStarter } from "@/components/admin/InsertStarter";
+import { LiveActivePreview } from "@/components/admin/LiveActivePreview";
 import { PublishDialog } from "@/components/admin/PublishDialog";
 import { ActiveDocumentClient } from "@/components/mdx/ActiveDocumentClient";
 
@@ -317,6 +318,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
           className="mt-3 min-h-[220px] w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 font-mono text-xs leading-relaxed text-zinc-900 focus:border-zinc-500 focus:outline-none focus:ring-2 focus:ring-zinc-400/30"
           aria-label="MDX source editor"
         />
+        <LiveActivePreview editorRef={editorRef} source={mdx} />
         <p className="mt-2 text-xs text-zinc-500">{helpText}</p>
       </section>
 
