@@ -4,7 +4,7 @@ import { expect, test, type Frame, type Page } from "@playwright/test";
 // and a stubbed renewal action (tests/browser/video-link-stubs.ts). Link lifetime: 1 h, so the
 // player renews 10 min before expiry when paused and swaps 60 s before expiry while playing.
 
-type Fake = { token: string; t: string | null; time: number; paused: boolean; calls: string[]; play(): void; pause(): void; advance(s: number): void };
+type Fake = { token: string; t: string | null; time: number; paused: boolean; calls: string[]; play(): void; pause(): void; advance(s: number): void; answer(): void };
 const START = new Date("2027-05-01T10:00:00Z");
 
 async function player(page: Page): Promise<Frame> {
@@ -171,7 +171,30 @@ test("router cache: a silent player is renewed once, not again while the new one
   });
   await page.clock.runFor(11_000);
   await expect.poll(() => tokenNow(page)).toBe("t2");
+  const note = page.locator("[data-video-not-ready]");
+  await expect(note).toHaveCount(0);
+  const frame = await loadedPlayer(page);
+  await frame.evaluate(() => { document.title = "same document"; });
+  // No word with a fresh link either: blocked, still being encoded, or a player that just doesn't say.
+  await expect.poll(async () => {
+    await page.clock.runFor(5_000);
+    return note.count();
+  }).toBe(1);
+  await expect(note).toHaveText("If the video doesn't start, reload the page or check that nothing blocks it. A recording added today may still be being prepared.");
   await page.clock.runFor(5 * 60_000);
+  expect(await renewCalls(page)).toHaveLength(1);
+  expect(await tokenNow(page)).toBe("t2");
+  // The video may be playing all the same: the player is neither covered nor reloaded.
+  const iframe = page.locator("[data-testid=player] iframe");
+  await expect(iframe).toBeVisible();
+  const [box, noteBox] = [(await iframe.boundingBox())!, (await note.boundingBox())!];
+  expect(noteBox.y).toBeGreaterThanOrEqual(box.y + box.height - 1);
+  // The player answers after all: the note goes at once, and the player still isn't reloaded.
+  await frame.evaluate(() => (window as unknown as { fake: Fake }).fake.answer());
+  await expect(note).toHaveCount(0);
+  expect(await (await player(page)).title()).toBe("same document");
+  await page.clock.runFor(60_000);
+  await expect(note).toHaveCount(0);
   expect(await renewCalls(page)).toHaveLength(1);
   expect(errors).toEqual([]);
 });

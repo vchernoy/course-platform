@@ -23,6 +23,10 @@ householdSeats: 1   # people one payment may add (default 1); 0 turns this off
 
    A refund of the payment removes everyone in that household. Changes go live with the next deploy, about 15 minutes.
 
+## Referral rewards
+
+A referral inside one household earns no reward ([Discounts → Rewards](./discounts.md#within-one-household)). When a pending request would end a reward that isn't paid yet, the request says so before you decide: "A referred B; approving ends a $20 reward". For a course whose payments you can't see, it says only that there is one. A reward already paid stays paid. The note goes by the emails people paid with, so it can miss a reward of someone who never paid through the site; the check before paying doesn't.
+
 ## Students who didn't pay through the site
 
 You can add a household member to **any** student: someone given access by hand (Student access), with a credit, or in `students.yaml`. On the enrollments page, under **Household members**, use **Add a household member to any student**: the student's email, who the person is, and their email. If that student paid, the member goes to their payment instead.

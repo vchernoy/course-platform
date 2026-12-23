@@ -15,15 +15,15 @@ import { loadReferralSettings } from "@/lib/referral-profile";
 import { rewardsFor, rulesFor, type ReferralSettings } from "@/lib/referral-settings";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { loadReferralRewards } from "@/lib/referral-payouts";
-import { cashbackCandidates } from "@/lib/referral-rewards";
-import { ReferralRewardsSection, rewardNoticeText } from "@/components/admin/ReferralRewards";
+import { cashbackCandidates, rewardByHand } from "@/lib/referral-rewards";
+import { ReferralRewardsSection, rewardNoticeText, rewardToConfirm } from "@/components/admin/ReferralRewards";
 import { NO_STATS, readStats, referrersWithClicks, statsStore, topSources, type LinkStats } from "@/lib/referral-stats";
 import { normalizeEmail } from "@/lib/students";
 import { isSafeSlug } from "@/lib/slug";
 
 type Props = {
   params: Promise<{ offeringSlug: string }>;
-  searchParams: Promise<{ paid?: string; why?: string; n?: string; left?: string; failed?: string; nolock?: string }>;
+  searchParams: Promise<{ paid?: string; why?: string; n?: string; left?: string; failed?: string; nolock?: string; household?: string; unchecked?: string; for?: string }>;
 };
 
 export const metadata: Metadata = { title: "Referrals · Admin", robots: { index: false, follow: false } };
@@ -64,7 +64,10 @@ export default async function AdminReferralsPage({ params, searchParams }: Props
   const records = loadAllEnrollmentRecords(customer);
   const paidRows = new Map<string, ReferralRow>();
   for (const r of referralReport(records, undefined, holdDays)) if (r.offering === offeringSlug) paidRows.set(r.referrer, r);
-  const rewards = settings ? loadReferralRewards(customer, undefined, settings).filter((r) => r.offering === offeringSlug) : [];
+  const allRewards = settings ? loadReferralRewards(customer, undefined, settings) : [];
+  const rewards = allRewards.filter((r) => r.offering === offeringSlug);
+  // What the referrer owes back spans the customer's courses, so this reads all the rewards.
+  const byHand = new Map(rewards.map((r) => [r.referredSession, rewardByHand(allRewards, r)?.amountMinor ?? 0] as const).filter(([, minor]) => minor > 0));
   // Due rewards whose referrer has no recent platform payment (alumni of another platform,
   // promoters): cashback can't go anywhere, so a credit for a later class is offered first.
   const noCashback = new Set(
@@ -193,6 +196,8 @@ export default async function AdminReferralsPage({ params, searchParams }: Props
         notice={sp.paid ? rewardNoticeText(sp) : null}
         currency={offering.enrollment?.currency ?? "usd"}
         noCashback={noCashback}
+        byHand={byHand}
+        toConfirm={rewardToConfirm(sp)}
       />
       <p className="mt-3 max-w-3xl text-xs text-zinc-500">
         To stop a link from counting, add the person&apos;s email under <code>disabled:</code> in config/referrals.yaml. Clicks from link

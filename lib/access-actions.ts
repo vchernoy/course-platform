@@ -85,7 +85,7 @@ export async function changeAccessAction(formData: FormData): Promise<void> {
     }
     if (c.action !== "end") continue;
     try {
-      await cancelZoomForRefund(customer, loadOffering(slug), c.email);
+      await cancelZoomForRefund(customer, slug, loadOffering(slug), c.email);
     } catch (e) {
       console.error(`[access] ${slug}: zoom: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -102,7 +102,7 @@ export async function changeAccessAction(formData: FormData): Promise<void> {
     );
     for (const email of flips.ended) {
       await recordZoomClosure(email, slug, true).catch((e) => console.error(`[access] ${slug}: household zoom state: ${e instanceof Error ? e.message : String(e)}`));
-      await cancelZoomForRefund(customer, loadOffering(slug), email).catch((e) => console.error(`[access] ${slug}: household zoom: ${e instanceof Error ? e.message : String(e)}`));
+      await cancelZoomForRefund(customer, slug, loadOffering(slug), email).catch((e) => console.error(`[access] ${slug}: household zoom: ${e instanceof Error ? e.message : String(e)}`));
     }
     for (const email of flips.reopened) {
       await recordZoomClosure(email, slug, false).catch((e) => console.error(`[access] ${slug}: household zoom state: ${e instanceof Error ? e.message : String(e)}`));

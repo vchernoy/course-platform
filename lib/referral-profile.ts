@@ -5,9 +5,10 @@
 import yaml from "yaml";
 import { clerkClient } from "@clerk/nextjs/server";
 import { customerConfigFiles, customerOfOffering, readContentFile } from "@/lib/content-roots";
-import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
+import { loadAllEnrollmentRecords, loadHouseholdEvents } from "@/lib/enrollment-records";
 import { loadManualStudentsForCustomer, normalizeEmail } from "@/lib/students";
 import { referralCredit, verifyReferralCode } from "@/lib/referrals";
+import { paymentEmails, referralHouseholds, sameHousehold } from "@/lib/referral-household";
 import { accountEmails, verifiedAccountEmail } from "@/lib/verified-email";
 import { patchState, readState, stateBackend, type ClerkLike } from "@/lib/user-state";
 import {
@@ -233,9 +234,27 @@ export function referralDiscountRule(settings: ReferralSettings, offering: strin
 }
 
 /**
+ * Whether these two people are in one household of this customer (lib/referral-household.ts). False
+ * when the household files can't be read: the purchase is credited as usual, and the same check runs
+ * again before any reward is paid (lib/referral-payouts.ts).
+ */
+function inOneHousehold(customer: string, a: { userId: string; emails: readonly string[] }, b: { userId: string; emails: readonly string[] }): boolean {
+  try {
+    const events = loadHouseholdEvents(customer);
+    if (!events.length) return false;
+    const records = loadAllEnrollmentRecords(customer);
+    const emailsOf = (p: typeof a) => [...p.emails, ...paymentEmails(records, p.userId)];
+    return sameHousehold(emailsOf(a), emailsOf(b), referralHouseholds(events, records));
+  } catch (e) {
+    console.error(`[referrals] household check skipped at checkout: ${e instanceof Error ? e.message : String(e)}`);
+    return false;
+  }
+}
+
+/**
  * The referrer credited for this purchase, or null: no counting click in the window, the
- * referrer's link doesn't count (disabled, may not share), the buyer referred themselves, or the
- * buyer isn't new (see config/referrals.yaml). Never throws.
+ * referrer's link doesn't count (disabled, may not share), the buyer referred themselves, the
+ * buyer isn't new (see config/referrals.yaml), or both are in one household. Never throws.
  */
 export async function referrerForPurchase(
   customer: string,
@@ -254,12 +273,13 @@ export async function referrerForPurchase(
     const referrerEmail = verifiedAccountEmail(referrer) ?? null;
     if (!mayShare(customer, offering, { email: referrerEmail, userId: touch.referrer }, settings)) return null;
     const { hadThisCourse } = personCourses(customer, offering, { email: buyer.email, userId: buyer.userId });
-    return referralCredit({
+    // Every address of the referrer's, not only the primary: a second address (or a primary
+    // switched before the purchase) is still theirs.
+    const referrerEmails = accountEmails(referrer, { withPrimary: true });
+    const credited = referralCredit({
       referrerUserId: touch.referrer,
       referrerEmail,
-      // Every address of the referrer's, not only the primary: a second address (or a primary
-      // switched before the purchase) is still theirs.
-      referrerEmails: accountEmails(referrer, { withPrimary: true }),
+      referrerEmails,
       buyerUserId: buyer.userId,
       buyerEmail: buyer.email,
       buyerEmails: buyer.otherEmails,
@@ -269,6 +289,14 @@ export async function referrerForPurchase(
         touch.at
       ),
     });
+    if (!credited) return null;
+    // Within one household: no reward for the referrer, and no referral discount for the buyer.
+    const household = inOneHousehold(
+      customer,
+      { userId: credited, emails: accountEmails(referrer) },
+      { userId: buyer.userId, emails: [buyer.email, ...(buyer.otherEmails ?? [])] }
+    );
+    return household ? null : credited;
   } catch {
     return null; // deleted referrer, bad settings file, Clerk unreachable: no credit
   }

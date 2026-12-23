@@ -461,7 +461,7 @@ export async function sweepClerkUsers(store: UserStateRedis, users: readonly Cle
 const lastAlert = new Map<string, number>();
 
 /** Alerts the owner about a Redis problem, at most once an hour per kind on this server. Never throws. */
-export function alertUserState(kind: "read" | "write" | "payment" | "backup", error: unknown, nowMs: number = Date.now()): void {
+export function alertUserState(kind: "read" | "write" | "payment" | "zoom mark" | "backup", error: unknown, nowMs: number = Date.now()): void {
   const message = error instanceof Error ? error.message : String(error);
   console.error(`[user-state] ${kind} failed: ${message}`);
   const last = lastAlert.get(kind);
@@ -473,6 +473,9 @@ export function alertUserState(kind: "read" | "write" | "payment" | "backup", er
     // Which of these it was isn't known here, so it says both (lib/zoom-join.ts zoomAfterPaid).
     payment:
       "A payment or refund could not be recorded in the live Zoom state. For a refund, or a payment for a course with Zoom registration, Stripe retries the webhook. Any other payment and a credit enrollment are not retried: access to the course doesn't depend on this record.",
+    // Saving it (a refund, closed access) or clearing it (the lesson page) failed: lib/zoom-join.ts.
+    "zoom mark":
+      "The note of which Zoom registrations the platform cancelled could not be saved or cleared. No student saw an error, and a cancellation in Zoom still goes ahead. If one of these students gets access back, you may have to approve them in Zoom once.",
     backup: "The daily backup of student state to the users repositories did not complete.",
   }[kind];
   void sendAlert({ title: `Student state (Redis): ${kind} failed`, details: { "What happened": what, Error: message.slice(0, 300) } }).catch(() => undefined);
@@ -519,7 +522,7 @@ export async function patchState(
   owner: Owner,
   field: StateField,
   makePatch: (stored: unknown) => unknown,
-  opts: { alert?: "write" | "payment" | false } & StateDeps = {}
+  opts: { alert?: "write" | "payment" | "zoom mark" | false } & StateDeps = {}
 ): Promise<{ before: unknown; after: unknown }> {
   const store = opts.store === undefined ? userStateStore() : opts.store;
   const person = asPerson(owner);
