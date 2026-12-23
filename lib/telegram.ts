@@ -5,8 +5,9 @@ import { createHmac, timingSafeEqual } from "crypto";
  *
  *   TELEGRAM_BOT_TOKEN       from @BotFather (Vercel only; never in chat or a repo)
  *   TELEGRAM_BOT_USERNAME    the bot's @name without "@", for t.me links
- *   TELEGRAM_WEBHOOK_SECRET  random string; Telegram sends it back on every update, and it also keys
- *                            the sign-in links (domain-separated)
+ *   TELEGRAM_WEBHOOK_SECRET  random string; Telegram sends it back on every update
+ *   TELEGRAM_LINK_SECRET     optional random string that keys the sign-in links (telegramLinkSecret);
+ *                            without it, the webhook secret does (domain-separated)
  *   TELEGRAM_OWNER_CHAT_ID   optional: the owner's chat with the bot, for "joined / removed" notes
  *
  * Telegram never shows a user's email, so the check goes through the site: a signed-in student opens
@@ -38,6 +39,16 @@ export function webhookSecretMatches(config: TelegramConfig, header: string | nu
 }
 
 // ---- sign-in link (start parameter): at most 64 characters of [A-Za-z0-9_-] ----
+
+/**
+ * The key start links are signed and read with: TELEGRAM_LINK_SECRET, or else the webhook secret as
+ * is, so links are the same as before until the dedicated one is set. "own:" can't be part of a
+ * webhook secret (see telegramConfig), so the two never give the same key.
+ */
+export function telegramLinkSecret(config: Pick<TelegramConfig, "webhookSecret">, env: Env = process.env): string {
+  const own = env.TELEGRAM_LINK_SECRET?.trim();
+  return own ? `own:${own}` : config.webhookSecret;
+}
 
 const CLERK_ID = /^user_([A-Za-z0-9]{10,32})$/;
 const LINK_TTL_SECONDS = 30 * 60;

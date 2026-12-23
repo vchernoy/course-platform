@@ -12,7 +12,7 @@ import { isSafeSlug } from "@/lib/slug";
 import { loadStudentsForCustomer, normalizeEmail, studentAllowsOffering, todayUtc } from "@/lib/students";
 import { TelegramApi, telegramConfig } from "@/lib/telegram";
 import { connectTelegramWebhookAction } from "@/lib/telegram-actions";
-import { sharedChats } from "@/lib/telegram-bot";
+import { pausedChats } from "@/lib/telegram-bot";
 import { linkedUsers, telegramGroups } from "@/lib/telegram-deps";
 
 type Props = { params: Promise<{ offeringSlug: string }>; searchParams?: Promise<{ webhook?: string }> };
@@ -53,18 +53,22 @@ export default async function AdminTelegramPage({ params, searchParams }: Props)
 
   // Mirror the bot's pause. Do not look up or disclose a potentially unrelated
   // customer's chat title, membership or other offering identifiers.
-  if (chatId && sharedChats(telegramGroups()).has(chatId)) {
+  const groups = chatId ? telegramGroups() : [];
+  if (chatId && pausedChats(groups).has(chatId)) {
     return (
       <main>
         <Link href={`/admin/offerings/${offeringSlug}`}>{offering.title}</Link>
         <h1 className="mt-2 text-2xl font-semibold">Telegram group paused</h1>
         <p className="mt-3 max-w-3xl text-sm">
-          Multiple offerings reference this Telegram group. The bot has paused invitations, approvals and removals.
-          Ask the platform owner to verify the group and correct the duplicate chat ID in <code>offering.yaml</code>.
+          There is a conflict about this Telegram group: multiple offerings reference it, or it is assigned to another customer.
+          The bot has paused invitations, approvals and removals. Ask the platform owner to verify the group and correct the
+          chat ID in <code>offering.yaml</code>, or the <code>telegramChats</code> lists in <code>config/sources.yaml</code>.
         </p>
       </main>
     );
   }
+  // Not paused, so either assigned to this offering's customer or to nobody yet (#116).
+  const assigned = Boolean(groups.find((g) => g.slug === offeringSlug)?.chatOwner);
 
   let webhookOk = false;
   let botRights: { admin: boolean; invite: boolean; restrict: boolean } | null = null;
@@ -144,6 +148,12 @@ export default async function AdminTelegramPage({ params, searchParams }: Props)
             Group in offering.yaml: <code>telegram: {"{"} chatId: … {"}"}</code>
             {chatId ? ` (${chatId}${groupTitle ? `, “${groupTitle}”` : ""})` : " — add the bot to the group as an admin; it posts the id there."}
           </Check>
+          {chatId ? (
+            <Check ok={assigned}>
+              Group assigned to this customer: <code>telegramChats</code> in <code>config/sources.yaml</code>
+              {assigned ? "" : " — not assigned yet. The group works as before; ask the platform owner to add its id."}
+            </Check>
+          ) : null}
           {chatId && config ? (
             <Check ok={Boolean(botRights?.admin && botRights.invite && botRights.restrict)}>
               Bot is an admin of the group with “Invite users” and “Ban users”

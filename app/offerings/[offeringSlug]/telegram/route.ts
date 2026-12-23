@@ -2,7 +2,7 @@ import { auth } from "@clerk/nextjs/server";
 import { canAccessOfferingNow, getCurrentUserEmail, offeringOpenNow } from "@/lib/authz";
 import { loadOffering } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
-import { signStartToken, startLink, telegramConfig } from "@/lib/telegram";
+import { signStartToken, startLink, telegramConfig, telegramLinkSecret } from "@/lib/telegram";
 
 export const runtime = "nodejs";
 
@@ -23,7 +23,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ off
     hasGroup = false;
   }
   if (!hasGroup || !offeringOpenNow(offeringSlug) || !(await canAccessOfferingNow(await getCurrentUserEmail(), offeringSlug))) return new Response("Not found", { status: 404 });
-  const token = signStartToken(config.webhookSecret, userId, Math.floor(Date.now() / 1000));
+  const token = signStartToken(telegramLinkSecret(config), userId, Math.floor(Date.now() / 1000));
   if (!token) return new Response("Not found", { status: 404 });
   return new Response(null, { status: 302, headers: { location: startLink(config, token), "cache-control": "no-store" } });
 }

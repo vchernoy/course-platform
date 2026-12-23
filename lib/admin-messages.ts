@@ -26,6 +26,7 @@ export const DISCOUNT_MESSAGES: Record<string, string> = {
   created: "Saved. It works, and shows in this list, after the next deploy (about 15 minutes).",
   stopped: "Discount stopped. It stops working with the next deploy (about 15 minutes); purchases already made keep it.",
   code: "A code is 4 to 64 letters, digits, - or _ (e.g. WINTER10).",
+  "code-short": "A new code that anyone can use needs at least 8 letters, digits, - or _. Press Generate for one that is hard to guess, or limit a shorter one to some emails.",
   taken: "That code is already used by another discount. Choose another one.",
   percent: "Enter a percent between 0 and 100, e.g. 15.",
   amount: "Enter an amount, e.g. 30 or 19.99.",

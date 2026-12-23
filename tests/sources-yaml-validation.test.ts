@@ -46,6 +46,12 @@ describe("validateSourcesContent", () => {
     assert.deepEqual(cfg.customers[0]!.bunnyLibraries, ["123456", "654321"]);
   });
 
+  it("parses telegramChats (quoted ids, or numbers short enough to be exact)", () => {
+    const cfg = parse("customers:\n  - id: a\n    telegramChats: [\"-1001234567890\", -1009876543210]\n    sources: [{dir: x}]\n  - {id: b, sources: [{dir: y}]}\n");
+    assert.deepEqual(cfg.customers[0]!.telegramChats, ["-1001234567890", "-1009876543210"]);
+    assert.equal(cfg.customers[1]!.telegramChats, undefined);
+  });
+
   const bad: Array<[string, string, RegExp]> = [
     ["no customers", "customers: []", /non-empty list/],
     ["bad customer id", "customers:\n  - id: Me!\n    sources: [{self: true}]", /customers\[0\]\.id/],
@@ -59,6 +65,10 @@ describe("validateSourcesContent", () => {
     ["bunnyLibraries not a list", "customers:\n  - {id: a, bunnyLibraries: 123, sources: [{dir: x}]}", /bunnyLibraries must be a list/],
     ["non-numeric bunny library", "customers:\n  - {id: a, bunnyLibraries: [abc], sources: [{dir: x}]}", /numeric Bunny library id/],
     ["bunny library owned twice", "customers:\n  - {id: a, bunnyLibraries: [1], sources: [{dir: x}]}\n  - {id: b, bunnyLibraries: [1], sources: [{dir: y}]}", /belongs to one customer/],
+    ["telegramChats not a list", "customers:\n  - {id: a, telegramChats: \"-1001234567890\", sources: [{dir: x}]}", /telegramChats must be a list/],
+    ["not a Telegram group id", "customers:\n  - {id: a, telegramChats: [\"12345\"], sources: [{dir: x}]}", /telegramChats\[0\] must be a Telegram group id/],
+    ["telegram group id too long for a number", "customers:\n  - {id: a, telegramChats: [-100123456789012345], sources: [{dir: x}]}", /telegramChats\[0\] must be a Telegram group id/],
+    ["telegram group owned twice", "customers:\n  - {id: a, telegramChats: [\"-1001234567890\"], sources: [{dir: x}]}\n  - {id: b, telegramChats: [-1001234567890], sources: [{dir: y}]}", /belongs to one customer/],
     ["self owned twice", "customers:\n  - {id: a, sources: [{self: true}]}\n  - {id: b, sources: [{self: true}]}", /only one customer/],
   ];
   for (const [name, text, re] of bad) {

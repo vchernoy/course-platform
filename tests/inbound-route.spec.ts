@@ -390,6 +390,25 @@ describe("a student's reply to the notification", () => {
     expect((await post(webhook(email({ authentication: null })))).result).toMatch(/^forwarded: unverified/);
   });
 
+  it("DKIM of the sender's own domain is enough without a DMARC policy, not when DMARC fails", async () => {
+    const as = (dkim: string, dmarc: string) => email({ authentication: { spf: "pass", dkim, dmarc } });
+    for (const [dkim, dmarc] of [["pass", "gray"], ["pass", "unknown"], ["pass", "processing_failed"], ["pass", "pass"], ["gray", "pass"], ["fail", "pass"]] as const) {
+      expect((await post(webhook(as(dkim, dmarc)))).result, `${dkim}/${dmarc}`).toBe("added");
+    }
+    for (const [dkim, dmarc] of [["pass", "fail"], ["gray", "gray"], ["fail", "gray"], ["unknown", "unknown"]] as const) {
+      expect((await post(webhook(as(dkim, dmarc)))).result, `${dkim}/${dmarc}`).toMatch(/^forwarded: unverified/);
+    }
+  });
+
+  it("the results are logged without the address, and only as the words Resend uses", async () => {
+    const logged = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const id = email({ authentication: { spf: "gray", dkim: "pass", dmarc: "pat@example.com" } });
+    await post(webhook(id));
+    const lines = logged.mock.calls.map((c) => String(c[0]));
+    expect(lines).toContain(`[inbound] ${id}: spf=gray dkim=pass dmarc=none`);
+    expect(lines.join("\n")).not.toContain("@");
+  });
+
   it("an unverified html-only email is forwarded as text, also when its body is large", async () => {
     const html = `<p>Hello <b>team</b></p>${"<!--".repeat(40_000)}`;
     const started = Date.now();
@@ -531,20 +550,21 @@ describe("a forward that fails to send", () => {
 describe("the daily email budget (lib/email-budget.ts)", () => {
   const day = () => new Date().toISOString().slice(0, 10).replace(/-/g, "");
   const used = () => Number(state.redis.get(`ap:mail:${day()}`) ?? 0);
+  const received = () => Number(state.redis.get(`ap:mail:${day()}:in`) ?? 0);
 
   it("each received email counts once: not again on a duplicate or on a retry", async () => {
     const id = email({});
     state.writeThrows = true;
     expect((await post(webhook(id))).status).toBe(500);
-    expect(used()).toBe(1); // the received email; nothing sent
+    expect([received(), used()]).toEqual([1, 0]); // nothing sent
     state.writeThrows = false;
     expect((await post(webhook(id))).result).toBe("added");
-    expect(used()).toBe(2); // + the team's email, not the received one again
+    expect([received(), used()]).toEqual([1, 1]); // + the team's email, not the received one again
     expect((await post(webhook(id))).result).toBe("duplicate");
-    expect(used()).toBe(2);
+    expect([received(), used()]).toEqual([1, 1]);
     // An unsigned request counts nothing.
     expect((await post(webhook(email({}), { unsigned: true }))).status).toBe(401);
-    expect(used()).toBe(2);
+    expect([received(), used()]).toEqual([1, 1]);
   });
 
   it("near the limit: replies to students still go (essential), team emails are skipped, forwards retried later", async () => {

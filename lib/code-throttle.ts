@@ -10,8 +10,12 @@
  * so only codes that didn't work use the allowance. Upstash Redis (lib/redis-env.ts); without
  * Redis configured, codes are checked as before; when Redis is configured but fails, codes are not
  * checked (the limit can't be counted), the same as when the limit is reached.
+ *
+ * Besides that, the codes that didn't work are counted per course and clock hour over all users, and
+ * the owner hears once when an hour has many of them (noteWrongCodes). That count blocks nobody.
  */
 import type { Redis } from "@upstash/redis";
+import { sendAlert } from "@/lib/alerts";
 import { redisFromEnv } from "@/lib/redis-env";
 
 export const DISTINCT_CODES_PER_HOUR = 20;
@@ -50,5 +54,43 @@ export async function codesWorked(userId: string, codes: readonly string[], stor
     await store.srem(keyOf(userId), ...codes.map((c) => c.toUpperCase()));
   } catch {
     // They stay counted until the hour is over.
+  }
+}
+
+/** From this many different tries that didn't work in one hour, for one course, the owner is alerted. */
+export const WRONG_CODES_ALERT = 100;
+
+// Adds the tries and returns their number; 0 once the number was reached before, so exactly one call
+// an hour sees it reached, and the set stays small.
+const NOTE = 'if redis.call("SCARD", KEYS[1]) >= tonumber(ARGV[1]) then return 0 end redis.call("SADD", KEYS[1], unpack(ARGV, 3)) redis.call("EXPIRE", KEYS[1], ARGV[2]) return redis.call("SCARD", KEYS[1])';
+
+/**
+ * Counts codes that didn't work for this course (the same code by the same user once an hour), and
+ * alerts the owner once in an hour that reaches WRONG_CODES_ALERT. Best effort: never throws, and
+ * changes nothing for the buyer.
+ */
+export async function noteWrongCodes(
+  offeringSlug: string,
+  userId: string,
+  codes: readonly string[],
+  opts: { store?: Pick<Redis, "eval"> | null; now?: number; alert?: typeof sendAlert } = {}
+): Promise<void> {
+  const store = opts.store === undefined ? codeThrottleStore() : opts.store;
+  if (!store || !codes.length) return;
+  const hour = new Date(opts.now ?? Date.now()).toISOString().slice(0, 13);
+  try {
+    const tries = codes.map((c) => `${userId}|${c.toUpperCase()}`);
+    const n = Number(await store.eval(NOTE, [`ap:codewrong:${offeringSlug}:${hour}`], [String(WRONG_CODES_ALERT), String(2 * WINDOW_SECONDS), ...tries]));
+    if (!(n >= WRONG_CODES_ALERT)) return;
+    await (opts.alert ?? sendAlert)({
+      title: "Many discount codes that don't work",
+      details: {
+        Offering: offeringSlug,
+        "How many": `${WRONG_CODES_ALERT} or more since ${hour.slice(11)}:00 UTC`,
+        "What it means": "Perhaps an old or misspelled code is being shared. Nobody was blocked and no discount changed. The course's codes are in Admin → Enrollments.",
+      },
+    });
+  } catch (e) {
+    console.error(`[discounts] ${offeringSlug}: codes that didn't work not counted: ${e instanceof Error ? e.message : "error"}`);
   }
 }

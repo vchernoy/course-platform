@@ -16,6 +16,7 @@ import {
   canAdminSeeEnrollmentsFromConfig,
   validateAdminsContent,
 } from "../lib/admins";
+import { auditServerActions, loadPolicyChecks, sourceFiles } from "./server-action-audit";
 
 const config = validateAdminsContent({
   admins: [
@@ -87,26 +88,111 @@ describe("authorization matrix (#7)", () => {
 });
 
 /**
- * Every server action checks who is calling, on the server, before doing anything: an exported
- * action in a "use server" file must call one of the policy checks. A new action without one fails
- * here, so review catches it.
+ * Every server action checks who is calling, on the server: it must call one of the policy checks
+ * and act on the result (tests/server-action-audit.ts says exactly what counts). A new action
+ * without one, or one that drops the answer, fails here, so review catches it.
  */
 describe("every server action checks authorization", () => {
-  const CHECKS = /\b(canAdmin\w+|canViewOffering|isAnyOfferingOwner|canEditOffering\w*|canOwnerActOnContact)\(/;
-  const files = fs
-    .readdirSync(path.join(process.cwd(), "lib"))
-    .filter((f) => f.endsWith(".ts"))
-    .map((f) => path.join(process.cwd(), "lib", f))
-    .filter((f) => /^\s*["']use server["']/.test(fs.readFileSync(f, "utf8")));
-  it("finds the action files", () => assert.ok(files.length >= 5, files.join(", ")));
-  for (const file of files) {
-    const src = fs.readFileSync(file, "utf8");
-    const actions = [...src.matchAll(/export async function (\w+)\s*\(/g)].map((m) => ({ name: m[1]!, at: m.index! }));
-    actions.forEach((a, i) => {
-      it(`${path.basename(file)} · ${a.name}`, () => {
-        const body = src.slice(a.at, actions[i + 1]?.at ?? src.length);
-        assert.match(body, CHECKS, `${a.name} must call a policy check (canAdmin…, canViewOffering, isAnyOfferingOwner, canOwnerActOnContact)`);
-      });
-    });
+  const root = process.cwd();
+  const checks = loadPolicyChecks(root);
+  const audited = sourceFiles(root, ["lib", "app", "components"]).map((file) => ({ file, actions: auditServerActions(file, fs.readFileSync(path.join(root, file), "utf8"), checks) }));
+  const files = audited.filter((f) => f.actions.length);
+  it("finds the action files and the policy checks", () => {
+    assert.ok(files.length >= 15, files.map((f) => f.file).join(", "));
+    for (const c of ["@/lib/admin-auth#canAdminSeeEnrollments", "@/lib/authz#canViewOffering", "@/lib/contact-access#canAdminActOnContact", "@/lib/my-messages#canOwnerActOnContact"]) assert.ok(checks.has(c), c);
+    assert.deepEqual([checks.get("@/lib/authz#canViewOffering"), checks.get("@/lib/admin-auth#canAdminSeeEnrollments")], [{ async: true }, { async: false }]);
+  });
+  for (const { file, actions } of files) {
+    for (const a of actions) it(`${file} · ${a.name}`, () => assert.deepEqual(a.problems, [], `${file}:${a.line} ${a.name}`));
   }
+});
+
+describe("the server action audit itself", () => {
+  const checks = new Map([
+    ["@/lib/admin-auth#canAdminX", { async: false }],
+    ["@/lib/authz#canViewOffering", { async: true }],
+  ]);
+  const IMPORTS = 'import { canAdminX } from "@/lib/admin-auth";\nimport { canViewOffering } from "@/lib/authz";\n';
+  const audit = (body: string, file = "lib/sub/x-actions.ts") => auditServerActions(file, body, checks);
+  /** One exported action with this body: its problems. */
+  const problems = (body: string) => {
+    const [a, ...rest] = audit(`"use server";\n${IMPORTS}export async function act(email: string, slug: string) {\n${body}\n}`);
+    assert.equal(rest.length, 0);
+    return a!.problems.join("; ");
+  };
+
+  const accepted: [string, string][] = [
+    ["a condition", "if (!email || !canAdminX(email, slug)) return; save();"],
+    ["an awaited condition", "if (!(await canViewOffering(email, slug))) return; save();"],
+    ["a variable used in a condition", "const ok = canAdminX(email, slug); const go = ok && slug; if (!go) return; save();"],
+    ["a variable set later", "let ok = false; ok = await canViewOffering(email, slug); if (!ok) return; save();"],
+    ["a ternary", "return canAdminX(email, slug) ? save() : null;"],
+    ["a guard", "canAdminX(email, slug) && save();"],
+    ["returned", "return canViewOffering(email, slug);"],
+    ["every one of a list", "if (![slug].every((s) => canAdminX(email, s))) return; save();"],
+  ];
+  for (const [name, body] of accepted) it(`accepts ${name}`, () => assert.equal(problems(body), ""));
+
+  const refused: [string, string, RegExp][] = [
+    ["no check", "save();", /no policy check/],
+    ["a check only in a comment or a string", "/* canAdminX(email, slug) */ save('canAdminX(email)');", /no policy check/],
+    ["a dropped result", "canAdminX(email, slug); save();", /line 5: the result of canAdminX is ignored/],
+    ["a dropped awaited result", "await canViewOffering(email, slug); save();", /canViewOffering is ignored/],
+    ["a dropped result next to a used one", "if (!canAdminX(email, slug)) return; await canViewOffering(email, slug); save();", /canViewOffering is ignored/],
+    ["a variable nobody reads", "const ok = canAdminX(email, slug); save({ ok: true });", /canAdminX is ignored/],
+    ["a missing await", "if (!canViewOffering(email, slug)) return; save();", /canViewOffering is async and isn't awaited/],
+    ["an async callback in every()", "if (![slug].every(async (s) => await canViewOffering(email, s))) return; save();", /no policy check/],
+    ["a result only passed on", "log(canAdminX(email, slug)); save();", /no policy check/],
+    ["a check in a function that may never run", "const guard = () => { if (!canAdminX(email, slug)) throw new Error(); }; save();", /no policy check/],
+  ];
+  for (const [name, body, re] of refused) it(`refuses ${name}`, () => assert.match(problems(body), re));
+
+  it("a function of the same name that isn't the policy check doesn't count; a renamed import does", () => {
+    const body = "export async function act(e: string) { if (!canAdminX(e)) return; save(); }";
+    assert.equal(audit(`"use server";\nconst canAdminX = (e: string) => true;\n${body}`)[0]!.problems.length, 1);
+    assert.equal(audit(`"use server";\nimport { canAdminX } from "./somewhere";\n${body}`)[0]!.problems.length, 1);
+    assert.deepEqual(audit(`"use server";\nimport { canAdminX } from "../admin-auth";\n${body}`)[0]!.problems, []);
+    assert.deepEqual(audit(`"use server";\nimport { canAdminX as may } from "@/lib/admin-auth";\n${body.replace("canAdminX", "may")}`)[0]!.problems, []);
+  });
+
+  it("finds every way to export an action, and refuses one it can't follow", () => {
+    const src = `// a comment first
+"use server";
+${IMPORTS}
+export type T = string;
+export interface I { a: string }
+export async function a() {}
+export const b = async () => {};
+export const c = async function () {};
+export const d = wrap(async () => {});
+async function e() {}
+const f = async () => {};
+async function helper() {}
+export { e, f as g };
+export { type T as U };
+export { h } from "./other";
+export * from "./more";
+export default async () => {};
+`;
+    const found = audit(src);
+    assert.deepEqual(found.map((x) => x.name), ["a", "b", "c", "d", "e", "g", "h", "*", "default"]);
+    assert.ok(found.every((x) => x.problems.length === 1));
+    assert.deepEqual(found.filter((x) => /can't be seen/.test(x.problems[0]!)).map((x) => x.name), ["d", "h", "*"]);
+    assert.deepEqual(audit(`"use server";\nexport default async function () {}`).map((x) => x.name), ["default"]);
+    assert.deepEqual(audit(`"use server";\nexport default async function act() {}`).map((x) => x.name), ["act"]);
+  });
+
+  it("finds inline actions in pages and components", () => {
+    const page = `${IMPORTS}
+export default function Page() {
+  async function remove() { "use server"; await save(); }
+  const add = async () => { "use server"; if (!canAdminX("e")) return; await save(); };
+  return <form action={async () => { "use server"; canAdminX("e"); }}><button onClick={() => remove()} /></form>;
+}`;
+    assert.deepEqual(
+      audit(page, "app/x/page.tsx").map((x) => [x.name, x.problems.length]),
+      [["remove", 1], ["add", 0], ["inline action", 1]]
+    );
+    assert.deepEqual(audit(`export async function notAnAction() { return "use server"; }`), []);
+  });
 });

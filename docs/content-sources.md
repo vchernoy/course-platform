@@ -57,6 +57,8 @@ admin as commits to it, with that separate write token ([admin-authoring.md](./a
 
 Optional per customer: `bunnyLibraries: ["123456"]`, the Bunny Stream libraries whose lesson recordings this customer may sign ([Bunny Stream](./video-bunny.md)).
 
+Optional per customer: `telegramChats: ["-1001234567890"]`, the Telegram groups this customer owns. A listed group is paused while an offering of another customer names it; a group nobody lists works as before ([Telegram](./telegram.md#which-customer-a-group-belongs-to-116)).
+
 `tokenEnv` is the **name** of an environment variable, never the token itself. The file is validated, and a value that looks like a token is rejected.
 
 Without `config/sources.yaml`, this repository is the only source (customer `default`).
@@ -121,6 +123,8 @@ Drafts and scheduled pages are checked too, and labelled `[draft]` or `[schedule
 
 - An offering or site it can't index is logged as `[asset-index] ERROR …` and left out; the build goes on (a content problem never stops it). The server tries that index again on first use, and serves the files it covers to the team only if that fails too.
 - If the file can't be written at all (the step crashes or times out), the build **fails on Vercel** (or with `SOURCES_STRICT=1`), like a source that can't be fetched, so the previous deployment keeps serving. Elsewhere it logs an ERROR and goes on, and the server builds each index on first use.
+
+**The self-test index.** The same script then writes `generated/self-test-index.json` ([`lib/self-test-index.ts`](../lib/self-test-index.ts)): the self-tests of every lesson, which the course page lists while they have no saved score. It is used under the same rule as the asset index, so production on Vercel doesn't read the lessons for that list. A lesson the file lacks, or whose size has changed since, is read as before, and so is every lesson when the file is missing or broken. It includes drafts and scheduled lessons but stays on the server; the page looks up only lessons the viewer may open. A failure to write it is logged as `[self-test-index] ERROR …` and never stops the build.
 
 ## Checking content on pull requests
 

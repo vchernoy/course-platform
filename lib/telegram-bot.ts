@@ -6,19 +6,36 @@ import { inviteName, readStartToken, startTokenNewerThanLink, userFromInviteName
  */
 
 export type BotUser = { id: string; email?: string; telegram: TelegramLink | null };
-export type GroupOffering = { slug: string; title: string; chatId: string };
+export type GroupOffering = {
+  slug: string;
+  title: string;
+  chatId: string;
+  /** The offering's customer (lib/content-roots.ts); null when unknown. */
+  customer?: string | null;
+  /** The customer that lists the chat under `telegramChats` (config/sources.yaml); null when none does. */
+  chatOwner?: string | null;
+};
+
+/** The chat is assigned to a customer other than the offering's (#116). Never for a chat nobody lists. */
+export function assignedElsewhere(g: GroupOffering): boolean {
+  return Boolean(g.chatOwner) && g.chatOwner !== g.customer;
+}
 
 /**
- * Group chats that more than one offering names in offering.yaml. One platform bot serves every
+ * Group chats in conflict: more than one offering names them in offering.yaml, or one of a customer
+ * other than the one they are assigned to (`telegramChats`, #116). One platform bot serves every
  * customer, so a chat id copied into another offering must not let that offering's students in, nor
  * make the daily cleanup remove the group's real members. Such chats get no invites, no approvals and
  * no removals until the conflict is fixed.
  */
-export function sharedChats(groups: readonly GroupOffering[]): Set<string> {
+export function pausedChats(groups: readonly GroupOffering[]): Set<string> {
   const seen = new Set<string>();
-  const shared = new Set<string>();
-  for (const g of groups) (seen.has(g.chatId) ? shared : seen).add(g.chatId);
-  return shared;
+  const paused = new Set<string>();
+  for (const g of groups) {
+    if (seen.has(g.chatId) || assignedElsewhere(g)) paused.add(g.chatId);
+    seen.add(g.chatId);
+  }
+  return paused;
 }
 
 export type BotDeps = {
@@ -30,6 +47,8 @@ export type BotDeps = {
   /** Whether new students may join now (a draft or not-yet-open offering: no, #73). Default yes. Members already in stay. */
   joinOpen?: (offering: string) => boolean;
   groups: () => GroupOffering[];
+  /** The offering exists but can't be read now (a mistake in its offering.yaml), so `groups` may miss its group. Default no. */
+  offeringUnreadable?: (offering: string) => boolean;
   notifyOwner: (text: string) => Promise<void>;
   linkSecret: string;
   nowSeconds: () => number;
@@ -100,9 +119,15 @@ async function onMessage(msg: NonNullable<Update["message"]>, deps: BotDeps): Pr
     await deps.call("sendMessage", { chat_id: msg.chat.id, text: "This link was already used. Open the course page again and press “Join the Telegram group” for a new one." });
     return;
   }
+  const paused = pausedChats(deps.groups());
   // Linking another Telegram account replaces the old one; the old one leaves the groups first. If
   // that fails, the old link (and its memberships) stays, so nothing is lost track of: try again later.
   if (user.telegram && user.telegram.id !== msg.from.id && user.telegram.chats) {
+    // Nobody is taken out of a paused group, and no new link could be made for it: keep the old account.
+    if (Object.keys(user.telegram.chats).some((chatId) => paused.has(chatId))) {
+      await deps.call("sendMessage", { chat_id: msg.chat.id, text: "Your account is linked to another Telegram account, and it can't be switched right now because one of your course groups is paused. Please try again later." });
+      return;
+    }
     for (const chatId of Object.keys(user.telegram.chats)) {
       if (!(await removeFromChat(deps, chatId, user.telegram.id))) {
         await deps.call("sendMessage", { chat_id: msg.chat.id, text: "Your account is linked to another Telegram account, and we couldn't switch it just now. Please try again in a few minutes." });
@@ -117,8 +142,7 @@ async function onMessage(msg: NonNullable<Update["message"]>, deps: BotDeps): Pr
     ...(user.telegram && user.telegram.id !== msg.from.id ? { chats: null } : {}),
   });
   const name = inviteName(userId);
-  const shared = sharedChats(deps.groups());
-  const mine = deps.groups().filter((g) => !shared.has(g.chatId) && (deps.joinOpen?.(g.slug) ?? true) && deps.hasAccess(user.email!, g.slug));
+  const mine = deps.groups().filter((g) => !paused.has(g.chatId) && (deps.joinOpen?.(g.slug) ?? true) && deps.hasAccess(user.email!, g.slug));
   if (!name || !mine.length) {
     await deps.call("sendMessage", { chat_id: msg.chat.id, text: "Your Telegram is linked, but none of your courses has a Telegram group right now." });
     return;
@@ -143,7 +167,7 @@ async function onMessage(msg: NonNullable<Update["message"]>, deps: BotDeps): Pr
 
 async function onJoinRequest(req: NonNullable<Update["chat_join_request"]>, deps: BotDeps): Promise<void> {
   const chatId = String(req.chat.id);
-  if (sharedChats(deps.groups()).has(chatId)) return; // named by two offerings: nobody is let in
+  if (pausedChats(deps.groups()).has(chatId)) return; // in conflict: nobody is let in
   const group = deps.groups().find((g) => g.chatId === chatId);
   if (!group) return; // not a course group: leave it to the group's admins
   const userId = userFromInviteName(req.invite_link?.name);
@@ -207,16 +231,18 @@ async function removeFromChat(deps: BotDeps, chatId: string, telegramId: number)
  */
 export async function removeExpiredMembers(users: readonly BotUser[], deps: BotDeps): Promise<number> {
   const groups = new Map(deps.groups().map((g) => [g.chatId, g]));
-  const shared = sharedChats(deps.groups());
+  const paused = pausedChats(deps.groups());
   let removed = 0;
   for (const u of users) {
     const chats = u.telegram?.chats;
     if (!u.telegram || !chats) continue;
     for (const [chatId, offering] of Object.entries(chats)) {
-      if (shared.has(chatId)) continue; // named by two offerings: remove nobody until that is fixed
+      if (paused.has(chatId)) continue; // in conflict: remove nobody until that is fixed
       const g = groups.get(chatId);
       const stillIn = Boolean(u.email && g && g.slug === offering && deps.hasAccess(u.email, offering));
       if (stillIn) continue;
+      // The offering they joined for can't be read: its group and their access are unknown, not gone.
+      if (deps.offeringUnreadable?.(offering)) continue;
       // Also for a chat no offering points at any more (its chatId was changed or removed): the
       // person may still be in it. Keep the record until Telegram confirms, so the next run retries.
       if (!(await removeFromChat(deps, chatId, u.telegram.id))) {

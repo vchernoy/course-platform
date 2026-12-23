@@ -1,6 +1,7 @@
 import { readSiteMounts, siteMountRedirects, sitePageRedirects } from "./lib/site-redirect-manifest";
 import type { NextConfig } from "next";
 import { siteOgAliasRedirects } from "./lib/site-og-images";
+import { reportOnlyPolicy } from "./lib/content-security-policy";
 
 const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
@@ -10,9 +11,8 @@ const securityHeaders = [
     value: "camera=(), microphone=(), geolocation=()",
   },
   { key: "X-DNS-Prefetch-Control", value: "on" },
-  // No framing by other sites (clickjacking on admin pages, #91). Only frame-ancestors, not a full
-  // CSP; X-Frame-Options covers browsers without frame-ancestors. Iframes we embed (videos) are
-  // unaffected.
+  // No framing by other sites (clickjacking on admin pages, #91). Only frame-ancestors is enforced
+  // (below); X-Frame-Options covers browsers without it. Iframes we embed (videos) are unaffected.
   { key: "X-Frame-Options", value: "SAMEORIGIN" },
 ];
 
@@ -20,6 +20,8 @@ const securityHeaders = [
 // global Content-Security-Policy would replace the sandbox CSP that the asset routes send for SVGs
 // (#88). Those routes set their own CSP (with frame-ancestors) in assetSecurityHeaders.
 const frameAncestors = { key: "Content-Security-Policy", value: "frame-ancestors 'self'" };
+// The full policy blocks nothing yet: browsers only write to the console what it would block.
+const fullPolicy = { key: "Content-Security-Policy-Report-Only", value: reportOnlyPolicy() };
 const OWN_CSP_ROUTES = "/((?!api/site-assets/|api/offering-assets/).*)";
 
 const mounts = readSiteMounts();
@@ -29,9 +31,9 @@ const nextConfig: NextConfig = {
   experimental: { authInterrupts: true },
   // Content and config are read with fs at request time; make sure server bundles include them,
   // including GitHub sources cloned into external-content/ before the build (docs/content-sources.md)
-  // and the asset and preview indexes the prebuild step writes.
+  // and the asset, self-test and preview indexes the prebuild step writes.
   outputFileTracingIncludes: {
-    "/**": ["./content/**/*", "./config/**/*", "./external-content/**/*", "./generated/asset-index.json", "./generated/site-og-images.json", "./generated/site-redirects.json", "./generated/site-mounts.json"],
+    "/**": ["./content/**/*", "./config/**/*", "./external-content/**/*", "./generated/asset-index.json", "./generated/self-test-index.json", "./generated/site-og-images.json", "./generated/site-redirects.json", "./generated/site-mounts.json"],
   },
   async redirects() {
     return [
@@ -58,7 +60,7 @@ const nextConfig: NextConfig = {
       },
       {
         source: OWN_CSP_ROUTES,
-        headers: [frameAncestors],
+        headers: [frameAncestors, fullPolicy],
       },
     ];
   },

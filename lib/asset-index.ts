@@ -732,9 +732,10 @@ function prebuiltIndexes(): AssetIndexFile | null {
  * Whether this item's index comes from the build: in production, for content that is fixed for the
  * deployment (this repository and GitHub sources) and only where the admin can't publish to disk
  * (Vercel: {@link localPublishDisabledReason}). Folder sources, development and self-hosted servers,
- * whose admin writes pages in place, build it here and rebuild it when the files change.
+ * whose admin writes pages in place, build it here and rebuild it when the files change. The
+ * self-test index (lib/self-test-index.ts) follows the same rule.
  */
-function usesPrebuiltIndex(collection: ContentCollection, slug: string): boolean {
+export function usesPrebuiltIndex(collection: ContentCollection, slug: string): boolean {
   if (process.env.NODE_ENV !== "production" || localPublishDisabledReason() === null) return false;
   return findCollectionItem(collection, slug)?.root.sourceType !== "dir";
 }

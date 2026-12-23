@@ -31,6 +31,7 @@ import { closurePatch, paymentPatch } from "../lib/zoom-join";
 import { linkedUsers } from "../lib/telegram-deps";
 import { zoomPayments } from "../lib/zoom";
 import { progressPatch, parseProgress } from "../lib/progress";
+import { SELFTEST_REDIS_BUDGET_BYTES, withResult } from "../lib/self-test-results";
 
 /** An in-memory Redis with the same semantics as the real adapter, plus failure switches. */
 class FakeRedis implements UserStateRedis {
@@ -401,6 +402,31 @@ describe("user state backup", () => {
     assert.deepEqual(fresh.field("one@example.com", "lastPages"), { "other-course": "q1" });
     assert.equal((await restoreUserState(fresh, backup)).fieldsChanged, 0);
     assert.throws(() => parseBackup('{"version":2}'), /not a user state backup/);
+  });
+
+  it("a full set of self-test scores is backed up and restored whole, and stays bounded (#331)", async () => {
+    const store = new FakeRedis();
+    const person = { email: EMAIL, clerkId: "" };
+    const save = (to: FakeRedis, n: number) =>
+      patchState(person, "selftests", (cur) => withResult(cur, "acme-course", n.toString(16).padStart(10, "0"), { score: 5, total: 5, day: 20_000 + n }, SELFTEST_REDIS_BUDGET_BYTES), { store: to });
+    for (let n = 0; n < 500; n++) await save(store, n);
+    const full = store.field(EMAIL, "selftests");
+    const backup = backupForCustomer("acme", new Set(["acme-course"]), await listPeople(store));
+    // One person's part of the file, in its readable layout.
+    assert.ok(serializeBackup(backup).length < 60_000);
+
+    const fresh = new FakeRedis();
+    await restoreUserState(fresh, parseBackup(serializeBackup(backup)));
+    assert.deepEqual(fresh.field(EMAIL, "selftests"), full);
+
+    // Restored next to newer scores, nothing is lost; the next save brings it back under the limit.
+    const newer = new FakeRedis();
+    for (let n = 1000; n < 1100; n++) await save(newer, n);
+    await restoreUserState(newer, backup);
+    const count = () => Object.keys((newer.field(EMAIL, "selftests") as Record<string, object>)["acme-course"]!).length;
+    assert.equal(count(), Object.keys((full as Record<string, object>)["acme-course"]!).length + 100);
+    await save(newer, 1100);
+    assert.ok(JSON.stringify(newer.field(EMAIL, "selftests")).length <= SELFTEST_REDIS_BUDGET_BYTES);
   });
 
   it("a restore never lets already-migrated Clerk metadata come back over the restored state", async () => {

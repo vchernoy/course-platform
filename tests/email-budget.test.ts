@@ -6,7 +6,7 @@ import {
   budgetConfig,
   emailBudgetStatus,
   recipientCount,
-  recordEmailUsage,
+  recordReceivedEmail,
   resetEmailBudgetMemory,
   sendViaResend,
   type BudgetStore,
@@ -204,12 +204,52 @@ describe("email budget (Resend daily limit)", () => {
   });
 
   it("without Redis: counted on this instance, and gated by that count", async () => {
-    await recordEmailUsage(80, { store: null, now });
     const rec = recorder();
+    for (let i = 0; i < 80; i++) await sendViaResend(mail(), { apiKey: "k", priority: "low", env: {}, fetch: recorder().f, store: null, now });
     assert.equal(await sendViaResend(mail(), { apiKey: "k", priority: "low", env: {}, fetch: rec.f, store: null, now }), "skipped-budget");
     assert.notEqual(await sendViaResend(mail(), { apiKey: "k", priority: "normal", env: {}, fetch: rec.f, store: null, now }), "skipped-budget");
     const status = await emailBudgetStatus({ env: {}, store: null, now });
     assert.deepEqual([status.count, status.shared], [81, false]);
+  });
+
+  it("received emails never hold back an essential email; low and normal ones count them", async () => {
+    const r = fakeRedis({ [DAY]: 3 });
+    for (let i = 0; i < 100; i++) await recordReceivedEmail({ store: r.store, now });
+    assert.equal(r.values.get(DAY), 3);
+    assert.equal(r.values.get(`${DAY}:in`), 100);
+    assert.ok(r.calls.includes(`expire ${DAY}:in`));
+    const rec = recorder();
+    const o = (priority: EmailPriority) => ({ apiKey: "k", priority, env: {}, fetch: rec.f, store: r.store, now });
+    assert.equal(await sendViaResend(mail(), o("low")), "skipped-budget");
+    assert.equal(await sendViaResend(mail(), o("normal")), "skipped-budget");
+    assert.notEqual(await sendViaResend(mail(), o("essential")), "skipped-budget");
+    assert.equal(rec.resend().length, 1);
+    const status = await emailBudgetStatus({ env: {}, store: r.store, now });
+    assert.deepEqual([status.count, status.received], [4, 100]);
+    // The sent emails alone still stop at the limit.
+    r.values.set(DAY, 100);
+    assert.equal(await sendViaResend(mail(), o("essential")), "skipped-budget");
+  });
+
+  it("received emails: the same tiers for sent and received together, and one warn alert with both numbers", async () => {
+    const c = budgetConfig({});
+    assert.deepEqual([budgetAllows("low", 40, 1, c, 39), budgetAllows("low", 40, 1, c, 40)], [true, false]);
+    assert.deepEqual([budgetAllows("normal", 40, 1, c, 49), budgetAllows("normal", 40, 1, c, 50)], [true, false]);
+    assert.deepEqual([budgetAllows("essential", 99, 1, c, 500), budgetAllows("essential", 100, 1, c, 0)], [true, false]);
+    const r = fakeRedis({ [DAY]: 20, [`${DAY}:in`]: 70 });
+    const rec = recorder();
+    // Received emails brought the day past the warn level: the owner hears it from the first skipped email.
+    for (let i = 0; i < 3; i++) assert.equal(await sendViaResend(mail(), { apiKey: "k", priority: "low", env: ALERT_ENV, fetch: rec.f, store: r.store, now }), "skipped-budget");
+    const slack = rec.calls.filter((x) => x.url === SLACK);
+    assert.equal(slack.length, 1);
+    assert.match(String(slack[0]!.body.text), /Resend: 20 emails sent and 70 received today \(UTC\), of 100 in total\. Low-priority emails/);
+  });
+
+  it("received emails without Redis, or while it fails, are counted on this instance", async () => {
+    await recordReceivedEmail({ store: null, now });
+    await recordReceivedEmail({ store: failingRedis(), now });
+    const status = await emailBudgetStatus({ env: {}, store: null, now });
+    assert.deepEqual([status.count, status.received], [0, 2]);
   });
 
   it("idempotent replays (same Idempotency-Key) neither use budget nor are blocked at the cap; the first send counts", async () => {

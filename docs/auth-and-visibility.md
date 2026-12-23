@@ -103,7 +103,7 @@ Every check runs on the server, in the page or server action itself, and is scop
 
 Sites work the same way with `canAdminAccessSite`, `canAdminMutateSite` and `canAdminPublishSite`. A `platform` assignment grants every offering and site of that customer, with its role.
 
-The table is tested in [`tests/rbac-matrix.test.ts`](../tests/rbac-matrix.test.ts), together with forged slugs, mixed assignments and signed-out callers. The same file fails if any exported server action in a `"use server"` file makes no policy check.
+The table is tested in [`tests/rbac-matrix.test.ts`](../tests/rbac-matrix.test.ts), together with forged slugs, mixed assignments and signed-out callers. The same file reads every server action in `lib/`, `app/` and `components/` (exports of a `"use server"` file, and functions that start with `"use server"`) and fails if one makes no policy check, or calls one and ignores its answer ([`tests/server-action-audit.ts`](../tests/server-action-audit.ts)).
 
 ## Owners and editors on course pages
 
@@ -196,7 +196,7 @@ Each offering and each site has one shared `assets/` folder, so both asset route
 
 - **404:** [`app/not-found.tsx`](../app/not-found.tsx); loaders call `notFound()` for bad slugs or missing files.
 - **403:** offering layout when email lacks slug ([`app/forbidden.tsx`](../app/forbidden.tsx); see above for what it offers).
-- **Headers:** [`next.config.ts`](../next.config.ts) sets baseline security headers.
+- **Headers:** [`next.config.ts`](../next.config.ts) sets baseline security headers. Enforced: no framing by other sites (`frame-ancestors`, `X-Frame-Options`). The full Content-Security-Policy ([`lib/content-security-policy.ts`](../lib/content-security-policy.ts)) is sent as **report-only**: browsers write to the console what it would block, block nothing, and report nothing to us. When the site starts to load something from a new host (a video player, a script), add the host there. The asset routes keep their own policy.
 - **Logging:** [`lib/logger.ts`](../lib/logger.ts); offering-assets avoids PII, coarse codes in production.
 
 ## Testing access
