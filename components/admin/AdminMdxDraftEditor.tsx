@@ -1,6 +1,5 @@
 "use client";
 
-import { useEditorNotice } from "@/components/admin/EditorNotice";
 import { InsertStarter } from "@/components/admin/InsertStarter";
 import { LiveActivePreview } from "@/components/admin/LiveActivePreview";
 import { PublishDialog } from "@/components/admin/PublishDialog";
@@ -20,10 +19,11 @@ import {
   saveSitePageDraftAction,
   summarizeSitePageDraftAction,
 } from "@/lib/draft-site-actions";
+import type { DraftMutationResult, SeenTexts } from "@/lib/draft-action-result";
 import type { DraftStatus } from "@/lib/drafts/draft-status";
 import { CONFLICT_MSG, serverFailureMessage } from "@/lib/drafts/publish-messages";
 import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 
 export type AdminMdxPreviewResult =
   | { ok: true; html: string }
@@ -71,6 +71,14 @@ export type AdminMdxDraftEditorProps =
       helpText: string;
     };
 
+/** The server's text that the text in the editor builds on, and the published text (its hash) under that. */
+type BuiltOn = { source: string; publishedHash: string | null };
+
+/**
+ * After a save, a publish and a discard the page refreshes and sends another version of the draft.
+ * The editor stays in place (its `key` is the page, never the version), so the cursor stays too, and
+ * it takes over the server's text only when it holds nothing newer.
+ */
 export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
   const {
     initialSource,
@@ -85,12 +93,36 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
 
   const router = useRouter();
   const [mdx, setMdx] = useState(initialSource);
-  const [saved, setSaved] = useState(initialSource);
+  const sent: BuiltOn = { source: initialSource, publishedHash: draftStatus.hasDraft ? draftStatus.baseHash : draftStatus.currentHash };
+  const [saved, setSaved] = useState(sent);
   const [confirming, setConfirming] = useState(false);
   const [preview, setPreview] = useState<AdminMdxPreviewResult>(initialPreview);
-  const { notice, setNotice, noticeTone, setNoticeTone } = useEditorNotice();
+  const [notice, setNotice] = useState<string | null>(null);
+  const [noticeTone, setNoticeTone] = useState<"ok" | "err">("ok");
   const [pending, startTransition] = useTransition();
   const editorRef = useRef<HTMLTextAreaElement>(null);
+
+  const version = `${draftStatus.updatedAt}:${draftStatus.currentHash}:${draftStatus.baseHash}`;
+  const [shownVersion, setShownVersion] = useState(version);
+  if (version !== shownVersion) {
+    setShownVersion(version);
+    setPreview(initialPreview);
+    const newer = mdx !== saved.source;
+    if (!newer) setMdx(initialSource);
+    // Unsaved text that doesn't build on what the server has now (another tab saved, say) keeps its
+    // old `saved`: that is how the next save finds out and asks before it replaces the other text.
+    if (!newer || initialSource === saved.source || initialSource === mdx) setSaved(sent);
+  }
+
+  // Closing the tab asks first. So does the refresh after a save or a publish when it has to load the
+  // whole page, because the site was deployed again since this tab was opened.
+  const unsaved = mdx !== saved.source;
+  useEffect(() => {
+    if (!unsaved) return;
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [unsaved]);
 
   const editingDraft = draftStatus.hasDraft;
   const publishDisabledInUi =
@@ -117,29 +149,38 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
 
   function runSave() {
     setNotice(null);
-    startTransition(() => {
-      const promise =
-        props.variant === "lesson"
-          ? saveLessonDraftAction(props.offeringSlug, props.lessonSlug, mdx)
-          : saveSitePageDraftAction(props.siteSlug, props.pageSlug, mdx);
-      void promise.then((r) => {
-        if (!r.ok) {
+    const save = (seen?: SeenTexts): Promise<DraftMutationResult> =>
+      props.variant === "lesson"
+        ? saveLessonDraftAction(props.offeringSlug, props.lessonSlug, mdx, seen)
+        : saveSitePageDraftAction(props.siteSlug, props.pageSlug, mdx, seen);
+    async function run() {
+      const sourceHash = await sha256(saved.source);
+      let r = await save(sourceHash === undefined ? undefined : { sourceHash, publishedHash: saved.publishedHash });
+      if (!r.ok && r.changed) {
+        if (!window.confirm(`${r.error}\n\nSave the text of this editor in its place?`)) {
           setNoticeTone("err");
-          setNotice(r.error);
+          setNotice(`Not saved. ${r.error} Your text is still here. To compare, open this page in another tab.`);
           return;
         }
-        setSaved(mdx);
-        setNoticeTone("ok");
-        setNotice("Draft saved (not published).");
-        // The new draft starts the editor afresh. As a transition it keeps Publish disabled until then,
-        // so the publish dialog can't open on an editor that is about to be replaced.
-        startTransition(() => router.refresh());
-      }, showFailure);
-    });
+        r = await save();
+      }
+      if (!r.ok) {
+        setNoticeTone("err");
+        setNotice(r.error);
+        return;
+      }
+      // What was sent, not what is in the editor by now: newer text counts as unsaved.
+      setSaved({ ...saved, source: mdx });
+      setNoticeTone("ok");
+      setNotice("Draft saved (not published).");
+      // As a transition it keeps Publish disabled until the page has the new draft.
+      startTransition(() => router.refresh());
+    }
+    startTransition(() => run().catch(showFailure));
   }
 
   function runDiscard() {
-    if (!window.confirm("Discard your local draft for this page? Published content is unchanged.")) {
+    if (!window.confirm("Discard your local draft for this page, and any text here that isn’t saved? Published content is unchanged.")) {
       return;
     }
     setNotice(null);
@@ -148,15 +189,19 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
         props.variant === "lesson"
           ? discardLessonDraftAction(props.offeringSlug, props.lessonSlug)
           : discardSitePageDraftAction(props.siteSlug, props.pageSlug);
-      void promise.then((r) => {
+      // Returned, so Save stays off until the answer: a save in between would be shown as discarded.
+      return promise.then((r) => {
         if (!r.ok) {
           setNoticeTone("err");
           setNotice(r.error);
           return;
         }
+        // Nothing here is to be kept, so the refresh brings the published text.
+        setMdx(initialSource);
+        setSaved(sent);
         setNoticeTone("ok");
         setNotice("Draft discarded. Showing published source.");
-        router.refresh();
+        startTransition(() => router.refresh());
       }, showFailure);
     });
   }
@@ -174,9 +219,9 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
         <PublishDialog
           title="Publish this draft?"
           mode={publishMode}
-          note={mdx === saved ? null : "The editor has changes that aren’t saved in the draft. They won’t be published, and publishing discards them: to keep them, cancel and save the draft first."}
+          note={!unsaved ? null : "The editor has changes that aren’t saved in the draft. They won’t be published: they stay in the editor, still unsaved. To publish them too, cancel and save the draft first."}
           summarize={() =>
-            sha256(saved).then((seen) =>
+            sha256(saved.source).then((seen) =>
               props.variant === "lesson"
                 ? summarizeLessonDraftAction(props.offeringSlug, props.lessonSlug, undefined, seen)
                 : summarizeSitePageDraftAction(props.siteSlug, props.pageSlug, undefined, seen)
@@ -248,6 +293,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
           }
         >
           {notice}
+          {noticeTone === "ok" && unsaved ? "\n\nThe text below has newer changes that aren’t saved." : null}
         </div>
       ) : null}
 
