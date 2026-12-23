@@ -33,6 +33,8 @@ function useCursor(editorRef: RefObject<HTMLTextAreaElement | null>): number {
         changed();
       };
       editor?.addEventListener("focus", onFocus);
+      // The author can be in the text before this runs; no focus event comes for that.
+      if (editor && document.activeElement === editor) visited.current = true;
       // Browsers differ in where they report a textarea's cursor: on the document or on the field.
       const events = ["input", "keyup", "click", "select"] as const;
       for (const name of events) editor?.addEventListener(name, changed);

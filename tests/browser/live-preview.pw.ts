@@ -154,3 +154,16 @@ test("an unexpected error in the preview leaves the editor and its text, and the
   await page.getByRole("button", { name: "Show the preview again" }).click();
   await expect(region(page).locator('[data-active-value="total"]')).toHaveText("3,000");
 });
+
+test("follows an author who was in the text before the preview started", async ({ page }) => {
+  await page.addInitScript(() => {
+    new MutationObserver(() => {
+      if (document.activeElement === document.body) document.querySelector("textarea")?.focus();
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.goto("/editor");
+  await expect(editor(page)).toBeFocused();
+  await editor(page).fill("Text\n````active-md\nHello\n````");
+  await cursorAfter(page, "Hello");
+  await expect(region(page).locator(".active-doc")).toHaveText("Hello");
+});
