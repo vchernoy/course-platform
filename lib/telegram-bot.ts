@@ -128,6 +128,11 @@ async function onMessage(msg: NonNullable<Update["message"]>, deps: BotDeps): Pr
       await deps.call("sendMessage", { chat_id: msg.chat.id, text: "Your account is linked to another Telegram account, and it can't be switched right now because one of your course groups is paused. Please try again later." });
       return;
     }
+    // As in the daily job: an offering that can't be read says nothing about who belongs in its group.
+    if (Object.values(user.telegram.chats).some((offering) => deps.offeringUnreadable?.(offering))) {
+      await deps.call("sendMessage", { chat_id: msg.chat.id, text: "Your account is linked to another Telegram account, and it can't be switched right now because one of your courses is temporarily unavailable. Please try again later." });
+      return;
+    }
     for (const chatId of Object.keys(user.telegram.chats)) {
       if (!(await removeFromChat(deps, chatId, user.telegram.id))) {
         await deps.call("sendMessage", { chat_id: msg.chat.id, text: "Your account is linked to another Telegram account, and we couldn't switch it just now. Please try again in a few minutes." });

@@ -243,4 +243,50 @@ describe("BlobDraftRepository (mock SDK)", () => {
     await repo.deleteDraft(target, "alice@x.com");
     assert.match(bodies.get(pathname)!, /planted/);
   });
+
+  it("deleting the draft that was published keeps a version saved meanwhile, even while the cache has the old one", async () => {
+    const bodies = new Map<string, string>();
+    const cache = new Map<string, string>();
+    let down = false;
+    const sdk = {
+      put: async (pathname: string, body: string) => (bodies.set(pathname, body), { pathname }),
+      get: async (pathname: string, opts: { useCache?: boolean }) => {
+        if (opts.useCache === false && down) throw new Error("HTTP 500");
+        const raw = opts.useCache === false ? bodies.get(pathname) : (cache.get(pathname) ?? bodies.get(pathname));
+        return raw === undefined ? null : { statusCode: 200, stream: utf8Stream(raw) };
+      },
+      head: async (pathname: string) => ({ url: pathname }),
+      del: async (pathname: string) => void bodies.delete(pathname),
+      list: async () => ({ blobs: [], cursor: "", hasMore: false }),
+    } as unknown as BlobDraftSdk;
+    const { serializeDraftMdxFile } = await import("../lib/drafts/draft-frontmatter");
+    const repo = new BlobDraftRepository(sdk);
+    const target = { kind: "offeringLesson" as const, parentSlug: "course", pageOrLessonSlug: "intro" };
+    await repo.saveDraft(target, "a@x.com", "published", "# P\n");
+    const [pathname, first] = [...bodies.entries()][0]!;
+    const hash = hashPublishedMdxSource((await repo.getDraft(target, "a@x.com"))!.source);
+    cache.set(pathname, first);
+    await repo.saveDraft(target, "a@x.com", "newer", "# P\n");
+    assert.equal((await repo.getDraft(target, "a@x.com"))!.source.trim(), "published");
+    assert.equal((await repo.getDraft(target, "a@x.com", { fresh: true }))!.source.trim(), "newer"); // what publishing reads
+    down = true;
+    assert.equal((await repo.getDraft(target, "a@x.com", { fresh: true }))!.source.trim(), "published");
+    down = false;
+    await repo.deleteDraft(target, "a@x.com", hash);
+    assert.match(bodies.get(pathname)!, /newer/);
+    bodies.set(pathname, first);
+    await repo.deleteDraft(target, "a@x.com", hash);
+    assert.equal(bodies.size, 0);
+    // Deleted, though the cache still has it: nothing to publish.
+    assert.ok(await repo.getDraft(target, "a@x.com"));
+    assert.equal(await repo.getDraft(target, "a@x.com", { fresh: true }), null);
+    // A draft still under the old file name.
+    const legacy = "drafts/offerings/course/intro/a-x-com.mdx";
+    bodies.set(legacy, serializeDraftMdxFile({ updatedAt: "2026-01-01T00:00:00.000Z", updatedBy: "a@x.com", baseHash: "abc" }, "old"));
+    await repo.deleteDraft(target, "a@x.com", hash);
+    assert.ok(bodies.has(legacy));
+    cache.clear();
+    await repo.deleteDraft(target, "a@x.com", hashPublishedMdxSource((await repo.getDraft(target, "a@x.com"))!.source));
+    assert.equal(bodies.size, 0);
+  });
 });

@@ -73,8 +73,11 @@ are kept. The log line says how many fields were merged, never the email.
 - **The last opened page** (`lastPages`) is only a bookmark, written after the page is sent: a failed
   save is logged and nothing else happens. **Continue** then leads to the page stored before, or to
   the first page not done.
-- **Payments**: the Stripe webhook fails (non-2xx), so Stripe retries it; nothing is lost silently.
-  A refund's Zoom cancellation still happens (fail closed).
+- **Payments**: for a refund, and for a payment for a course with Zoom registration, the Stripe
+  webhook fails (non-2xx), so Stripe retries it; nothing is lost silently. A refund's Zoom
+  cancellation still happens (fail closed). A payment for a course without Zoom registration and a
+  credit enrollment aren't retried: access doesn't depend on this record. The owner gets an alert
+  either way.
 
 Alerts ([alerts.md](alerts.md)) carry the error, never an email, at most once an hour per kind on
 a server.

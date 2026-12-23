@@ -115,7 +115,7 @@ Frontmatter includes **`updatedAt`**, **`updatedBy`**, **`baseHash`** (hex SHA-2
 
 Otherwise the action returns an error and **does not write**. The UI may disable **Publish locally** when stale, but **never** rely on client state for safety.
 
-Then it runs the [content check](#publish-check) on the draft. If that passes too, the action writes **draft body only** (plain MDX, **no** YAML frontmatter) to the single target path, then **deletes** the draft via **`DraftRepository`**. It **does not** modify `offering.yaml`, `site.yaml`, `videos.yaml`, `resources.yaml` or assets. With a `publish:` source, the write is one commit of that file to the content repository; otherwise it is a filesystem write.
+Then it runs the [content check](#publish-check) on the draft. If that passes too, the action writes **draft body only** (plain MDX, **no** YAML frontmatter) to the single target path, then **deletes** the draft via **`DraftRepository`**, unless a newer version of it was saved while the publish ran: that version stays (and, once the published one is live, counts as **stale**, below). It **does not** modify `offering.yaml`, `site.yaml`, `videos.yaml`, `resources.yaml` or assets. With a `publish:` source, the write is one commit of that file to the content repository; otherwise it is a filesystem write.
 
 **Stale** means the published file on disk no longer matches the hash frozen on the draft — e.g. another process edited Git-tracked content. Message shown in UI and server:
 

@@ -5,6 +5,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { CONFLICT_MSG } from "../lib/drafts/publish-messages";
 import { assertWritablePublishedMdxPath, CHECK_FAILED_MSG, tryPublishLocalDraft } from "../lib/drafts/publish-local";
+import { LocalFileDraftRepository } from "../lib/drafts/local-file-draft-repository";
 import { hashPublishedMdxSource } from "../lib/drafts/source-hash";
 
 describe("hashPublishedMdxSource", () => {
@@ -117,6 +118,36 @@ describe("tryPublishLocalDraft", () => {
       assert.equal(result.ok, true);
       assert.equal(fs.readFileSync(p, "utf8"), "# Published from draft\n");
       assert.equal(deleted, true);
+    });
+  });
+
+  it("a draft saved while the publish runs is kept; the version read at the start is published", async () => {
+    await withTempProject(async () => {
+      const p = path.join(process.cwd(), "content", "sites", "s", "pages", "about.mdx");
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      const repo = new LocalFileDraftRepository(path.join(process.cwd(), ".data", "drafts"));
+      const target = { kind: "sitePage" as const, parentSlug: "s", pageOrLessonSlug: "about" };
+      const publish = async (check?: () => Promise<{ error: null; warnings: null }>) => {
+        fs.writeFileSync(p, "# Original\n", "utf8");
+        const result = await tryPublishLocalDraft({
+          draft: await repo.getDraft(target, "a@x.com"),
+          publishedSource: "# Original\n",
+          publishedFilePath: p,
+          onDeleteDraft: (hash) => repo.deleteDraft(target, "a@x.com", hash),
+          check,
+        });
+        assert.deepEqual(result, { ok: true });
+      };
+      await repo.saveDraft(target, "a@x.com", "# First\n", "# Original\n");
+      await publish(async () => {
+        await repo.saveDraft(target, "a@x.com", "# Second\n", "# Original\n");
+        return { error: null, warnings: null };
+      });
+      assert.equal(fs.readFileSync(p, "utf8"), "# First\n");
+      assert.equal((await repo.getDraft(target, "a@x.com"))?.source, "# Second\n");
+      await publish();
+      assert.equal(fs.readFileSync(p, "utf8"), "# Second\n");
+      assert.equal(await repo.getDraft(target, "a@x.com"), null);
     });
   });
 

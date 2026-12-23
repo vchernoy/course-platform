@@ -108,6 +108,22 @@ describe("nobody is removed while the bot can't tell where they belong", () => {
     assert.equal(ok.saved.length, 1);
   });
 
+  it("linking another Telegram account keeps the old one while one of its offerings can't be read", async () => {
+    const other = "-1009999999999";
+    const old: BotUser = { id: UID, email: "pat@mail.net", telegram: { id: 222, linkedAt: "x", chats: { [other]: "fine", [CHAT]: "basics" } } };
+    // The unreadable offering's group is missing from the list; the readable one isn't touched either.
+    const s = bot([group("acme", "acme", "fine", other)], { [UID]: old });
+    s.deps.offeringUnreadable = (slug) => slug === "basics";
+    await handleUpdate(start(), s.deps);
+    assert.deepEqual(s.calls, ["sendMessage"]);
+    assert.deepEqual(s.saved, []);
+    // Readable again: the switch works as before.
+    s.deps.offeringUnreadable = () => false;
+    await handleUpdate(start(), s.deps);
+    assert.deepEqual(s.calls.slice(1, 5), ["banChatMember", "unbanChatMember", "banChatMember", "unbanChatMember"]);
+    assert.equal(s.saved.length, 1);
+  });
+
   it("the daily job skips people whose offering can't be read", async () => {
     const broken = bot([]);
     broken.deps.offeringUnreadable = (slug) => slug === "basics";

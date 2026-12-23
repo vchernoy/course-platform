@@ -123,7 +123,11 @@ export class LocalFileDraftRepository implements DraftRepository {
     if (legacy) fs.rmSync(legacy, { force: true });
   }
 
-  async deleteDraft(target: DraftTarget, adminEmail: string): Promise<void> {
+  async deleteDraft(target: DraftTarget, adminEmail: string, onlySourceHash?: string): Promise<void> {
+    if (onlySourceHash !== undefined) {
+      const stored = await this.getDraft(target, adminEmail);
+      if (!stored || hashPublishedMdxSource(stored.source) !== onlySourceHash) return;
+    }
     const legacy = this.ownLegacyPath(target, adminEmail);
     const fp = this.draftFilePath(target, adminEmail);
     if (!this.othersAt(fp, adminEmail)) fs.rmSync(fp, { force: true });

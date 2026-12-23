@@ -100,11 +100,11 @@ Past-student prices, personal codes, public codes with limits and early-bird pri
 ### Refunds and changes
 
 - **Refund:** refund the payment in full in Stripe. The webhook (`charge.refunded`) then writes `config/refunds/<yyyy-mm>/<checkout>.yaml` next to the enrollments. From the next deploy (about 15 minutes) that purchase no longer gives access and no longer counts as a use of its discount codes.
-- **Dispute (chargeback):** when a buyer disputes the payment with their bank, and when the bank decides, the owner gets an alert with the amount, the reason and the date to answer by ([alerts.md](alerts.md)). Answer in the Stripe dashboard. The platform changes nothing: access and the enrollment record stay as they are.
   - The enrollment file stays, so the history is complete.
   - To give access back, delete the refund file.
   - A **partial** refund keeps access.
   - The buyer's 6-hour post-payment pass, if still valid, isn't cut short.
+- **Dispute (chargeback):** when a buyer disputes the payment with their bank, and when the bank decides, the owner gets an alert with the amount, the reason and the date to answer by ([alerts.md](alerts.md)). Answer in the Stripe dashboard. The platform changes nothing: access and the enrollment record stay as they are.
 - **Extend access:** add a `students.yaml` row with a later `until`. The most generous access wins.
 - **End access early:** change `until` in the record to a past date, or delete the record.
 

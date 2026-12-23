@@ -149,8 +149,8 @@ async function loadPublish(email: string, offeringSlug: string, lessonSlug: stri
   }
 
   return {
-    draft: await repo.getDraft(target, from),
-    deleteDraft: () => repo.deleteDraft(target, from),
+    draft: await repo.getDraft(target, from, { fresh: true }),
+    deleteDraft: (draftHash: string) => repo.deleteDraft(target, from, draftHash),
     /** Someone else's draft. */
     others: from !== email,
     publishedSource,

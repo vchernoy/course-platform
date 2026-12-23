@@ -16,9 +16,14 @@ export type DraftStored = {
 export type DraftRecord = DraftTarget & DraftStored;
 
 export interface DraftRepository {
-  getDraft(target: DraftTarget, adminEmail: string): Promise<DraftStored | null>;
+  /** `fresh`: the last saved version, for publishing; otherwise it may be some seconds old (Blob's cache). */
+  getDraft(target: DraftTarget, adminEmail: string, opts?: { fresh?: boolean }): Promise<DraftStored | null>;
   /** New drafts record {@link hashPublishedMdxSource}(publishedSourceBody); existing drafts keep original baseHash. */
   saveDraft(target: DraftTarget, adminEmail: string, source: string, publishedSourceBody: string): Promise<void>;
-  deleteDraft(target: DraftTarget, adminEmail: string): Promise<void>;
+  /**
+   * With `onlySourceHash` ({@link hashPublishedMdxSource} of a draft's source): only while the stored
+   * draft still has that source, so a version saved meanwhile stays.
+   */
+  deleteDraft(target: DraftTarget, adminEmail: string, onlySourceHash?: string): Promise<void>;
   listDraftsForAdmin(adminEmail: string): Promise<DraftRecord[]>;
 }

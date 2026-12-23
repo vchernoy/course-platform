@@ -59,3 +59,16 @@ test("without a summary, publishing is still offered, and its failure is shown",
   await dialog.getByRole("button", { name: "Publish without a summary" }).click();
   await expect(dialog.getByRole("alert")).toContainText("Publishing failed (An unexpected response was received from the server.)");
 });
+
+test("Escape doesn't close the dialog while it is publishing, so a failure is seen", async ({ page }) => {
+  await page.goto("/editor?draft&summary&slow");
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Publish this draft?" });
+  await expect(dialog).toContainText("1 line added, 0 removed.");
+  await dialog.getByRole("button", { name: "Publish" }).click();
+  await dialog.getByText("1 line added, 0 removed.").click(); // the focus leaves the button
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Escape");
+  await expect(dialog.getByRole("alert")).toContainText("The repository refused the commit.");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});

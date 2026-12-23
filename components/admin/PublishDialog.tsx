@@ -199,13 +199,24 @@ export function PublishDialog({
     }
   }
 
+  // Chromium lets `cancel` be prevented only once in a row, so while publishing the key itself is
+  // stopped. On the document: after a click on the dialog's text no element in it has the focus.
+  useEffect(() => {
+    if (!publishing) return;
+    const stop = (e: KeyboardEvent) => {
+      if (e.key === "Escape") e.preventDefault();
+    };
+    document.addEventListener("keydown", stop);
+    return () => document.removeEventListener("keydown", stop);
+  }, [publishing]);
+
   const canPublish = phase.kind === "plain" || (phase.kind === "summary" && !phase.summary.check?.errors.length);
   return (
     <dialog
       ref={dialog}
       aria-labelledby={id}
+      // Escape: not while the answer is on its way (see also the effect above).
       onCancel={(e) => {
-        // Escape: not while the answer is on its way.
         if (publishing) e.preventDefault();
       }}
       onClose={finish}

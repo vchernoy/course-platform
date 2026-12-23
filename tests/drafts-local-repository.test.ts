@@ -88,6 +88,19 @@ describe("draft file names per admin", () => {
     assert.equal(await repo.getDraft(target, "john.smith@x.com"), null);
     assert.equal((await repo.getDraft(target, "john-smith@x.com"))?.source, "theirs");
   });
+
+  it("deleting the draft that was published keeps a version saved meanwhile", async () => {
+    const repo = new LocalFileDraftRepository(tmp());
+    await repo.saveDraft(target, "a@x.com", "published", "# P\n");
+    const hash = hashPublishedMdxSource((await repo.getDraft(target, "a@x.com"))!.source);
+    await repo.saveDraft(target, "a@x.com", "newer", "# P\n");
+    await repo.deleteDraft(target, "a@x.com", hash);
+    assert.equal((await repo.getDraft(target, "a@x.com"))?.source, "newer");
+    await repo.saveDraft(target, "a@x.com", "published", "# P\n");
+    await repo.deleteDraft(target, "a@x.com", hash);
+    assert.equal(await repo.getDraft(target, "a@x.com"), null);
+    await repo.deleteDraft(target, "a@x.com", hash); // already gone: nothing to do
+  });
 });
 
 describe("parseDraftMdxFile / serializeDraftMdxFile", () => {

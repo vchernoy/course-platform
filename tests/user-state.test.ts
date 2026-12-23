@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
+  alertUserState,
   everyonesState,
   listPeople,
   mergeConservative,
@@ -512,5 +513,18 @@ describe("putEnrollmentsFile", () => {
     assert.equal(await putEnrollmentsFile("acme", BACKUP_PATH, body + " ", "m", { projectRoot: tmp }), "updated");
     assert.equal(fs.readFileSync(path.join(tmp, "users", BACKUP_PATH), "utf8"), body + " ");
     assert.deepEqual(fs.readdirSync(path.join(tmp, "users/user-state")), ["backup.json"]);
+  });
+});
+
+describe("user state alerts", () => {
+  it("a payment alert says when Stripe retries and when nothing does", (t) => {
+    const logged: string[] = [];
+    t.mock.method(console, "error", (...args: unknown[]) => void logged.push(args.join(" ")));
+    resetUserStateAlerts();
+    alertUserState("payment", new Error("redis down"));
+    const alert = logged.find((l) => l.startsWith("[alert]"))!;
+    assert.match(alert, /For a refund, or a payment for a course with Zoom registration, Stripe retries the webhook\./);
+    assert.match(alert, /Any other payment and a credit enrollment are not retried/);
+    resetUserStateAlerts();
   });
 });

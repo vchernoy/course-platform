@@ -26,7 +26,9 @@
  * so concurrent sends can't overshoot and only accepted emails stay counted. Received emails are in
  * ap:mail:<yyyymmdd>:in (recordReceivedEmail). Both expire after 3 days.
  * Without Redis, or when Redis fails, an in-process counter is used instead: per server instance,
- * best effort (Vercel runs several), so it under-counts. A Redis error never blocks a send.
+ * best effort (Vercel runs several), so it under-counts. A Redis error never blocks a send, and the
+ * Redis calls of one send take at most REDIS_LIMIT_MS in total: callers give up on the whole send
+ * after a few seconds (alerts after 4), so a Redis that doesn't answer must leave time for the email.
  *
  * Idempotent replays: a send with an Idempotency-Key header that Resend already accepted (recorded
  * in ap:mail:idem:<sha256(key)> for 26 h, Resend keeps keys 24 h; in-process without Redis) is sent
@@ -54,6 +56,9 @@ export type BudgetStore = Pick<Redis, "incrby" | "decrby" | "expire" | "get" | "
 
 export const RESEND_URL = "https://api.resend.com/emails";
 const TTL_S = 3 * 24 * 3600;
+const REDIS_LIMIT_MS = 1500;
+/** At least this long for giving back a reservation (`giveBack`). */
+const GIVE_BACK_LIMIT_MS = 700;
 
 /** The JSON body of a Resend send (only the recipient fields matter here). */
 export type ResendPayload = { to: string | readonly string[]; cc?: string | readonly string[]; bcc?: string | readonly string[] } & Record<string, unknown>;
@@ -102,7 +107,11 @@ export function budgetStore(env: Env = process.env): BudgetStore | null {
   const creds = redisCredentials(env);
   if (!creds) return null;
   const { url, token } = creds;
-  if (cached?.key !== url) cached = { key: url, store: new Redis({ url, token }) };
+  // A client of its own, with one quick retry and a time limit per call (the default is 5 retries
+  // over about 4 s and no limit).
+  if (cached?.key !== url) {
+    cached = { key: url, store: new Redis({ url, token, retry: { retries: 1, backoff: () => 100 }, signal: () => AbortSignal.timeout(REDIS_LIMIT_MS) }) };
+  }
   return cached.store;
 }
 
@@ -131,27 +140,15 @@ function idempotencyKey(headers: Record<string, string> | undefined): string | n
   return null;
 }
 
-async function idemSeen(store: BudgetStore | null, key: string, nowMs: number): Promise<boolean> {
-  if (store) {
-    try {
-      return (await store.get(key)) !== null;
-    } catch (e) {
-      logRedis(e);
-    }
-  }
+async function idemSeen(ctx: Ctx, key: string, nowMs: number): Promise<boolean> {
+  const r = await tryRedis(ctx, (store) => store.get(key));
+  if (r) return r.value !== null;
   const exp = idemMemory.get(key);
   return exp !== undefined && exp > nowMs;
 }
 
-async function idemRecord(store: BudgetStore | null, key: string, nowMs: number): Promise<void> {
-  if (store) {
-    try {
-      await store.set(key, 1, { ex: IDEM_TTL_S });
-      return;
-    } catch (e) {
-      logRedis(e);
-    }
-  }
+async function idemRecord(ctx: Ctx, key: string, nowMs: number): Promise<void> {
+  if (await tryRedis(ctx, (store) => store.set(key, 1, { ex: IDEM_TTL_S }))) return;
   if (idemMemory.size >= MAX_IDEM) idemMemory.clear(); // only a cache: forgetting means counting a replay again
   idemMemory.set(key, nowMs + IDEM_TTL_S * 1000);
 }
@@ -160,60 +157,76 @@ function logRedis(e: unknown): void {
   console.error(`[email-budget] Redis unavailable, counting on this instance only: ${e instanceof Error ? e.message : "error"}`);
 }
 
-type Ctx = { store: BudgetStore | null; day: string };
+/**
+ * One send. `redisMs`: the time its Redis calls may still take; null store: count in memory.
+ * `reservedInRedis`: Redis confirmed the reservation (otherwise it is in memory).
+ */
+type Ctx = { store: BudgetStore | null; day: string; redisMs: number; reservedInRedis?: boolean };
+
+/** Runs one Redis call of a send; null when it fails or the send's Redis time is used up (count in memory). */
+async function tryRedis<T>(ctx: Ctx, call: (store: BudgetStore) => Promise<T>): Promise<{ value: T } | null> {
+  if (!ctx.store || ctx.redisMs <= 0) return null;
+  const started = performance.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("no answer in time")), ctx.redisMs);
+    });
+    return { value: await Promise.race([call(ctx.store), late]) };
+  } catch (e) {
+    logRedis(e);
+    return null;
+  } finally {
+    clearTimeout(timer);
+    ctx.redisMs -= performance.now() - started;
+  }
+}
+
 const countKey = (day: string) => `ap:mail:${day}`;
 const receivedKey = (day: string) => `ap:mail:${day}:in`;
 const flagKey = (day: string, flag: string) => `ap:mail:${day}:${flag}`;
 
 /** Adds n (may be negative) and returns the new count. Falls back to memory on a Redis error. */
 async function add(ctx: Ctx, n: number): Promise<number> {
-  if (ctx.store) {
-    try {
-      const key = countKey(ctx.day);
-      const v = n >= 0 ? await ctx.store.incrby(key, n) : await ctx.store.decrby(key, -n);
-      await ctx.store.expire(key, TTL_S);
-      return Number(v);
-    } catch (e) {
-      logRedis(e);
-    }
+  const key = countKey(ctx.day);
+  const r = await tryRedis(ctx, (store) => (n >= 0 ? store.incrby(key, n) : store.decrby(key, -n)));
+  if (n > 0) ctx.reservedInRedis = r !== null;
+  if (r) {
+    await tryRedis(ctx, (store) => store.expire(key, TTL_S)); // counted already; the next send sets it again
+    return Number(r.value);
   }
   const m = mem(ctx.day);
   m.count = Math.max(0, m.count + n);
   return m.count;
 }
 
+/**
+ * Gives back n reserved for an email that wasn't sent. It gets its own time even when slow calls used
+ * up the send's: a reservation left in Redis would count against the whole day.
+ */
+async function giveBack(ctx: Ctx, n: number): Promise<number> {
+  // Counted in memory: Redis never got it, so it isn't taken off there either.
+  ctx.redisMs = ctx.reservedInRedis ? Math.max(ctx.redisMs, GIVE_BACK_LIMIT_MS) : 0;
+  return add(ctx, -n);
+}
+
 /** Emails received today; from this instance's memory on a Redis error. */
 async function receivedToday(ctx: Ctx): Promise<number> {
-  if (ctx.store) {
-    try {
-      return Number((await ctx.store.get(receivedKey(ctx.day))) ?? 0) || 0;
-    } catch (e) {
-      logRedis(e);
-    }
-  }
+  const r = await tryRedis(ctx, (store) => store.get(receivedKey(ctx.day)));
+  if (r) return Number(r.value ?? 0) || 0;
   return mem(ctx.day).received;
 }
 
 async function hasFlag(ctx: Ctx, flag: string): Promise<boolean> {
-  if (ctx.store) {
-    try {
-      return (await ctx.store.get(flagKey(ctx.day, flag))) !== null;
-    } catch (e) {
-      logRedis(e);
-    }
-  }
+  const r = await tryRedis(ctx, (store) => store.get(flagKey(ctx.day, flag)));
+  if (r) return r.value !== null;
   return mem(ctx.day).flags.has(flag);
 }
 
 /** Sets a flag for the day; true only for the caller that set it first (SET NX). */
 async function setFlagOnce(ctx: Ctx, flag: string): Promise<boolean> {
-  if (ctx.store) {
-    try {
-      return (await ctx.store.set(flagKey(ctx.day, flag), 1, { nx: true, ex: TTL_S })) === "OK";
-    } catch (e) {
-      logRedis(e);
-    }
-  }
+  const r = await tryRedis(ctx, (store) => store.set(flagKey(ctx.day, flag), 1, { nx: true, ex: TTL_S }));
+  if (r) return r.value === "OK";
   const m = mem(ctx.day);
   if (m.flags.has(flag)) return false;
   m.flags.add(flag);
@@ -313,7 +326,7 @@ export async function sendViaResend(payload: ResendPayload, opts: SendViaResendO
   const config = budgetConfig(env);
   const n = recipientCount(payload);
   const nowMs = (opts.now ?? Date.now)();
-  const ctx: Ctx = { store: opts.store === undefined ? budgetStore(env) : opts.store, day: budgetDay(nowMs) };
+  const ctx: Ctx = { store: opts.store === undefined ? budgetStore(env) : opts.store, day: budgetDay(nowMs), redisMs: REDIS_LIMIT_MS };
   const alerts = opts.budgetAlerts !== false;
   const label = opts.label ?? "email";
   const post = () =>
@@ -326,7 +339,7 @@ export async function sendViaResend(payload: ResendPayload, opts: SendViaResendO
 
   // A replay of a request Resend already accepted sends no new email: no count, no gate.
   const idem = idempotencyKey(opts.headers);
-  if (idem && (await idemSeen(ctx.store, idem, nowMs))) return post();
+  if (idem && (await idemSeen(ctx, idem, nowMs))) return post();
 
   if (config.limit !== null && (await hasFlag(ctx, "full"))) {
     console.warn(`[email-budget] ${label}: skipped (${opts.priority}, ${n} recipient(s)): Resend's daily quota is used up`);
@@ -336,7 +349,7 @@ export async function sendViaResend(payload: ResendPayload, opts: SendViaResendO
   // Reserve first (atomic), give back if over the cap or not accepted.
   const after = await add(ctx, n);
   if (!budgetAllows(opts.priority, after - n, n, config, received)) {
-    await add(ctx, -n);
+    await giveBack(ctx, n);
     const before = after - n;
     console.warn(`[email-budget] ${label}: skipped (${opts.priority}, ${n} recipient(s)): ${before} sent and ${received} received of ${config.limit} today (UTC)`);
     if (alerts && config.limit !== null) {
@@ -351,11 +364,11 @@ export async function sendViaResend(payload: ResendPayload, opts: SendViaResendO
   try {
     res = await post();
   } catch (e) {
-    await add(ctx, -n);
+    await giveBack(ctx, n);
     throw e;
   }
   if (!res.ok) {
-    const count = await add(ctx, -n);
+    const count = await giveBack(ctx, n);
     if (await quotaRefusal(res)) {
       await setFlagOnce(ctx, "full");
       console.error(`[email-budget] ${label}: Resend refused for quota (HTTP ${res.status}); emails are skipped for the rest of the day (UTC)`);
@@ -363,7 +376,7 @@ export async function sendViaResend(payload: ResendPayload, opts: SendViaResendO
     }
     return res;
   }
-  if (idem) await idemRecord(ctx.store, idem, nowMs);
+  if (idem) await idemRecord(ctx, idem, nowMs);
   if (alerts && config.limit !== null) {
     if (after >= config.limit) await budgetAlert(ctx, "limit", after, received, config.limit, { env, fetch: fetchImpl, now: opts.now });
     else if (after + received >= config.warnAt) await budgetAlert(ctx, "warned", after, received, config.limit, { env, fetch: fetchImpl, now: opts.now });
