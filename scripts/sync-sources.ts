@@ -164,16 +164,16 @@ const fatal: string[] = strict ? [...localProblems] : [];
 const frozen: string[] = [];
 const salesPagesGone: string[] = [];
 /** A sales page that is gone costs its course a link, so nothing is frozen for it: enrollments must go live. */
-const logMissingSalesPages = (customer: string) => {
+const logMissingSalesPages = (customer: string): boolean => {
   const gone = missingSalesPages(customer);
   for (const p of gone) console.error(`[content-sources] ERROR ${p}; the build continues`);
-  if (gone.length) salesPagesGone.push(customer);
+  return gone.length > 0;
 };
 for (const c of config.customers) {
   const fetchProblems = strict ? (problems.get(c.id) ?? []) : [];
   const configProblems = checkCustomerConfig(c.id);
   if (!fetchProblems.length && !configProblems.length) {
-    logMissingSalesPages(c.id);
+    if (logMissingSalesPages(c.id)) salesPagesGone.push(c.id);
     try {
       saveGoodSnapshot(projectRoot, c.id, commitsOf.get(c.id) ?? []);
     } catch (e) {
@@ -193,7 +193,7 @@ for (const c of config.customers) {
   const after = restored ? checkCustomerConfig(c.id) : [];
   if (restored && !after.length) {
     frozen.push(c.id);
-    logMissingSalesPages(c.id);
+    logMissingSalesPages(c.id); // the "frozen" alert is enough
     console.error(
       `[content-sources] ERROR ${c.id}: ${fetchProblems.length ? `${fetchProblems.length} source(s) failed` : `${configProblems.length} config file(s) have mistakes`}; ` +
         `this customer keeps the sources of ${restored.savedAt} and everyone else deploys. Fix them in the customer's repo.`
