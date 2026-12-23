@@ -11,6 +11,10 @@
  *   deployment keeps serving. Elsewhere it is an ERROR and the build goes on; the server then builds
  *   each index on first use.
  *
+ * Then it writes each lesson's self-tests to generated/self-test-index.json (lib/self-test-index.ts)
+ * for the course overview. That file only saves time, so a failure there is an ERROR in the log and
+ * never stops the build: the server then reads the lessons itself.
+ *
  * Any old file is deleted first, so a stale index is never deployed.
  * Runs with `tsx --conditions=import` (see package.json): the MDX packages are ESM-only.
  */
@@ -33,10 +37,13 @@ function fail(why: string): never {
 
 async function main(): Promise<void> {
   const { ASSET_INDEX_FILE, buildAllAssetIndexes } = await import("../lib/asset-index");
+  const { SELF_TEST_INDEX_FILE, buildSelfTestIndex } = await import("../lib/self-test-index");
   const { listCollectionSlugs } = await import("../lib/content-roots");
   const { maskEmails } = await import("../lib/alerts");
   const out = path.join(process.cwd(), ASSET_INDEX_FILE);
+  const selfTestsOut = path.join(process.cwd(), SELF_TEST_INDEX_FILE);
   fs.rmSync(out, { force: true });
+  fs.rmSync(selfTestsOut, { force: true });
   const { file, errors } = buildAllAssetIndexes((collection) => listCollectionSlugs(collection));
   // No absolute paths or email addresses in the build log.
   const clean = (msg: string) => maskEmails(msg.split(`${process.cwd()}${path.sep}`).join(""));
@@ -44,6 +51,15 @@ async function main(): Promise<void> {
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, `${JSON.stringify(file)}\n`, "utf8");
   console.log(`[asset-index] wrote ${ASSET_INDEX_FILE}: ${Object.keys(file.items).length} offering(s) and site(s), ${file.failed.length} failed`);
+  try {
+    const selfTests = buildSelfTestIndex(listCollectionSlugs("offerings"));
+    fs.writeFileSync(selfTestsOut, `${JSON.stringify(selfTests)}\n`, "utf8");
+    const lessons = Object.values(selfTests.offerings).flatMap((o) => Object.values(o));
+    console.log(`[self-test-index] wrote ${SELF_TEST_INDEX_FILE}: ${lessons.reduce((n, l) => n + l.tests.length, 0)} self-test(s) in ${lessons.length} lesson(s)`);
+  } catch (e) {
+    fs.rmSync(selfTestsOut, { force: true });
+    console.error(`[self-test-index] ERROR not written: ${clean(e instanceof Error ? e.message.split("\n")[0]! : String(e))} (the server reads the lessons instead)`);
+  }
 }
 
 const timer = setTimeout(() => fail(`timed out after ${TIMEOUT_MS / 1000}s`), TIMEOUT_MS);

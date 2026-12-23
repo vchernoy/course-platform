@@ -122,6 +122,8 @@ Drafts and scheduled pages are checked too, and labelled `[draft]` or `[schedule
 - An offering or site it can't index is logged as `[asset-index] ERROR …` and left out; the build goes on (a content problem never stops it). The server tries that index again on first use, and serves the files it covers to the team only if that fails too.
 - If the file can't be written at all (the step crashes or times out), the build **fails on Vercel** (or with `SOURCES_STRICT=1`), like a source that can't be fetched, so the previous deployment keeps serving. Elsewhere it logs an ERROR and goes on, and the server builds each index on first use.
 
+**The self-test index.** The same script then writes `generated/self-test-index.json` ([`lib/self-test-index.ts`](../lib/self-test-index.ts)): the self-tests of every lesson, which the course page lists while they have no saved score. It is used under the same rule as the asset index, so production on Vercel doesn't read the lessons for that list. A lesson the file lacks, or whose size has changed since, is read as before, and so is every lesson when the file is missing or broken. It includes drafts and scheduled lessons but stays on the server; the page looks up only lessons the viewer may open. A failure to write it is logged as `[self-test-index] ERROR …` and never stops the build.
+
 ## Checking content on pull requests
 
 A content repository can run the same check on its pull requests with this repository's reusable workflow [`.github/workflows/content-check.yml`](../.github/workflows/content-check.yml). Add one small file to the content repository, `.github/workflows/content-check.yml`:
