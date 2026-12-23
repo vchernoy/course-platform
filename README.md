@@ -46,8 +46,9 @@ Portal chrome: [`PortalHeader`](components/portal/PortalHeader.tsx), [`PortalBre
 | `/admin/offerings/[slug]`, `/admin/offerings/…/lessons/…/preview` | Team of that offering (any role) |
 | `/admin/offerings/…/lessons/…/edit` | Owners and editors of that offering; **Publish** is for owners |
 | `/admin/offerings/[slug]/questions`, `/admin/offerings/[slug]/selftests` | Owners and editors of that offering |
+| `/admin/offerings/[slug]/outline` | Owners of that offering: add, rename, hide and reorder lessons and pages |
 | `/admin/offerings/[slug]/enrollments` (and `…/enrollments/csv`), `/referrals`, `/telegram` | Owners of that offering |
-| `/admin/sites/[siteSlug]` | Team of that site (any role) |
+| `/admin/sites/[siteSlug]` | Team of that site (any role); creating, opening, hiding and deleting pages is for owners |
 | `/admin/sites/…/pages/…/edit` | Owners and editors of that site; **Publish** is for owners |
 | `/admin/groups` | Customer-wide owners (`owner` with a `platform` scope) |
 

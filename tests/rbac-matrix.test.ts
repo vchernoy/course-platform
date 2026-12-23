@@ -38,6 +38,8 @@ const OFFERING_ACTIONS: Record<string, Check> = {
   "content.edit": canAdminMutateOfferingFromConfig,
   "content.publish": canAdminPublishOfferingFromConfig,
   "enrollment.read": canAdminSeeEnrollmentsFromConfig,
+  // The outline: add, rename, hide and reorder lessons and pages (lib/admin-outline-actions.ts): who may publish, nobody else.
+  "content.structure": canAdminPublishOfferingFromConfig,
 };
 const SITE_ACTIONS: Record<string, Check> = {
   "content.read": canAdminAccessSiteFromConfig,
@@ -47,23 +49,23 @@ const SITE_ACTIONS: Record<string, Check> = {
   "content.structure": canAdminPublishSiteFromConfig,
 };
 
-// [who, offering, read, edit, publish, enrollments]
-const OFFERING_MATRIX: [string | undefined, string, boolean, boolean, boolean, boolean][] = [
-  ["owner-a@x.com", "course-a", true, true, true, true],
-  ["owner-a@x.com", "course-b", false, false, false, false],
-  ["editor-a@x.com", "course-a", true, true, false, false],
-  ["editor-a@x.com", "course-b", false, false, false, false],
-  ["viewer-a@x.com", "course-a", true, false, false, false],
-  ["mixed@x.com", "course-a", true, false, false, false],
-  ["owner-b@x.com", "course-a", true, true, false, false],
-  ["owner-b@x.com", "course-b", true, true, true, true],
-  ["site-editor@x.com", "course-a", false, false, false, false],
-  ["platform@x.com", "course-a", true, true, true, true],
-  ["OWNER-A@X.COM", "course-a", true, true, true, true],
-  ["stranger@x.com", "course-a", false, false, false, false],
-  [undefined, "course-a", false, false, false, false],
+// [who, offering, read, edit, publish, enrollments, structure]
+const OFFERING_MATRIX: [string | undefined, string, boolean, boolean, boolean, boolean, boolean][] = [
+  ["owner-a@x.com", "course-a", true, true, true, true, true],
+  ["owner-a@x.com", "course-b", false, false, false, false, false],
+  ["editor-a@x.com", "course-a", true, true, false, false, false],
+  ["editor-a@x.com", "course-b", false, false, false, false, false],
+  ["viewer-a@x.com", "course-a", true, false, false, false, false],
+  ["mixed@x.com", "course-a", true, false, false, false, false],
+  ["owner-b@x.com", "course-a", true, true, false, false, false],
+  ["owner-b@x.com", "course-b", true, true, true, true, true],
+  ["site-editor@x.com", "course-a", false, false, false, false, false],
+  ["platform@x.com", "course-a", true, true, true, true, true],
+  ["OWNER-A@X.COM", "course-a", true, true, true, true, true],
+  ["stranger@x.com", "course-a", false, false, false, false, false],
+  [undefined, "course-a", false, false, false, false, false],
   // Forged slugs never match anything.
-  ["platform@x.com", "../course-a", false, false, false, false],
+  ["platform@x.com", "../course-a", false, false, false, false, false],
 ];
 
 // [who, site, read, edit, publish, structure]

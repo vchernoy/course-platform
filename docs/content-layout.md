@@ -157,7 +157,7 @@ Editors also see future (**Scheduled**) and **Draft** announcements, marked. Aft
 
 ### Draft and scheduled pages
 
-Any lesson or page can be held back from students until it's ready:
+Any lesson or page can be held back from students until it's ready. Owners can do it in the admin too, where new lessons and pages [start hidden](./admin-authoring.md#course-outline):
 
 | Field | Example | Effect |
 |-------|---------|--------|
