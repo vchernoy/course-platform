@@ -1,5 +1,6 @@
 "use client";
 
+import { InsertStarter } from "@/components/admin/InsertStarter";
 import { ActiveDocumentClient } from "@/components/mdx/ActiveDocumentClient";
 
 import { previewLessonMdxAction } from "@/lib/admin-preview-lesson-action";
@@ -17,7 +18,7 @@ import {
 import type { DraftStatus } from "@/lib/drafts/draft-status";
 import { CONFLICT_MSG, serverFailureMessage } from "@/lib/drafts/publish-messages";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 
 export type AdminMdxPreviewResult =
   | { ok: true; html: string }
@@ -77,6 +78,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
   const [notice, setNotice] = useState<string | null>(null);
   const [noticeTone, setNoticeTone] = useState<"ok" | "err">("ok");
   const [pending, startTransition] = useTransition();
+  const editorRef = useRef<HTMLTextAreaElement>(null);
 
   const editingDraft = draftStatus.hasDraft;
   const publishDisabledInUi =
@@ -291,7 +293,9 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
             </button>
           </div>
         </div>
+        <InsertStarter variant={props.variant} editorRef={editorRef} onInserted={setMdx} />
         <textarea
+          ref={editorRef}
           name="mdx"
           value={mdx}
           onChange={(e) => setMdx(e.target.value)}
