@@ -1,7 +1,7 @@
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Whose calculator values a page restores (#334): the server passes a hash of the signed-in account,
+// Whose calculator values (#334) and reading marks (#347) a page restores: the server passes a hash of the signed-in account,
 // and nothing on the pages cached for every signed-out reader.
 const state = vi.hoisted(() => ({ userId: "user_anna" as string | null, authCalls: 0 }));
 vi.mock("@clerk/nextjs/server", async (orig) => ({
@@ -34,15 +34,16 @@ vi.mock("@/lib/self-test-actions", () => ({ saveSelfTestResultAction: async () =
 import LessonPage from "../app/offerings/[offeringSlug]/[lessonSlug]/page";
 import SignedOutSiteIndexPage from "../app/s-anon/[siteSlug]/page";
 import { LegacyInputsProvider } from "@/components/mdx/LegacyInputsProvider";
+import { ArticleNavigation } from "@/components/site/ArticleNavigation";
 import { SitePageArticle } from "@/components/site/site-routes";
 import { currentReaderScope, readerScope } from "@/lib/reader-scope";
 
-/** The scopes given to the calculators of a rendered (not yet mounted) page. */
-function scopes(node: ReactNode): (string | undefined)[] {
+/** The scopes given to the calculators and article lists (or `to`) of a rendered (not yet mounted) page. */
+function scopes(node: ReactNode, to: unknown = LegacyInputsProvider): (string | undefined)[] {
   return Children.toArray(node).flatMap((child) => {
     if (!isValidElement(child)) return [];
     const { props, type } = child as ReactElement<{ scope?: string; children?: ReactNode }>;
-    return [...(type === LegacyInputsProvider ? [props.scope] : []), ...scopes(props.children)];
+    return [...(type === to ? [props.scope] : []), ...scopes(props.children, to)];
   });
 }
 
@@ -77,10 +78,19 @@ describe("the reader's scope for saved calculator values", () => {
     expect(scopes(await page())).toEqual([undefined]);
   });
 
+  it("reaches an article's bookmark and reading marks the same way", async () => {
+    const page = () => SitePageArticle({ siteSlug: "demo-site", pageSlug: "index" });
+    expect(scopes(await page(), ArticleNavigation)).toEqual([readerScope("user_anna")]);
+    state.userId = null;
+    expect(scopes(await page(), ArticleNavigation)).toEqual([undefined]);
+  });
+
   it("is absent from the cached signed-out page, which doesn't ask who is signed in", async () => {
     const article = (await SignedOutSiteIndexPage({ params: Promise.resolve({ siteSlug: "demo-site" }) })) as ReactElement<Parameters<typeof SitePageArticle>[0]>;
     expect(article.type).toBe(SitePageArticle);
-    expect(scopes(await SitePageArticle(article.props))).toEqual([undefined]);
+    const page = await SitePageArticle(article.props);
+    expect(scopes(page)).toEqual([undefined]);
+    expect(scopes(page, ArticleNavigation)).toEqual([undefined]);
     expect(state.authCalls).toBe(0);
   });
 });

@@ -29,7 +29,7 @@ export type SiteViewer = {
   isTeam: boolean;
   /** User groups of the site's customer this viewer is in (#47); loaded only for pages that need them. */
   groups?: ReadonlySet<string>;
-  /** Whose calculator values the page restores (lib/reader-scope.ts); set for anyone signed in, never on cached pages. */
+  /** Whose calculator values and reading marks the page restores (lib/reader-scope.ts); set for anyone signed in, never on cached pages. */
   inputsScope?: string;
 };
 

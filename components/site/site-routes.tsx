@@ -209,7 +209,7 @@ export async function SitePageArticle({
 
   return (
     <>
-      <ArticleNavigation site={hit.site} slug={siteSlug} page={pageSlug} now={siteNowMs()} headline={sitePageTitle(hit.site, pageSlug, source)} />
+      <ArticleNavigation site={hit.site} slug={siteSlug} page={pageSlug} now={siteNowMs()} headline={sitePageTitle(hit.site, pageSlug, source)} scope={hit.viewer.inputsScope} />
       <article className={hasEnNotes(source) ? "lesson-mdx en-switch" : "lesson-mdx"} lang={language}>
         <SitePageStateNote view={hit.view} isTeam={hit.viewer.isTeam} ownLabel={hit.ownLabel} />
         {hasRuNotes(source) ? <RuNotesToggle className="mb-4" /> : null}

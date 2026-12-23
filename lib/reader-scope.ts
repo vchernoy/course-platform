@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import { auth } from "@clerk/nextjs/server";
 
 /**
- * Whose calculator values a page may restore from the browser (#334): a short one-way hash of the
- * account id, put into the storage key (lib/active-inputs.ts), so two people who share a browser
- * don't see each other's numbers. It separates readers; it isn't a secret and grants nothing. The
+ * Whose calculator values (#334), bookmarks, recent articles and reading marks (#347) a page may
+ * restore from the browser: a short one-way hash of the account id, put into the storage key
+ * (lib/active-inputs.ts), so two people who share a browser don't see each other's. It separates readers; it isn't a secret and grants nothing. The
  * prefix keeps it different from every other hash of the same id (lib/code-link-stats.ts).
  */
 export function readerScope(userId: string): string {

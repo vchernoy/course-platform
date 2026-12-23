@@ -274,14 +274,16 @@ retires its old navigation fragment while retaining article completion.
 Filters temporarily hide the guides. Clearing filters brings them back. The complete
 public catalog and heading links work without JavaScript.
 
-A checkmark saves only a completion flag per article in this browser's local storage.
+A checkmark saves only a completion flag per article in this browser's local storage, separately
+for each signed-in reader ([details](content-sources.md#several-people-on-one-browser)).
 Explicitly paired translations share the English canonical path as a key. Reset asks for
 confirmation and clears only the articles in the current guides. When storage is blocked,
 marks on the index can still be changed for the current visit. Course progress is independent.
 
 Public articles in that group also offer bookmarks. The index lists bookmarks in the
 current language and has an opt-in switch for the last six articles visited. Switching
-it off clears the list. These features store canonical paths locally. They omit query
+it off clears the list. Each signed-in reader has their own bookmarks, list and switch.
+These features store canonical paths locally. They omit query
 strings, calculator values and fragments. Lists only show cards currently visible in
 the catalog. Hiding an article does not erase prior browser history on a reader's device.
 

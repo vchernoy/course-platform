@@ -410,7 +410,8 @@ Clear site data to remove all local copies and other browser progress.
 
 ### Several people on one browser
 
-Remembered calculator values and named copies belong to one reader. On a page
+Remembered calculator values and named copies belong to one reader, and so do the
+bookmarks, recent articles and "read" marks of [article lists](mdx-authoring.md). On a page
 rendered for someone signed in (lessons, and site pages while signed in) the
 storage key contains a short one-way hash of the account id
 ([`lib/reader-scope.ts`](../lib/reader-scope.ts)), never the id itself:
@@ -418,18 +419,23 @@ storage key contains a short one-way hash of the account id
 ```text
 active-inputs:v1:[u.<hash>:]<page path>:<position | scenario:<id>>
 active-scenarios:v1:[u.<hash>:]<page path>:<scenario id>
+activepress:bookmark:v1:[u.<hash>:]<article path>
+activepress:recent:v1:[u.<hash>:]<path of the article list>
+activepress:read:v1:[u.<hash>:]<article path, the English one of a pair>
 ```
 
 - Signed-out readers share one set per browser, under keys without the hash. Their
   pages come from the shared CDN cache and know nothing about the reader.
-- Signing in shows that account's own values, or the author's defaults. Values entered
-  while signed out aren't carried over. They come back on public pages after signing out.
+- Signing in shows that account's own values, or the author's defaults, and its own
+  bookmarks and marks, at first none. What was saved while signed out isn't carried over.
+  It comes back on public pages after signing out.
 - Signing out or switching accounts deletes nothing. An edit made just before the
   switch is saved for the person who made it, also without a page reload.
-- Values saved before accounts had their own keys (#334) don't say whose they are, so
-  a signed-in reader starts fresh. The old entries stay in the browser, unread in lessons.
-- A page move, **Reset values** and **Save as my values** touch only the current reader's
-  keys. A shared link takes precedence over saved values for everyone, as before.
+- Values and marks saved before accounts had their own keys (#334, #347) don't say whose
+  they are, so a signed-in reader starts fresh. The old entries stay in the browser, unread in lessons.
+- A page move, **Reset values**, **Save as my values**, **Reset progress** and the switch for
+  recent articles touch only the current reader's keys. A shared link takes precedence over
+  saved values for everyone, as before.
 
-This keeps one reader's numbers off another's page. It isn't encryption: the values
+This keeps one reader's numbers and reading off another's page. It isn't encryption: the values
 stay in the browser profile, and only clearing site data removes them.
