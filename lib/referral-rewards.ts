@@ -8,7 +8,8 @@
  * later class (lib/credits.ts) or by hand. Each
  * payment is a write-once payout record, `config/referral-payouts/<referred checkout>.yaml`, so a
  * reward is paid once. A refunded purchase earns nothing ("void"); one refunded after its reward was
- * paid is flagged for the owner.
+ * paid is flagged for the owner. A purchase within the referrer's own household earns nothing either
+ * (lib/referral-household.ts); one found to be so after its reward was paid is only flagged.
  */
 import type { EnrollmentRecord, RefundRecord } from "@/lib/enrollment-records";
 import type { RateStep, RewardRules } from "@/lib/referral-settings";
@@ -159,6 +160,11 @@ export type RewardRow = {
   payout?: ReferralPayout;
   /** Paid, and the referred purchase was refunded afterwards: taken off the referrer's next rewards. */
   refundedAfterPayout: boolean;
+  /**
+   * The referrer and the buyer are in one household (lib/referral-household.ts): no reward ("void").
+   * On a "paid" row only a flag: a reward already paid stays paid, nothing is taken back.
+   */
+  sameHousehold?: true;
 };
 
 type Rec = EnrollmentRecord & { refund?: RefundRecord };
@@ -193,7 +199,9 @@ export function referralRewards(
   rulesFor: (offering: string) => RewardRules,
   nowMs: number = Date.now(),
   /** The course's start (courseStartMs); omitted: counted from the payment (tests, old callers). */
-  startMsFor: (offering: string) => number | null = () => 0
+  startMsFor: (offering: string) => number | null = () => 0,
+  /** Whether a purchase was made within the referrer's household (lib/referral-household.ts householdPurchaseCheck). */
+  withinHousehold: (record: Rec) => boolean = () => false
 ): RewardRow[] {
   const out: RewardRow[] = [];
   for (const r of records) {
@@ -203,7 +211,9 @@ export function referralRewards(
     const earnedMinor = payout ? payout.amount + (payout.offset ?? 0) : rewardAmount(r, rules);
     if (!payout && earnedMinor <= 0) continue;
     const dueAtMs = rewardDueAt(Date.parse(r.paidAt), startMsFor(r.offering), rules.holdDays);
-    const status: RewardStatus = payout ? "paid" : r.refund ? "void" : dueAtMs === null || nowMs < dueAtMs ? "holding" : "due";
+    // An unpaid reward of a refunded purchase is gone already: that reason is the one shown.
+    const household = (payout || !r.refund) && withinHousehold(r);
+    const status: RewardStatus = payout ? "paid" : r.refund || household ? "void" : dueAtMs === null || nowMs < dueAtMs ? "holding" : "due";
     out.push({
       referredSession: r.stripeSession,
       offering: r.offering,
@@ -217,6 +227,7 @@ export function referralRewards(
       dueAtMs,
       ...(payout ? { payout } : {}),
       refundedAfterPayout: Boolean(payout && r.refund),
+      ...(household ? { sameHousehold: true as const } : {}),
     });
   }
   out.sort((a, b) => Date.parse(a.referredPaidAt) - Date.parse(b.referredPaidAt) || a.referredSession.localeCompare(b.referredSession));
@@ -266,16 +277,19 @@ export function referrerRewardTotals(rows: readonly RewardRow[]): Record<"paid" 
 
 /**
  * "$20 paid · $20 paid as credit for your next class · $40 due · $20 coming" (refunded purchases
- * earn nothing and aren't listed), with `money` formatting one amount per currency.
+ * earn nothing and aren't listed), with `money` formatting one amount per currency. A reward that
+ * ended because the purchase was within one household gets a short reason, naming nobody.
  */
 export function referrerRewardsText(rows: readonly RewardRow[], money: (byCurrency: Record<string, number>) => string): string {
   const t = referrerRewardTotals(rows);
   const has = (m: Record<string, number>) => Object.keys(m).length > 0;
+  const household = rows.filter((r) => r.status === "void" && r.sameHousehold).length;
   const parts = [
     has(t.paid) ? `${money(t.paid)} paid` : "",
     has(t.credit) ? `${money(t.credit)} paid as credit for your next class` : "",
     has(t.due) ? `${money(t.due)} due` : "",
     has(t.holding) ? `${money(t.holding)} coming` : "",
+    household ? `no reward for ${household === 1 ? "a purchase" : `${household} purchases`} within one household` : "",
   ].filter(Boolean);
   return parts.join(" · ") || "—";
 }

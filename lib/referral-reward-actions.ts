@@ -19,6 +19,8 @@ export type PaidState =
   | "not-due"
   | "no-cashback"
   | "no-lock"
+  | "same-household"
+  | "household-unchecked"
   | "unavailable"
   | "error"
   | "batch"
@@ -81,24 +83,37 @@ export async function payReferralRewardAction(formData: FormData): Promise<void>
  */
 async function payAllDue(slug: string, admin: string | undefined, pay: typeof payRewardAsCashback, state: "batch" | "batch-credit"): Promise<void> {
   const customer = await ownerCustomer(slug);
-  const due = loadReferralRewards(customer).filter((r) => r.offering === slug && r.status === "due");
+  // Rewards that ended because both people are in one household go through too: nothing is sent for
+  // them, but a payout already sent (its record missing) is found and recorded.
+  const due = loadReferralRewards(customer).filter((r) => r.offering === slug && (r.status === "due" || (r.status === "void" && r.sameHousehold)));
   let noLock = 0;
   let paid = 0;
   let left = 0;
   let failed = 0;
+  let household = 0;
+  let unchecked = 0;
   for (const r of due) {
     try {
       const res = await pay(customer, r.referredSession, admin);
       if (res.result === "no-lock") noLock++;
       else if (res.result === "paid") paid++;
+      else if (res.result === "household-unchecked") unchecked++;
+      else if (res.result === "same-household") household += r.status === "due" ? 1 : 0; // the others already say so in the list
       else if (res.result !== "already-paid") left++;
     } catch (e) {
       failed++;
       console.error(`[referral-rewards] ${slug}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
-  if (noLock && !paid && !left && !failed) back(slug, "no-lock");
-  back(slug, state, { n: String(paid), left: String(left), failed: String(failed), ...(noLock ? { nolock: String(noLock) } : {}) });
+  if (noLock && !paid && !left && !failed && !household && !unchecked) back(slug, "no-lock");
+  back(slug, state, {
+    n: String(paid),
+    left: String(left),
+    failed: String(failed),
+    ...(noLock ? { nolock: String(noLock) } : {}),
+    ...(household ? { household: String(household) } : {}),
+    ...(unchecked ? { unchecked: String(unchecked) } : {}),
+  });
 }
 
 /** Every due reward of this course as cashback; those that can't be paid that way stay due. */

@@ -23,7 +23,7 @@ import { isSafeSlug } from "@/lib/slug";
 
 type Props = {
   params: Promise<{ offeringSlug: string }>;
-  searchParams: Promise<{ paid?: string; why?: string; n?: string; left?: string; failed?: string; nolock?: string }>;
+  searchParams: Promise<{ paid?: string; why?: string; n?: string; left?: string; failed?: string; nolock?: string; household?: string; unchecked?: string }>;
 };
 
 export const metadata: Metadata = { title: "Referrals · Admin", robots: { index: false, follow: false } };

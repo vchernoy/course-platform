@@ -17,11 +17,13 @@ const PAID_MESSAGES: Record<string, string> = {
   "no-cashback": "Couldn't pay it as cashback",
   "no-lock":
     "Cashback and credit payouts need Upstash Redis (KV_REST_API_URL / KV_REST_API_TOKEN), so two payouts can't run at once and pay twice. Nothing was paid. Connect Redis, or pay by hand and mark it paid.",
+  "same-household": "No reward: the referrer and the buyer are in one household. Nothing was paid.",
+  "household-unchecked": "Clerk didn't answer, so it couldn't be checked whether the referrer and the buyer are in one household. Nothing was paid. Try again in a few minutes.",
   unavailable: "Paying rewards isn't available right now",
   error: "Something went wrong; nothing was recorded. Check the logs before trying again.",
 };
 
-export type PaidQuery = { paid?: string; why?: string; n?: string; left?: string; failed?: string; nolock?: string };
+export type PaidQuery = { paid?: string; why?: string; n?: string; left?: string; failed?: string; nolock?: string; household?: string; unchecked?: string };
 
 export function rewardNoticeText(sp: PaidQuery): string {
   if (sp.paid === "batch" || sp.paid === "batch-credit") {
@@ -29,8 +31,10 @@ export function rewardNoticeText(sp: PaidQuery): string {
     const left = Number(sp.left) || 0;
     const failed = Number(sp.failed) || 0;
     const noLock = Number(sp.nolock) || 0;
+    const household = Number(sp.household) || 0;
+    const unchecked = Number(sp.unchecked) || 0;
     const credit = sp.paid === "batch-credit";
-    return `Paid ${n} as ${credit ? "credit for a later class" : "cashback"}.${left ? ` ${left} couldn't be paid that way: ${credit ? "pay them by hand" : "pay them as credit or by hand"}.` : ""}${noLock ? ` ${noLock} weren't sent: ${credit ? "credit" : "cashback"} needs Upstash Redis (connect it, or pay by hand).` : ""}${failed ? ` ${failed} failed: check the logs.` : ""}`;
+    return `Paid ${n} as ${credit ? "credit for a later class" : "cashback"}.${left ? ` ${left} couldn't be paid that way: ${credit ? "pay them by hand" : "pay them as credit or by hand"}.` : ""}${noLock ? ` ${noLock} weren't sent: ${credit ? "credit" : "cashback"} needs Upstash Redis (connect it, or pay by hand).` : ""}${household ? ` ${household} not paid: the referrer and the buyer are in one household, so there is no reward.` : ""}${unchecked ? ` ${unchecked} not paid: Clerk didn't answer, so the household check couldn't run. Try again in a few minutes.` : ""}${failed ? ` ${failed} failed: check the logs.` : ""}`;
   }
   const base = PAID_MESSAGES[sp.paid ?? ""] ?? "";
   const why = typeof sp.why === "string" && /^[a-zA-Z' ]{1,80}$/.test(sp.why) ? `: ${sp.why}.` : base.endsWith(".") ? "" : ".";
@@ -151,7 +155,7 @@ export function ReferralRewardsSection(props: {
                         ) : null}
                       </td>
                       <td className="py-2 pr-4">
-                        {STATUS_LABEL[r.status]}
+                        {r.status === "void" && r.sameHousehold ? "No reward: same household" : STATUS_LABEL[r.status]}
                         {r.status === "holding" ? (
                           <span className="text-xs text-zinc-500">{r.dueAtMs === null ? " (waits for the course start date)" : ` until ${day(r.dueAtMs)}`}</span>
                         ) : null}
@@ -162,6 +166,11 @@ export function ReferralRewardsSection(props: {
                           </span>
                         ) : null}
                         {r.refundedAfterPayout ? <span className="block text-xs text-red-700">The referred purchase was refunded after this was paid; it is taken off this referrer&apos;s next rewards.</span> : null}
+                        {r.status === "paid" && r.sameHousehold ? (
+                          <span className="block text-xs text-amber-800" data-paid-household>
+                            The referrer and this buyer are in one household.{r.refundedAfterPayout ? "" : " This reward is already paid, so it stays paid; nothing is taken back."}
+                          </span>
+                        ) : null}
                       </td>
                       <td className="py-2">
                         {r.status === "due" && writable ? (
@@ -178,7 +187,7 @@ export function ReferralRewardsSection(props: {
                             ) : null}
                           </>
                         ) : r.status === "void" && writable ? (
-                          // A cashback sent just before the refund would be found and recorded.
+                          // A cashback sent just before the refund (or the household approval) would be found and recorded.
                           <PayButton offeringSlug={offeringSlug} session={r.referredSession} how="check" />
                         ) : null}
                       </td>

@@ -92,6 +92,24 @@ describe("Admin → Referrals → Rewards", () => {
     expect(text).toContain("(credit for a later class, 2027-02-01)");
     expect(text).not.toContain("Pay 1 due");
   });
+  it("a reward within one household: no reward, and only the check for a cashback already sent", () => {
+    const { buttons, rowHtml, text } = render([row("cs_test_000000000001", { status: "void", sameHousehold: true }), row("cs_test_000000000002", { status: "void" })]);
+    expect(rowHtml("cs_test_000000000001")).toContain("No reward: same household");
+    expect(buttons("cs_test_000000000001")).toEqual(["check"]);
+    expect(rowHtml("cs_test_000000000002")).toContain("Refunded: none");
+    expect(text).not.toContain("due as cashback");
+  });
+  it("one already paid is flagged and stays paid", () => {
+    const { buttons, rowHtml } = render([row("cs_test_000000000001", { status: "paid", sameHousehold: true }), row("cs_test_000000000002", { status: "paid" })]);
+    expect(rowHtml("cs_test_000000000001")).toContain("data-paid-household");
+    expect(rowHtml("cs_test_000000000001")).toContain("stays paid");
+    expect(buttons("cs_test_000000000001")).toEqual([]);
+    expect(rowHtml("cs_test_000000000002")).not.toContain("data-paid-household");
+    // Refunded as well: the refund's own note says what happens, not "stays paid".
+    const refunded = render([row("cs_test_000000000001", { status: "paid", sameHousehold: true, refundedAfterPayout: true })]);
+    expect(refunded.text).toContain("are in one household.");
+    expect(refunded.text).not.toContain("stays paid");
+  });
   it("without a writable enrollments source, nothing can be paid", () => {
     const { buttons, text } = render([row("cs_test_000000000001")], ["cs_test_000000000001"], false);
     expect(buttons("cs_test_000000000001")).toEqual([]);
@@ -101,6 +119,11 @@ describe("Admin → Referrals → Rewards", () => {
     expect(rewardNoticeText({ paid: "credit" })).toMatch(/^Paid as a credit for a later class/);
     expect(rewardNoticeText({ paid: "batch-credit", n: "2", left: "1" })).toBe("Paid 2 as credit for a later class. 1 couldn't be paid that way: pay them by hand.");
     expect(rewardNoticeText({ paid: "batch", n: "1", left: "2" })).toBe("Paid 1 as cashback. 2 couldn't be paid that way: pay them as credit or by hand.");
+    expect(rewardNoticeText({ paid: "same-household" })).toBe("No reward: the referrer and the buyer are in one household. Nothing was paid.");
+    expect(rewardNoticeText({ paid: "household-unchecked" })).toMatch(/^Clerk didn't answer.*Nothing was paid\. Try again in a few minutes\.$/);
+    expect(rewardNoticeText({ paid: "batch", n: "1", household: "1", unchecked: "2" })).toBe(
+      "Paid 1 as cashback. 1 not paid: the referrer and the buyer are in one household, so there is no reward. 2 not paid: Clerk didn't answer, so the household check couldn't run. Try again in a few minutes."
+    );
     expect(rewardNoticeText({ paid: "no-lock" })).toContain("credit payouts need Upstash Redis");
     expect(rewardNoticeText({ paid: "unavailable", why: "the referrer has no verified email" })).toBe("Paying rewards isn't available right now: the referrer has no verified email.");
   });

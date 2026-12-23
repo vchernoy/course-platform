@@ -195,7 +195,8 @@ rewards:                  # see "Rewards" below; without it nobody gets anything
 - **At checkout:** the counting click is the first or the last, per `attribution`, inside `windowDays`. If the first click is too old, the last one can still count. The purchase is credited only if all of these hold:
   - the referrer's link still counts (`share`, `promoters`, `shareGroups`, not `disabled`);
   - the buyer isn't the referrer (same account or email). Every address of the referrer's (primary and verified ones) is compared with the checkout email and the buyer's verified addresses; for this check `name+tag@…` counts as `name@…`, and Gmail addresses ignore dots, googlemail.com being gmail.com;
-  - the buyer is new to the course (`eligible`). A refunded purchase, a `students.yaml` row or a `notNewGroups` group means not new.
+  - the buyer is new to the course (`eligible`). A refunded purchase, a `students.yaml` row or a `notNewGroups` group means not new;
+  - the referrer and the buyer aren't in one [household](#within-one-household).
 
   The enrollment record gets `referredBy: <referrer's user id>` (no email). Nothing ever blocks the checkout.
 
@@ -246,5 +247,16 @@ Both amounts are set under `rewards:` as dated steps, in the course's currency. 
 - Each paid reward is a write-once record, `config/referral-payouts/<referred checkout>.yaml` (user ids, Stripe ids and the credit's id only, no emails), in the enrollments source, with `method: cashback | credit | manual | offset`. It shows after the next deploy. Paying again before then is safe: the record is checked in the source itself, the referrer's payments are searched for a tagged refund, and Stripe refunds carry an idempotency key. If a cashback went out but its record couldn't be written, paying again only writes the record. A cashback is recorded only once Stripe reports it succeeded; while it is pending, paying again waits for it (no credit is given meanwhile), and after a failure it can be tried again.
 - A reward's credit has an id made from the referred checkout, so a reward never gets two credits. The credit (`config/credits/<id>.yaml`) is written first, then the payout record: if the record couldn't be written, paying again in any way (cashback, credit or by hand) finds the credit and only writes the record. A reward paid as credit whose purchase is refunded later is taken off the referrer's next rewards like any other; the credit itself stays (delete its file, if unused, to take it back as well).
 - **Stripe key:** paying rewards checks Stripe first, also when marking one paid by hand, so the restricted key (`STRIPE_SECRET_KEY`) also needs PaymentIntents: Read, Charges: Read and Refunds: Read; cashback needs Refunds: Write. Without them the Rewards buttons say so and record nothing.
-- **Not yet:** referrals within one household (#101) still earn a reward; check them by hand. Cashback onto payments made before the platform (e.g. through another checkout in the same Stripe account) is a follow-up; pay those by hand.
+- **Not yet:** cashback onto payments made before the platform (e.g. through another checkout in the same Stripe account) is a follow-up; pay those by hand.
 - Taxes: rewards paid out may be reportable income for the referrer; ask your accountant.
+
+#### Within one household
+
+A referral within one [household](./household.md) earns no reward ([`lib/referral-household.ts`](../lib/referral-household.ts)).
+
+- **A household** is the payer (or the student who hosts it) plus everyone an owner ever approved for them, in any course of the customer. Two of the approved members count too. Someone removed later still counts; requests that are pending or were declined don't. Approved by mistake? Delete the `approve` file.
+- **At checkout** such a purchase isn't credited: no reward, and no referral discount for the buyer. The purchase itself goes through as usual. If the household files can't be read, it is credited, and the check before paying decides.
+- **Approved after the purchase:** the reward ends, whether in its hold or due. The Rewards table says "No reward: same household", and the referrer's page gives the reason without naming anyone. Both go by the emails people paid with.
+- **Before every payout** (cashback, credit, by hand, or all due at once) both people's verified addresses in Clerk are compared too, so paying can find a household the table doesn't show. If Clerk doesn't answer, nothing is paid and the page says so. A cashback or credit already sent is still recorded first.
+- **Already paid** rewards stay paid: the row is flagged and nothing is taken back because of the household (a refund of the purchase still counts as [above](#rewards)).
+- An approval counts after the next deploy (about 15 minutes). Only households approved here are known.
