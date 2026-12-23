@@ -2,7 +2,7 @@
 
 | What breaks | Who tells you | Setup |
 |---|---|---|
-| A payment went through but the enrollment wasn't recorded (or a refund wasn't) | The platform (`lib/alerts.ts`), on every failed attempt of Stripe's webhook | Slack and/or email, below |
+| A payment went through but the enrollment wasn't recorded (or a refund wasn't) | The platform (`lib/alerts.ts`), on every failed attempt of Stripe's webhook. "Payment recorded, follow-up step failed" (or "Refund recorded, …"): the record is written, only a later step still has to succeed | Slack and/or email, below |
 | A paid enrollment was recorded but isn't live 45 minutes later (redeploy workflow or deploy broken) | The platform (`/api/cron/enrollments-live`, [selling-a-course.md](selling-a-course.md)): daily from a Vercel schedule, and every 15 minutes from the redeploy workflow | Slack and/or email, below, plus `CRON_SECRET` in Vercel. For the 15-minute checks, also add the same value as a GitHub Actions secret `CRON_SECRET` in this repository; without it only the daily check runs |
 | Student state in Redis can't be read or saved, or its daily backup to the users repository failed ([user-state.md](user-state.md)) | The platform: when it happens (at most once an hour per kind on a server), and from the daily `/api/cron/user-state-backup` | Slack and/or email, below, plus `CRON_SECRET` in Vercel for the backup |
 | A course got 100 or more discount codes that don't work in one clock hour ([discounts.md](discounts.md)). Nobody is blocked | The platform, at most once an hour per course | Slack and/or email, below, plus Upstash Redis |

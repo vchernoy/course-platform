@@ -93,12 +93,19 @@ export function refundBlocks(customer: string, offeringSlug: string, email: stri
   return zoomBlocked(live, mine, manual || household || hosted);
 }
 
+type WithLive = { modules: readonly { live?: LiveSession }[] };
+
+/** The offering's Zoom meetings where each student registers for their own link (none: no Zoom registration). */
+export function registrationMeetings(offering: WithLive): string[] {
+  return [...new Set(offering.modules.flatMap((m) => (m.live?.zoomRegistration ? [m.live.zoomRegistration.meetingId] : [])))];
+}
+
 /**
  * A full refund (#68): cancel the buyer's registration in every registration meeting of the
  * offering, so their link stops working. No-op without registration or credentials.
  */
-export async function cancelZoomForRefund(customer: string, offering: { modules: readonly { live?: LiveSession }[] }, email: string): Promise<void> {
-  const meetings = [...new Set(offering.modules.flatMap((m) => (m.live?.zoomRegistration ? [m.live.zoomRegistration.meetingId] : [])))];
+export async function cancelZoomForRefund(customer: string, offering: WithLive, email: string): Promise<void> {
+  const meetings = registrationMeetings(offering);
   if (!meetings.length) return;
   const api = clientFor(customer);
   if (!api) throw new Error("Zoom registration is on but Zoom credentials are not set");
@@ -186,6 +193,21 @@ export async function recordZoomClosure(email: string, offeringSlug: string, clo
   for (const u of data) {
     const patch = closurePatch(metaField(u.privateMetadata, "zoomPayments"), offeringSlug, closed, now);
     if (patch) await clerk.users.updateUserMetadata(u.id, { privateMetadata: { zoomPayments: patch } });
+  }
+}
+
+/**
+ * A paid checkout, after its enrollment record is written: marks it in the buyer's live payment state.
+ * With Zoom registration that mark lifts an earlier refund's block, so a failure is thrown and Stripe
+ * retries. Without it, access doesn't need the mark (the post-payment pass falls back to the checkout's
+ * own time, lib/paid-access-grant.ts grantRevoked), so a failure is only logged.
+ */
+export async function zoomAfterPaid(userId: string, offeringSlug: string, offering: WithLive, session: string): Promise<void> {
+  try {
+    await recordZoomPayment(userId, offeringSlug, "paid", session);
+  } catch (e) {
+    if (registrationMeetings(offering).length) throw e;
+    console.error(`[stripe] ${offeringSlug} ${session}: paid mark not saved (no Zoom registration, not retried): ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 
