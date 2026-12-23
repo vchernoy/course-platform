@@ -2,8 +2,8 @@
  * Build-time check of each customer's private config files (scripts/sync-sources.ts, the npm
  * `prebuild` step). The site reads these files at request time, and one bad entry makes the whole
  * file unusable: a bad admins.yaml locks every admin out, a bad students.yaml or discounts.yaml
- * breaks course and checkout pages. Checked here, a mistake stops the build with a clear message,
- * and Vercel keeps serving the last good deploy.
+ * breaks course and checkout pages. Checked here, a mistake freezes that customer at their last good
+ * sources, or stops the build if there are none, with a clear message.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -21,6 +21,13 @@ export function maskEmails(text: string): string {
   return text.replace(/([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+)/g, "$1…@$2");
 }
 
+const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** File paths in messages are absolute: show them relative to the project, and no full email address. */
+function logLine(customer: string, file: string, message: string): string {
+  return `${customer} ${file}: ${maskEmails(message.split(`${process.cwd()}${path.sep}`).join(""))}`;
+}
+
 const CHECKS: { file: string; load: (customer: string) => unknown }[] = [
   { file: "admins.yaml", load: loadAdminsForCustomer },
   { file: "students.yaml", load: loadManualStudentsForCustomer },
@@ -28,50 +35,63 @@ const CHECKS: { file: string; load: (customer: string) => unknown }[] = [
   { file: "referrals.yaml", load: loadReferralSettings },
   { file: "groups.yaml", load: loadGroupsForCustomer },
   { file: "referrals.yaml", load: referralGroupsExist },
-  { file: "offering.yaml", load: salesPagesExist },
+  { file: "offering.yaml", load: salesPagesAreOwn },
 ];
 
+/** `missing`: the page just isn't there now. Else it may be somebody else's, which must never deploy. */
+export type SalesPageProblem = { message: string; missing: boolean };
+
 /**
- * `salesPage` of each of the customer's offerings must name an existing page of an existing site
- * of the same customer (a typo would silently drop the link from the course's 403 page; another
- * customer's site must never be named).
+ * An offering's `salesPage` must name an existing page of an existing site of the same customer.
+ * What is wrong with it, or null.
+ *
+ * A site or page that is broken or gone (`missing`) is reported and nothing more: without its sales
+ * page a course links to its own `/p/<slug>`, if that is open to everyone (lib/no-access.ts,
+ * lib/referral-sales-page.ts), and the same build makes paid enrollments go live. A site of another
+ * customer, or one that two sources have, is a config mistake like the others here.
  */
-export function salesPagesExist(customer: string): void {
-  const problems: string[] = [];
-  for (const slug of listCollectionSlugs("offerings", customer)) {
-    let salesPage;
-    try {
-      salesPage = loadOffering(slug).salesPage;
-    } catch {
-      continue; // an invalid offering.yaml is reported by the content check
-    }
-    if (!salesPage) continue;
-    const { site, page } = salesPage;
-    const where = `${slug}: salesPage`;
-    let owner: string | null;
-    try {
-      owner = customerOfSite(site);
-    } catch (e) {
-      problems.push(`${where}: ${e instanceof Error ? e.message : String(e)}`);
-      continue;
-    }
-    if (!owner) {
-      problems.push(`${where}: site ${site} not found`);
-      continue;
-    }
-    if (owner !== customer) {
-      problems.push(`${where}: site ${site} belongs to another customer`);
-      continue;
-    }
-    try {
-      loadSite(site);
-    } catch (e) {
-      problems.push(`${where}: site ${site} is invalid (${e instanceof Error ? e.message : String(e)})`);
-      continue;
-    }
-    if (!fs.existsSync(sitePageFilePath(site, page))) problems.push(`${where}: site ${site} has no page ${page}`);
+export function salesPageProblem(customer: string, offering: string): SalesPageProblem | null {
+  let salesPage;
+  try {
+    salesPage = loadOffering(offering).salesPage;
+  } catch {
+    return null; // an invalid offering.yaml is reported by the content check
   }
+  if (!salesPage) return null;
+  const { site, page } = salesPage;
+  const problem = (missing: boolean, why: string) => ({ missing, message: `salesPage: ${why}` });
+  let owner: string | null;
+  try {
+    owner = customerOfSite(site);
+  } catch (e) {
+    return problem(false, reason(e));
+  }
+  if (!owner) return problem(true, `site ${site} not found`);
+  if (owner !== customer) return problem(false, `site ${site} belongs to another customer`);
+  try {
+    loadSite(site);
+  } catch (e) {
+    return problem(true, `site ${site} can't be loaded (${reason(e).split("\n")[0]})`);
+  }
+  return fs.existsSync(sitePageFilePath(site, page)) ? null : problem(true, `site ${site} has no page ${page}`);
+}
+
+/** The customer's offerings whose sales page has a problem of this kind: "<offering>: <why>". */
+function salesPageProblems(customer: string, missing: boolean): string[] {
+  return listCollectionSlugs("offerings", customer).flatMap((offering) => {
+    const p = salesPageProblem(customer, offering);
+    return p?.missing === missing ? [`${offering}: ${p.message}`] : [];
+  });
+}
+
+function salesPagesAreOwn(customer: string): void {
+  const problems = salesPageProblems(customer, false);
   if (problems.length) throw new Error(problems.join("; "));
+}
+
+/** Sales pages that are broken or gone, one message each: for the log, never a reason to freeze or stop. */
+export function missingSalesPages(customer: string): string[] {
+  return salesPageProblems(customer, true).map((p) => logLine(customer, "offering.yaml", p));
 }
 
 /** shareGroups / notNewGroups of referrals.yaml must name groups of discounts.yaml (a typo would silently match nobody). */
@@ -97,10 +117,7 @@ export function checkCustomerConfig(customer: string): string[] {
     try {
       check.load(customer);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      // File paths in messages are absolute; show them relative to the project.
-      const relative = msg.split(`${process.cwd()}${path.sep}`).join("");
-      problems.push(`${customer} ${check.file}: ${maskEmails(relative)}`);
+      problems.push(logLine(customer, check.file, reason(e)));
     }
   }
   return problems;

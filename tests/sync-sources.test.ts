@@ -110,6 +110,102 @@ describe("scripts/sync-sources.ts", () => {
     assert.match(info.sources, /^[0-9a-f]{64}$/);
   });
 
+  /** A local git repository that stands in for github.com/<name>, and what a strict build says with it. */
+  function localRepo(name: string) {
+    const dir = path.join(project, "github", `${name}.git`);
+    const git = (...args: string[]) => {
+      const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" });
+      assert.equal(r.status, 0, r.stderr);
+    };
+    fs.mkdirSync(dir, { recursive: true });
+    git("init", "--quiet");
+    return {
+      /** Commits these files; null deletes a file or folder. */
+      commit(files: Record<string, string | null>) {
+        for (const [rel, body] of Object.entries(files)) {
+          const file = path.join(dir, rel);
+          if (body === null) fs.rmSync(file, { recursive: true });
+          else {
+            fs.mkdirSync(path.dirname(file), { recursive: true });
+            fs.writeFileSync(file, body);
+          }
+        }
+        git("add", "-A");
+        git("commit", "--quiet", "-m", "edit");
+      },
+    };
+  }
+  const strictBuild = () =>
+    run({
+      SOURCES_STRICT: "1",
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: `url.file://${path.join(project, "github")}/.insteadOf`,
+      GIT_CONFIG_VALUE_0: "https://github.com/",
+    });
+  const enrolled = (...names: string[]) => `students:\n${names.map((n) => `  - email: ${n}@example.com\n    offerings: [c]\n`).join("")}`;
+  const SITE = "title: Shop\nvisibility: public\nnavigation: []\n";
+  const course = (salesPage: string) => `title: C\nformat: course\nmodules:\n  - slug: m1\n    title: M1\n    lessons:\n      - slug: l1\n        title: L1\nsalesPage: ${salesPage}\n`;
+  const liveStudents = () => fs.readFileSync(path.join(project, "external-content/me/me-content/config/students.yaml"), "utf8");
+
+  it("strict: a course's sales page that is gone or broken doesn't keep a new enrollment from going live", () => {
+    fs.writeFileSync(path.join(project, "config/sources.yaml"), "customers:\n  - id: me\n    sources:\n      - repo: me/content\n");
+    const repo = localRepo("me/content");
+    const start = {
+      "config/students.yaml": enrolled("first"),
+      "content/offerings/c/offering.yaml": course("{ site: shop, page: buy }"),
+      "content/sites/shop/site.yaml": SITE,
+      "content/sites/shop/pages/index.mdx": "# Shop\n",
+      "content/sites/shop/pages/buy.mdx": "# Buy\n",
+    };
+    repo.commit(start);
+    let r = strictBuild();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(r.stderr, "");
+    for (const [i, [edit, why]] of (
+      [
+        [{ "content/sites/shop/pages/buy.mdx": null }, /site shop has no page buy/],
+        [{ "content/sites/shop/site.yaml": "title: 7\n" }, /site shop can't be loaded/],
+        [{ "content/sites/shop": null }, /site shop not found/],
+      ] as const
+    ).entries()) {
+      repo.commit({ ...start, ...edit, "config/students.yaml": enrolled("first", `new${i}`) });
+      r = strictBuild();
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.match(liveStudents(), new RegExp(`new${i}@`), "the new enrollment is live");
+      assert.doesNotMatch(r.stdout + r.stderr, /Frozen|keeps the sources/);
+      assert.match(r.stderr, why);
+      assert.match(r.stderr, /ERROR me offering\.yaml: c: salesPage: .*the build continues/);
+      assert.match(r.stderr, /\[alert\] .*A course's sales page is missing \| customers: me /, "the owner is told");
+    }
+    // Without a good copy from an earlier build, too.
+    fs.rmSync(path.join(project, ".next"), { recursive: true });
+    r = strictBuild();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(liveStudents(), /new2@/);
+  });
+
+  it("strict: a sales page on another customer's site still freezes the customer", () => {
+    fs.writeFileSync(
+      path.join(project, "config/sources.yaml"),
+      "customers:\n  - id: me\n    sources:\n      - repo: me/content\n  - id: other\n    sources:\n      - repo: other/content\n"
+    );
+    localRepo("other/content").commit({ "content/sites/theirs/site.yaml": SITE, "content/sites/theirs/pages/index.mdx": "# Theirs\n" });
+    const repo = localRepo("me/content");
+    repo.commit({
+      "config/students.yaml": enrolled("first"),
+      "content/offerings/c/offering.yaml": course("{ site: shop }"),
+      "content/sites/shop/site.yaml": SITE,
+      "content/sites/shop/pages/index.mdx": "# Shop\n",
+    });
+    let r = strictBuild();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    repo.commit({ "config/students.yaml": enrolled("first", "second"), "content/offerings/c/offering.yaml": course("{ site: theirs }") });
+    r = strictBuild();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /Frozen at their last good sources: me\./);
+    assert.doesNotMatch(liveStudents(), /second@/);
+  });
+
   it("strict: a missing dir: source still stops the build", () => {
     fs.writeFileSync(path.join(project, "config/sources.yaml"), "customers:\n  - id: me\n    sources:\n      - dir: nowhere\n");
     const r = run({ SOURCES_STRICT: "1" });

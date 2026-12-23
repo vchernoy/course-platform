@@ -217,14 +217,17 @@ test("nobody's address is led away", () => {
   const redirect = mountsAfter((put) => put("content/sites/blog/site.yaml", `${BLOG}redirects: {ru: ru/fees}\n`));
   assert.deepEqual([redirect.routes, redirect.moved["/s/blog/ru"]], [{}, undefined]);
 
-  // Two sites claim one section: the first by name has it, whoever of them fits.
+  // Two sites claim one section: the first by name that fits has it, and both hear about it.
   const second = (put: (file: string, body: string) => void, settings = "") => {
     put("content/sites/alt/site.yaml", RU + settings);
     for (const p of ["index", "fees", "news"]) put(`content/sites/alt/pages/${p}.mdx`, "# Page");
   };
   const two = mountsAfter((put) => second(put));
   assert.deepEqual(Object.keys(two.routes).sort(), ["/s/alt", "/s/alt/fees", "/s/alt/news"]);
-  assert.deepEqual([two.moved, two.said], [{}, ['ru: not published at /s/blog/ru, because site "alt" is already published there']]);
+  assert.deepEqual([two.moved, two.said], [{}, [
+    'alt: published at /s/blog/ru, but site "ru" asks for the same section and is left out: remove one of the two mounts',
+    'ru: not published at /s/blog/ru, because site "alt" is already published there (the first by name has it): remove one of the two mounts',
+  ]]);
   const fits = mountsAfter((put) => second(put, "pages: {index: {draft: true}}\n"));
   assert.deepEqual([fits.routes, fits.moved, fits.said.length], [PUBLISHED, {}, 1]);
 });

@@ -81,7 +81,8 @@ function ownsParent(customer: string | null, parent: string): boolean {
  * about it: it stays at its own address (`/s/<site>`, with its own access rules), and `moved` leads
  * the section's addresses there, so shared links keep working until the next build. Only addresses
  * of the same customer that nobody else answers at are led away, and only to pages that are public.
- * A language pair (`mountTranslations`) that doesn't fit is left out alone.
+ * A language pair (`mountTranslations`) that doesn't fit is left out alone. `skip` also hears about
+ * the published site of two that claim one section.
  */
 export function buildSiteMounts(now = Date.now(), skip?: SkipReport) {
   const languages: SiteLanguages = {};
@@ -98,7 +99,12 @@ export function buildSiteMounts(now = Date.now(), skip?: SkipReport) {
     try {
       pages = mountedRoutes(site, meta, mount, now);
       const other = sections.get(mount);
-      if (other !== undefined) throw new Error(`site "${other}" is already published there`);
+      if (other !== undefined) {
+        // Nothing here tells which of them readers know at this address, so the first by name has it,
+        // and both hear about it: whoever looks at either site finds the mistake.
+        skip?.(other, `published at /s/${mount}, but site "${site}" asks for the same section and is left out: remove one of the two mounts`);
+        throw new Error(`site "${other}" is already published there (the first by name has it): remove one of the two mounts`);
+      }
     } catch (e) {
       left.push({ site, meta, mount });
       skip?.(site, `not published at /s/${mount}, because ${reason(e)}`);
@@ -137,7 +143,7 @@ export function buildSiteMounts(now = Date.now(), skip?: SkipReport) {
   return { routes, languages, moved };
 }
 
-/** What a build leaves out because of this site's `redirects` and `mount` settings, one line each. */
+/** What is wrong with this site's `redirects` and `mount` settings, and left out of a build, one line each. */
 export function siteAddressProblems(siteSlug: string, site: SiteMeta, now = Date.now()): string[] {
   const problems: string[] = [];
   siteRedirectsFor(siteSlug, site, (_, why) => problems.push(`redirects: ${why}`));

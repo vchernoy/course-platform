@@ -811,18 +811,28 @@ export function clearAssetIndexCache(): void {
 
 /**
  * Every offering's and site's index, for the build (scripts/build-asset-index.ts). An item whose
- * index can't be built is left out and listed in `failed` (with why, in `errors`): at runtime its
- * assets go to the team only.
+ * index can't be built is left out and listed in `failed` (with why, in `errors`). From the time
+ * `until` on no further item is started (one that runs isn't stopped); the rest is left out and
+ * listed in `late`. At runtime the server builds whatever the file lacks on first use, and serves
+ * its assets to the team only if that fails.
  */
-export function buildAllAssetIndexes(listSlugs: (collection: ContentCollection) => string[]): { file: AssetIndexFile; errors: string[] } {
+export function buildAllAssetIndexes(
+  listSlugs: (collection: ContentCollection) => string[],
+  until = Infinity
+): { file: AssetIndexFile; errors: string[]; late: string[] } {
   const file: AssetIndexFile = { version: 1, items: {}, failed: [] };
   const errors: string[] = [];
+  const late: string[] = [];
   for (const [collection, kind, build] of [
     ["offerings", "offering", buildOfferingAssetIndex],
     ["sites", "site", buildSiteAssetIndex],
   ] as const) {
     for (const slug of listSlugs(collection)) {
       const key = `${kind}:${slug}`;
+      if (Date.now() >= until) {
+        late.push(key);
+        continue;
+      }
       try {
         file.items[key] = serializeAssetIndex(build(slug));
       } catch (e) {
@@ -831,7 +841,7 @@ export function buildAllAssetIndexes(listSlugs: (collection: ContentCollection) 
       }
     }
   }
-  return { file, errors };
+  return { file, errors, late };
 }
 
 /**

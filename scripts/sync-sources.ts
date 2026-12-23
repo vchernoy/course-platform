@@ -13,7 +13,8 @@
  * Otherwise (local dev, CI): such sources are skipped with a warning.
  *
  * A customer whose config files have mistakes is frozen the same way (in any mode), so one customer's
- * mistake doesn't stop every customer's deploy.
+ * mistake doesn't stop every customer's deploy. A course's `salesPage` that is broken or gone is only
+ * logged: it freezes nobody and stops nothing.
  *
  * See docs/content-sources.md.
  */
@@ -21,7 +22,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { loadEnvConfig } from "@next/env";
-import { checkCustomerConfig } from "../lib/config-check";
+import { checkCustomerConfig, missingSalesPages } from "../lib/config-check";
 import { keepOnlyPlatformFolders } from "../lib/source-prune";
 import { EXTERNAL_CONTENT_DIR, githubCloneDir, loadSourcesConfig, sourceRootDir } from "../lib/sources";
 import { BUILD_INFO_FILE, sourceKey, sourcesFingerprint } from "../lib/source-fingerprint";
@@ -161,10 +162,18 @@ for (const customer of config.customers) {
 // the build stops and the last good deploy stays live, as before.
 const fatal: string[] = strict ? [...localProblems] : [];
 const frozen: string[] = [];
+const salesPagesGone: string[] = [];
+/** A sales page that is gone costs its course a link, so nothing is frozen for it: enrollments must go live. */
+const logMissingSalesPages = (customer: string): boolean => {
+  const gone = missingSalesPages(customer);
+  for (const p of gone) console.error(`[content-sources] ERROR ${p}; the build continues`);
+  return gone.length > 0;
+};
 for (const c of config.customers) {
   const fetchProblems = strict ? (problems.get(c.id) ?? []) : [];
   const configProblems = checkCustomerConfig(c.id);
   if (!fetchProblems.length && !configProblems.length) {
+    if (logMissingSalesPages(c.id)) salesPagesGone.push(c.id);
     try {
       saveGoodSnapshot(projectRoot, c.id, commitsOf.get(c.id) ?? []);
     } catch (e) {
@@ -184,6 +193,7 @@ for (const c of config.customers) {
   const after = restored ? checkCustomerConfig(c.id) : [];
   if (restored && !after.length) {
     frozen.push(c.id);
+    logMissingSalesPages(c.id); // the "frozen" alert is enough
     console.error(
       `[content-sources] ERROR ${c.id}: ${fetchProblems.length ? `${fetchProblems.length} source(s) failed` : `${configProblems.length} config file(s) have mistakes`}; ` +
         `this customer keeps the sources of ${restored.savedAt} and everyone else deploys. Fix them in the customer's repo.`
@@ -214,5 +224,12 @@ if (frozen.length && strict) {
   void sendAlert({
     title: "A customer's sources are frozen at the last good build",
     details: { customers: frozen.join(", "), why: "a source couldn't be fetched or a config file has a mistake; see the build log" },
+  });
+}
+// The page itself answers "not found" now, and only the build log would say so.
+if (salesPagesGone.length && strict) {
+  void sendAlert({
+    title: "A course's sales page is missing",
+    details: { customers: salesPagesGone.join(", "), why: "salesPage in offering.yaml names a page or site that is missing or broken; the course's own page is used meanwhile; see the build log" },
   });
 }

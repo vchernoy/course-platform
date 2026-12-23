@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   /** The referrer's Clerk account; an Error is thrown by the lookup. */
   referrer: null as null | Record<string, unknown> | Error,
   lookups: 0,
+  missingPages: [] as string[],
   throttle: null as null | Record<string, unknown>,
 }));
 
@@ -50,7 +51,10 @@ vi.mock("@/lib/sites", async (importOriginal) => {
       if (!(slug in state.sites)) throw new Error("Site not found");
       return real.validateSiteContent(state.sites[slug]);
     },
-    loadSitePageSource: () => "# Sales page\n",
+    loadSitePageSource: (site: string, page: string) => {
+      if (state.missingPages.includes(`${site}/${page}`)) throw new Error("Site page missing");
+      return "# Sales page\n";
+    },
   };
 });
 vi.mock("next/headers", () => ({
@@ -153,6 +157,7 @@ beforeEach(() => {
   state.referrer = { primaryEmailAddress: { emailAddress: "referrer@example.com", verification: { status: "verified" } } };
   state.lookups = 0;
   state.throttle = null;
+  state.missingPages = [];
   clearShareCache();
 });
 
@@ -172,6 +177,16 @@ describe("Share page link", () => {
     state.sites.shop = { title: "Shop", visibility: "public", navigation: nav, pages: { buy: { draft: true } } };
     expect(href("spring")).toBe(`/p/spring?ref=${code}`);
     state.sites.shop = { title: "Shop", visibility: "public", access: "members", navigation: nav };
+    expect(href("spring")).toBe(`/p/spring?ref=${code}`);
+  });
+  it("a sales page that is gone or broken (#353): /p", () => {
+    state.missingPages = ["shop/buy"];
+    expect(href("spring")).toBe(`/p/spring?ref=${code}`);
+    state.missingPages = [];
+    state.sites.shop = { title: 7 };
+    expect(href("spring")).toBe(`/p/spring?ref=${code}`);
+    delete state.sites.shop;
+    delete state.siteCustomer.shop;
     expect(href("spring")).toBe(`/p/spring?ref=${code}`);
   });
   it("a site page is the sales page of exactly one course of the site's customer", () => {

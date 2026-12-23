@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   siteCustomer: "acme" as string | null,
   siteTeam: false,
   memberOf: new Set<string>(),
+  missingPages: [] as string[],
 }));
 
 vi.mock("@clerk/nextjs/server", () => ({ auth: async () => ({ userId: state.userId }) }));
@@ -41,7 +42,10 @@ vi.mock("@/lib/sites", async (importOriginal) => {
       if (!(slug in state.sites)) throw new Error("Site not found");
       return real.validateSiteContent(state.sites[slug]);
     },
-    loadSitePageSource: () => "# Sales page\n",
+    loadSitePageSource: (site: string, page: string) => {
+      if (state.missingPages.includes(`${site}/${page}`)) throw new Error("Site page missing");
+      return "# Sales page\n";
+    },
   };
 });
 vi.mock("@/lib/site-viewer", () => ({
@@ -72,6 +76,7 @@ beforeEach(() => {
   state.siteCustomer = "acme";
   state.siteTeam = false;
   state.memberOf = new Set();
+  state.missingPages = [];
   const nav = [{ title: "Home", page: "index" }];
   state.sites = {
     shop: { title: "Shop", visibility: "unlisted", navigation: nav, pages: { buy: { visibility: "unlisted" } } },
@@ -189,6 +194,24 @@ describe("no-access page: salesPage on a site", () => {
 
   it("a hidden sales page falls back to the /p rule", async () => {
     expect((await offeringNoAccessHelp("via-draft-page-with-landing")).nextStep).toEqual({ href: "/p/via-draft-page-with-landing", enrollmentOpen: true });
+  });
+
+  it("a sales page that is gone or broken (#353): the course's own page if everyone may open it, else no link", async () => {
+    const own = { href: "/p/via-site-open", enrollmentOpen: true };
+    const gone = async () => {
+      expect((await offeringNoAccessHelp("via-site-open")).nextStep).toEqual(own);
+      state.offerings["via-site-open"] = { ...(state.offerings["via-site-open"] as OfferingMeta), visibility: "private" };
+      expect(await offeringNoAccessHelp("via-site-open")).toEqual({ nextStep: null, contact: "support@activepress.app" });
+      state.offerings["via-site-open"] = { ...(state.offerings["via-site-open"] as OfferingMeta), visibility: "unlisted" };
+    };
+    state.missingPages = ["shop/buy"];
+    await gone();
+    state.missingPages = [];
+    state.sites.shop = { title: 7 };
+    await gone();
+    delete state.sites.shop;
+    state.siteCustomer = null;
+    await gone();
   });
 
   it("the viewer's own rights decide: a group member, or the site's team, may read it", async () => {
