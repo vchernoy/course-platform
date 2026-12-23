@@ -130,6 +130,7 @@ describe("the server action audit itself", () => {
     ["a guard", "canAdminX(email, slug) && save();"],
     ["returned", "return canViewOffering(email, slug);"],
     ["every one of a list", "if (![slug].every((s) => canAdminX(email, s))) return; save();"],
+    ["an async callback that isn't a condition", "if (!canAdminX(email, slug)) return; await Promise.all([slug].map(async (s) => { if (await canViewOffering(email, s)) save(); }));"],
   ];
   for (const [name, body] of accepted) it(`accepts ${name}`, () => assert.equal(problems(body), ""));
 
@@ -141,7 +142,9 @@ describe("the server action audit itself", () => {
     ["a dropped result next to a used one", "if (!canAdminX(email, slug)) return; await canViewOffering(email, slug); save();", /canViewOffering is ignored/],
     ["a variable nobody reads", "const ok = canAdminX(email, slug); save({ ok: true });", /canAdminX is ignored/],
     ["a missing await", "if (!canViewOffering(email, slug)) return; save();", /canViewOffering is async and isn't awaited/],
-    ["an async callback in every()", "if (![slug].every(async (s) => await canViewOffering(email, s))) return; save();", /no policy check/],
+    ["an async callback in every()", "if (![slug].every(async (s) => await canViewOffering(email, s))) return; save();", /line 5: canViewOffering is called in an async callback of every\(\)/],
+    ["an async callback next to a check that works", "if (!canAdminX(email, slug)) return; save([slug].filter(async (s) => { const ok = await canViewOffering(email, s); return ok; }));", /canViewOffering is called in an async callback of filter\(\)/],
+    ["a synchronous check in an async callback", "if (!canAdminX(email, slug)) return; save([slug].find(async function (s) { if (!canAdminX(email, s)) return false; return true; }));", /canAdminX is called in an async callback of find\(\)/],
     ["a result only passed on", "log(canAdminX(email, slug)); save();", /no policy check/],
     ["a check in a function that may never run", "const guard = () => { if (!canAdminX(email, slug)) throw new Error(); }; save();", /no policy check/],
   ];

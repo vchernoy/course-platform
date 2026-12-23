@@ -4,7 +4,7 @@ import { assertValidDraftTarget } from "@/lib/drafts/draft-target-path";
 import { parseDraftMdxFile, serializeDraftMdxFile } from "@/lib/drafts/draft-frontmatter";
 import { draftEmailBasenames, draftIsOwn } from "@/lib/drafts/email-filename";
 import { hashPublishedMdxSource } from "@/lib/drafts/source-hash";
-import type { DraftRecord, DraftRepository, DraftStored, DraftTarget } from "@/lib/drafts/types";
+import type { DraftDeletion, DraftRecord, DraftRepository, DraftStored, DraftTarget } from "@/lib/drafts/types";
 import { isSafeSlug } from "@/lib/slug";
 import { normalizeEmail } from "@/lib/students";
 
@@ -123,15 +123,17 @@ export class LocalFileDraftRepository implements DraftRepository {
     if (legacy) fs.rmSync(legacy, { force: true });
   }
 
-  async deleteDraft(target: DraftTarget, adminEmail: string, onlySourceHash?: string): Promise<void> {
+  async deleteDraft(target: DraftTarget, adminEmail: string, onlySourceHash?: string): Promise<DraftDeletion> {
     if (onlySourceHash !== undefined) {
       const stored = await this.getDraft(target, adminEmail);
-      if (!stored || hashPublishedMdxSource(stored.source) !== onlySourceHash) return;
+      if (!stored) return "deleted";
+      if (hashPublishedMdxSource(stored.source) !== onlySourceHash) return "kept-newer";
     }
     const legacy = this.ownLegacyPath(target, adminEmail);
     const fp = this.draftFilePath(target, adminEmail);
     if (!this.othersAt(fp, adminEmail)) fs.rmSync(fp, { force: true });
     if (legacy) fs.rmSync(legacy, { force: true });
+    return "deleted";
   }
 
   async listDraftsForAdmin(adminEmail: string): Promise<DraftRecord[]> {

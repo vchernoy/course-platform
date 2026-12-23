@@ -117,10 +117,10 @@ function fakeRedis(opts: { fail?: boolean } = {}) {
 }
 
 const FIELDS = { site: "promo", page: "index", email: "visitor@example.com", name: "Pat", message: "When does the next class start?" };
-const req = (fields: Record<string, string>, opts: { origin?: string; ip?: string; json?: boolean } = {}) => {
+const req = (fields: Record<string, string>, opts: { origin?: string; ip?: string; realIp?: string; json?: boolean } = {}) => {
   const body = new FormData();
   for (const [k, v] of Object.entries(fields)) body.set(k, v);
-  const headers: Record<string, string> = { "x-forwarded-for": opts.ip ?? "203.0.113.7" };
+  const headers: Record<string, string> = opts.realIp ? { "x-real-ip": opts.realIp } : { "x-forwarded-for": opts.ip ?? "203.0.113.7" };
   if (opts.origin !== "") headers.origin = opts.origin ?? "https://site.test";
   if (opts.json !== false) headers.accept = "application/json";
   return new NextRequest("https://site.test/api/contact", { method: "POST", body, headers });
@@ -286,6 +286,13 @@ describe("POST /api/contact", () => {
     expect(await post(FIELDS)).toBe("error");
     state.viewer = { email: "student@example.com", isTeam: false };
     expect(await post(FIELDS)).toBe("ok");
+  });
+
+  it("takes the visitor's address from the first forwarded one, else from x-real-ip", async () => {
+    const same = [{ ip: "198.51.100.7, 10.0.0.1" }, { realIp: "198.51.100.7" }];
+    for (let i = 0; i < IP_DAILY_LIMIT; i++) expect(await post({ ...FIELDS, email: `v${i}@example.com` }, same[i % 2])).toBe("ok");
+    expect(await post({ ...FIELDS, email: "fresh@example.com" }, { ip: "198.51.100.7" })).toBe("limit");
+    expect(await post({ ...FIELDS, email: "fresh@example.com" }, { ip: "10.0.0.1, 198.51.100.7" })).toBe("ok");
   });
 
   it("anonymous: limits per email and per IP address (IPv6 by /64) a day", async () => {

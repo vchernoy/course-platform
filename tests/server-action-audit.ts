@@ -9,7 +9,9 @@
  *   - at least one policy check (POLICY_MODULES) must be called in the action's own body, with its
  *     result used: in a condition, returned, or kept in a variable that ends up in one;
  *   - no policy check may be called with its result dropped, or an async one without `await` (the
- *     promise is always truthy, so such a condition never refuses anybody).
+ *     promise is always truthy, so such a condition never refuses anybody);
+ *   - no policy check may be called in an async callback of every/some/find/filter, for the same
+ *     reason, even next to a check that works.
  *
  * An export that can't be followed to a function in the same file is a problem too: write it so that
  * it can. Whether the check is the right one for the action is for review.
@@ -204,12 +206,9 @@ function fate(expr: ts.Expression, action: Fn, seen: Set<string>): "used" | "dro
   if (returnedFrom) {
     if (returnedFrom === action) return "used";
     // `list.every(async (x) => …)`: every/some/find/filter read a promise, which always counts as true.
-    if (ts.isArrowFunction(returnedFrom) || ts.isFunctionExpression(returnedFrom) ? returnedFrom.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) : false) return "other";
-    const call = returnedFrom.parent;
-    if (ts.isCallExpression(call) && call.arguments[0] === returnedFrom && ts.isPropertyAccessExpression(call.expression) && PREDICATE_METHODS.has(call.expression.name.text)) {
-      return fate(call, action, seen);
-    }
-    return "other";
+    if (isAsyncFn(returnedFrom)) return "other";
+    const predicate = predicateCall(returnedFrom);
+    return predicate ? fate(predicate.call, action, seen) : "other";
   }
   if (ts.isCallExpression(p) && ts.isIdentifier(p.expression) && p.expression.text === "Boolean") return fate(p, action, seen);
   return "other";
@@ -233,6 +232,25 @@ function variableFate(name: ts.Identifier, from: ts.Node, action: Fn, seen: Set<
   return fates.includes("used") ? "used" : fates.includes("other") ? "other" : "dropped";
 }
 
+const isAsyncFn = (n: ts.Node) => (ts.isArrowFunction(n) || ts.isFunctionExpression(n)) && Boolean(n.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword));
+
+/** The every/some/find/filter a function is the callback of, if any. */
+function predicateCall(fn: ts.Node): { call: ts.CallExpression; method: string } | undefined {
+  const call = fn.parent;
+  if (!ts.isCallExpression(call) || call.arguments[0] !== fn || !ts.isPropertyAccessExpression(call.expression)) return undefined;
+  const method = call.expression.name.text;
+  return PREDICATE_METHODS.has(method) ? { call, method } : undefined;
+}
+
+/** The method whose async callback this call is in: `every` in `list.every(async (x) => …)`. */
+function asyncPredicateAround(node: ts.Node, action: Fn): string | undefined {
+  for (let fn = enclosingFn(node); fn && fn !== action; fn = enclosingFn(fn)) {
+    const method = isAsyncFn(fn) ? predicateCall(fn)?.method : undefined;
+    if (method) return method;
+  }
+  return undefined;
+}
+
 function awaited(call: ts.CallExpression, action: Fn): boolean {
   let n: ts.Node = call.parent;
   while (ts.isParenthesizedExpression(n)) n = n.parent;
@@ -251,6 +269,11 @@ function problemsOf(action: Fn, sf: ts.SourceFile, checks: ReadonlyMap<string, {
     const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
     if (check.async && !awaited(n, action)) {
       problems.push(`line ${line}: ${name} is async and isn't awaited`);
+      return;
+    }
+    const method = asyncPredicateAround(n, action);
+    if (method) {
+      problems.push(`line ${line}: ${name} is called in an async callback of ${method}(), which counts as true whatever the answer`);
       return;
     }
     const result = fate(n, action, new Set());

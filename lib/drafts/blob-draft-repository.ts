@@ -3,7 +3,7 @@ import { draftBlobPathname, tryParseDraftBlobPathname } from "@/lib/drafts/draft
 import { parseDraftMdxFile, serializeDraftMdxFile } from "@/lib/drafts/draft-frontmatter";
 import { draftEmailBasenames, draftIsOwn } from "@/lib/drafts/email-filename";
 import { hashPublishedMdxSource } from "@/lib/drafts/source-hash";
-import type { DraftRecord, DraftRepository, DraftStored, DraftTarget } from "@/lib/drafts/types";
+import type { DraftDeletion, DraftRecord, DraftRepository, DraftStored, DraftTarget } from "@/lib/drafts/types";
 import { normalizeEmail } from "@/lib/students";
 
 /** Internal adapter so tests can mock blob SDK calls. */
@@ -92,8 +92,8 @@ export class BlobDraftRepository implements DraftRepository {
   }
 
   /** This admin's draft under the old file name, if it is theirs (lib/drafts/email-filename.ts). */
-  private async ownLegacyDraft(target: DraftTarget, adminEmail: string): Promise<DraftStored | null> {
-    const legacy = await this.readDraftAt(draftBlobPathname(target, adminEmail, "legacy"));
+  private async ownLegacyDraft(target: DraftTarget, adminEmail: string, fresh = false): Promise<DraftStored | null> {
+    const legacy = await this.readDraftAt(draftBlobPathname(target, adminEmail, "legacy"), fresh);
     return legacy && draftIsOwn(legacy.updatedBy, adminEmail) ? legacy : null;
   }
 
@@ -113,7 +113,7 @@ export class BlobDraftRepository implements DraftRepository {
     if (opts.fresh) {
       try {
         // No draft there is an answer too: the cache may still hold one that was deleted.
-        return (await this.ownCurrentDraft(target, adminEmail, true)) ?? (await this.ownLegacyDraft(target, adminEmail));
+        return (await this.ownCurrentDraft(target, adminEmail, true)) ?? (await this.ownLegacyDraft(target, adminEmail, true));
       } catch {
         // Reading past the cache failed; the usual way may still work.
       }
@@ -162,14 +162,16 @@ export class BlobDraftRepository implements DraftRepository {
     if (await this.ownLegacyDraft(target, adminEmail)) await this.sdk.del(draftBlobPathname(target, adminEmail, "legacy"), this.blobOptions());
   }
 
-  async deleteDraft(target: DraftTarget, adminEmail: string, onlySourceHash?: string): Promise<void> {
+  async deleteDraft(target: DraftTarget, adminEmail: string, onlySourceHash?: string): Promise<DraftDeletion> {
     const current = await this.ownCurrentDraft(target, adminEmail, onlySourceHash !== undefined);
     if (onlySourceHash !== undefined) {
-      const stored = current ?? (await this.ownLegacyDraft(target, adminEmail));
-      if (!stored || hashPublishedMdxSource(stored.source) !== onlySourceHash) return;
+      const stored = current ?? (await this.ownLegacyDraft(target, adminEmail, true));
+      if (!stored) return "deleted";
+      if (hashPublishedMdxSource(stored.source) !== onlySourceHash) return "kept-newer";
     }
     if (current) await this.sdk.del(draftBlobPathname(target, adminEmail), this.blobOptions());
     await this.deleteOwnLegacy(target, adminEmail);
+    return "deleted";
   }
 
   private async listAllWithPrefix(prefix: string): Promise<Array<{ pathname: string }>> {

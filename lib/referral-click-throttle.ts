@@ -20,11 +20,6 @@ export const CLICK_LINK_DAILY_LIMIT = 1000;
 
 export type ReferralClickWho = { offering: string; referrer: string; ip: string | null };
 
-/** The client's address as the platform's proxy reports it (Vercel sets x-forwarded-for). */
-export function clientIp(h: Pick<Headers, "get">): string | null {
-  return h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip")?.trim() || null;
-}
-
 /** The Redis keys and limits for one click, in the order they are taken. */
 export function referralClickSlots(who: ReferralClickWho, atIso: string, secret: string): { key: string; limit: number }[] {
   const day = atIso.slice(0, 10);

@@ -72,3 +72,33 @@ test("Escape doesn't close the dialog while it is publishing, so a failure is se
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
 });
+
+test("Publish stays off after a save until the editor has reloaded, and the notices outlive the reload", async ({ page }) => {
+  await page.goto("/editor?draft&summary&reload");
+  const finishReload = () => page.evaluate(() => (window as unknown as { finishReload: () => void }).finishReload());
+  const publish = page.getByRole("button", { name: "Publish", exact: true });
+  const updated = page.getByRole("region", { name: "Draft status" });
+  const notice = page.getByRole("status").filter({ hasText: /\S/ }); // the starter list has an empty one
+  await expect(publish).toBeEnabled();
+  await page.getByLabel("MDX source editor").fill("# Page 2");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(notice).toHaveText("Draft saved (not published).");
+  await expect(publish).toBeDisabled();
+  await expect(updated).toContainText("2027-01-01");
+  await finishReload();
+  await expect(updated).toContainText("2027-01-02");
+  await expect(publish).toBeEnabled();
+  await expect(page.getByLabel("MDX source editor")).toHaveValue("# Page 2");
+  await expect(notice).toHaveText("Draft saved (not published).");
+
+  await publish.click();
+  const dialog = page.getByRole("dialog", { name: "Publish this draft?" });
+  await dialog.getByRole("button", { name: "Publish" }).click(); // the draft changed once: a new summary
+  await expect(dialog).toContainText("2 lines added, 0 removed.");
+  await dialog.getByRole("button", { name: "Publish" }).click();
+  await expect(dialog).toBeHidden();
+  await finishReload();
+  await expect(updated).toContainText("Editing published file");
+  await expect(notice).toHaveText("Published.");
+  await expect(publish).toBeDisabled();
+});

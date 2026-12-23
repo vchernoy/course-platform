@@ -66,10 +66,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const post = async (fields: Record<string, string>, ip = "203.0.113.7") => {
+const post = async (fields: Record<string, string>, ip: string | Record<string, string> = "203.0.113.7") => {
   const body = new FormData();
   for (const [k, v] of Object.entries(fields)) body.set(k, v);
-  const r = await POST(new NextRequest("https://site.test/api/subscribe", { method: "POST", body, headers: { "x-forwarded-for": ip } }));
+  const r = await POST(new NextRequest("https://site.test/api/subscribe", { method: "POST", body, headers: typeof ip === "string" ? { "x-forwarded-for": ip } : ip }));
   return r.headers.get("location")?.replace("https://site.test", "");
 };
 const OK = "/p/course?subscribed=ok";
@@ -92,6 +92,13 @@ describe("POST /api/subscribe limits", () => {
     expect(await post(form("fresh@x.com"))).toBe(ERROR);
     expect(kit.calls).toHaveLength(before);
     expect(await post(form("fresh@x.com"), "203.0.113.8")).toBe(OK);
+  });
+
+  it("takes the visitor's address from the first forwarded one, else from x-real-ip", async () => {
+    const same: Record<string, string>[] = [{ "x-forwarded-for": "203.0.113.7, 10.0.0.1", "x-real-ip": "10.0.0.2" }, { "x-real-ip": "203.0.113.7" }];
+    for (let i = 0; i < SUBSCRIBE_IP_DAILY_LIMIT; i++) expect(await post(form(`p${i}@x.com`), same[i % 2])).toBe(OK);
+    expect(await post(form("fresh@x.com"))).toBe(ERROR);
+    expect(await post(form("fresh@x.com"), { "x-forwarded-for": "10.0.0.1, 203.0.113.7" })).toBe(OK);
   });
 
   it("limits a signed-in account apart from anonymous traffic, and refused tries cost nothing", async () => {

@@ -55,23 +55,27 @@ export function tryReadSiteMetaFromYaml(projectRoot: string, siteSlug: string): 
 }
 
 /**
- * The new text of a site.yaml after `edit` changes its nodes in place, so comments, the order of
- * fields and every field this code doesn't know stay as they are (#330). `expected` is what the
- * file must mean afterwards: anything else (an unusual file, say one built from YAML aliases)
- * throws and nothing is written, so a setting can never be lost silently.
+ * The new text of a site.yaml after `edit` changes its nodes in place, so comments, line endings, the
+ * order of fields and every field this code doesn't know stay as they are (#330). `change` is the same
+ * change on the parsed file, whose result the new text must mean, unknown fields included: anything
+ * else (an unusual file, say one where a list is shared through a YAML alias) throws and nothing is
+ * written, so a setting can never be lost silently.
  */
-function editedSiteYaml(text: string, edit: (doc: Document.Parsed) => void, expected: SiteMeta): string {
-  const doc = yaml.parseDocument(text);
+function editedSiteYaml(text: string, edit: (doc: Document.Parsed) => void, change: (meta: SiteMeta) => SiteMeta): string {
+  const crlf = text.includes("\r\n");
+  const source = crlf ? text.replace(/\r\n/g, "\n") : text;
+  const doc = yaml.parseDocument(source);
   if (doc.errors.length) throw doc.errors[0]!;
   edit(doc);
   const next = doc.toString({
     lineWidth: 0, // never re-wrap long lines
-    indentSeq: !/^[\w-]+:[ \t]*(#.*)?\r?\n-[ \t]/m.test(text), // `- item` under its key, as the file has it
+    indentSeq: !/^[\w-]+:[ \t]*(#.*)?\n-[ \t]/m.test(source), // `- item` under its key, as the file has it
   });
-  if (!isDeepStrictEqual(validateSiteContent(yaml.parse(next)), expected)) {
+  const [before, after] = [yaml.parse(source), yaml.parse(next)];
+  if (!isDeepStrictEqual(after, change(before)) || !isDeepStrictEqual(validateSiteContent(after), change(validateSiteContent(before)))) {
     throw new Error("site.yaml can't be changed safely from here. Edit it by hand.");
   }
-  return next;
+  return crlf ? next.replace(/\n/g, "\r\n") : next;
 }
 
 /** A list in site.yaml, such as `navigation`; null when the file doesn't have it as a plain list. */
@@ -102,8 +106,9 @@ function removePageFromYaml(doc: Document.Parsed, page: string): void {
   }
 }
 
+/** Also for the file as parsed, before validation: a menu entry's page may have spaces around it there. */
 function withoutPage(meta: SiteMeta, page: string): SiteMeta {
-  const next: SiteMeta = { ...meta, navigation: meta.navigation.filter((n) => n.page !== page) };
+  const next: SiteMeta = { ...meta, navigation: meta.navigation.filter((n) => n.page.trim() !== page) };
   if (meta.pages) next.pages = Object.fromEntries(Object.entries(meta.pages).filter(([slug]) => slug !== page));
   const articles = meta.articleNavigation;
   if (articles) {
@@ -183,10 +188,11 @@ export function createSitePageOnDisk(
       if (site.meta.navigation.some((n) => n.page === pageSlug)) {
         return { ok: false, error: `Navigation already includes page "${pageSlug}".` };
       }
-      nextYaml = editedSiteYaml(site.text, (doc) => addMenuEntry(doc, title, pageSlug), {
-        ...site.meta,
-        navigation: [...site.meta.navigation, { title, page: pageSlug }],
-      });
+      nextYaml = editedSiteYaml(
+        site.text,
+        (doc) => addMenuEntry(doc, title, pageSlug),
+        (meta) => ({ ...meta, navigation: [...meta.navigation, { title, page: pageSlug }] })
+      );
     }
     fs.mkdirSync(path.dirname(pagePath), { recursive: true });
     fs.writeFileSync(pagePath, buildStarterSitePageMdx(title), "utf8");
@@ -234,10 +240,9 @@ export function deleteSitePageOnDisk(
   try {
     const blocked = siteDeletePageBlocker(siteSlug, site.meta, pageSlug);
     if (blocked) return { ok: false, error: blocked };
-    const expected = withoutPage(site.meta, pageSlug);
-    const nextYaml = isDeepStrictEqual(expected, site.meta)
+    const nextYaml = isDeepStrictEqual(withoutPage(site.meta, pageSlug), site.meta)
       ? null
-      : editedSiteYaml(site.text, (doc) => removePageFromYaml(doc, pageSlug), expected);
+      : editedSiteYaml(site.text, (doc) => removePageFromYaml(doc, pageSlug), (meta) => withoutPage(meta, pageSlug));
     try {
       if (nextYaml !== null) fs.writeFileSync(site.file, nextYaml, "utf8");
       if (fs.existsSync(pagePath)) fs.unlinkSync(pagePath);

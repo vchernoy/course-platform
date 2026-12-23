@@ -11,7 +11,7 @@ function repoWith(drafts: Record<string, DraftStored>): DraftRepository {
   return {
     getDraft: async (_t, email) => drafts[email] ?? null,
     saveDraft: async () => {},
-    deleteDraft: async () => {},
+    deleteDraft: async () => "deleted",
     listDraftsForAdmin: async () => [],
   };
 }

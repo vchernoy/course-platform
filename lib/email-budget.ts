@@ -57,8 +57,11 @@ export type BudgetStore = Pick<Redis, "incrby" | "decrby" | "expire" | "get" | "
 export const RESEND_URL = "https://api.resend.com/emails";
 const TTL_S = 3 * 24 * 3600;
 const REDIS_LIMIT_MS = 1500;
-/** At least this long for giving back a reservation (`giveBack`). */
-const GIVE_BACK_LIMIT_MS = 700;
+/**
+ * At least this long, whatever the send has used, for what counts the whole day on every instance:
+ * giving back a reservation (`giveBack`), and marking the day exhausted.
+ */
+const DAY_WIDE_LIMIT_MS = 700;
 
 /** The JSON body of a Resend send (only the recipient fields matter here). */
 export type ResendPayload = { to: string | readonly string[]; cc?: string | readonly string[]; bcc?: string | readonly string[] } & Record<string, unknown>;
@@ -195,6 +198,10 @@ async function add(ctx: Ctx, n: number): Promise<number> {
     await tryRedis(ctx, (store) => store.expire(key, TTL_S)); // counted already; the next send sets it again
     return Number(r.value);
   }
+  return addInMemory(ctx, n);
+}
+
+function addInMemory(ctx: Ctx, n: number): number {
   const m = mem(ctx.day);
   m.count = Math.max(0, m.count + n);
   return m.count;
@@ -206,7 +213,8 @@ async function add(ctx: Ctx, n: number): Promise<number> {
  */
 async function giveBack(ctx: Ctx, n: number): Promise<number> {
   // Counted in memory: Redis never got it, so it isn't taken off there either.
-  ctx.redisMs = ctx.reservedInRedis ? Math.max(ctx.redisMs, GIVE_BACK_LIMIT_MS) : 0;
+  if (!ctx.reservedInRedis) return addInMemory(ctx, -n);
+  ctx.redisMs = Math.max(ctx.redisMs, DAY_WIDE_LIMIT_MS);
   return add(ctx, -n);
 }
 
@@ -370,6 +378,8 @@ export async function sendViaResend(payload: ResendPayload, opts: SendViaResendO
   if (!res.ok) {
     const count = await giveBack(ctx, n);
     if (await quotaRefusal(res)) {
+      // The other instances must learn of it too, also when Redis was slow or away before.
+      ctx.redisMs = Math.max(ctx.redisMs, DAY_WIDE_LIMIT_MS);
       await setFlagOnce(ctx, "full");
       console.error(`[email-budget] ${label}: Resend refused for quota (HTTP ${res.status}); emails are skipped for the rest of the day (UTC)`);
       if (alerts) await budgetAlert(ctx, "limit", count, received, config.limit ?? count, { env, fetch: fetchImpl, now: opts.now });
