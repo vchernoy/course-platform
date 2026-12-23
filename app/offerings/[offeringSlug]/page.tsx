@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { auth } from "@clerk/nextjs/server";
 import { calendarFeedSecret, feedUrls, signFeedToken } from "@/lib/calendar-feed";
 import { requestOrigin } from "@/lib/request-origin";
-import { telegramConfig } from "@/lib/telegram";
 import { offeringProgress } from "@/lib/progress";
 import { currentProgress } from "@/lib/progress-store";
 import Link from "next/link";
@@ -25,9 +24,8 @@ import { loadOfferingResources } from "@/lib/offering-resources";
 import { hasRuNotes } from "@/lib/ru-notes";
 import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
 import { HouseholdSection } from "@/components/course/HouseholdSection";
-import { loadEnrollmentRecords, loadHouseholds } from "@/lib/enrollment-records";
-import { householdSeats, type Household } from "@/lib/household";
-import { payerRecord } from "@/lib/household-payer";
+import { TelegramJoin } from "@/components/course/TelegramJoin";
+import { hasTelegramGroup, payerHousehold } from "@/lib/student-blocks";
 import { getCurrentUserEmail, hasPaidAccessGrant, loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
 import { loadStudentsForCustomer, todayUtc } from "@/lib/students";
@@ -137,20 +135,9 @@ export default async function OfferingOverviewPage({ params, searchParams }: Pro
     ? `/offerings/${offeringSlug}/${first.lessonSlug}`
     : `/offerings/${offeringSlug}/lesson-1`;
 
-  // Household members (#96): only the payer of this offering sees the section.
-  let householdBox: { seats: number; household: Household | undefined } | null = null;
-  try {
-    const seats = householdSeats(loadOffering(offeringSlug));
-    const customer = customerOfOffering(offeringSlug);
-    const me = await getCurrentUserEmail();
-    const paid = seats > 0 && customer && me ? payerRecord(loadEnrollmentRecords(customer), offeringSlug, me) : null;
-    if (paid && customer) householdBox = { seats, household: loadHouseholds(customer).get(paid.stripeSession) };
-  } catch (e) {
-    console.error(`[household] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
-  }
-  // Telegram group (#97): shown when the offering has one and the bot is configured; the route
-  // checks access again on click.
-  const telegramGroup = Boolean(loadOffering(offeringSlug).telegram && telegramConfig());
+  // Household members (#96) and the Telegram group (#97), as on the Help page.
+  const householdBox = await payerHousehold(offeringSlug);
+  const telegramGroup = hasTelegramGroup(offeringSlug);
 
   const dateLine = [offering.startDate, offering.endDate].filter(Boolean).join(" → ");
 
@@ -315,19 +302,7 @@ export default async function OfferingOverviewPage({ params, searchParams }: Pro
             Community
           </h3>
           {telegramGroup ? (
-            <>
-              <p className="mt-2 text-sm text-zinc-600">
-                Questions and discussion happen in the course&apos;s private Telegram group. Only students can join: the button opens our bot, which
-                checks your enrollment and sends you a personal invite link.
-              </p>
-              <a
-                href={`/offerings/${offeringSlug}/telegram`}
-                className="mt-3 inline-flex rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700"
-                data-telegram-join
-              >
-                Join the Telegram group
-              </a>
-            </>
+            <TelegramJoin offering={offeringSlug} />
           ) : (
             <p className="mt-2 text-sm text-zinc-600">Telegram or community link coming soon.</p>
           )}

@@ -4,7 +4,7 @@ Each stream of a course can have its own private Telegram group. Only people wit
 
 ## How it works
 
-1. On the course page, a signed-in student presses **Join the Telegram group**.
+1. On the course page or its Help page, a signed-in student presses **Join the Telegram group**.
 2. That opens the bot with a one-time sign-in link, valid 30 minutes and carrying no email. The bot links this Telegram account to the student's account on the site, checks the student has access now, and sends a **personal invite link** (valid 24 hours).
 3. The student taps it and sends a join request. The bot **approves it only if** it comes from the Telegram account linked to the student the link was made for, and the student still has access. A forwarded link is declined, and the person is told to go through the course page.
 4. **Every day** a job removes everyone the bot let in who has no access any more: a refund, an ended `until`, a household member removed. They can come back through the site if access returns.

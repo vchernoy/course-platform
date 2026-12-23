@@ -12,7 +12,7 @@ householdSeats: 1   # people one payment may add (default 1); 0 turns this off
 
 ## How it works
 
-1. **The payer asks.** On the course page, the payer of a paid, non-refunded enrollment sees **Household members**. They choose who it is, give the email, and confirm "we live in one household".
+1. **The payer asks.** On the course page or its Help page, the payer of a paid, non-refunded enrollment sees **Household members**. They choose who it is, give the email, and confirm "we live in one household".
    - Not allowed: their own email, someone who already has access, sample addresses, or more people than `householdSeats`.
 2. **You're notified.** The alert channels ([alerts.md](alerts.md)) get "Household member requested", with emails masked and a link to the review page.
 3. **You decide** on `/admin/offerings/<slug>/enrollments`. Under each payment you can **Approve** or **Decline** a request, **Remove** a member, or **Add a household member** directly, e.g. when someone asked you in a chat.
