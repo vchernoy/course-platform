@@ -3,7 +3,11 @@ import { auth } from "@clerk/nextjs/server";
 import { calendarFeedSecret, feedUrls, signFeedToken } from "@/lib/calendar-feed";
 import { requestOrigin } from "@/lib/request-origin";
 import { offeringProgress } from "@/lib/progress";
-import { currentProgress } from "@/lib/progress-store";
+import { currentLastPages, currentProgress } from "@/lib/progress-store";
+import { lastPageOf, resumeLinks } from "@/lib/last-page";
+import { unfinishedSelfTests } from "@/lib/offering-self-tests";
+import { resultsFor } from "@/lib/self-test-results";
+import { currentSelfTestResults } from "@/lib/self-test-store";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PortalBreadcrumbs } from "@/components/portal/PortalBreadcrumbs";
@@ -25,6 +29,7 @@ import { hasRuNotes } from "@/lib/ru-notes";
 import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
 import { HouseholdSection } from "@/components/course/HouseholdSection";
 import { TelegramJoin } from "@/components/course/TelegramJoin";
+import { UnfinishedSelfTests } from "@/components/course/UnfinishedSelfTests";
 import { hasTelegramGroup, payerHousehold } from "@/lib/student-blocks";
 import { getCurrentUserEmail, hasPaidAccessGrant, loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
@@ -118,10 +123,11 @@ export default async function OfferingOverviewPage({ params, searchParams }: Pro
 
   const lessons = getOrderedLessons(offering);
   const first = lessons[0];
-  // Progress (#63): pages marked as done among those this viewer can open; "Continue" leads to the
-  // first page not done yet.
+  // Progress (#63): pages marked as done among those this viewer can open. "Continue" leads
+  // to the last page they opened (#294), else to the first page not done yet.
   const progress = offeringProgress(await currentProgress(), offeringSlug, lessons.map((l) => l.lessonSlug));
-  const resume = progress.doneCount ? lessons.find((l) => !progress.done.has(l.lessonSlug)) : undefined;
+  const { main: resume, next: nextTodo } = resumeLinks(lessons, progress.done, lastPageOf(await currentLastPages(), offeringSlug));
+  const selfTests = unfinishedSelfTests(offeringSlug, offering, resultsFor(await currentSelfTestResults(), offeringSlug));
   // The next session that has not ended, from the whole schedule (drafts excluded): a lesson that
   // opens shortly before its session is still announced here. Only text is rendered; no Zoom details.
   const upcoming = nextSession(loadOffering(offeringSlug).modules.filter((m) => !m.draft));
@@ -223,6 +229,11 @@ export default async function OfferingOverviewPage({ params, searchParams }: Pro
             Open first lesson
           </Link>
         )}
+        {nextTodo ? (
+          <Link href={`/offerings/${offeringSlug}/${nextTodo.lessonSlug}`} className="py-1.5 text-sm font-medium text-zinc-900 underline underline-offset-2" data-next-todo>
+            First page not done yet: {nextTodo.title}
+          </Link>
+        ) : null}
         {progress.doneCount ? (
           <div className="min-w-48 text-sm text-zinc-700" data-progress={`${progress.doneCount}/${progress.total}`}>
             <p>
@@ -235,6 +246,8 @@ export default async function OfferingOverviewPage({ params, searchParams }: Pro
         ) : null}
       </div>
       )}
+
+      <UnfinishedSelfTests offeringSlug={offeringSlug} tests={selfTests} />
 
       <section className="mt-12 border-t border-zinc-200 pt-10">
         <h2 className="text-xl font-semibold text-zinc-900">Lessons</h2>

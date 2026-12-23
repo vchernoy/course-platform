@@ -8,6 +8,7 @@ import { SelfTestResultsProvider } from "@/components/mdx/SelfTestResultsContext
 import { currentSelfTestResults } from "@/lib/self-test-store";
 import { resultsFor } from "@/lib/self-test-results";
 import { saveSelfTestResultAction } from "@/lib/self-test-actions";
+import { rememberLastPage } from "@/lib/last-page-visit";
 import { pagesOf } from "@/lib/progress";
 import { currentProgress } from "@/lib/progress-store";
 import { createLessonVideoPlayer } from "@/components/mdx/VideoPlayer";
@@ -143,6 +144,9 @@ export default async function LessonPage({ params }: Props) {
     noteSource = lessonLiveNoteSource(offeringSlug, where.module.slug);
     if (noteSource) liveNote = await compileLessonMdxContent({ offeringSlug, lessonSlug, source: noteSource, videos, resources, recordings });
   }
+
+  // "Continue" on the course page leads back here (#294).
+  await rememberLastPage(offeringSlug, hit);
 
   return (
     <div className="mx-auto max-w-7xl px-6 py-8 lg:py-12">

@@ -338,6 +338,7 @@ describe("user state backup", () => {
       values: {
         progress: { "acme-course": { p1: 1 }, "other-course": { q1: 1 } },
         selftests: { "other-course": { abcdef0123: [1, 2, 3] } },
+        lastPages: { "acme-course": "p2", "other-course": "q1" },
         telegram: { id: 1, linkedAt: "2026-01-01T00:00:00.000Z", chats: { "-1001234567891": "acme-course", "-1001234567892": "other-course" } },
         zoomPayments: { "acme-course": { paid: ["cs_1"], refunded: [] } },
         referrals: { "other-course": { first: { referrer: "user_rrrrrrrrrrrr", at: 1 }, last: { referrer: "user_rrrrrrrrrrrr", at: 1 } } },
@@ -352,6 +353,7 @@ describe("user state backup", () => {
       {
         email: "one@example.com",
         progress: { "acme-course": { p1: 1 } },
+        lastPages: { "acme-course": "p2" },
         zoomPayments: { "acme-course": { paid: ["cs_1"], refunded: [] } },
         telegram: { id: 1, linkedAt: "2026-01-01T00:00:00.000Z", chats: { "-1001234567891": "acme-course" } },
       },
@@ -396,6 +398,7 @@ describe("user state backup", () => {
     assert.equal(r1.people, 2);
     assert.ok(r1.fieldsChanged >= 3);
     assert.deepEqual(fresh.field("two@example.com", "progress"), { "other-course": { q1: 1 } });
+    assert.deepEqual(fresh.field("one@example.com", "lastPages"), { "other-course": "q1" });
     assert.equal((await restoreUserState(fresh, backup)).fieldsChanged, 0);
     assert.throws(() => parseBackup('{"version":2}'), /not a user state backup/);
   });

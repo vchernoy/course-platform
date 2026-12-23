@@ -6,6 +6,7 @@ What each student does on the site, kept per person:
 |---|---|---|
 | `progress` | Pages marked done, per offering | "Mark as done" ([`lib/progress-store.ts`](../lib/progress-store.ts)) |
 | `selftests` | Last score per self-test, per offering | Self-tests on lesson pages ([`lib/self-test-store.ts`](../lib/self-test-store.ts)) |
+| `lastPages` | The last page opened, per offering | Opening a lesson page ([`lib/last-page-visit.ts`](../lib/last-page-visit.ts)) |
 | `telegram` | Linked Telegram account and the groups the bot let them into | The Telegram bot and its daily cleanup ([telegram.md](telegram.md)) |
 | `zoomPayments` | Live payment state per offering (paid, refunded, an owner's closure) | The Stripe webhook, credit checkouts, the admin's access changes ([`lib/zoom-join.ts`](../lib/zoom-join.ts)) |
 | `referrals` | Referral clicks per course (first and last) | Sign-in, course pages, checkout ([discounts.md](discounts.md)) |
@@ -63,6 +64,9 @@ are kept. The log line says how many fields were merged, never the email.
   the student to try again.
 - **Saving** progress, a self-test score, the Telegram link or referral clicks: the save fails the
   way it always could (the student sees the usual error and can retry); the owner gets an alert.
+- **The last opened page** (`lastPages`) is only a bookmark, written after the page is sent: a failed
+  save is logged and nothing else happens. **Continue** then leads to the page stored before, or to
+  the first page not done.
 - **Payments**: the Stripe webhook fails (non-2xx), so Stripe retries it; nothing is lost silently.
   A refund's Zoom cancellation still happens (fail closed).
 
@@ -84,7 +88,7 @@ otherwise. When the file is already the same, nothing is committed.
 
 Each customer's file holds only that customer's part ([`lib/user-state-backup.ts`](../lib/user-state-backup.ts)):
 
-- `progress`, `selftests`, `zoomPayments`, `referrals`: only the customer's offerings;
+- `progress`, `selftests`, `lastPages`, `zoomPayments`, `referrals`: only the customer's offerings;
 - `telegram`: only for people in a group of one of the customer's offerings, with only those groups;
 - people with nothing for the customer are left out.
 
