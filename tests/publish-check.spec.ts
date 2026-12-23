@@ -132,6 +132,16 @@ describe("publishing a draft runs the content check on it", () => {
     expect(read(LESSON)).toContain("ETF");
   });
 
+  it("an address the next build would leave out is a warning: site.yaml can't be corrected in the draft", async () => {
+    put("repo/content/sites/blog/site.yaml", "title: Blog\nvisibility: public\nnavigation: []\nmount: main/blog\nredirects: {old: main/about}\n");
+    put("repo/content/sites/main/site.yaml", "title: Main\nvisibility: public\ndraft: true\nnavigation: []\n");
+    put("repo/content/sites/main/pages/index.mdx", "Main.\n");
+    const result = await publishPage("New text.\n");
+    expect(result).toMatchObject({ ok: true, warnings: expect.stringContaining('in the site.yaml of site "blog": mount: not published at /s/main/blog, because the home page of site "main"') });
+    expect(result).toMatchObject({ warnings: expect.stringContaining("redirects: old doesn't redirect to main/about") });
+    expect(read(PAGE)).toBe("New text.\n");
+  });
+
   it("a page that can't be rendered on the server is still published, with a note", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     state.renderError = new Error("Element type is invalid: expected a string or a class/function but got: object.");

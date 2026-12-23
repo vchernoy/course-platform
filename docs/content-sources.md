@@ -264,6 +264,8 @@ redirects:
 
 Use exact page names within the same customer. The destination must be a published
 public page. The old file must be removed. Chains and reserved paths are rejected.
+A redirect that breaks one of these rules is left out of the build (see
+[below](#when-an-address-cant-be-published)).
 Keep calculator block order, input IDs and types stable for saved settings. ArticleRow
 can keep referring to the old name. Run npm run check:content and npm run prebuild
 before testing the production build. Restart Next after regenerating the redirects.
@@ -301,13 +303,31 @@ restricted, unlisted and scheduled pages stay on their original paths until
 public at build time. Rebuild after publishing new pages or changing visibility.
 A section can be rolled back by reverting the content change and rebuilding.
 
-A mistake in the mount itself (another customer's site, a taken name, a missing page)
-stops the build. A mistake in the parent's own `site.yaml` doesn't, like any other
-content problem: the log and the content check name both sites, and until the next
-build with the mistake fixed the section isn't published. Its pages stay open at the site's own
-addresses (`/s/<site>/…`) under their own access rules, and the section's addresses
-redirect there (307), so shared links keep working. A redirect to a page of a site
-with a broken `site.yaml` is left out in the same way.
+### When an address can't be published
+
+An ordinary edit can take away what a redirect or a mounted section needs. It never
+stops the build, like any other content problem, because the same build makes paid
+enrollments go live. What doesn't fit is left out, the build log says why
+(`[site-redirects] ERROR`), and `npm run check:content` reports an error:
+
+- **A redirect** whose target page or site is a draft, scheduled, private, unlisted,
+  members only, deleted, broken, mounted, of another customer, or redirects again, or
+  whose old file still exists. The old address answers 404, or opens the old page.
+- **A mounted section** whose parent site is any of these, or whose own home page isn't
+  public, or whose settings don't fit: a section name taken by a page, a redirect or
+  another site, a missing page in `mountPages`, two pages with one name. The section is
+  left out as a whole. Its pages stay open at the site's own addresses (`/s/<site>/…`)
+  under their own access rules.
+- **A language pair** (`mountTranslations`) when either page isn't public any more. The
+  section stays; only the language links of that pair are missing.
+
+While a section is left out, its addresses redirect to the pages' own (307, never
+permanent), so shared links keep working. Only pages that anyone may read are
+redirected to, an address that something else answers at is never led away, and
+neither are addresses under a parent that isn't the same customer's. A deleted parent
+counts as the customer's while its folder is still there. The next build after the
+mistake is fixed publishes everything again. If two sites claim one section, the first
+one by name gets it.
 
 ### Navigation on public articles
 

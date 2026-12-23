@@ -1,5 +1,4 @@
-import { buildSiteMounts } from "@/lib/build-site-mounts";
-import { siteRedirectsFor } from "@/lib/site-redirects";
+import { siteAddressProblems } from "@/lib/build-site-mounts";
 /**
  * Content check: every offering and site of every customer, loaded and compiled the way their pages
  * load and compile them (scripts/check-content.ts, `npm run check:content`).
@@ -298,12 +297,8 @@ async function checkSite(customer: string, slug: string, nowMs: number, out: Col
   let site: SiteMeta;
   try {
     site = loadSite(slug);
-    siteRedirectsFor(slug, site);
-    if (site.mount) {
-      buildSiteMounts(nowMs, (skipped, why) => {
-        if (skipped === slug) out.add("error", customer, slug, "site.yaml", `mount: ${why}`);
-      });
-    }
+    // A build goes on without them, so nothing else would say that the addresses don't work.
+    for (const problem of siteAddressProblems(slug, site, nowMs)) out.add("error", customer, slug, "site.yaml", problem);
   } catch (e) {
     out.add("error", customer, slug, "site.yaml", e);
     return;

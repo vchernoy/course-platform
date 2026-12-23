@@ -201,6 +201,29 @@ describe("content check (lib/content-check.ts)", () => {
     ]);
   });
 
+  it("redirects and a mount that a build would leave out are errors, each named, and the pages are still checked", async () => {
+    const ru = (rel: string, body: string) => put(`repo/content/sites/ru/${rel}`, body);
+    ru("site.yaml", "title: Ru\nvisibility: public\nlanguage: ru\nnavigation: []\nmount: blog/ru\nmountTranslations: [fees]\nredirects: {old: blog/fees, older: blog/none}\n");
+    ru("pages/index.mdx", "Hello.\n");
+    ru("pages/fees.mdx", "Oops {\n");
+    site("pages/fees.mdx", "Fees.\n");
+    const blog = (settings: string) => site("site.yaml", `title: Blog\nvisibility: public\nnavigation: []\n${settings}`);
+    blog("");
+    expect((await lines()).lines).toEqual([
+      expect.stringMatching(/^error acme\/ru\/site\.yaml: redirects: older doesn't redirect to blog\/none, because /),
+      expect.stringMatching(/^error acme\/ru\/pages\/fees\.mdx: /),
+    ]);
+    blog("pages: {fees: {draft: true}}\n");
+    expect((await lines()).lines).toEqual([
+      expect.stringMatching(/^error acme\/ru\/site\.yaml: redirects: old doesn't redirect to blog\/fees, because /),
+      expect.stringMatching(/^error acme\/ru\/site\.yaml: redirects: older /),
+      expect.stringMatching(/^error acme\/ru\/site\.yaml: mountTranslations: page "fees" isn't paired with \/s\/blog\/fees/),
+      expect.stringMatching(/^error acme\/ru\/pages\/fees\.mdx: /),
+    ]);
+    blog("draft: true\n");
+    expect((await lines()).lines).toContainEqual(expect.stringMatching(/^error acme\/ru\/site\.yaml: mount: not published at \/s\/blog\/ru, because the home page of site "blog"/));
+  });
+
   describe("async server components (<NotifyMe> on site pages)", () => {
     beforeEach(() => {
       vi.stubEnv("KIT_API_KEY_ACME", "test-key"); // NotifyMe renders (and calls auth()) only with a Kit key
