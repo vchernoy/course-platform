@@ -20,7 +20,8 @@ export function readerKeyPart(scope: string | undefined): string {
 
 /**
  * localStorage key of one block: `<prefix>[u.<scope>:]<path>:<block>`. A block is its position on
- * the page or `scenario:<id>`; named blocks never read legacy positional snapshots.
+ * the page or `scenario:<id>`. Named blocks don't read positional snapshots; in lessons an old one
+ * may move to a new ID once (lib/active-carry-over.ts).
  */
 export function inputsKey(pathname: string, index: number | string, scope?: string): string {
   const prefix = INPUTS_KEY_PREFIX + readerKeyPart(scope);
@@ -28,6 +29,11 @@ export function inputsKey(pathname: string, index: number | string, scope?: stri
   if (typeof index === "string") return `${prefix}${page}:scenario:${index}`;
   const path = page.slice(0, 512);
   return `${prefix}${path}:${Math.max(0, Math.floor(index))}`;
+}
+
+/** localStorage key of the IDs whose old positional values were already looked at on a page. */
+export function idsKey(pathname: string, scope?: string): string {
+  return `${INPUTS_KEY_PREFIX}${readerKeyPart(scope)}${pathname.split(/[?#]/)[0] || "/"}:ids`;
 }
 
 type InputRecord = { readonly [field: string]: InputValue };

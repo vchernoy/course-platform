@@ -7,7 +7,7 @@
  */
 import type { PreparedModules } from "@vchernoy/calc";
 import { renderActive, type RenderMessage } from "@vchernoy/remark-active";
-import { ACTIVE_DOCUMENT_MAX_BYTES, ACTIVE_HTML_MAX_BYTES, utf8Bytes } from "./active-limits";
+import { ACTIVE_DOCUMENT_MAX_BYTES, ACTIVE_DOCUMENT_TOO_LARGE, ACTIVE_HTML_MAX_BYTES, utf8Bytes } from "./active-limits";
 
 /**
  * One ActiveMD document (a fenced ```active-md block or an `<ActiveDocument>` file) rendered the way
@@ -26,7 +26,7 @@ const where = (m: RenderMessage) => `${m.line ?? "?"}:${m.column ?? "?"}`;
 /** The error for a source over the limit, before anything reads it. */
 export function sourceTooLarge(source: string): ActiveRenderResult | null {
   if (typeof source === "string" && utf8Bytes(source) <= ACTIVE_DOCUMENT_MAX_BYTES) return null;
-  return { ok: false, error: "ActiveDocument must contain at most 128 KiB of Markdown.", messages: [] };
+  return { ok: false, error: ACTIVE_DOCUMENT_TOO_LARGE, messages: [] };
 }
 
 /** Renders a document whose size the caller has checked. */

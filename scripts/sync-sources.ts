@@ -5,7 +5,9 @@
  * variable that holds a read-only GitHub token (`tokenEnv:`); public repos need none.
  *
  * Only `config/` and `content/` of each clone are kept (under the source's `path:` if set); every
- * other file is deleted right after cloning, so it is never part of a build.
+ * other file is deleted right after cloning, so it is never part of a build. A symlink is never
+ * followed: among the other files it is deleted like them; in `config/` or `content/` the source
+ * counts as one that can't be fetched.
  *
  * Strict mode (on Vercel, or SOURCES_STRICT=1): a source that cannot be fetched never silently drops
  * a customer's students or courses. That customer is frozen at their last good sources (from the
@@ -13,8 +15,10 @@
  * Otherwise (local dev, CI): such sources are skipped with a warning.
  *
  * A customer whose config files have mistakes is frozen the same way (in any mode), so one customer's
- * mistake doesn't stop every customer's deploy. A course's `salesPage` that is broken or gone is only
- * logged: it freezes nobody and stops nothing.
+ * mistake doesn't stop every customer's deploy. So is a customer who takes a course or site name that
+ * another customer had in the last good build (a new customer is left out until they rename it). Who had
+ * the name first is never guessed: when it isn't clear, the build stops. A course's `salesPage` that is
+ * broken or gone is only logged: it freezes nobody and stops nothing.
  *
  * See docs/content-sources.md.
  */
@@ -23,10 +27,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadEnvConfig } from "@next/env";
 import { checkCustomerConfig, missingSalesPages } from "../lib/config-check";
-import { keepOnlyPlatformFolders } from "../lib/source-prune";
-import { EXTERNAL_CONTENT_DIR, githubCloneDir, loadSourcesConfig, sourceRootDir } from "../lib/sources";
+import { markerFile, nameClashes, type NameClash } from "../lib/content-roots";
+import { findSymlinks, keepOnlyPlatformFolders } from "../lib/source-prune";
+import { EXTERNAL_CONTENT_DIR, githubCloneDir, loadSourcesConfig, sourceRootDir, type CustomerSpec, type SourcesConfig } from "../lib/sources";
 import { BUILD_INFO_FILE, sourceKey, sourcesFingerprint } from "../lib/source-fingerprint";
-import { restoreGoodSnapshot, saveGoodSnapshot } from "../lib/source-freeze";
+import { goodSnapshotHas, neverHadGoodSnapshot, restoreGoodSnapshot, saveGoodSnapshot } from "../lib/source-freeze";
 import { sendAlert } from "../lib/alerts";
 
 const projectRoot = process.cwd();
@@ -39,7 +44,7 @@ function log(msg: string) {
   console.log(`[content-sources] ${msg}`);
 }
 
-let config;
+let config: SourcesConfig;
 try {
   config = loadSourcesConfig(projectRoot);
 } catch (e) {
@@ -80,27 +85,10 @@ function clone(repo: string, ref: string | undefined, token: string | undefined,
   }
   const sha = execFileSync("git", ["-C", target, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   fs.rmSync(path.join(target, ".git"), { recursive: true, force: true });
-  const links = findSymlinks(target);
-  if (links.length) {
-    fs.rmSync(target, { recursive: true, force: true });
-    throw new Error(
-      `repository contains symlinks, which are not allowed in content sources: ${links.slice(0, 5).join(", ")}` +
-        (links.length > 5 ? ` (+${links.length - 5} more)` : "")
-    );
-  }
   return sha;
 }
 
-/** Relative paths of all symlinks under `dir`. Symlinks could point into another customer's files. */
-function findSymlinks(dir: string, base = dir): string[] {
-  const out: string[] = [];
-  for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
-    const p = path.join(dir, d.name);
-    if (d.isSymbolicLink()) out.push(path.relative(base, p));
-    else if (d.isDirectory()) out.push(...findSymlinks(p, base));
-  }
-  return out;
-}
+const some = (paths: string[]) => paths.slice(0, 5).join(", ") + (paths.length > 5 ? ` (+${paths.length - 5} more)` : "");
 
 function describe(root: string): string {
   const has = (p: string) => fs.existsSync(path.join(root, p));
@@ -133,7 +121,14 @@ for (const customer of config.customers) {
         // The layout too (id and path), so a good copy is replaced when only sources.yaml changed.
         commitsOf.set(customer.id, [...(commitsOf.get(customer.id) ?? []), `${source.id}:${sourceKey(source.repo, source.ref)}=${sha}:${source.path ?? ""}`]);
         // Only config/ and content/ are used; drop the rest (e.g. raw exports with personal data).
+        const links = findSymlinks(target);
         keepOnlyPlatformFolders(target, source.path);
+        const refused = findSymlinks(target);
+        if (refused.length) {
+          fs.rmSync(target, { recursive: true, force: true });
+          throw new Error(`config/ or content/ contains symlinks, which are not allowed in content sources: ${some(refused)}`);
+        }
+        if (links.length) log(`${label}: ignored symlinks outside config/ and content/: ${some(links)}`);
       }
       const root = sourceRootDir(projectRoot, customer.id, source);
       if (!fs.existsSync(root)) {
@@ -157,57 +152,129 @@ for (const customer of config.customers) {
 
 // Check each customer's admins, students, discounts and referral settings now: the site reads them at
 // request time, and one bad entry would break the admin (or checkout) on the live site. See
-// lib/config-check.ts. A customer with a source that couldn't be fetched (strict mode) or with a
-// config mistake is frozen at their last good sources; everyone else deploys. Without a good copy,
-// the build stops and the last good deploy stays live, as before.
+// lib/config-check.ts. A customer with a source that couldn't be fetched (strict mode), with a config
+// mistake or with a course or site name that is taken is frozen at their last good sources; everyone
+// else deploys. Without a good copy, the build stops and the last good deploy stays live, as before.
 const fatal: string[] = strict ? [...localProblems] : [];
-const frozen: string[] = [];
-const salesPagesGone: string[] = [];
-/** A sales page that is gone costs its course a link, so nothing is frozen for it: enrollments must go live. */
-const logMissingSalesPages = (customer: string): boolean => {
-  const gone = missingSalesPages(customer);
-  for (const p of gone) console.error(`[content-sources] ERROR ${p}; the build continues`);
-  return gone.length > 0;
-};
-for (const c of config.customers) {
-  const fetchProblems = strict ? (problems.get(c.id) ?? []) : [];
-  const configProblems = checkCustomerConfig(c.id);
-  if (!fetchProblems.length && !configProblems.length) {
-    if (logMissingSalesPages(c.id)) salesPagesGone.push(c.id);
-    try {
-      saveGoodSnapshot(projectRoot, c.id, commitsOf.get(c.id) ?? []);
-    } catch (e) {
-      console.warn(`[content-sources] ${c.id}: could not keep a good copy of the sources: ${e instanceof Error ? e.message : String(e)}`);
-    }
-    continue;
-  }
-  for (const p of configProblems) console.error(`[content-sources] ERROR ${p}`);
-  let restored = restoreGoodSnapshot(projectRoot, c.id);
+/**
+ * Where each customer's sources come from now. A customer only ever leaves "fresh", so settling ends,
+ * and the outcome doesn't depend on the order of sources.yaml. "failed": the build stops.
+ */
+const standing = new Map<string, "fresh" | "frozen" | "out" | "failed">(config.customers.map((c) => [c.id, "fresh"]));
+const inStanding = (s: string) => config.customers.map((c) => c.id).filter((id) => standing.get(id) === s);
+/** What to say about the customers that are frozen or left out, once everything is settled. */
+const setAside: string[] = [];
+
+/** Puts a customer's last good copy in place of this build's sources; without one that fits, the build stops. */
+function freeze(c: CustomerSpec, problems: string[], why: string): void {
+  const restored = restoreGoodSnapshot(projectRoot, c.id);
   // The copy must have every GitHub source as sources.yaml lays them out now: a missing root would
   // pass the check (absent files are allowed) and deploy without that source's students or courses.
   const missing = restored ? c.sources.filter((src) => src.type === "github" && !fs.existsSync(sourceRootDir(projectRoot, c.id, src))) : [];
   if (missing.length) {
     console.error(`[content-sources] ERROR ${c.id}: the last good copy has no ${missing.map((m) => m.id).join(", ")} (sources.yaml changed since); it can't stand in.`);
-    restored = null;
   }
-  const after = restored ? checkCustomerConfig(c.id) : [];
-  if (restored && !after.length) {
-    frozen.push(c.id);
-    logMissingSalesPages(c.id); // the "frozen" alert is enough
-    console.error(
-      `[content-sources] ERROR ${c.id}: ${fetchProblems.length ? `${fetchProblems.length} source(s) failed` : `${configProblems.length} config file(s) have mistakes`}; ` +
-        `this customer keeps the sources of ${restored.savedAt} and everyone else deploys. Fix them in the customer's repo.`
-    );
-    continue;
+  if (!restored || missing.length) {
+    standing.set(c.id, "failed");
+    fatal.push(...problems);
+    return;
   }
-  for (const p of after) console.error(`[content-sources] ERROR ${p} (in the last good copy, too)`);
-  fatal.push(...fetchProblems, ...configProblems);
+  standing.set(c.id, "frozen");
+  setAside.push(`${c.id}: ${why}; this customer keeps the sources of ${restored.savedAt} and everyone else deploys. Fix them in the customer's repo.`);
+}
+
+/** Whether the customer had the name in the last good build, as far as the copy of its GitHub sources tells. */
+function hadName(c: CustomerSpec, { collection, slug }: NameClash): boolean {
+  return c.sources.some(
+    (src) => src.type === "github" && goodSnapshotHas(projectRoot, c.id, path.join(src.id, src.path ?? "", "content", collection, slug, markerFile(collection)))
+  );
+}
+
+/**
+ * Settles one name that several sources have; false when it can't. Two sources of one customer: that
+ * customer's own mistake. Two customers: the one who had the name in the last good copy keeps it, and
+ * the others are frozen at theirs. A customer that no build has had yet has nothing to go back to and is
+ * left out as a whole. Nobody or several had it, or the name is still there after freezing: unclear, so
+ * the build stops.
+ */
+function settleName(clash: NameClash): boolean {
+  const claimants = config.customers.filter((c) => clash.customers.includes(c.id));
+  const owners = claimants.filter((c) => hadName(c, clash));
+  if (claimants.length > 1 && owners.length !== 1) return false;
+  const wrong = claimants.filter((c) => standing.get(c.id) === "fresh" && (claimants.length === 1 || c !== owners[0]));
+  if (!wrong.length) return false;
+  console.error(`[content-sources] ERROR ${clash.message}${claimants.length > 1 ? ` ${owners[0]!.id} had it in the last good build and keeps it.` : ""}`);
+  for (const c of wrong) {
+    if (claimants.length > 1 && c.sources.every((src) => src.type === "github") && neverHadGoodSnapshot(projectRoot, c.id)) {
+      fs.rmSync(path.join(projectRoot, EXTERNAL_CONTENT_DIR, c.id), { recursive: true, force: true });
+      standing.set(c.id, "out");
+      setAside.push(`${c.id}: a course or site name is another customer's, and no earlier build had this customer; it is left out of the site and everyone else deploys. Rename it in the customer's repo.`);
+    } else {
+      freeze(c, [clash.message], claimants.length > 1 ? "a course or site name is another customer's" : "a course or site name is there twice");
+    }
+  }
+  return true;
+}
+
+for (const c of config.customers) {
+  const failed = strict ? (problems.get(c.id) ?? []) : [];
+  if (failed.length) freeze(c, failed, `${failed.length} source(s) failed`);
+}
+for (;;) {
+  // Names first: with one name in two sources, nothing below can tell whose content it reads. A
+  // good copy put in place can bring a name back, so look again after every change.
+  const clashes = nameClashes();
+  if (clashes.length) {
+    if (clashes.some(settleName)) continue;
+    for (const { message, customers } of clashes) {
+      fatal.push(message);
+      console.error(`[content-sources] ERROR ${message}${customers.length > 1 ? " It isn't clear which customer had the name first." : ""}`);
+    }
+    break;
+  }
+  const mistakes = config.customers
+    .filter((c) => standing.get(c.id) === "fresh" || standing.get(c.id) === "frozen")
+    .map((c) => ({ c, found: checkCustomerConfig(c.id) }))
+    .filter(({ found }) => found.length);
+  if (!mistakes.length) break;
+  for (const { c, found } of mistakes) {
+    const wasFrozen = standing.get(c.id) === "frozen";
+    for (const p of found) console.error(`[content-sources] ERROR ${p}${wasFrozen ? " (in the last good copy, too)" : ""}`);
+    if (wasFrozen) {
+      standing.set(c.id, "failed");
+      fatal.push(...found);
+    } else {
+      freeze(c, found, `${found.length} config file(s) have mistakes`);
+    }
+  }
+}
+
+const frozen = inStanding("frozen");
+const leftOut = inStanding("out");
+const salesPagesGone: string[] = [];
+if (!fatal.length) {
+  for (const line of setAside) console.error(`[content-sources] ERROR ${line}`);
+  for (const c of config.customers) {
+    // A sales page that is gone costs its course a link, so nothing is frozen for it: enrollments must go live.
+    const gone = missingSalesPages(c.id);
+    for (const p of gone) console.error(`[content-sources] ERROR ${p}; the build continues`);
+    if (standing.get(c.id) !== "fresh") continue; // the "frozen" alert is enough
+    if (gone.length) salesPagesGone.push(c.id);
+    // The copies tell who had a name first, so they are kept only from a build that goes on, and
+    // never without a source that couldn't be fetched (skipped when not strict).
+    if (problems.has(c.id)) continue;
+    try {
+      saveGoodSnapshot(projectRoot, c.id, commitsOf.get(c.id) ?? []);
+    } catch (e) {
+      console.warn(`[content-sources] ${c.id}: could not keep a good copy of the sources: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
 }
 
 // Publish which commits this build used (no repository names: only a hash), for the scheduled
 // redeploy check (.github/workflows/redeploy-on-source-change.yml). A source that couldn't be fetched
-// is "missing", so the check keeps retrying; a source with a config mistake has its real commit, so
-// the next commit (the fix) deploys.
+// is "missing", so the check keeps retrying; a source with a mistake (in a config file, a symlink, a
+// name that is taken) has its real commit, so the next commit (the fix) deploys.
 fs.mkdirSync(path.dirname(path.join(projectRoot, BUILD_INFO_FILE)), { recursive: true });
 fs.writeFileSync(
   path.join(projectRoot, BUILD_INFO_FILE),
@@ -215,15 +282,22 @@ fs.writeFileSync(
 );
 
 if (fatal.length) {
-  console.error(`[content-sources] ${fatal.length} problem(s) and no good copy of those sources from an earlier build; stopping the build.`);
+  console.error(`[content-sources] ${fatal.length} problem(s) and no good copy from an earlier build that settles them; stopping the build.`);
   process.exit(1);
 }
-log(`config files checked: admins, students, discounts, referrals, groups; offering salesPage links.${frozen.length ? ` Frozen at their last good sources: ${frozen.join(", ")}.` : ""}`);
+log(`config files checked: admins, students, discounts, referrals, groups; offering salesPage links.${frozen.length ? ` Frozen at their last good sources: ${frozen.join(", ")}.` : ""}${leftOut.length ? ` Left out: ${leftOut.join(", ")}.` : ""}`);
 // The build succeeds, so tell the owner: a frozen customer gets no new students, enrollments or lessons.
 if (frozen.length && strict) {
   void sendAlert({
     title: "A customer's sources are frozen at the last good build",
-    details: { customers: frozen.join(", "), why: "a source couldn't be fetched or a config file has a mistake; see the build log" },
+    details: { customers: frozen.join(", "), why: "a source couldn't be fetched, a config file has a mistake or a course or site name is taken; see the build log" },
+  });
+}
+// Nothing of a left-out customer is on the site, and nothing on it would say so.
+if (leftOut.length && strict) {
+  void sendAlert({
+    title: "A new customer is left out of the site",
+    details: { customers: leftOut.join(", "), why: "one of their course or site names is another customer's; rename it in their repository; see the build log" },
   });
 }
 // The page itself answers "not found" now, and only the build log would say so.

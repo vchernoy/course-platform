@@ -3,13 +3,16 @@
  * (components/admin/LiveActivePreview.tsx). Read line by line rather than with the page's MDX
  * parser, which fails on a half-typed page; tests/active-block-at.spec.ts compares the two.
  */
-import { activeFence } from "./mdx-active-blocks";
+import { activeFence, type ActiveSelection } from "./mdx-active-blocks";
+
+type FencedBlock = { line: number; source: string; closed: boolean; fence: string };
 
 export type ActiveBlockAt =
   /** An ```active-md block that needs nothing but its own text. `line` is its first line in the page. */
-  | { kind: "plain"; line: number; source: string; closed: boolean; fence: string }
-  /** One the browser can't show by itself: its data, modules or text are on the server. */
-  | { kind: "data" | "shared"; line: number; name: string }
+  | ({ kind: "plain" } & FencedBlock)
+  /** One whose data or modules are on the server. */
+  | (ActiveSelection & FencedBlock)
+  /** `<ActiveDocument>`: the text itself is in a file on the server. */
   | { kind: "file"; line: number }
   /** An ```active-md block whose first line has something other than data, shared or scenario. */
   | { kind: "invalid"; line: number };
@@ -36,10 +39,9 @@ function describe(text: string, fence: Fence, bodyEnd: number, closed: boolean):
   const { line } = fence;
   const options = activeFence(meta);
   if (!options) return { kind: "invalid", line };
-  if (options.selection) return { kind: options.selection.kind, name: options.selection.name, line };
   const source = text.slice(fence.body, bodyEnd).split(/(\r\n|\n|\r)/)
     .map((part, i) => (i % 2 ? part : unindent(part, fence.prefix))).join("");
-  return { kind: "plain", line, source, closed, fence: fence.marks };
+  return { ...(options.selection ?? { kind: "plain" }), line, source, closed, fence: fence.marks };
 }
 
 /** `<ActiveDocument source="…" />` around the cursor, in the text between two fenced blocks. */

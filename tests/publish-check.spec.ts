@@ -118,12 +118,14 @@ describe("publishing a draft runs the content check on it", () => {
     expect(await publishPage(page)).toEqual({ ok: true });
   });
 
-  it("a scenario on a lesson's calculator: lessons don't have them yet", async () => {
+  it("calculator IDs work in lessons and on site pages; the same one twice is a mistake with both lines", async () => {
     const block = '````active-md scenario="mine"\n```calc\ninput x = 1\n```\n:value[x]\n````\n';
-    const error = errorOf(await publishLesson(block));
-    expect(error).toContain('• active-md block at line 1: scenario="mine" works on site pages only; lessons don\'t support it yet. To fix it: remove it from the block\'s first line.');
-    expect(error).toContain("found a mistake in");
-    expect(await publishPage(block)).toEqual({ ok: true });
+    for (const publish of [publishLesson, publishPage]) {
+      const error = errorOf(await publish(`${block}\n${block}`));
+      expect(error).toContain('• active-md block at line 8: scenario must be unique on a page; "mine" is already used at line 1; give the newer calculator another name');
+      expect(error).toContain("found a mistake in");
+      expect(await publish(block)).toEqual({ ok: true });
+    }
   });
 
   it("warnings don't block and are shown", async () => {

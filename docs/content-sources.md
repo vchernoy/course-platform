@@ -29,7 +29,7 @@ content/sites/<slug>/...       # public promo or blog sites
 - **Customers are isolated.** A customer's students and admins files only apply to that customer's offerings and sites:
   - A student listed in customer A's files never gets access to customer B's course, even if the slug is listed.
   - An admin's `platform` scope means "all of this customer's offerings and sites".
-- **Slugs are global.** Offering and site slugs appear in URLs, so they must be unique across all sources and customers. A duplicate is reported as an error that names both sources.
+- **Slugs are global.** Offering and site slugs appear in URLs, so they must be unique across all sources and customers. A duplicate is reported as an error that names both sources, and the customer who had the name first keeps it ([below](#when-two-sources-have-the-same-name)).
 - **Visibility is per offering or site,** as before: `private` content needs sign-in plus enrollment; `public` and `unlisted` have public pages. A public repo can still contain private offerings, but anyone can read their source on GitHub, so put paid material in private repos.
 
 ## `config/sources.yaml`
@@ -74,6 +74,8 @@ Without `config/sources.yaml`, this repository is the only source (customer `def
 
    Right after cloning, everything except `config/` and `content/` (under the source's `path:`, if set) is deleted, along with `.git`. Other files in a source repository, such as a README, scripts or raw exports with personal data under `imports/`, never reach the build. They can't be bundled or served.
 
+   Symbolic links are never followed. Among those other files a link is deleted like the rest, and the log names it. Inside `config/` or `content/`, or in place of one of these folders, it could lead to another customer's files: the source is refused and that customer is frozen, as for a source that can't be fetched (below).
+
 2. `next.config.ts` bundles `content/`, `config/` and `external-content/` into the server functions.
 3. At request time, [`lib/content-roots.ts`](../lib/content-roots.ts) combines all sources. [`lib/students.ts`](../lib/students.ts) and [`lib/admin-auth.ts`](../lib/admin-auth.ts) check access against the customer that owns the offering or site.
 
@@ -99,9 +101,26 @@ A `salesPage` whose site is broken or deleted, or whose page is missing, is no s
 [content-sources] ERROR vchernoy offering.yaml: investing-basics-2026-05: salesPage: site shop has no page buy; the build continues
 ```
 
+<a id="when-two-sources-have-the-same-name"></a>
+**When two sources have the same course or site name**
+
+A name leads to one customer's content, students and settings, so two sources with one name never deploy together. The build settles it from the last good copies (below), never by the order in `sources.yaml`:
+
+- **The customer who had the name in the last good build keeps it** and deploys as usual. Any other customer who takes it is frozen at their last good sources until they rename the course or site.
+- **A new customer**, whom no build has had yet, has nothing to go back to: they are left out of the site as a whole, and the owner gets an alert.
+- **If it isn't clear who had it first, the build stops** and names both sources: it is new to both, or there are no good copies, or both copies have it. So does a name in this repository or a `dir:` source, which have no good copy.
+- **The same name twice in one customer's own sources** is that customer's mistake alone: they are frozen, like for a mistake in a config file.
+
+```text
+[content-sources] ERROR Duplicate sites slug "shop" in sources vchernoy/courses and acme/acme-content. Slugs are part of URLs and must be unique; rename one. vchernoy had it in the last good build and keeps it.
+[content-sources] ERROR acme: a course or site name is another customer's; this customer keeps the sources of 2027-01-01T10:00:00.000Z and everyone else deploys. Fix them in the customer's repo.
+```
+
+If the first customer gives the name up while the other still asks for it, the next build gives it to the other. To rename instead, change the folder name.
+
 **One customer's problem doesn't stop the others**
 
-After a build's sources pass the config check, each customer's fetched sources (`external-content/<customer>/`) are kept in `.next/cache/content-sources-good/<customer>/`, which Vercel keeps between builds ([`lib/source-freeze.ts`](../lib/source-freeze.ts)). When a customer's GitHub source can't be fetched or their config has a mistake, only that customer is put back to that copy; the build goes on, and the owner gets an alert ([alerts.md](./alerts.md)) because a frozen customer gets no new students, enrollments or lessons until it's fixed. The build still stops, as before, when there is no good copy (the first build, or a build without cache), when the good copy fails the check too (say, together with a change in this repository) or lacks a source as `sources.yaml` lays it out now, or when a `dir:` source is missing.
+After a build's sources pass the config check, each customer's fetched sources (`external-content/<customer>/`) are kept in `.next/cache/content-sources-good/<customer>/`, which Vercel keeps between builds ([`lib/source-freeze.ts`](../lib/source-freeze.ts)). The copies are updated only by a build that goes on. When a customer's GitHub source can't be fetched, their config has a mistake or a name of theirs is taken, only that customer is put back to that copy; the build goes on, and the owner gets an alert ([alerts.md](./alerts.md)) because a frozen customer gets no new students, enrollments or lessons until it's fixed. The build still stops, as before, when there is no good copy (the first build, or a build without cache), when the good copy fails the check too (say, together with a change in this repository) or lacks a source as `sources.yaml` lays it out now, or when a `dir:` source is missing.
 
 **When a lesson or page has a mistake**
 
@@ -373,7 +392,7 @@ capability. Only opt in articles where every calculator is suitable for public
 sharing. Avoid sensitive or identifying inputs.
 
 Give each calculator a durable ID, unique on its canonical page. Put it last
-on the opening fence, after the optional data or shared attribute.
+on the opening fence, after the optional data or shared attribute, or on `<ActiveDocument>` in any order.
 
 `````md
 ````active-md shared="fees" scenario="index-vs-managed"
@@ -418,8 +437,9 @@ A received scenario starts a temporary session. Reload restores the link.
 **Return to my values** restores this browser's saved inputs. **Save as my
 values** requires confirmation before replacing the local snapshot for the
 current block. Named blocks store local values by page path and scenario ID, even
-after reordering. They ignore older positional snapshots because those cannot
-identify the original calculator. Only unnamed blocks still use page order.
+after reordering. On site pages they ignore older positional snapshots because those cannot
+identify the original calculator; lessons move them to a new ID when nothing is in doubt
+([mdx-authoring.md](mdx-authoring.md)). Only unnamed blocks still use page order.
 
 ### My scenarios
 
@@ -448,11 +468,15 @@ storage key contains a short one-way hash of the account id
 
 ```text
 active-inputs:v1:[u.<hash>:]<page path>:<position | scenario:<id>>
+active-inputs:v1:[u.<hash>:]<page path>:ids
 active-scenarios:v1:[u.<hash>:]<page path>:<scenario id>
 activepress:bookmark:v1:[u.<hash>:]<article path>
 activepress:recent:v1:[u.<hash>:]<path of the article list>
 activepress:read:v1:[u.<hash>:]<article path, the English one of a pair>
 ```
+
+The `ids` entry lists the calculator IDs a reader has opened in a lesson, so that old values are
+looked at only once for each ([`lib/active-carry-over.ts`](../lib/active-carry-over.ts)).
 
 - Signed-out readers share one set per browser, under keys without the hash. Their
   pages come from the shared CDN cache and know nothing about the reader.

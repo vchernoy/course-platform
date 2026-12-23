@@ -2,24 +2,35 @@
 
 import { ActiveDocumentClient } from "@/components/mdx/ActiveDocumentClient";
 import { activeBlockAt, type ActiveBlockAt } from "@/lib/active-block-at";
+import type { ActiveBlockPreview } from "@/lib/active-block-preview";
+import { ACTIVE_DOCUMENT_MAX_BYTES, ACTIVE_DOCUMENT_TOO_LARGE, utf8Bytes } from "@/lib/active-limits";
+import type { ActiveRenderResult } from "@/lib/active-render-core";
+import type { ActiveSelection } from "@/lib/mdx-active-blocks";
+import { oneAtATime } from "@/lib/one-at-a-time";
 import { Component, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 /** Quiet time after a keystroke before the calculator is drawn again. */
 const DELAY_MS = 300;
+/** The same for a calculator that the server draws. */
+const SERVER_DELAY_MS = 800;
+/** After this long without an answer the author is told that the server is slow. */
+const SLOW_SERVER_MS = 10_000;
 /** Longest wait, for a calculator that takes seconds to draw. */
 const MAX_DELAY_MS = 5000;
 /** A broken block can have hundreds of messages; the first ones say what to mend. */
 const MAX_PROBLEMS = 5;
 
 type PlainBlock = Extract<ActiveBlockAt, { kind: "plain" }>;
+type ServerBlock = Extract<ActiveBlockAt, { kind: "data" | "shared" }>;
 type Problem = { text: string; warning?: true };
+type AskServer = ReturnType<typeof oneAtATime<{ source: string; selection: ActiveSelection }, ActiveBlockPreview>>;
 
 /**
  * Drawing holds up typing, so a calculator that is slow to draw is drawn only after a longer pause:
  * three times what drawing it took last time.
  */
-export function previewDelay(lastTookMs: number): number {
-  return Math.min(MAX_DELAY_MS, Math.max(DELAY_MS, 3 * lastTookMs));
+export function previewDelay(lastTookMs: number, least = DELAY_MS): number {
+  return Math.min(MAX_DELAY_MS, Math.max(least, 3 * lastTookMs));
 }
 
 /** The cursor in the editor, or -1 until the author has been in the text. */
@@ -58,19 +69,25 @@ function useCursor(editorRef: RefObject<HTMLTextAreaElement | null>): number {
 /**
  * The calculator the author's cursor is in, drawn in the browser as they type with the page's own
  * renderer and options (lib/active-render-core.ts). Nothing shows while the cursor is elsewhere.
- * What needs the server (data, shared modules, a calculator in a file) is left to the Preview button.
+ * One with a dataset or shared modules is drawn by the server, which has them: `renderOnServer`
+ * (lib/admin-preview-active-action.ts). A calculator in a file is left to the Preview button.
  */
 export function LiveActivePreview({
   editorRef,
   source,
+  renderOnServer,
 }: {
   editorRef: RefObject<HTMLTextAreaElement | null>;
   source: string;
+  /** For the page being edited, which stays the same as long as the editor does. */
+  renderOnServer: (source: string, selection: ActiveSelection) => Promise<ActiveBlockPreview>;
 }) {
   const cursor = useCursor(editorRef);
+  // Kept here, above the block at the cursor, so that the whole editor has one request out at most.
+  const [askServer] = useState((): AskServer => oneAtATime(({ source, selection }) => renderOnServer(source, selection)));
   return (
     <PreviewBoundary>
-      <CalculatorAtCursor cursor={cursor} source={source} />
+      <CalculatorAtCursor cursor={cursor} source={source} askServer={askServer} />
     </PreviewBoundary>
   );
 }
@@ -94,7 +111,7 @@ class PreviewBoundary extends Component<{ children: ReactNode }, { failed: boole
   }
 }
 
-function CalculatorAtCursor({ cursor, source }: { cursor: number; source: string }) {
+function CalculatorAtCursor({ cursor, source, askServer }: { cursor: number; source: string; askServer: AskServer }) {
   const id = useId();
   // Browsers count the cursor in the field's own value, where every line break is one character.
   const block = useMemo(() => (cursor < 0 ? null : activeBlockAt(source.replace(/\r\n?/g, "\n"), cursor)), [source, cursor]);
@@ -107,18 +124,17 @@ function CalculatorAtCursor({ cursor, source }: { cursor: number; source: string
       {block.kind === "plain" ? (
         // A new start for each block: the last result of one is never shown for another.
         <PlainPreview key={block.line} {...block} />
-      ) : (
+      ) : block.kind === "file" || block.kind === "invalid" ? (
         <p className="mt-1 text-xs text-zinc-600">{notHere(block)}</p>
+      ) : (
+        <ServerPreview key={block.line} {...block} askServer={askServer} />
       )}
     </section>
   );
 }
 
-function notHere(block: Exclude<ActiveBlockAt, PlainBlock>): string {
+function notHere(block: Exclude<ActiveBlockAt, PlainBlock | ServerBlock>): string {
   switch (block.kind) {
-    case "data":
-    case "shared":
-      return `This calculator uses ${block.kind}="${block.name}", which is on the server. Press Preview to see it.`;
     case "file":
       return "This calculator is in a file of its own. Press Preview to see it.";
     case "invalid":
@@ -126,17 +142,47 @@ function notHere(block: Exclude<ActiveBlockAt, PlainBlock>): string {
   }
 }
 
+const notClosed = (line: number, fence: string): Problem => ({
+  text: `The block that starts on page line ${line} isn’t closed. Add a line with ${fence} after it.`,
+});
+
+/**
+ * What to say about a result. ActiveMD counts lines inside the block, whose text starts on the line
+ * after its fence (page line `line`). `whereElse` goes before an error that has no message of its own.
+ */
+function problemsOf(result: ActiveRenderResult, line: number, whereElse = ""): Problem[] {
+  const found = result.messages.map((m): Problem => ({
+    // A message can name another line by that count too: "page line" tells the two apart.
+    text: `${m.line === undefined ? "" : `Page line ${line + m.line}: `}${m.message}`,
+    ...(m.severity === "error" ? {} : { warning: true }),
+  }));
+  // Errors first.
+  return [
+    ...(!result.ok && !found.some((p) => !p.warning) ? [{ text: whereElse + result.error }] : []),
+    ...found.filter((p) => !p.warning),
+    ...found.filter((p) => p.warning),
+  ];
+}
+
+/** How long the last calculator took until it was on the page and started, which can take longer than rendering it. */
+function useDrawingTime(html: string | null) {
+  const drawing = useRef({ startedAt: 0, tookMs: 0 });
+  useEffect(() => {
+    if (html !== null) drawing.current.tookMs = performance.now() - drawing.current.startedAt;
+  }, [html]);
+  return drawing;
+}
+
 function PlainPreview({ line, source, closed, fence }: Omit<PlainBlock, "kind">) {
   const [html, setHtml] = useState<string | null>(null);
   const [problems, setProblems] = useState<Problem[]>([]);
-  const failed = problems.some((p) => !p.warning);
-  const drawing = useRef({ startedAt: 0, tookMs: 0 });
+  const drawing = useDrawingTime(html);
 
   useEffect(() => {
     let current = true;
     const timer = setTimeout(async () => {
       if (!closed) {
-        setProblems([{ text: `The block that starts on page line ${line} isn’t closed. Add a line with ${fence} after it.` }]);
+        setProblems([notClosed(line, fence)]);
         return;
       }
       try {
@@ -147,18 +193,7 @@ function PlainPreview({ line, source, closed, fence }: Omit<PlainBlock, "kind">)
         const result = renderPlainActive(source);
         drawing.current = { startedAt, tookMs: performance.now() - startedAt };
         if (result.ok) setHtml(result.html);
-        const found = result.messages.map((m): Problem => ({
-          // ActiveMD counts lines inside the block, whose text starts on the line after its fence. A
-          // message can name another line by that count too: "page line" tells the two apart.
-          text: `${m.line === undefined ? "" : `Page line ${line + m.line}: `}${m.message}`,
-          ...(m.severity === "error" ? {} : { warning: true }),
-        }));
-        // Errors first; a limit has no message of its own.
-        setProblems([
-          ...(!result.ok && !found.some((p) => !p.warning) ? [{ text: result.error }] : []),
-          ...found.filter((p) => !p.warning),
-          ...found.filter((p) => p.warning),
-        ]);
+        setProblems(problemsOf(result, line));
       } catch {
         if (current) setProblems([{ text: "The preview could not load. Press Preview to see the calculator." }]);
       }
@@ -167,13 +202,61 @@ function PlainPreview({ line, source, closed, fence }: Omit<PlainBlock, "kind">)
       current = false;
       clearTimeout(timer);
     };
-  }, [line, source, closed, fence]);
+  }, [line, source, closed, fence, drawing]);
 
-  // Runs after the new calculator is on the page and started, which can take longer than rendering it.
+  return <LastDrawing html={html} problems={problems} />;
+}
+
+/**
+ * A calculator with a dataset or shared modules. The server reads them, checks that this page may use
+ * them and sends the HTML that the page would have. Its limit on the text is checked here too, so
+ * that an oversized block isn't sent.
+ */
+function ServerPreview({ line, source, closed, fence, kind, name, askServer }: ServerBlock & { askServer: AskServer }) {
+  const [html, setHtml] = useState<string | null>(null);
+  const [problems, setProblems] = useState<Problem[]>([]);
+  const drawing = useDrawingTime(html);
+
   useEffect(() => {
-    if (html !== null) drawing.current.tookMs = performance.now() - drawing.current.startedAt;
-  }, [html]);
+    let callOff = () => {};
+    let slow: ReturnType<typeof setTimeout> | undefined;
+    const timer = setTimeout(() => {
+      if (!closed) {
+        setProblems([notClosed(line, fence)]);
+        return;
+      }
+      if (utf8Bytes(source) > ACTIVE_DOCUMENT_MAX_BYTES) {
+        setProblems([{ text: ACTIVE_DOCUMENT_TOO_LARGE }]);
+        return;
+      }
+      slow = setTimeout(() => setProblems([{ text: "The server hasn’t answered yet." }]), SLOW_SERVER_MS);
+      callOff = askServer({ source, selection: { kind, name } }, (result) => {
+        clearTimeout(slow);
+        if (!result) {
+          setProblems([{ text: "The server can’t be reached. Your text is still in the editor; the preview asks again when you type." }]);
+        } else if ("refused" in result) {
+          setProblems([{ text: `${result.refused} Your text is still in the editor.` }]);
+        } else {
+          drawing.current.startedAt = performance.now();
+          if (result.ok) setHtml(result.html);
+          // A dataset or a bundle that can't be used is named on the block's first line.
+          setProblems(problemsOf(result, line, `Page line ${line}: `));
+        }
+      });
+    }, previewDelay(drawing.current.tookMs, SERVER_DELAY_MS));
+    return () => {
+      clearTimeout(timer);
+      clearTimeout(slow);
+      callOff();
+    };
+  }, [line, source, closed, fence, kind, name, askServer, drawing]);
 
+  return <LastDrawing html={html} problems={problems} />;
+}
+
+/** The last version that worked, dimmed while the text has an error, and what is wrong. */
+function LastDrawing({ html, problems }: { html: string | null; problems: Problem[] }) {
+  const failed = problems.some((p) => !p.warning);
   return (
     <>
       <p className="mt-1 text-xs text-zinc-600">

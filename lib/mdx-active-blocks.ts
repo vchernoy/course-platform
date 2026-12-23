@@ -4,8 +4,9 @@ import { SCENARIO_ID } from "./active-scenario";
 import { visit } from "unist-util-visit";
 
 export type ActiveSelection = { kind: "data" | "shared"; name: string };
+export type ActiveOptions = { selection?: ActiveSelection; scenario?: string };
 /** Scenario IDs are explicit and independent of a block's data source. */
-export function activeFence(meta: string | null | undefined): { selection?: ActiveSelection; scenario?: string } | null {
+export function activeFence(meta: string | null | undefined): ActiveOptions | null {
   if (!meta?.trim()) return {};
   const match = /^(?:(data|shared)="([a-z][a-z0-9_]{0,63})"(?: +|$))?(?:scenario="([^"]+)")?$/.exec(meta.trim());
   if (!match || (match[3] && !SCENARIO_ID.test(match[3]))) return null;
@@ -17,14 +18,25 @@ function selects(name: string): name is ActiveSelection["kind"] {
   return name === "data" || name === "shared";
 }
 
-export function activeJsxSelection(node: MdxJsxFlowElement | MdxJsxTextElement): ActiveSelection | null | undefined {
-  if (node.attributes.some(a => a.type === "mdxJsxAttribute" && a.name === "scenario")) return null;
-  const attrs = node.attributes.filter((a) => a.type === "mdxJsxAttribute" && selects(a.name));
-  if (!attrs.length) return undefined;
-  const attr = attrs[0];
-  if (node.name !== "ActiveDocument" || attrs.length !== 1 || attr?.type !== "mdxJsxAttribute" ||
-      !selects(attr.name) || typeof attr.value !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(attr.value)) return null;
-  return { kind: attr.name, name: attr.value };
+/** The same options as attributes of `<ActiveDocument>`, in any order; null when they are wrong. */
+export function activeJsxOptions(node: MdxJsxFlowElement | MdxJsxTextElement): ActiveOptions | null {
+  const attrs = node.attributes.flatMap((a) => (a.type === "mdxJsxAttribute" && (selects(a.name) || a.name === "scenario") ? [a] : []));
+  if (!attrs.length) return {};
+  const scenarios = attrs.filter((a) => a.name === "scenario");
+  const selections = attrs.filter((a) => a.name !== "scenario");
+  if (node.name !== "ActiveDocument" || scenarios.length > 1 || selections.length > 1) return null;
+  const options: ActiveOptions = {};
+  const [scenario] = scenarios;
+  if (scenario) {
+    if (typeof scenario.value !== "string" || !SCENARIO_ID.test(scenario.value)) return null;
+    options.scenario = scenario.value;
+  }
+  const [selection] = selections;
+  if (selection) {
+    if (!selects(selection.name) || typeof selection.value !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(selection.value)) return null;
+    options.selection = { kind: selection.name, name: selection.value };
+  }
+  return options;
 }
 
 /** Explicit fenced islands avoid interpreting ActiveMD braces as MDX JavaScript. */
@@ -34,7 +46,7 @@ export function remarkActiveBlocks() {
     visit(tree, (node) => {
       if (node.type !== "mdxJsxFlowElement" && node.type !== "mdxJsxTextElement") return;
       if (node.name !== "ActiveDocument" && node.name !== "ActiveDocumentInline") return;
-      if (activeJsxSelection(node) !== null) return;
+      if (activeJsxOptions(node) !== null) return;
       node.attributes = node.attributes.filter((a) => a.type !== "mdxJsxAttribute" || !selects(a.name));
       node.attributes.push({ type: "mdxJsxAttribute", name: "data", value: "" });
     });

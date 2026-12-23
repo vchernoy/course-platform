@@ -146,6 +146,44 @@ describe("ActiveMD on site pages", () => {
   });
 });
 
+describe("calculator IDs (scenario)", () => {
+  it("lessons and site pages take them on fences and files; only site pages can share, and previews save nothing", async () => {
+    const project = siteProject();
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+    try {
+      const doc = "```calc\ninput x = 2\n```\n\n:edit{input=x}";
+      write(path.join(project, "remote/content/offerings/course/assets/lesson.md"), doc);
+      const fence = '````active-md scenario="growth"\n' + doc + "\n````";
+      const share = { path: "/s/blog", language: "en" as const, article: "a".repeat(32) };
+      const render = (body: React.ReactNode) => renderToStaticMarkup(<LegacyInputsProvider share={share}>{body}</LegacyInputsProvider>);
+      for (const name of ["lesson", "savings"]) {
+        const file = `<ActiveDocument source="../assets/${name}.md" scenario="growth" />`;
+        for (const source of name === "lesson" ? [fence, file] : [file]) {
+          const params = { offeringSlug: "course", source, videos: {}, resources: {} };
+          if (name === "lesson") {
+            const lesson = render(await compileLessonMdxContent(params));
+            expect(lesson).toContain('data-scenario-id="growth"');
+            // What sharing and named copies need. Lessons don't have it even inside a page that could share.
+            expect(lesson).not.toContain("data-scenario-revision");
+            const preview = await serializeLessonMdxPreviewHtml(params);
+            expect(preview.ok && preview.html).toContain('data-active-input="x"');
+            expect(preview.ok && preview.html).not.toMatch(/data-scenario-id|data-active-persist/);
+          } else {
+            const page = render(await compileSitePageMdx({ siteSlug: "blog", source }));
+            expect(page).toContain('data-scenario-id="growth"');
+            expect(page).toContain("data-scenario-revision");
+          }
+        }
+      }
+      const inline = render(await compileLessonMdxContent({ offeringSlug: "course", source: '<ActiveDocumentInline content="hello" scenario="growth" />', videos: {}, resources: {} }));
+      expect(inline).toContain('data-content-error="ActiveDocument"');
+    } finally {
+      cwd.mockRestore();
+      fs.rmSync(project, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("Calc libraries shared by language sites", () => {
   it("checks offering grants for lesson files, fences and previews on every render", async () => {
     const project = siteProject();
