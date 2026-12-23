@@ -22,6 +22,7 @@ const securityHeaders = [
 const frameAncestors = { key: "Content-Security-Policy", value: "frame-ancestors 'self'" };
 // The full policy blocks nothing yet: browsers only write to the console what it would block.
 const fullPolicy = { key: "Content-Security-Policy-Report-Only", value: reportOnlyPolicy() };
+const adminPolicy = { key: "Content-Security-Policy-Report-Only", value: reportOnlyPolicy(process.env, { admin: true }) };
 const OWN_CSP_ROUTES = "/((?!api/site-assets/|api/offering-assets/).*)";
 
 const mounts = readSiteMounts();
@@ -62,6 +63,12 @@ const nextConfig: NextConfig = {
       {
         source: OWN_CSP_ROUTES,
         headers: [frameAncestors, fullPolicy],
+      },
+      {
+        // The last rule for a header wins. A tab keeps the policy of the page it was opened on, so
+        // before the policy is enforced, links into the admin must load the page in full.
+        source: "/admin/:path*",
+        headers: [adminPolicy],
       },
     ];
   },

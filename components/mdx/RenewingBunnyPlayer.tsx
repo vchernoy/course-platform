@@ -18,8 +18,10 @@ import { localExpiryMs, renewalPlan, VIDEO_LINK_MESSAGES, withStartTime, type Re
  *   always at least `minGap` apart.
  * - A player that never answers (an expired link shows Bunny's error page, which sends no player.js
  *   messages): renewed once if it is silent for 10 s after loading, e.g. a page restored from the
- *   router cache long after its link was signed. Mounted by a client navigation (not the first
- *   page load), it also renews at once when a conservative estimate leaves less than `lead`.
+ *   router cache long after its link was signed. If the new one is silent too, a note under the
+ *   player says what to do if the video doesn't start. Silence has harmless causes as well, and a
+ *   silent player may work, so the note accuses nothing, and the player stays as it is above it. It
+ *   goes with the first message from the player. Mounted by a client navigation (not the first page load), it also renews at once when a conservative estimate leaves less than `lead`.
  *
  * Talks to the player with the player.js postMessage protocol that Bunny's embed implements
  * (JSON messages with context "player.js": methods play, pause, setCurrentTime, addEventListener;
@@ -59,6 +61,8 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
   const [link, setLink] = useState({ src: firstSrc, n: 0 });
   const [denied, setDenied] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  /** The renewed player hasn't answered either; why isn't known (VIDEO_LINK_MESSAGES.notReady). */
+  const [notReady, setNotReady] = useState(false);
   // Player state lives in a ref: it changes on every timeupdate and must not re-render the iframe.
   // Set once from the first link; later props (a server refresh of the page) don't describe the
   // link that is actually loaded, so they are ignored.
@@ -114,7 +118,11 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
       if (st.alive) return;
       if (probe) send("getPaused", undefined, "probe");
       readyTimer = setTimeout(() => {
-        if (st.alive || st.silentUsed) return;
+        if (st.alive) return;
+        if (st.silentUsed) {
+          setNotReady(true);
+          return;
+        }
         st.silent = true;
         evaluate("silent");
       }, READY_TIMEOUT_MS);
@@ -211,6 +219,7 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
       st.silent = false;
       st.silentUsed = false;
       clearTimeout(readyTimer);
+      setNotReady(false);
       if (event === "ready") {
         subscribe();
         const r = st.resume;
@@ -303,6 +312,16 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
       />
     </div>
   );
+  if (notReady && !failed) {
+    return (
+      <>
+        {player}
+        <p data-video-not-ready role="status" className="mt-2 text-sm text-zinc-600">
+          {VIDEO_LINK_MESSAGES.notReady}
+        </p>
+      </>
+    );
+  }
   if (!failed) return player;
   // The player stays: its current link works until it expires.
   return (

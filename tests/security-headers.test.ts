@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { VideoPlayer, type VideoPlayerProps } from "../components/mdx/VideoPlayer";
 import { clerkHost, reportOnlyPolicy } from "../lib/content-security-policy";
+import { BUNNY_TUS_ENDPOINT } from "../lib/recording-upload-client";
 import nextConfig from "../next.config";
 
 const header = (rule: { headers: { key: string; value: string }[] } | undefined, key: string) =>
@@ -40,12 +41,21 @@ const pk = (kind: "live" | "test", host: string) => `pk_${kind}_${Buffer.from(`$
 it("sends the full policy as report-only next to the enforced frame-ancestors, not on asset routes", async () => {
   const rules = (await nextConfig.headers?.()) ?? [];
   const full = rules.filter((r) => header(r, "Content-Security-Policy-Report-Only"));
-  assert.equal(full.length, 1);
+  assert.deepEqual(full.map((r) => r.source), ["/((?!api/site-assets/|api/offering-assets/).*)", "/admin/:path*"]);
   assert.equal(header(full[0], "Content-Security-Policy"), "frame-ancestors 'self'");
   const value = header(full[0], "Content-Security-Policy-Report-Only")!;
   // One header line that a server accepts, and nothing sent anywhere.
   assert.match(value, /^[\x20-\x7e]+$/);
   assert.doesNotMatch(value, /report-(uri|to)/);
+});
+
+it("the admin's policy adds only Bunny's upload host, for sending recordings (#20)", async () => {
+  const rules = (await nextConfig.headers?.()) ?? [];
+  const [site, admin] = rules.map((r) => header(r, "Content-Security-Policy-Report-Only")).filter((v) => v !== undefined).map(directives);
+  assert.deepEqual(admin!.get("connect-src"), [...site!.get("connect-src")!, new URL(BUNNY_TUS_ENDPOINT).origin]);
+  admin!.delete("connect-src");
+  site!.delete("connect-src");
+  assert.deepEqual(admin, site);
 });
 
 it("the full policy: this site, plus Clerk's host from the key, its bot check, videos and Stripe's checkout", () => {
