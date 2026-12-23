@@ -15,7 +15,7 @@ import { visit } from "unist-util-visit";
 import { ACTIVE_DOCUMENT_MAX_BYTES } from "@/lib/active-document";
 import { renderActiveSource, type ActiveRenderResult } from "@/lib/active-render";
 import { maskEmails } from "@/lib/alerts"; // "[email]": content output carries no addresses
-import { type ActiveSelection, activeFence, activeJsxSelection } from "@/lib/mdx-active-blocks";
+import { type ActiveOptions, activeFence, activeJsxOptions } from "@/lib/mdx-active-blocks";
 import { stripDuplicateTitleHeading } from "@/lib/mdx-lesson-title";
 import { parseSelfTest } from "@/lib/self-test";
 import { renderPublicBundle, renderSiteDataset, type DocumentOwner } from "@/lib/site-dataset";
@@ -50,6 +50,8 @@ export type PageStats = {
   selfTests: number;
   /** When given, filled with the first line each JSX tag is used on. */
   components?: Map<string, number>;
+  /** When given, filled with the line of each calculator ID (`scenario`). */
+  scenarios?: Map<string, number>;
 };
 
 /** Lines inside a fenced block count from the fence; inside an asset file, from its top. */
@@ -136,17 +138,24 @@ export function inspectPage(
   } catch {
     return; // the compile step reports the syntax error
   }
-  function checkDocument(source: string, data: ActiveSelection | null | undefined, at: string, startLine?: number) {
+  const scenarios = stats.scenarios ?? new Map<string, number>();
+  function checkDocument(source: string, options: ActiveOptions | null, at: string, startLine?: number) {
     const before = findings.length;
     const report = (r: ActiveRenderResult, where: string) => {
       const hasQuiz = quizFindings(source, r.ok, owner, at, findings, startLine);
       activeFindings(r, where, findings, startLine, hasQuiz);
     };
-    if (data === undefined) {
-      report(renderActiveSource(source), at);
-    } else if (!data) {
-      findings.push({ level: "error", message: `${at}: expected a single data="name" or shared="name" on a calculator` });
+    if (!options) {
+      findings.push({
+        level: "error",
+        message: `${at}: expected a single data="name" or shared="name" on a calculator, and at most one scenario="name"`,
+        fix: "a scenario is a lowercase letter, then lowercase letters, digits or hyphens; in a block's first line it comes last",
+      });
       return;
+    }
+    const data = options.selection;
+    if (!data) {
+      report(renderActiveSource(source), at);
     } else if (data.kind === "shared") {
       report(renderPublicBundle(owner, source, data.name), `${at} (shared ${data.name})`);
     } else if (owner.collection === "sites") {
@@ -158,26 +167,27 @@ export function inspectPage(
     // The document is a file of its own, or its values come from one.
     if (startLine === undefined || data) for (const f of findings.slice(before)) f.otherFile = true;
   }
-  const scenarios = new Set<string>();
+  /** Two calculators with one ID can't tell their saved values apart, so the page saves neither's. */
+  function checkScenario(id: string | undefined, at: string, line: number | undefined) {
+    if (id === undefined) return;
+    if (scenarios.has(id)) {
+      findings.push({
+        level: "error",
+        message: `${at}: scenario must be unique on a page; "${id}" is already used at line ${scenarios.get(id) || "?"}; give the newer calculator another name`,
+      });
+    } else {
+      scenarios.set(id, line ?? 0);
+    }
+  }
   visit(tree, (node) => {
     const line = node.position?.start.line;
     if (node.type === "code") {
       if (node.lang === "active-md") {
         stats.calculators++;
         const fence = activeFence(node.meta);
-        if (fence?.scenario) {
-          if (owner.collection !== "sites") {
-            findings.push({
-              level: "error",
-              message: `active-md block at line ${line ?? "?"}: scenario="${fence.scenario}" works on site pages only; lessons don't support it yet`,
-              fix: "remove it from the block's first line",
-            });
-          } else if (scenarios.has(fence.scenario)) {
-            findings.push({ level: "error", message: `active-md block at line ${line ?? "?"}: scenario must be unique on a site page` });
-          }
-          scenarios.add(fence.scenario);
-        }
-        checkDocument(node.value, fence && fence.selection, `active-md block at line ${line ?? "?"}`, line);
+        const at = `active-md block at line ${line ?? "?"}`;
+        checkScenario(fence?.scenario, at, line);
+        checkDocument(node.value, fence, at, line);
       } else if (node.lang === "selftest" && owner.collection === "offerings") {
         stats.selfTests++;
         try {
@@ -192,13 +202,15 @@ export function inspectPage(
       }
     } else if (node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") {
       if (stats.components && node.name && line !== undefined && !stats.components.has(node.name)) stats.components.set(node.name, line);
-      if (node.name === "ActiveDocumentInline" && activeJsxSelection(node) !== undefined) {
-        findings.push({ level: "error", message: `ActiveDocumentInline at line ${line ?? "?"}: use a fenced active-md block for datasets` });
+      if (node.name === "ActiveDocumentInline" && activeJsxOptions(node) === null) {
+        findings.push({ level: "error", message: `ActiveDocumentInline at line ${line ?? "?"}: use a fenced active-md block for datasets and scenarios` });
       }
       if (node.name !== "ActiveDocument") return;
       stats.calculators++;
       const src = jsxAttribute(node, "source");
       const at = `<ActiveDocument source="${src ?? ""}"> at line ${line ?? "?"}`;
+      const options = activeJsxOptions(node);
+      checkScenario(options?.scenario, at, line);
       let text: string;
       try {
         text = readDocument(src ?? "");
@@ -216,7 +228,7 @@ export function inspectPage(
         });
         return;
       }
-      checkDocument(text, activeJsxSelection(node), at);
+      checkDocument(text, options, at);
     }
   });
 }

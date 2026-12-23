@@ -68,12 +68,20 @@ function collectionDir(root: ContentRoot, collection: ContentCollection): string
 }
 
 /** File that marks a folder as an item of the collection. */
-function markerFile(collection: ContentCollection): string {
+export function markerFile(collection: ContentCollection): string {
   return collection === "offerings" ? "offering.yaml" : "site.yaml";
 }
 
-function scanCollection(collection: ContentCollection): Map<string, CollectionItem> {
-  const found = new Map<string, CollectionItem>();
+function duplicateMessage(collection: ContentCollection, items: CollectionItem[]): string {
+  return (
+    `Duplicate ${collection} slug "${items[0]!.slug}" in sources ${items.map((i) => `${i.customer}/${i.root.sourceId}`).join(" and ")}. ` +
+    `Slugs are part of URLs and must be unique; rename one.`
+  );
+}
+
+/** Every offering or site by name. A name that several sources have is a mistake: see {@link scanCollection}. */
+function itemsByName(collection: ContentCollection): Map<string, CollectionItem[]> {
+  const found = new Map<string, CollectionItem[]>();
   for (const root of contentRoots()) {
     const base = collectionDir(root, collection);
     if (!isDirectory(base)) continue;
@@ -81,17 +89,34 @@ function scanCollection(collection: ContentCollection): Map<string, CollectionIt
       if (!d.isDirectory() || !isSafeSlug(d.name)) continue;
       const dir = path.join(/*turbopackIgnore: true*/ base, d.name);
       if (!fs.existsSync(path.join(/*turbopackIgnore: true*/ dir, markerFile(collection)))) continue;
-      const prev = found.get(d.name);
-      if (prev) {
-        throw new Error(
-          `Duplicate ${collection} slug "${d.name}" in sources ${prev.customer}/${prev.root.sourceId} and ` +
-            `${root.customer}/${root.sourceId}. Slugs are part of URLs and must be unique; rename one.`
-        );
-      }
-      found.set(d.name, { slug: d.name, customer: root.customer, root, dir });
+      found.set(d.name, [...(found.get(d.name) ?? []), { slug: d.name, customer: root.customer, root, dir }]);
     }
   }
   return found;
+}
+
+function scanCollection(collection: ContentCollection): Map<string, CollectionItem> {
+  const found = new Map<string, CollectionItem>();
+  for (const [slug, items] of itemsByName(collection)) {
+    if (items.length > 1) throw new Error(duplicateMessage(collection, items));
+    found.set(slug, items[0]!);
+  }
+  return found;
+}
+
+/** A name that several sources have. `customers`: the different customers among them. */
+export type NameClash = { collection: ContentCollection; slug: string; customers: string[]; message: string };
+
+/**
+ * Every offering or site name that several sources have, for the build to settle before anything
+ * reads the content (scripts/sync-sources.ts). Everything else throws on such a name.
+ */
+export function nameClashes(): NameClash[] {
+  return (["offerings", "sites"] as const).flatMap((collection) =>
+    [...itemsByName(collection)]
+      .filter(([, items]) => items.length > 1)
+      .map(([slug, items]) => ({ collection, slug, customers: [...new Set(items.map((i) => i.customer))], message: duplicateMessage(collection, items) }))
+  );
 }
 
 /** Sorted slugs of all offerings or sites across sources (optionally one customer's). */
@@ -117,11 +142,7 @@ export function findCollectionItem(collection: ContentCollection, slug: string):
     }
   }
   if (matches.length > 1) {
-    const [a, b] = matches as [CollectionItem, CollectionItem];
-    throw new Error(
-      `Duplicate ${collection} slug "${slug}" in sources ${a.customer}/${a.root.sourceId} and ` +
-        `${b.customer}/${b.root.sourceId}. Slugs are part of URLs and must be unique; rename one.`
-    );
+    throw new Error(duplicateMessage(collection, matches));
   }
   return matches[0] ?? null;
 }

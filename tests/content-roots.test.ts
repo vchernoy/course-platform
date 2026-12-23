@@ -10,6 +10,7 @@ import {
   customerOfOffering,
   customerOfSite,
   listCollectionSlugs,
+  nameClashes,
   offeringDir,
 } from "../lib/content-roots";
 import { listOfferingSlugs, loadLessonSource, loadOffering } from "../lib/offerings";
@@ -210,6 +211,17 @@ describe("several sources and customers", () => {
   it("rejects the same slug in two sources, even across customers", () => {
     addOffering(path.resolve(app, dirs.acme), "course-a-2027");
     assert.throws(() => listCollectionSlugs("offerings"), /Duplicate offerings slug "course-a-2027"/);
+  });
+
+  it("lists every name that several sources have, for the build to settle", () => {
+    assert.deepEqual(nameClashes(), []);
+    addOffering(path.resolve(app, dirs.acme), "course-a-2027");
+    addSite(path.resolve(app, dirs.courseA), "demo-site"); // me/self has it too
+    assert.deepEqual(
+      nameClashes().map(({ collection, slug, customers }) => [collection, slug, customers]),
+      [["offerings", "course-a-2027", ["me", "acme"]], ["sites", "demo-site", ["me"]]]
+    );
+    assert.match(nameClashes()[0]!.message, /Duplicate offerings slug "course-a-2027" in sources me\/course-a and acme\/acme\./);
   });
 
   it("skips sources whose folder is missing", () => {

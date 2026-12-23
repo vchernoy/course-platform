@@ -1,9 +1,10 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import { ACTIVE_SAMPLES } from "../active-samples";
 
 // The admin editor's preview of the calculator at the cursor (components/admin/LiveActivePreview.tsx).
 const BLOCK = "````active-md\n```calc\ninput years = 3 in 1..30\ntotal = years * 100\n```\n\n:edit[Years]{input=years} Total :value[total]{format=int}\n````";
 const PAGE = `# Page\n\n${BLOCK}\n\nAfter\n`;
+const SERVER_PAGE = `# Page\n\n${BLOCK.replace("active-md", 'active-md data="market"').replace("years * 100", "years * market.price")}\n\nAfter\n`;
 const editor = (page: Page) => page.getByLabel("MDX source editor");
 const region = (page: Page) => page.getByRole("region", { name: "Calculator at the cursor" });
 /** Puts the cursor right after the first `text` in the editor, as a click there does. */
@@ -84,16 +85,14 @@ test("another broken block doesn't show the first one's result", async ({ page }
   await expect(region(page).locator("[data-active-value]")).toHaveCount(0);
 });
 
-test("an unclosed block, and what needs the server, get one line", async ({ page }) => {
+test("an unclosed block and a calculator in a file get one line", async ({ page }) => {
   await page.goto("/editor");
   await editor(page).fill("Text\n````active-md\nHello");
   await cursorAfter(page, "Hello");
   await expect(region(page)).toContainText("The block that starts on page line 2 isn’t closed. Add a line with ```` after it.");
   await page.keyboard.type("\n````");
   await expect(region(page).locator(".active-doc")).toHaveText("Hello");
-  await editor(page).fill('```active-md data="market"\n:value[market.price]\n```\n\n<ActiveDocument source="../assets/a.md" />\n');
-  await cursorAfter(page, ":value[");
-  await expect(region(page)).toContainText('This calculator uses data="market", which is on the server. Press Preview to see it.');
+  await editor(page).fill('Text\n\n<ActiveDocument source="../assets/a.md" />\n');
   await cursorAfter(page, "<ActiveDocument");
   await expect(region(page)).toContainText("This calculator is in a file of its own. Press Preview to see it.");
 });
@@ -166,4 +165,103 @@ test("follows an author who was in the text before the preview started", async (
   await editor(page).fill("Text\n````active-md\nHello\n````");
   await cursorAfter(page, "Hello");
   await expect(region(page).locator(".active-doc")).toHaveText("Hello");
+});
+
+test("a calculator with a dataset or shared modules is drawn by the server when typing pauses", async ({ page }) => {
+  const asked: { source: string; selection: unknown }[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/live-block")) asked.push(request.postDataJSON());
+  });
+  await page.goto("/editor");
+  await editor(page).fill(`${SERVER_PAGE}\n\`\`\`active-md shared="tax"\n:value[rules.cost(3)]\n\`\`\`\n`);
+  await cursorAfter(page, "total = years * market.price");
+  const total = region(page).locator('[data-active-value="total"]');
+  await expect(total).toHaveText("51");
+  await page.keyboard.type(" * 1000", { delay: 30 });
+  await expect(total).toHaveText("51,000");
+  // One request for the first drawing, and not one for each key after it.
+  expect(asked.length).toBeLessThan(7);
+  expect(asked.at(-1)).toEqual({ source: expect.stringContaining("market.price * 1000\n"), selection: { kind: "data", name: "market" } });
+  // Its controls work without the server.
+  const before = asked.length;
+  await region(page).getByRole("spinbutton", { name: "Years" }).fill("7");
+  await expect(total).toHaveText("119,000");
+  expect(asked).toHaveLength(before);
+  expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
+  await cursorAfter(page, "rules.cost(3");
+  await expect(region(page).locator(".active-doc")).toHaveText("15");
+  expect(asked.at(-1)!.selection).toEqual({ kind: "shared", name: "tax" });
+});
+
+test("only one request is out at a time, and a late answer isn't shown", async ({ page }) => {
+  const held: Route[] = [];
+  await page.route("**/live-block", (route) => void held.push(route));
+  await page.goto("/editor");
+  await editor(page).fill(SERVER_PAGE);
+  await cursorAfter(page, "total = years * market.price");
+  await expect.poll(() => held.length).toBe(1);
+  await page.keyboard.type(" * 10");
+  await page.waitForTimeout(1200);
+  await page.keyboard.type("0");
+  await page.waitForTimeout(1200);
+  expect(held).toHaveLength(1);
+  await held[0]!.continue();
+  // The next request goes out once the first is answered; that answer was for an older text.
+  await expect.poll(() => held.length).toBe(2);
+  expect(held[1]!.request().postDataJSON().source).toContain("market.price * 100\n");
+  await expect(region(page)).toContainText("Loading…");
+  await expect(region(page).locator("[data-active-value]")).toHaveCount(0);
+  await held[1]!.continue();
+  await expect(region(page).locator('[data-active-value="total"]')).toHaveText("5,100");
+  await page.waitForTimeout(1000);
+  expect(held).toHaveLength(2);
+});
+
+test("a mistake in a block with data keeps the last version, dimmed, and names the page's line", async ({ page }) => {
+  await page.goto("/editor");
+  await editor(page).fill(SERVER_PAGE);
+  await cursorAfter(page, "total = years * market.price");
+  const total = region(page).locator('[data-active-value="total"]');
+  await expect(total).toHaveText("51");
+  await page.keyboard.type(" +");
+  await expect(region(page)).toContainText("Page line 6: the expression is incomplete");
+  await expect(region(page).locator("[data-stale]")).toHaveCount(1);
+  await expect(total).toHaveText("51");
+  await page.keyboard.type(" 1");
+  await expect(total).toHaveText("52");
+  await expect(region(page).locator("[data-stale]")).toHaveCount(0);
+  await cursorAfter(page, 'data="market');
+  await page.keyboard.type("s");
+  await expect(region(page)).toContainText("Page line 3: Cannot load markets.");
+  await expect(region(page).locator("[data-stale]")).toHaveCount(1);
+  await expect(total).toHaveText("52");
+});
+
+test("without the server the preview says so, and the editor keeps its text", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/editor");
+  await editor(page).fill(SERVER_PAGE);
+  await cursorAfter(page, "total = years * market.price");
+  const total = region(page).locator('[data-active-value="total"]');
+  await expect(total).toHaveText("51");
+  await page.route("**/live-block", (route) => route.abort());
+  await page.keyboard.type(" * 2");
+  await expect(region(page)).toContainText("The server can’t be reached.");
+  await expect(region(page).locator("[data-stale]")).toHaveCount(1);
+  await expect(total).toHaveText("51");
+  await expect(region(page).locator("[role=alert]")).toHaveCount(0);
+  await expect(editor(page)).toHaveValue(SERVER_PAGE.replace("market.price", "market.price * 2"));
+  await expect(editor(page)).toBeFocused();
+  // Signed out meanwhile, for example.
+  await page.unroute("**/live-block");
+  await page.route("**/live-block", (route) => route.fulfill({ json: { ok: false, refused: "Your account can’t preview this page now." } }));
+  await page.keyboard.type("0");
+  await expect(region(page)).toContainText("Your account can’t preview this page now. Your text is still in the editor.");
+  await page.unroute("**/live-block");
+  await page.keyboard.type("0");
+  await expect(total).toHaveText("10,200");
+  await expect(region(page).locator("[data-stale]")).toHaveCount(0);
+  await expect(editor(page)).toBeFocused();
+  expect(errors).toEqual([]);
 });
