@@ -15,6 +15,11 @@ import { normalizeEmail } from "@/lib/students";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CODE_RE = /^[A-Z0-9][A-Z0-9_-]{3,63}$/;
+/**
+ * The shortest new code that anyone may use; one bound to emails may be shorter. Only checked here,
+ * when a code is made: codes that exist already, here or in discounts.yaml, keep working.
+ */
+const OPEN_CODE_MIN = 8;
 
 type Back = (slug: string, state: string) => never;
 const backFor =
@@ -63,6 +68,7 @@ export async function createDiscountCodeAction(formData: FormData): Promise<void
     emails = [...new Set(String(formData.get("emails") ?? "").split(/[\s,;]+/).filter(Boolean).map(normalizeEmail))];
     if (!emails.length || emails.length > 50 || !emails.every((e) => EMAIL_RE.test(e))) back(slug, "emails");
   }
+  if (code && !emails && code.length < OPEN_CODE_MIN) back(slug, "code-short");
   // Automatic for everyone would lower the price for every buyer: that needs a code or a list of emails.
   if (!code && !emails) back(slug, "needs-code");
 

@@ -30,7 +30,7 @@ import { formatMoney, type OfferingMeta } from "@/lib/offerings";
 import { trackReferralVisit } from "@/lib/referral-visit";
 import { accountEmails } from "@/lib/verified-email";
 import { trackCodeLinkVisit } from "@/lib/code-link-visit";
-import { codesWorked, mayTryCodes } from "@/lib/code-throttle";
+import { codesWorked, mayTryCodes, noteWrongCodes } from "@/lib/code-throttle";
 
 /**
  * The referral discount this signed-in buyer would get now (#24): the same check as checkout, with
@@ -86,7 +86,10 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
       isCreditId,
       async (id) => !peek || !(await peek(id, `${userId}|${offeringSlug}`).catch(() => false))
     );
-    if (q && !codeLimit) await codesWorked(userId, codes.filter((c) => !q.invalidCodes.includes(c)));
+    if (q && !codeLimit) {
+      await codesWorked(userId, codes.filter((c) => !q.invalidCodes.includes(c)));
+      await noteWrongCodes(offeringSlug, userId, q.invalidCodes);
+    }
     if (q) {
       const currency = enrollment.currency ?? "usd";
       const money = (minor: number) => formatMoney(minor / 100, currency);
