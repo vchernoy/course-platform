@@ -2,9 +2,12 @@ import type { Metadata } from "next";
 import { auth } from "@clerk/nextjs/server";
 import { calendarFeedSecret, feedUrls, signFeedToken } from "@/lib/calendar-feed";
 import { requestOrigin } from "@/lib/request-origin";
-import { telegramConfig } from "@/lib/telegram";
 import { offeringProgress } from "@/lib/progress";
-import { currentProgress } from "@/lib/progress-store";
+import { currentLastPages, currentProgress } from "@/lib/progress-store";
+import { lastPageOf, resumeLinks } from "@/lib/last-page";
+import { unfinishedSelfTests } from "@/lib/offering-self-tests";
+import { resultsFor } from "@/lib/self-test-results";
+import { currentSelfTestResults } from "@/lib/self-test-store";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PortalBreadcrumbs } from "@/components/portal/PortalBreadcrumbs";
@@ -25,9 +28,9 @@ import { loadOfferingResources } from "@/lib/offering-resources";
 import { hasRuNotes } from "@/lib/ru-notes";
 import { RuNotesToggle } from "@/components/theme/RuNotesToggle";
 import { HouseholdSection } from "@/components/course/HouseholdSection";
-import { loadEnrollmentRecords, loadHouseholds } from "@/lib/enrollment-records";
-import { householdSeats, type Household } from "@/lib/household";
-import { payerRecord } from "@/lib/household-payer";
+import { TelegramJoin } from "@/components/course/TelegramJoin";
+import { UnfinishedSelfTests } from "@/components/course/UnfinishedSelfTests";
+import { hasTelegramGroup, payerHousehold } from "@/lib/student-blocks";
 import { getCurrentUserEmail, hasPaidAccessGrant, loadOfferingForViewer, mayViewOffering, requireOfferingAccess } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
 import { loadStudentsForCustomer, todayUtc } from "@/lib/students";
@@ -120,10 +123,11 @@ export default async function OfferingOverviewPage({ params, searchParams }: Pro
 
   const lessons = getOrderedLessons(offering);
   const first = lessons[0];
-  // Progress (#63): pages marked as done among those this viewer can open; "Continue" leads to the
-  // first page not done yet.
+  // Progress (#63): pages marked as done among those this viewer can open. "Continue" leads
+  // to the last page they opened (#294), else to the first page not done yet.
   const progress = offeringProgress(await currentProgress(), offeringSlug, lessons.map((l) => l.lessonSlug));
-  const resume = progress.doneCount ? lessons.find((l) => !progress.done.has(l.lessonSlug)) : undefined;
+  const { main: resume, next: nextTodo } = resumeLinks(lessons, progress.done, lastPageOf(await currentLastPages(), offeringSlug));
+  const selfTests = unfinishedSelfTests(offeringSlug, offering, resultsFor(await currentSelfTestResults(), offeringSlug));
   // The next session that has not ended, from the whole schedule (drafts excluded): a lesson that
   // opens shortly before its session is still announced here. Only text is rendered; no Zoom details.
   const upcoming = nextSession(loadOffering(offeringSlug).modules.filter((m) => !m.draft));
@@ -137,20 +141,9 @@ export default async function OfferingOverviewPage({ params, searchParams }: Pro
     ? `/offerings/${offeringSlug}/${first.lessonSlug}`
     : `/offerings/${offeringSlug}/lesson-1`;
 
-  // Household members (#96): only the payer of this offering sees the section.
-  let householdBox: { seats: number; household: Household | undefined } | null = null;
-  try {
-    const seats = householdSeats(loadOffering(offeringSlug));
-    const customer = customerOfOffering(offeringSlug);
-    const me = await getCurrentUserEmail();
-    const paid = seats > 0 && customer && me ? payerRecord(loadEnrollmentRecords(customer), offeringSlug, me) : null;
-    if (paid && customer) householdBox = { seats, household: loadHouseholds(customer).get(paid.stripeSession) };
-  } catch (e) {
-    console.error(`[household] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
-  }
-  // Telegram group (#97): shown when the offering has one and the bot is configured; the route
-  // checks access again on click.
-  const telegramGroup = Boolean(loadOffering(offeringSlug).telegram && telegramConfig());
+  // Household members (#96) and the Telegram group (#97), as on the Help page.
+  const householdBox = await payerHousehold(offeringSlug);
+  const telegramGroup = hasTelegramGroup(offeringSlug);
 
   const dateLine = [offering.startDate, offering.endDate].filter(Boolean).join(" → ");
 
@@ -236,6 +229,11 @@ export default async function OfferingOverviewPage({ params, searchParams }: Pro
             Open first lesson
           </Link>
         )}
+        {nextTodo ? (
+          <Link href={`/offerings/${offeringSlug}/${nextTodo.lessonSlug}`} className="py-1.5 text-sm font-medium text-zinc-900 underline underline-offset-2" data-next-todo>
+            First page not done yet: {nextTodo.title}
+          </Link>
+        ) : null}
         {progress.doneCount ? (
           <div className="min-w-48 text-sm text-zinc-700" data-progress={`${progress.doneCount}/${progress.total}`}>
             <p>
@@ -248,6 +246,8 @@ export default async function OfferingOverviewPage({ params, searchParams }: Pro
         ) : null}
       </div>
       )}
+
+      <UnfinishedSelfTests offeringSlug={offeringSlug} tests={selfTests} />
 
       <section className="mt-12 border-t border-zinc-200 pt-10">
         <h2 className="text-xl font-semibold text-zinc-900">Lessons</h2>
@@ -315,19 +315,7 @@ export default async function OfferingOverviewPage({ params, searchParams }: Pro
             Community
           </h3>
           {telegramGroup ? (
-            <>
-              <p className="mt-2 text-sm text-zinc-600">
-                Questions and discussion happen in the course&apos;s private Telegram group. Only students can join: the button opens our bot, which
-                checks your enrollment and sends you a personal invite link.
-              </p>
-              <a
-                href={`/offerings/${offeringSlug}/telegram`}
-                className="mt-3 inline-flex rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700"
-                data-telegram-join
-              >
-                Join the Telegram group
-              </a>
-            </>
+            <TelegramJoin offering={offeringSlug} />
           ) : (
             <p className="mt-2 text-sm text-zinc-600">Telegram or community link coming soon.</p>
           )}

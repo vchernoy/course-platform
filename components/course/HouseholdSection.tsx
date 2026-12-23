@@ -12,17 +12,19 @@ function resultMessage(result: string | undefined): { tone: "ok" | "error"; text
 }
 
 /**
- * "Household members" on the course page (#96), for the payer only: who is already covered, what is
- * pending, and the request form while seats remain.
+ * "Household members" on the course page (#96) and its Help page (#98), for the payer only: who is
+ * already covered, what is pending, and the request form while seats remain. `onHelpPage`: the form
+ * comes back to the Help page, where this is a section of its own (h2).
  */
-export function HouseholdSection({ offering, seats, household, result }: { offering: string; seats: number; household: Household | undefined; result?: string }) {
+export function HouseholdSection({ offering, seats, household, result, onHelpPage = false }: { offering: string; seats: number; household: Household | undefined; result?: string; onHelpPage?: boolean }) {
+  const Heading = onHelpPage ? "h2" : "h3";
   const members = household?.members ?? [];
   const pending = household?.pending ?? [];
   const free = seats - members.length - pending.length;
   const message = resultMessage(result);
   return (
     <div id="household" className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm" data-household>
-      <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">Household members</h3>
+      <Heading className={onHelpPage ? "text-lg font-semibold text-zinc-900" : "text-sm font-semibold uppercase tracking-wide text-zinc-500"}>Household members</Heading>
       <p className="mt-2 text-sm text-zinc-600">
         Your payment covers {seats === 1 ? "one more person" : `${seats} more people`} in your household: a spouse or partner, a child or a parent.
       </p>
@@ -48,6 +50,7 @@ export function HouseholdSection({ offering, seats, household, result }: { offer
       {free > 0 ? (
         <form action={requestHouseholdMemberAction} className="mt-4 grid gap-3 sm:grid-cols-2">
           <input type="hidden" name="offering" value={offering} />
+          {onHelpPage ? <input type="hidden" name="return" value="help" /> : null}
           <label className="flex flex-col gap-1 text-sm">
             <span className="font-medium text-zinc-700">Who is it?</span>
             <select name="relation" required defaultValue="" className="rounded-lg border border-zinc-300 px-3 py-2 text-zinc-900">

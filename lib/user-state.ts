@@ -1,12 +1,12 @@
 /**
- * Per-person state (progress, self-test results, Telegram link, live Zoom payment state, referral
- * clicks) in Upstash Redis, keyed by the person's verified, normalized email. Clerk is only the
+ * Per-person state (progress, self-test results, last opened pages, Telegram link, live Zoom payment
+ * state, referral clicks) in Upstash Redis, keyed by the person's verified, normalized email. Clerk is only the
  * login: Clerk user ids differ between Clerk applications (one per custom domain), the email does
  * not. See docs/user-state.md.
  *
  * - One hash per person, `ap:user:<sha256 of the email>` (no email in any key), fields `email`,
- *   `progress`, `selftests`, `telegram`, `zoomPayments`, `referrals` (JSON), `migrated` (JSON:
- *   Clerk user id → ISO time its metadata was copied), `clerkId` (the Clerk user that wrote last)
+ *   `progress`, `selftests`, `lastPages`, `telegram`, `zoomPayments`, `referrals` (JSON), `migrated`
+ *   (JSON: Clerk user id → ISO time its metadata was copied), `clerkId` (the Clerk user that wrote last)
  *   and `updatedAt`. The set `ap:users` lists every person's key (reports, the daily backup).
  * - Writes keep Clerk's metadata semantics: the callers' patches deep-merge (null removes a key),
  *   applied with a compare-and-set script, so concurrent writes never lose each other's changes
@@ -28,7 +28,7 @@ import { redisFromEnv } from "@/lib/redis-env";
 import { normalizeEmail } from "@/lib/students";
 import { verifiedAccountEmail } from "@/lib/verified-email";
 
-export const STATE_FIELDS = ["progress", "selftests", "telegram", "zoomPayments", "referrals"] as const;
+export const STATE_FIELDS = ["progress", "selftests", "lastPages", "telegram", "zoomPayments", "referrals"] as const;
 export type StateField = (typeof STATE_FIELDS)[number];
 /** Field → stored value (like the matching keys of Clerk privateMetadata); absent when nothing is stored. */
 export type StateValues = Partial<Record<StateField, unknown>>;
@@ -511,13 +511,13 @@ export async function readState(owner: Owner, fields: readonly StateField[], opt
 /**
  * Applies a Clerk-style patch (deep merge; null removes a key) to one field. `makePatch` gets the
  * stored value; null means nothing to change. Returns the value before and after. Throws when it
- * can't be saved (after alerting, in Redis).
+ * can't be saved (after alerting, in Redis; `alert: false` for a save nobody would miss).
  */
 export async function patchState(
   owner: Owner,
   field: StateField,
   makePatch: (stored: unknown) => unknown,
-  opts: { alert?: "write" | "payment" } & StateDeps = {}
+  opts: { alert?: "write" | "payment" | false } & StateDeps = {}
 ): Promise<{ before: unknown; after: unknown }> {
   const store = opts.store === undefined ? userStateStore() : opts.store;
   const person = asPerson(owner);
@@ -532,7 +532,7 @@ export async function patchState(
   try {
     return await patchPersonState(store, person, field, makePatch);
   } catch (e) {
-    alertUserState(opts.alert ?? "write", e);
+    if (opts.alert !== false) alertUserState(opts.alert ?? "write", e);
     throw e;
   }
 }

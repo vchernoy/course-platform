@@ -3,7 +3,7 @@
  * repository (or folder): one file, `user-state/backup.json`, rewritten only when its content
  * changed. Each customer's file holds only what belongs to that customer:
  *
- * - `progress`, `selftests`, `zoomPayments`, `referrals`: only the keys of that customer's offerings;
+ * - `progress`, `selftests`, `lastPages`, `zoomPayments`, `referrals`: only the keys of that customer's offerings;
  * - `telegram`: the link (Telegram id, username, linkedAt) only for a person who joined a group of
  *   that customer's offerings, with only those groups in `chats`;
  * - a person with nothing left for the customer is left out.
@@ -26,7 +26,7 @@ export const BACKUP_VERSION = 1;
 export type BackupPerson = { email: string; migratedClerkIds?: string[] } & StateValues;
 export type UserStateBackup = { version: number; customer: string; people: BackupPerson[] };
 
-const OFFERING_KEYED: readonly StateField[] = ["progress", "selftests", "zoomPayments", "referrals"];
+const OFFERING_KEYED: readonly StateField[] = ["progress", "selftests", "lastPages", "zoomPayments", "referrals"];
 
 function onlyOfferings(value: unknown, offerings: ReadonlySet<string>): Record<string, unknown> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;

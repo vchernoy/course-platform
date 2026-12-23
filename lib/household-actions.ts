@@ -35,15 +35,21 @@ async function liveHousehold(customer: string, session: string) {
   return { household: foldHousehold(events).get(session), nextSeq };
 }
 
-function back(offering: string, result: string): never {
-  redirect(`/offerings/${offering}?household=${encodeURIComponent(result)}#household`);
-}
+/**
+ * The payer's form is on the course page and on its Help page (hidden `return=help`); the result
+ * shows where it was sent from. Both paths are fixed, so the form can't send anyone elsewhere.
+ */
+const payerBack =
+  (formData: FormData): Back =>
+  (offering, result) =>
+    redirect(`/offerings/${offering}${formData.get("return") === "help" ? "/help" : ""}?household=${encodeURIComponent(result)}#household`);
 
 /**
  * "Add a household member" (#96): only the payer of a paid, non-refunded enrollment may ask. Writes a
  * request event and alerts the owner; the owner approves on the enrollments page.
  */
 export async function requestHouseholdMemberAction(formData: FormData): Promise<void> {
+  const back: Back = payerBack(formData);
   const offering = String(formData.get("offering") ?? "");
   if (!isSafeSlug(offering)) return;
   const email = normalize(String(formData.get("email") ?? ""));
