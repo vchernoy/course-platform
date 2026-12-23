@@ -2,12 +2,11 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
 import { AdminMdxDraftEditor } from "@/components/admin/AdminMdxDraftEditor";
-import { EditorNotice } from "@/components/admin/EditorNotice";
 import { OthersDraftsPanel } from "@/components/admin/OthersDraftsPanel";
 import { othersDrafts } from "@/lib/others-drafts";
 import { canAdminMutateOffering, canAdminPublishOffering, offeringDraftAuthors } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
-import { createDraftRepository, getDraftStatus } from "@/lib/drafts";
+import { createDraftRepository, draftStatusOf } from "@/lib/drafts";
 import { draftSaveStoragePhrase } from "@/lib/drafts/deployment-policy";
 import { gitPublishTarget, publishDisabledReasonFor } from "@/lib/drafts/git-publish";
 import type { LessonMdxPreviewSerialization } from "@/lib/mdx-lesson-preview-serialize";
@@ -96,9 +95,9 @@ export default async function AdminLessonDraftEditPage({ params }: Props) {
     pageOrLessonSlug: lessonSlug,
   };
 
-  const draft = await repo.getDraft(draftTarget, email);
-
-  const draftStatus = await getDraftStatus(draftTarget, email, publishedSource, repo);
+  // Past the cache: right after a save it can still hold the draft before it.
+  const draft = await repo.getDraft(draftTarget, email, { fresh: true });
+  const draftStatus = draftStatusOf(draft, publishedSource);
   // Owners see and publish what editors saved (#7).
   const others = canAdminPublishOffering(email, offeringSlug) ? await othersDrafts(repo, draftTarget, offeringDraftAuthors(offeringSlug), email, publishedSource) : [];
 
@@ -180,28 +179,26 @@ export default async function AdminLessonDraftEditPage({ params }: Props) {
       </p>
 
       <div className="mt-10">
-        <EditorNotice key={`${offeringSlug}/${lessonSlug}`}>
-          <AdminMdxDraftEditor
-            key={`${draft ? `draft:${draft.updatedAt}` : "published"}:${draftStatus.currentHash}:${draftStatus.baseHash ?? "nobase"}`}
-            variant="lesson"
-            offeringSlug={offeringSlug}
-            lessonSlug={lessonSlug}
-            initialSource={editorSource}
-            initialPreview={initialPreview}
-            draftStatus={draftStatus}
-            localPublishDisabledReason={publishBlockedReason}
-            publishMode={publishMode}
-            helpText={
-              `Save draft stores YAML-frontmatter in ${storagePhrase} with a base hash of the published file (Phase 3B). ` +
-              (publishMode === "git"
-                ? "Publish commits this file to the course repository; it goes live with the next deploy (about 15 minutes). If the file changed there in the meantime, nothing is published. "
-                : sourceBlocked
-                  ? `${sourceBlocked} `
-                  : "Publish overwrites this file on this server when the hash still matches (local development or self-hosting; no Git commit). ") +
-              "See docs/admin-authoring.md."
-            }
-          />
-        </EditorNotice>
+        <AdminMdxDraftEditor
+          key={`${offeringSlug}/${lessonSlug}`}
+          variant="lesson"
+          offeringSlug={offeringSlug}
+          lessonSlug={lessonSlug}
+          initialSource={editorSource}
+          initialPreview={initialPreview}
+          draftStatus={draftStatus}
+          localPublishDisabledReason={publishBlockedReason}
+          publishMode={publishMode}
+          helpText={
+            `Save draft stores YAML-frontmatter in ${storagePhrase} with a base hash of the published file (Phase 3B). ` +
+            (publishMode === "git"
+              ? "Publish commits this file to the course repository; it goes live with the next deploy (about 15 minutes). If the file changed there in the meantime, nothing is published. "
+              : sourceBlocked
+                ? `${sourceBlocked} `
+                : "Publish overwrites this file on this server when the hash still matches (local development or self-hosting; no Git commit). ") +
+            "See docs/admin-authoring.md."
+          }
+        />
       </div>
       <OthersDraftsPanel variant="lesson" offeringSlug={offeringSlug} lessonSlug={lessonSlug} drafts={others} publishDisabledReason={sourceBlocked} publishMode={publishMode} />
     </main>

@@ -297,5 +297,9 @@ describe("BlobDraftRepository (mock SDK)", () => {
     cache.clear();
     await repo.deleteDraft(target, "a@x.com", hashPublishedMdxSource((await repo.getDraft(target, "a@x.com"))!.source));
     assert.equal(bodies.size, 0);
+    // A new draft starts from the published file of now, not from a deleted draft that the cache still has.
+    cache.set(pathname, first);
+    await repo.saveDraft(target, "a@x.com", "again", "# New\n");
+    assert.equal((await repo.getDraft(target, "a@x.com", { fresh: true }))!.baseHash, hashPublishedMdxSource("# New\n"));
   });
 });

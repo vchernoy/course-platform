@@ -1,4 +1,6 @@
-import type { DraftRepository, DraftTarget } from "@/lib/drafts/types";
+import type { DraftRepository, DraftStored, DraftTarget } from "@/lib/drafts/types";
+import type { SeenTexts } from "@/lib/draft-action-result";
+import { DRAFT_ELSEWHERE_MSG, PUBLISHED_ELSEWHERE_MSG } from "@/lib/drafts/publish-messages";
 import { hashPublishedMdxSource } from "@/lib/drafts/source-hash";
 
 export type DraftStatus = {
@@ -20,8 +22,12 @@ export async function getDraftStatus(
   currentPublishedSource: string,
   repo: DraftRepository
 ): Promise<DraftStatus> {
+  return draftStatusOf(await repo.getDraft(target, adminEmail), currentPublishedSource);
+}
+
+/** The same for a draft that is already read, so its status and its text are of one version. */
+export function draftStatusOf(draft: DraftStored | null, currentPublishedSource: string): DraftStatus {
   const currentHash = hashPublishedMdxSource(currentPublishedSource);
-  const draft = await repo.getDraft(target, adminEmail);
   if (!draft) {
     return {
       hasDraft: false,
@@ -54,4 +60,19 @@ export async function getDraftStatus(
     updatedAt: draft.updatedAt,
     updatedBy: draft.updatedBy,
   };
+}
+
+/**
+ * Why saving `source` would drop a text its author hasn't seen, or null. A draft someone saved
+ * elsewhere would be overwritten. Without a draft the new one starts from the published file of
+ * now, so publishing it would undo a version it doesn't include. `seen` comes from the browser and
+ * is there to ask the author, not to keep anyone out.
+ */
+export function unseenText(draft: DraftStored | null, publishedSource: string, source: string, seen: SeenTexts): string | null {
+  if (draft) {
+    return draft.source === source || hashPublishedMdxSource(draft.source) === seen.sourceHash ? null : DRAFT_ELSEWHERE_MSG;
+  }
+  const published = hashPublishedMdxSource(publishedSource);
+  // The first: the draft the text builds on is what was published.
+  return published === seen.sourceHash || published === seen.publishedHash ? null : PUBLISHED_ELSEWHERE_MSG;
 }

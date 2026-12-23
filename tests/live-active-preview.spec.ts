@@ -1,5 +1,6 @@
 import { build, type Metafile } from "esbuild";
 import { describe, expect, it } from "vitest";
+import { previewDelay } from "../components/admin/LiveActivePreview";
 import { clearActiveRenderCache, renderActiveSource } from "../lib/active-render";
 import { renderPlainActive } from "../lib/active-render-core";
 import { ACTIVE_SAMPLES } from "./active-samples";
@@ -27,6 +28,10 @@ describe("the calculator preview as you type", () => {
       return [name, page.ok];
     });
     expect(results.filter(([, ok]) => !ok).map(([name]) => name)).toEqual(["mistake", "tooLong"]);
+  });
+
+  it("waits longer after a slow drawing, up to a limit", () => {
+    expect([0, 50, 100, 400, 60_000].map(previewDelay)).toEqual([300, 300, 300, 1200, 5000]);
   });
 
   it("the renderer has no Node modules and loads only when the preview asks for it", async () => {
