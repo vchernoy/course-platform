@@ -236,10 +236,12 @@ async function checkOffering(customer: string, slug: string, nowMs: number, out:
   }
 
   const lessonPlugins = [...lessonRemarkPlugins()] as PluggableList;
+  /** Returns the page's calculator IDs with their lines. */
   const checkLessonSource = async (file: string, source: string, release: ReleaseLabel | undefined) => {
     out.counts.lessons++;
     if (release) out.counts.unreleased++;
-    const stats: PageStats = { calculators: 0, selfTests: 0 };
+    const scenarios = new Map<string, number>();
+    const stats: PageStats = { calculators: 0, selfTests: 0, scenarios };
     const { value: findings, logged } = await quietly(() =>
       checkPage(
         () => compileLessonMdxContent({ offeringSlug: slug, source, videos, resources }),
@@ -255,10 +257,12 @@ async function checkOffering(customer: string, slug: string, nowMs: number, out:
     for (const line of new Set(logged)) {
       if (!line.startsWith("[glossary]")) out.add("warning", customer, slug, file, line, release);
     }
+    return scenarios;
   };
 
   for (const [mi, mod] of offering.modules.entries()) {
     const listed = new Set<string>();
+    let firstPage: { file: string; scenarios: Map<string, number> } | undefined;
     for (const [li, lesson] of mod.lessons.entries()) {
       listed.add(lesson.slug);
       const file = `${mod.slug}/${lesson.slug}.mdx`;
@@ -273,14 +277,22 @@ async function checkOffering(customer: string, slug: string, nowMs: number, out:
         out.add("error", customer, slug, file, `file is missing (offering.yaml modules[${mi}].lessons[${li}] lists it)`, release);
         continue;
       }
-      await checkLessonSource(file, source, release);
+      const scenarios = await checkLessonSource(file, source, release);
+      if (li === 0) firstPage = { file, scenarios };
     }
     // The module's optional live-session note (<module>/live.mdx), shown with the live session.
     const moduleDir = path.dirname(getLessonFilePath(slug, mod.slug, "live"));
     if (lessonsUsable && fs.existsSync(path.join(moduleDir, "live.mdx"))) {
       try {
         const modRelease = releaseOf(offeringRelease, itemRelease(mod, nowMs));
-        await checkLessonSource(`${mod.slug}/live.mdx`, loadLessonSource(slug, mod.slug, "live"), modRelease);
+        const file = `${mod.slug}/live.mdx`;
+        const scenarios = await checkLessonSource(file, loadLessonSource(slug, mod.slug, "live"), modRelease);
+        // The note is part of the module's first page, so they share one set of IDs.
+        for (const [id, line] of scenarios) {
+          const other = firstPage?.scenarios.get(id);
+          if (other === undefined) continue;
+          out.add("error", customer, slug, file, `calculator at line ${line || "?"}: scenario must be unique on a page; "${id}" is already used at line ${other || "?"} of ${firstPage!.file}, the page that shows this note; give one of them another name`, modRelease);
+        }
       } catch (e) {
         out.add("error", customer, slug, `${mod.slug}/live.mdx`, e);
       }

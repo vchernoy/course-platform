@@ -10,6 +10,11 @@ const share = location.pathname === "/persist-share" ? { path: "/persist-share",
 const first = <div key="a" data-testid="a"><ActiveDocumentClient scenario={share && "savings"} revision={"a".repeat(32)} html={html} persist /></div>;
 const second = <div key="b" data-testid="b"><ActiveDocumentClient scenario={share && (query.has("duplicate") ? "savings" : "retire")}
   revision={(updated ? "c" : "b").repeat(32)} html={html} persist /></div>;
+// A lesson as `?blocks=savings:plan,gift`: which calculators it has, in order, and their IDs.
+const lesson = location.pathname === "/persist-lesson" ? (query.get("blocks") ?? "").split(",").map((block, i) => {
+  const [kind, id] = block.split(":");
+  return <div key={i} data-testid={id ?? `block-${i}`}><ActiveDocumentClient scenario={id} html={html[kind!]} carryOver persist /></div>;
+}) : undefined;
 // `?user=` stands for the scope the server gives a signed-in reader. A "test-user" event changes it
 // in place, as the page's refresh does after someone signs in or out without a full reload.
 function Page() {
@@ -20,7 +25,7 @@ function Page() {
     return () => window.removeEventListener("test-user", change);
   }, []);
   return <LegacyInputsProvider scope={scope} share={share} legacyPath={location.pathname === "/persist-moved" ? "/persist" : undefined}>
-    {updated ? [second, first] : [first, second]}
+    {lesson ?? (updated ? [second, first] : [first, second])}
   </LegacyInputsProvider>;
 }
 createRoot(document.querySelector("#root")!).render(

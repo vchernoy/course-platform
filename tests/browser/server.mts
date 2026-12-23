@@ -241,7 +241,8 @@ createServer((req, res) => {
   }
   if (req.url === "/persist.js") { res.setHeader("Content-Type", "text/javascript"); res.end(persistBundle.outputFiles[0].text); return; }
   if (req.url?.startsWith("/persist")) {
-    const payload = req.url.startsWith("/persist-share?updated") ? updated
+    const payload = req.url.startsWith("/persist-lesson") ? { savings: html, gift: numericChecks }
+      : req.url.startsWith("/persist-share?updated") ? updated
       : req.url === "/persist-numeric-checks" ? numericChecks
       : req.url === "/persist-text" ? textFixture
       : req.url === "/persist-record" ? recordFixture
