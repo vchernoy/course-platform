@@ -470,7 +470,9 @@ export function alertUserState(kind: "read" | "write" | "payment" | "backup", er
   const what = {
     read: "Pages fell back to the copy in Clerk (it may be out of date).",
     write: "A student's save (progress, self-test, Telegram or referral) failed; they saw an error and can try again.",
-    payment: "A payment or refund could not be recorded in the live Zoom state; Stripe retries the webhook.",
+    // Which of these it was isn't known here, so it says both (lib/zoom-join.ts zoomAfterPaid).
+    payment:
+      "A payment or refund could not be recorded in the live Zoom state. For a refund, or a payment for a course with Zoom registration, Stripe retries the webhook. Any other payment and a credit enrollment are not retried: access to the course doesn't depend on this record.",
     backup: "The daily backup of student state to the users repositories did not complete.",
   }[kind];
   void sendAlert({ title: `Student state (Redis): ${kind} failed`, details: { "What happened": what, Error: message.slice(0, 300) } }).catch(() => undefined);
