@@ -11,7 +11,7 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Pr
   const channels = alertChannels();
   const { alert } = await searchParams;
   const mail = owner ? await emailBudgetStatus() : null;
-  const mailWarn = mail !== null && mail.limit !== null && (mail.exhausted || mail.count >= mail.warnAt);
+  const mailWarn = mail !== null && mail.limit !== null && (mail.exhausted || mail.count + mail.received >= mail.warnAt);
   return (
     <main>
       <h1 className="text-2xl font-bold tracking-tight text-zinc-900">Admin</h1>
@@ -53,7 +53,7 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Pr
           </p>
           {mail ? (
             <p className={`mt-2 ${mailWarn ? "font-medium text-amber-700" : "text-zinc-600"}`} data-email-budget>
-              {`Emails today (UTC): ${mail.count}${mail.limit !== null ? ` of ${mail.limit}` : ""}`}
+              {`Emails today (UTC): ${mail.count} sent${mail.received ? ` and ${mail.received} received` : ""}${mail.limit !== null ? `, of ${mail.limit} in total` : ""}`}
               {mail.exhausted ? " · Resend's daily quota is used up; emails are skipped until 00:00 UTC" : mailWarn ? " · team notifications are being skipped" : ""}
               {mail.shared ? "" : " (this server only: no Redis)"}. See docs/student-emails.md.
             </p>

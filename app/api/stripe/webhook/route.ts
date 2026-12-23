@@ -1,22 +1,28 @@
 import type Stripe from "stripe";
-import { sendAlert } from "@/lib/alerts";
+import { alertChannels, sendAlert } from "@/lib/alerts";
 import { handleStripeEvent } from "@/lib/checkout";
 import { customerOfOffering } from "@/lib/content-roots";
+import { disputeAlert } from "@/lib/dispute-alert";
 import { writeEnrollmentRecord, writeRefundRecord } from "@/lib/enrollment-writer";
 import { kitSubscribe, kitTags } from "@/lib/kit";
 import { loadOffering } from "@/lib/offerings";
 import { loadWelcomeIntro, sendWelcomeEmail } from "@/lib/welcome-email";
 import { eventMatchesKeyMode, stripeClient, stripeWebhookSecret } from "@/lib/stripe";
-import { recordZoomPayment, zoomAfterRefund } from "@/lib/zoom-join";
+import { zoomAfterPaid, zoomAfterRefund } from "@/lib/zoom-join";
 
 export const runtime = "nodejs";
+
+const RECORDED_NOTE = {
+  Payment: "The enrollment is recorded and goes live with the next deploy. Stripe retries the step after it (the buyer's Zoom state) for up to 3 days; until then their personal Zoom link may not work.",
+  Refund: "The refund is recorded and ends access with the next deploy. Stripe retries the step after it (ending access and the Zoom link at once) for up to 3 days.",
+};
 
 /**
  * Stripe webhook (#21). Verifies the signature, then records paid checkouts created by this platform
  * as enrollment files in the customer's users repository, and full refunds of them (`charge.refunded`)
- * as refund files next to them. Answers 500 when a paid checkout of ours
- * could not be recorded, so Stripe retries (for up to 3 days) and the failure shows in the dashboard,
- * and alerts the owner (Slack / email, lib/alerts.ts) on each failed attempt.
+ * as refund files next to them. A card dispute of one of them only alerts the owner. Answers 500 when a paid checkout of ours
+ * could not be recorded, or a step after it that must not be lost failed, so Stripe retries (for up
+ * to 3 days) and the failure shows in the dashboard, and alerts the owner (Slack / email, lib/alerts.ts) on each failed attempt.
  */
 export async function POST(request: Request) {
   const stripe = stripeClient();
@@ -39,16 +45,26 @@ export async function POST(request: Request) {
     return Response.json({ received: true, result: "ignored" });
   }
 
+  // What was already written when a later step fails, so the alert says what is really missing.
+  const written: { what: "Payment" | "Refund" | null } = { what: null };
   try {
     const outcome = await handleStripeEvent(event, {
       loadOffering,
       customerOfOffering,
-      writeRecord: (customer, record) => writeEnrollmentRecord(customer, record),
-      writeRefund: (customer, refund) => writeRefundRecord(customer, refund),
+      writeRecord: async (customer, record) => {
+        const result = await writeEnrollmentRecord(customer, record);
+        written.what = "Payment";
+        return result;
+      },
+      writeRefund: async (customer, refund) => {
+        const result = await writeRefundRecord(customer, refund);
+        written.what = "Refund";
+        return result;
+      },
       // A new purchase stands against an earlier refund's Zoom block at once (#68). Retried by Stripe
-      // on failure; a no-op for buyers without a refund on record.
+      // on failure only for a course with Zoom registration.
       afterPaid: async (_customer, record) => {
-        if (record.userId) await recordZoomPayment(record.userId, record.offering, "paid", record.stripeSession);
+        if (record.userId) await zoomAfterPaid(record.userId, record.offering, loadOffering(record.offering), record.stripeSession);
       },
       // Buyers who ticked "email me about future classes" join the customer's Kit list, tagged with the
       // course (no-op without a Kit key); a purchase alone is not consent to a mailing list. Everyone
@@ -74,6 +90,11 @@ export async function POST(request: Request) {
         // Durable at once (the deployed records lag); the link is cancelled only if access ended (#68).
         await zoomAfterRefund(customer, refund.offering, loadOffering(refund.offering), buyer);
       },
+      // Essential: a dispute has a deadline. Not delivered on any channel that is set up: Stripe retries.
+      alertDispute: async (dispute, closed, payment) => {
+        const sent = await sendAlert(disputeAlert(dispute, closed, payment), { priority: "essential" });
+        if (!sent.length && alertChannels().length) throw new Error("the dispute alert was not delivered");
+      },
       findCheckoutSession: async (paymentIntent) => (await stripe.checkout.sessions.list({ payment_intent: paymentIntent, limit: 1 })).data[0] ?? null,
       listRefunds: (paymentIntent) => stripe.refunds.list({ payment_intent: paymentIntent, limit: 100 }).autoPagingToArray({ limit: 10_000 }),
     });
@@ -84,14 +105,29 @@ export async function POST(request: Request) {
     const reason = e instanceof Error ? e.message : String(e);
     console.error(`[stripe] ${event.id} ${event.type} failed: ${reason}`);
     const obj = event.data.object as { id?: string; metadata?: Record<string, string> | null };
+    if (event.type.startsWith("charge.dispute.")) {
+      await sendAlert(
+        {
+          title: "Payment dispute: details not sent",
+          details: {
+            "Stripe event": `${event.id} (${event.type})`,
+            Dispute: obj.id,
+            Error: reason,
+            "What happens": "Stripe retries for up to 3 days. Look at the dispute in the Stripe dashboard; the payment may not be from this platform.",
+          },
+        },
+        { priority: "essential" }
+      );
+      return new Response("Could not send the dispute alert", { status: 500 });
+    }
     await sendAlert({
-      title: event.type === "charge.refunded" ? "Refund not recorded" : "Payment not recorded",
+      title: written.what ? `${written.what} recorded, follow-up step failed` : event.type === "charge.refunded" ? "Refund not recorded" : "Payment not recorded",
       details: {
         "Stripe event": `${event.id} (${event.type})`,
         Object: obj.id,
         Offering: obj.metadata?.offering,
         Error: reason,
-        "What happens": "Stripe retries for up to 3 days. Find the payment in the Stripe dashboard by this id; the buyer may not have access yet.",
+        "What happens": written.what ? RECORDED_NOTE[written.what] : "Stripe retries for up to 3 days. Find the payment in the Stripe dashboard by this id; the buyer may not have access yet.",
       },
     });
     return new Response("Could not record the enrollment", { status: 500 });

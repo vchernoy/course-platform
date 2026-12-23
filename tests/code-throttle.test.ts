@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { codesWorked, DISTINCT_CODES_PER_HOUR, mayTryCodes, type CodeThrottleStore } from "../lib/code-throttle";
+import { codesWorked, DISTINCT_CODES_PER_HOUR, mayTryCodes, noteWrongCodes, WRONG_CODES_ALERT, type CodeThrottleStore } from "../lib/code-throttle";
 
 // Simulates the Lua script (SADD, EXPIRE when there is no TTL, SCARD) and SREM.
 function fakeStore() {
@@ -74,5 +74,65 @@ describe("discount code tries per user (lib/code-throttle.ts)", () => {
     assert.equal(await mayTryCodes("user_a", [], failing), true);
     await codesWorked("user_a", ["X"], failing);
     await codesWorked("user_a", ["X"], null);
+  });
+});
+
+describe("many codes that don't work for one course in an hour", () => {
+  // Simulates the Lua script: 0 once the number was reached, else SADD, EXPIRE and SCARD.
+  function counter() {
+    const sets = new Map<string, Set<string>>();
+    const ttl = new Map<string, number>();
+    const store = {
+      eval: async (_script: string, [key]: string[], [limit, seconds, ...tries]: string[]) => {
+        const set = sets.get(key!) ?? new Set<string>();
+        sets.set(key!, set);
+        if (set.size >= Number(limit)) return 0;
+        for (const t of tries) set.add(t);
+        ttl.set(key!, Number(seconds));
+        return set.size;
+      },
+    } as unknown as CodeThrottleStore;
+    const alerts: { title: string; details?: Record<string, string | undefined> }[] = [];
+    const alert = (async (a: (typeof alerts)[number]) => {
+      alerts.push(a);
+      return [];
+    }) as never;
+    return { sets, ttl, alerts, store, alert };
+  }
+  const at = (iso: string) => Date.parse(iso);
+
+  it("alerts the owner once per course and hour, from 100 different tries over all users", async () => {
+    const c = counter();
+    const note = (slug: string, user: string, list: string[], iso: string) => noteWrongCodes(slug, user, list, { store: c.store, alert: c.alert, now: at(iso) });
+    for (let u = 0; u < 9; u++) for (let i = 0; i < 11; i++) await note("course-a", `user_${u}`, [`C${i}`], "2027-03-02T10:05:00Z");
+    // The same code by the same user again (a reload), in any case, is not another try.
+    await note("course-a", "user_0", ["c0"], "2027-03-02T10:06:00Z");
+    assert.equal(c.alerts.length, 0);
+    await note("course-a", "user_9", ["X1", "X2"], "2027-03-02T10:59:00Z");
+    assert.equal(c.alerts.length, 1);
+    assert.equal(c.alerts[0]!.details?.Offering, "course-a");
+    // Neither the codes nor who tried them.
+    assert.doesNotMatch(JSON.stringify(c.alerts[0]), /user_|X1|C0/);
+    for (let i = 0; i < 50; i++) await note("course-a", "user_10", [`D${i}`], "2027-03-02T10:59:30Z");
+    assert.equal(c.alerts.length, 1);
+    assert.ok([...c.sets.values()].every((s) => s.size <= WRONG_CODES_ALERT + 5));
+    // Another course, or the next hour, starts from zero.
+    await note("course-b", "user_9", ["X1"], "2027-03-02T10:59:00Z");
+    await note("course-a", "user_9", ["X1"], "2027-03-02T11:00:00Z");
+    assert.equal(c.alerts.length, 1);
+    assert.deepEqual([...new Set(c.ttl.values())], [7200]);
+  });
+
+  it("never gets in the buyer's way: no codes, no Redis, a failing Redis or a failing alert", async () => {
+    const c = counter();
+    await noteWrongCodes("course-a", "user_a", [], { store: c.store, alert: c.alert });
+    assert.equal(c.sets.size, 0);
+    await noteWrongCodes("course-a", "user_a", ["X"], { store: null, alert: c.alert });
+    const boom = async () => {
+      throw new Error("down");
+    };
+    await noteWrongCodes("course-a", "user_a", ["X"], { store: { eval: boom } as unknown as CodeThrottleStore, alert: c.alert });
+    await noteWrongCodes("course-a", "user_a", codes(WRONG_CODES_ALERT), { store: c.store, alert: boom as never });
+    assert.equal(c.alerts.length, 0);
   });
 });

@@ -109,13 +109,14 @@ On `/p/<course>`, signed in and not yet enrolled:
 - Under it: ~~$480~~ **$160**, and one line per discount ("Past student: −$240", "Early bird: −$80").
 - A **Discount code** field with **Apply**. A code that doesn't work for them shows one message for every reason (unknown, expired, used up, not their code, not this course). That way codes can't be guessed by trying.
 - **A link with the code:** `/p/<course>?code=WINTER10` (several: `?code=A&code=B`) opens with the code applied. A visitor who isn't signed in sees that the code will be applied, and keeps it through sign-in and sign-up. The code is checked exactly as if typed.
+- **Codes that don't work:** each account can try 20 different ones an hour. When a course gets 100 or more in one clock hour, over all accounts, the owner gets one alert ([alerts.md](alerts.md)); it blocks nobody. Both need Upstash Redis.
 - **Counting code links:** **Admin → the course → Enrollments → Promo code links** shows, per code: link opens, different browsers, people who saw the code while signed in, paid purchases with it (typed or from a link, not refunded) and the top sources. Opens need Upstash Redis, like referral clicks. Only codes configured for the course are counted. A return from sign-in and the Apply button don't count as opens; link previews and bots don't count at all.
 
 ## Making discounts in the admin
 
 Owners can also make a discount without editing files: **Admin → the course → Enrollments → Promo codes and discounts**. The section lists every discount that can apply to the course, from `discounts.yaml` and from the admin, with its uses, limits, dates and status (active, not started yet, ended, used up, stopped).
 
-- **Promo code** (optional): what buyers type or get in a link, `/p/<course>?code=CODE`. Empty: no code; the discount applies by itself, so it must be limited to listed emails.
+- **Promo code** (optional): what buyers type or get in a link, `/p/<course>?code=CODE`. Empty: no code; the discount applies by itself, so it must be limited to listed emails. A new code that anyone can use needs at least **8 characters** (**Generate** fills in a random one); limited to listed emails, 4 are enough. Codes made before this rule, and codes in `discounts.yaml`, keep working at any length from 4.
 - **Discount:** a percent or an amount in the course's currency.
 - **Who:** anyone with the code, or only listed emails (up to 50).
 - **For:** this course, or all courses of the site, future ones too (only an owner of every course, like credits).

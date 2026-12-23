@@ -16,6 +16,7 @@ import { enrollmentReport, type EnrollmentStatus } from "@/lib/enrollments-repor
 import { formatMoney, loadOffering } from "@/lib/offerings";
 import { AdminHostedHouseholds, AdminHousehold } from "@/components/admin/AdminHousehold";
 import { Person } from "@/components/admin/Person";
+import { PromoCodeInput } from "@/components/admin/PromoCodeInput";
 import { personNames } from "@/lib/person-names";
 import { loadPastStudents } from "@/lib/past-students";
 import { hostedHouseholdsOf } from "@/lib/household-hosted";
@@ -387,14 +388,16 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
           <form action={createDiscountCodeAction} className="mt-4 grid max-w-xl gap-2 rounded-xl border border-zinc-200 bg-white p-4 text-sm" data-discount-form>
             <input type="hidden" name="offering" value={offeringSlug} />
             <p className="font-medium text-zinc-900">New promo code or discount</p>
-            <label className="grid gap-1">
-              <span className="text-zinc-700">Promo code</span>
-              <input name="code" placeholder="WINTER10" autoCapitalize="characters" autoComplete="off" data-1p-ignore data-lpignore="true" data-bwignore className="rounded border border-zinc-300 px-2 py-1 font-mono uppercase" />
+            <div className="grid gap-1">
+              <label htmlFor="promo-code" className="text-zinc-700">
+                Promo code
+              </label>
+              <PromoCodeInput id="promo-code" />
               <span className="text-xs text-zinc-500">
-                4–64 letters, digits, - or _. A promo code works only when the buyer types it or opens a link with it. Empty: a discount
+                8–64 letters, digits, - or _ (from 4 when only the emails below can use it). A promo code works only when the buyer types it or opens a link with it. Empty: a discount
                 without a code, applied by itself to the emails below.
               </span>
-            </label>
+            </div>
             <fieldset className="grid gap-1">
               <legend className="text-zinc-700">Discount</legend>
               <span className="flex flex-wrap items-center gap-3">
