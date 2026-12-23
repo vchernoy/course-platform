@@ -247,7 +247,7 @@ test("without the server the preview says so, and the editor keeps its text", as
   await expect(total).toHaveText("51");
   await page.route("**/api/admin-active-preview", (route) => route.abort());
   await page.keyboard.type(" * 2");
-  await expect(region(page)).toContainText("The server can’t be reached.");
+  await expect(region(page)).toContainText("The server can’t be reached, or you were signed out (check in another tab). Your text is still in the editor;");
   await expect(region(page).locator("[data-stale]")).toHaveCount(1);
   await expect(total).toHaveText("51");
   await expect(region(page).locator("[role=alert]")).toHaveCount(0);
