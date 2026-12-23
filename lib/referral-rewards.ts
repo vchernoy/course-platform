@@ -8,7 +8,8 @@
  * later class (lib/credits.ts) or by hand. Each
  * payment is a write-once payout record, `config/referral-payouts/<referred checkout>.yaml`, so a
  * reward is paid once. A refunded purchase earns nothing ("void"); one refunded after its reward was
- * paid is flagged for the owner.
+ * paid is flagged for the owner. A purchase within the referrer's own household earns nothing either
+ * (lib/referral-household.ts); one found to be so after its reward was paid is only flagged.
  */
 import type { EnrollmentRecord, RefundRecord } from "@/lib/enrollment-records";
 import type { RateStep, RewardRules } from "@/lib/referral-settings";
@@ -50,6 +51,11 @@ export type ReferralPayout = {
   cashback?: { stripeSession: string; refund: string };
   /** With credit: the id of the credit given (lib/credits.ts). */
   credit?: string;
+  /**
+   * With manual: the owner had already sent the money when the household check (lib/referral-household.ts)
+   * refused, and confirmed it: "same" (one household) or "unchecked" (it couldn't be checked). Only a flag.
+   */
+  household?: "same" | "unchecked";
   source: "platform";
 };
 
@@ -103,6 +109,11 @@ export function validateReferralPayout(raw: unknown): ReferralPayout {
   } else if (r.credit !== undefined) {
     throw new Error("credit is only for method: credit");
   }
+  if (r.household !== undefined) {
+    if (out.method !== "manual") throw new Error("household is only for method: manual");
+    if (r.household !== "same" && r.household !== "unchecked") throw new Error('household must be "same" or "unchecked"');
+    out.household = r.household;
+  }
   return out;
 }
 
@@ -119,6 +130,7 @@ export function serializeReferralPayout(p: ReferralPayout): string {
     `paidAt: "${p.paidAt}"`,
     ...(p.cashback ? ["cashback:", `  stripeSession: ${p.cashback.stripeSession}`, `  refund: ${p.cashback.refund}`] : []),
     ...(p.credit ? [`credit: ${p.credit}`] : []),
+    ...(p.household ? [`household: ${p.household}`] : []),
     "source: platform",
   ];
   return `${yaml.join("\n")}\n`;
@@ -159,6 +171,11 @@ export type RewardRow = {
   payout?: ReferralPayout;
   /** Paid, and the referred purchase was refunded afterwards: taken off the referrer's next rewards. */
   refundedAfterPayout: boolean;
+  /**
+   * The referrer and the buyer are in one household (lib/referral-household.ts): no reward ("void").
+   * On a "paid" row only a flag: a reward already paid stays paid, nothing is taken back.
+   */
+  sameHousehold?: true;
 };
 
 type Rec = EnrollmentRecord & { refund?: RefundRecord };
@@ -193,7 +210,9 @@ export function referralRewards(
   rulesFor: (offering: string) => RewardRules,
   nowMs: number = Date.now(),
   /** The course's start (courseStartMs); omitted: counted from the payment (tests, old callers). */
-  startMsFor: (offering: string) => number | null = () => 0
+  startMsFor: (offering: string) => number | null = () => 0,
+  /** Whether a purchase was made within the referrer's household (lib/referral-household.ts householdPurchaseCheck). */
+  withinHousehold: (record: Rec) => boolean = () => false
 ): RewardRow[] {
   const out: RewardRow[] = [];
   for (const r of records) {
@@ -203,7 +222,9 @@ export function referralRewards(
     const earnedMinor = payout ? payout.amount + (payout.offset ?? 0) : rewardAmount(r, rules);
     if (!payout && earnedMinor <= 0) continue;
     const dueAtMs = rewardDueAt(Date.parse(r.paidAt), startMsFor(r.offering), rules.holdDays);
-    const status: RewardStatus = payout ? "paid" : r.refund ? "void" : dueAtMs === null || nowMs < dueAtMs ? "holding" : "due";
+    // An unpaid reward of a refunded purchase is gone already: that reason is the one shown.
+    const household = (payout || !r.refund) && withinHousehold(r);
+    const status: RewardStatus = payout ? "paid" : r.refund || household ? "void" : dueAtMs === null || nowMs < dueAtMs ? "holding" : "due";
     out.push({
       referredSession: r.stripeSession,
       offering: r.offering,
@@ -217,6 +238,7 @@ export function referralRewards(
       dueAtMs,
       ...(payout ? { payout } : {}),
       refundedAfterPayout: Boolean(payout && r.refund),
+      ...(household ? { sameHousehold: true as const } : {}),
     });
   }
   out.sort((a, b) => Date.parse(a.referredPaidAt) - Date.parse(b.referredPaidAt) || a.referredSession.localeCompare(b.referredSession));
@@ -238,6 +260,28 @@ export function referralRewards(
     r.amountMinor = r.earnedMinor - take;
   }
   return out;
+}
+
+/**
+ * An unpaid reward as marking it paid by hand records it, or null when it can't be marked (paid, in
+ * its hold, refunded). One that ended because of the household rule had perhaps been paid by hand
+ * before that was known: it gets the amount it had while it was due, with what the referrer owes back
+ * taken off in the same order as above. `rows` are all the customer's rewards.
+ */
+export function rewardByHand(rows: readonly RewardRow[], row: RewardRow, nowMs: number = Date.now()): RewardRow | null {
+  if (row.status === "due") return row;
+  const dueAt = row.dueAtMs;
+  if (row.status !== "void" || !row.sameHousehold || dueAt === null || nowMs < dueAt) return null;
+  let owed = 0;
+  for (const r of rows) {
+    if (r.referrer !== row.referrer || r.currency !== row.currency) continue;
+    if (r.refundedAfterPayout) owed += r.earnedMinor;
+    if (r.payout?.offset) owed -= r.payout.offset;
+    const before = (r.dueAtMs ?? 0) - dueAt || r.referredSession.localeCompare(row.referredSession);
+    if (r.status === "due" && before < 0) owed -= r.offsetMinor;
+  }
+  const offsetMinor = Math.min(Math.max(0, owed), row.earnedMinor);
+  return { ...row, offsetMinor, amountMinor: row.earnedMinor - offsetMinor };
 }
 
 /** Totals per status and currency, e.g. for the referrer's dashboard. */
@@ -266,16 +310,19 @@ export function referrerRewardTotals(rows: readonly RewardRow[]): Record<"paid" 
 
 /**
  * "$20 paid · $20 paid as credit for your next class · $40 due · $20 coming" (refunded purchases
- * earn nothing and aren't listed), with `money` formatting one amount per currency.
+ * earn nothing and aren't listed), with `money` formatting one amount per currency. A reward that
+ * ended because the purchase was within one household gets a short reason, naming nobody.
  */
 export function referrerRewardsText(rows: readonly RewardRow[], money: (byCurrency: Record<string, number>) => string): string {
   const t = referrerRewardTotals(rows);
   const has = (m: Record<string, number>) => Object.keys(m).length > 0;
+  const household = rows.filter((r) => r.status === "void" && r.sameHousehold).length;
   const parts = [
     has(t.paid) ? `${money(t.paid)} paid` : "",
     has(t.credit) ? `${money(t.credit)} paid as credit for your next class` : "",
     has(t.due) ? `${money(t.due)} due` : "",
     has(t.holding) ? `${money(t.holding)} coming` : "",
+    household ? `no reward for ${household === 1 ? "a purchase" : `${household} purchases`} within one household` : "",
   ].filter(Boolean);
   return parts.join(" · ") || "—";
 }

@@ -1,6 +1,8 @@
 import { decideHouseholdAction } from "@/lib/household-actions";
 import { RELATION_LABEL, RELATIONS } from "@/lib/household";
 import type { PaidRow } from "@/lib/enrollments-report";
+import type { EndedReward } from "@/lib/referral-household";
+import { formatMoney } from "@/lib/offerings";
 import type { PersonNames } from "@/lib/person-names";
 import { Person } from "@/components/admin/Person";
 
@@ -19,8 +21,14 @@ function Act({ offering, session, email, kind, label, tone = "plain" }: { offeri
   );
 }
 
-/** Household members of one payment (#96) on the enrollments page: approve, decline, remove, add. */
-export function AdminHousehold({ offering, row, seats, names = new Map() }: { offering: string; row: PaidRow; seats: number; names?: PersonNames }) {
+/** An unpaid referral reward that approving a request ends; null for one of a course whose payments this admin may not see. */
+export type EndedRewardNote = EndedReward | null;
+
+/**
+ * Household members of one payment (#96) on the enrollments page: approve, decline, remove, add.
+ * `endsRewards`: per pending request (email), the referral rewards approving it ends (#24).
+ */
+export function AdminHousehold({ offering, row, seats, names = new Map(), endsRewards }: { offering: string; row: PaidRow; seats: number; names?: PersonNames; endsRewards?: ReadonlyMap<string, readonly EndedRewardNote[]> }) {
   const { members, pending, declined } = row.household;
   const active = row.status !== "refunded";
   const free = seats - members.length;
@@ -40,6 +48,18 @@ export function AdminHousehold({ offering, row, seats, names = new Map() }: { of
             <>
               <Act offering={offering} session={row.stripeSession} email={p.email} kind="approve" label="Approve" tone="ok" />
               <Act offering={offering} session={row.stripeSession} email={p.email} kind="decline" label="Decline" />
+              {(endsRewards?.get(p.email) ?? []).map((e, i) => (
+                <p key={i} className="mt-0.5 text-amber-800" data-ends-reward>
+                  {e ? (
+                    <>
+                      <Person email={e.referrer} names={names} /> referred <Person email={e.buyer} names={names} />; approving ends a{" "}
+                      {formatMoney(e.earnedMinor / 100, e.currency)} reward.
+                    </>
+                  ) : (
+                    "One person in this household referred another for another course; approving ends that reward."
+                  )}
+                </p>
+              ))}
             </>
           ) : null}
         </div>

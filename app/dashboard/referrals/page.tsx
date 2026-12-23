@@ -7,9 +7,8 @@ import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
 import { formatMoney, isPublicOfferingLanding, listOfferingSlugs, loadOffering, offeringReleased } from "@/lib/offerings";
 import { requestOrigin } from "@/lib/request-origin";
 import { referralCode, referralReport, referralSecret, type ReferralRow } from "@/lib/referrals";
-import { loadReferralPayouts } from "@/lib/enrollment-records";
-import { offeringStartMs } from "@/lib/referral-payouts";
-import { rateNow, referralRewards, referrerRewardsText } from "@/lib/referral-rewards";
+import { loadReferralRewards } from "@/lib/referral-payouts";
+import { rateNow, referrerRewardsText, type RewardRow } from "@/lib/referral-rewards";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { loadReferralSettings, mayShare } from "@/lib/referral-profile";
 import { rewardsFor, rulesFor, type ReferralSettings } from "@/lib/referral-settings";
@@ -80,13 +79,13 @@ export default async function ReferralsPage() {
   });
 
   const mine = new Map<string, ReferralRow>();
-  const myRewards = new Map<string, ReturnType<typeof referralRewards>>();
+  const myRewards = new Map<string, RewardRow[]>();
   for (const customer of listCustomerIds()) {
     const records = loadAllEnrollmentRecords(customer);
     for (const row of referralReport(records)) if (row.referrer === userId) mine.set(row.offering, row);
     const settings: ReferralSettings | null = records.some((x) => x.referredBy === userId) ? settingsFor(customer) : null;
     if (!settings) continue;
-    const rows = referralRewards(records, loadReferralPayouts(customer), (o) => rewardsFor(settings, o), undefined, offeringStartMs);
+    const rows: RewardRow[] = loadReferralRewards(customer, undefined, settings);
     for (const r of rows) {
       if (r.referrer === userId) myRewards.set(r.offering, [...(myRewards.get(r.offering) ?? []), r]);
     }
