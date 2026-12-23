@@ -111,3 +111,46 @@ test("the editor is unchanged until the author is in a block, and fits a phone",
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(360);
 });
+
+test("a calculator that is slow to draw waits for a longer pause", async ({ page }) => {
+  await page.goto("/editor");
+  await editor(page).fill(PAGE);
+  // Each new calculator holds up the page for 0.7 seconds, as a very heavy one does.
+  await page.evaluate(() => {
+    new MutationObserver((changes) => {
+      if (!changes.some((c) => [...c.addedNodes].some((n) => n instanceof Element && (n.matches(".active-doc") || n.querySelector(".active-doc"))))) return;
+      const until = performance.now() + 700;
+      while (performance.now() < until);
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await cursorAfter(page, "total = years * 100");
+  const total = region(page).locator('[data-active-value="total"]');
+  await expect(total).toHaveText("300");
+  await page.waitForTimeout(700); // drawn and measured
+  await page.keyboard.type("0");
+  await page.waitForTimeout(900); // three times a usual wait
+  expect(await total.innerText()).toBe("300");
+  await expect(total).toHaveText("3,000", { timeout: 10_000 });
+});
+
+test("an unexpected error in the preview leaves the editor and its text, and the preview can come back", async ({ page }) => {
+  await page.goto("/editor");
+  await editor(page).fill(PAGE);
+  await page.evaluate(() => {
+    const real = Element.prototype.querySelectorAll;
+    Element.prototype.querySelectorAll = function (this: Element, selector: string) {
+      if (selector === ".active-doc") throw new Error("unexpected");
+      return real.call(this, selector);
+    } as typeof real;
+    Object.assign(window, { mend: () => void (Element.prototype.querySelectorAll = real) });
+  });
+  await cursorAfter(page, "total = years * 100");
+  await expect(page.getByText("stopped because of an unexpected error")).toBeVisible();
+  await expect(region(page)).toHaveCount(0);
+  await page.keyboard.type("0");
+  await expect(editor(page)).toHaveValue(PAGE.replace("* 100", "* 1000"));
+  await expect(editor(page)).toBeFocused();
+  await page.evaluate(() => (window as unknown as { mend: () => void }).mend());
+  await page.getByRole("button", { name: "Show the preview again" }).click();
+  await expect(region(page).locator('[data-active-value="total"]')).toHaveText("3,000");
+});

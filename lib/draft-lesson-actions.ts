@@ -11,10 +11,11 @@ import {
 } from "@/lib/drafts/deployment-policy";
 import { invalidateAssetIndex } from "@/lib/asset-index";
 import { createDraftRepository, tryPublishLocalDraft } from "@/lib/drafts";
+import { unseenText } from "@/lib/drafts/draft-status";
 import { usableGitPublishTarget } from "@/lib/drafts/git-publish";
 import { changedSinceShown, publishRefusal } from "@/lib/drafts/publish-local";
 import { DRAFT_CHANGED_MSG } from "@/lib/drafts/publish-messages";
-import type { DraftMutationResult, PublishSummaryResult } from "@/lib/draft-action-result";
+import type { DraftMutationResult, PublishSummaryResult, SeenTexts } from "@/lib/draft-action-result";
 import type { DraftRepository, DraftTarget } from "@/lib/drafts/types";
 import {
   findLessonMeta,
@@ -41,7 +42,9 @@ function initDraftRepo(): DraftRepoInit {
 export async function saveLessonDraftAction(
   offeringSlug: string,
   lessonSlug: string,
-  source: string
+  source: string,
+  /** What the text builds on: without a match nothing is saved, so that the author is asked first. */
+  seen?: SeenTexts
 ): Promise<DraftMutationResult> {
   const blocked = vercelFilesystemDraftMutationBlockedReason();
   if (blocked) return { ok: false, error: blocked };
@@ -84,6 +87,10 @@ export async function saveLessonDraftAction(
   if (init.kind === "err") return { ok: false, error: init.error };
 
   try {
+    if (seen) {
+      const unseen = unseenText(await init.repo.getDraft(target, email, { fresh: true }), publishedSource, source, seen);
+      if (unseen) return { ok: false, error: unseen, changed: true };
+    }
     await init.repo.saveDraft(target, email, source, publishedSource);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);

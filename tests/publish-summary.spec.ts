@@ -40,9 +40,9 @@ vi.mock("@/lib/drafts/publish-check", async (orig) => {
 });
 
 import { PublishSummaryView } from "@/components/admin/PublishDialog";
-import { publishLessonDraftLocally, saveLessonDraftAction, summarizeLessonDraftAction } from "@/lib/draft-lesson-actions";
+import { discardLessonDraftAction, publishLessonDraftLocally, saveLessonDraftAction, summarizeLessonDraftAction } from "@/lib/draft-lesson-actions";
 import { publishSitePageDraftLocally, saveSitePageDraftAction, summarizeSitePageDraftAction } from "@/lib/draft-site-actions";
-import { resetDraftRepositorySingleton } from "@/lib/drafts";
+import { createDraftRepository, hashPublishedMdxSource, resetDraftRepositorySingleton } from "@/lib/drafts";
 import { calculatorChanges, lineChanges, type PublishSummary } from "@/lib/drafts/publish-summary";
 import { lessonRemarkPlugins } from "@/lib/mdx-lesson-compile";
 import { siteRemarkPlugins } from "@/lib/mdx-site-compile";
@@ -261,5 +261,45 @@ describe("calculatorChanges", () => {
 
   it("can't be told from a text with a syntax error", () => {
     expect(calculatorChanges("Fine\n", "Oops {\n", lesson)).toBeNull();
+  });
+});
+
+describe("saving asks before it drops a text its author hasn't seen", () => {
+  const seen = (source: string, published: string | null) => ({ sourceHash: hashPublishedMdxSource(source), publishedHash: published === null ? null : hashPublishedMdxSource(published) });
+  const PUBLISHED = "# First steps\n\nHello\n";
+  const save = (source: string, s?: ReturnType<typeof seen>) => saveLessonDraftAction("course", "intro", source, s);
+  const draft = async () => (await createDraftRepository().getDraft({ kind: "offeringLesson", parentSlug: "course", pageOrLessonSlug: "intro" }, state.email))!;
+  const elsewhere = { ok: false, changed: true, error: expect.stringContaining("newer saved draft") };
+
+  it("a first draft and the ones after it are saved, and keep the first base hash", async () => {
+    expect(await save("One\n", seen(PUBLISHED, PUBLISHED))).toEqual({ ok: true });
+    expect(await save("Two\n", seen("One\n", PUBLISHED))).toEqual({ ok: true });
+    put(LESSON, "Changed on disk\n");
+    expect(await save("Three\n", seen("Two\n", PUBLISHED))).toEqual({ ok: true });
+    expect(await draft()).toMatchObject({ source: "Three\n", baseHash: hashPublishedMdxSource(PUBLISHED) });
+  });
+
+  it("not over a draft saved in another tab, unless it is the same text or the author agreed", async () => {
+    await save("Other tab\n");
+    expect(await save("Mine\n", seen(PUBLISHED, PUBLISHED))).toMatchObject(elsewhere);
+    expect((await draft()).source).toBe("Other tab\n");
+    expect(await save("Other tab\n", seen(PUBLISHED, PUBLISHED))).toEqual({ ok: true });
+    expect(await save("Mine\n")).toEqual({ ok: true });
+    expect((await draft()).source).toBe("Mine\n");
+    await saveSitePageDraftAction("blog", "about", "Other tab\n");
+    expect(await saveSitePageDraftAction("blog", "about", "Mine\n", seen("About.\n", "About.\n"))).toMatchObject(elsewhere);
+  });
+
+  it("not as a new draft of a published version the text doesn't build on", async () => {
+    put(LESSON, "Someone else's\n");
+    const refused = { ok: false, changed: true, error: expect.stringContaining("published text of this page changed") };
+    expect(await save("Mine\n", seen(PUBLISHED, PUBLISHED))).toMatchObject(refused);
+    expect(await save("Mine\n", seen("My old draft\n", null))).toMatchObject(refused);
+    // Text typed after the author's own publish: it builds on the draft that is now published ...
+    expect(await save("Mine\n", seen("Someone else's\n", PUBLISHED))).toEqual({ ok: true });
+    await discardLessonDraftAction("course", "intro");
+    // ... or, published as a commit, on the published file this build still has.
+    expect(await save("Mine\n", seen("My draft\n", "Someone else's\n"))).toEqual({ ok: true });
+    expect((await draft()).baseHash).toBe(hashPublishedMdxSource("Someone else's\n"));
   });
 });

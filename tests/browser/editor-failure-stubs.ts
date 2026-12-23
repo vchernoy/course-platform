@@ -1,7 +1,6 @@
 // Server actions that throw, as a crashed or timed-out request does in the browser.
 const fail = async (): Promise<never> => { throw new Error("An unexpected response was received from the server."); };
 export const previewSiteMdxAction = fail, previewLessonMdxAction = fail;
-export const discardSitePageDraftAction = fail;
 export const saveLessonDraftAction = fail, discardLessonDraftAction = fail, publishLessonDraftLocally = fail, summarizeLessonDraftAction = fail;
 const has = (name: string) => new URLSearchParams(location.search).has(name);
 
@@ -18,9 +17,23 @@ export const useRouter = () => ({
     if (has("reload")) showPage(new Promise((resolve) => Object.assign(window, { finishReload: () => resolve(current) })));
   },
 });
-export const saveSitePageDraftAction = async (_site: string, _page: string, source: string) => {
+// Every new version of the draft has a date of its own.
+let saves = 1;
+const saveDraft = (source: string) => void (current = { source, draftAt: `2027-01-0${++saves}` });
+const sha256 = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))), (b) => b.toString(16).padStart(2, "0")).join("");
+// With &hold, a save ends only once the test calls finishSave(). otherTab() saves in another tab.
+Object.assign(window, { otherTab: saveDraft, savedDraft: () => current.source });
+export const saveSitePageDraftAction = async (_site: string, _page: string, source: string, seen?: { sourceHash: string; publishedHash: string | null }) => {
   if (!has("reload")) return fail();
-  current = { source, draftAt: "2027-01-02" };
+  if (has("hold")) await new Promise<void>((resolve) => Object.assign(window, { finishSave: resolve }));
+  // As lib/drafts/draft-status.ts does; "h" is the published file's hash (editor-entry.tsx).
+  if (seen && (current.draftAt ? (await sha256(current.source)) !== seen.sourceHash : seen.publishedHash !== "h")) return { ok: false, changed: true, error: "Saved in another tab." };
+  saveDraft(source);
+  return { ok: true };
+};
+export const discardSitePageDraftAction = async () => {
+  if (!has("reload")) return fail();
+  current = { source: "# Published", draftAt: null };
   return { ok: true };
 };
 // /editor?draft&summary: the draft changes once while the owner reads its summary. With &slow, publishing takes a second and fails.

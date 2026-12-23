@@ -132,7 +132,8 @@ export class BlobDraftRepository implements DraftRepository {
 
     await this.assertCurrentNotOthers(target, adminEmail);
     let baseHash = hashPublishedMdxSource(publishedSourceBody);
-    const existing = await this.getDraft(target, adminEmail);
+    // Past the cache: a draft that was just discarded or published must not pass on its base hash.
+    const existing = await this.getDraft(target, adminEmail, { fresh: true });
     if (existing?.baseHash?.trim()) {
       baseHash = existing.baseHash.trim();
     }
