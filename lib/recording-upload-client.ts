@@ -6,6 +6,14 @@ import type { BunnyVideoState } from "@/lib/bunny-upload";
  */
 export const BUNNY_TUS_ENDPOINT = "https://video.bunnycdn.com/tusupload";
 
+/** Answers of Bunny to an upload that pass by themselves: too slow, a conflict, locked by the last try, too many requests. */
+const PASSING_STATUSES: ReadonlySet<number> = new Set([408, 409, 423, 429]);
+
+/** Whether Bunny won't take this upload any more. Otherwise it can go on later from where it stopped. */
+export function uploadRefusedForGood(status: number): boolean {
+  return status >= 400 && status < 500 && !PASSING_STATUSES.has(status);
+}
+
 export type RecordingRequest =
   | { op: "start"; offering: string; slot: string }
   | { op: "finish"; ticket: string }

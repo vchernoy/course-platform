@@ -16,14 +16,16 @@ type World = {
   recordings: object[];
   /** Requests to Bunny. */
   tus: { method: string; headers: Record<string, string> }[];
-  /** Holds the upload's bytes back, or drops the connection. */
-  patch: "ok" | "hold" | "drop";
+  /** Holds the upload's bytes back, drops the connection, or answers with an HTTP error. */
+  patch: "ok" | "hold" | "drop" | number;
+  /** HTTP errors for the next questions where to go on, one each. */
+  headErrors: number[];
   /** Bytes Bunny has when asked where to go on. */
   offset: number;
 };
 
 async function open(page: Page): Promise<World> {
-  const w: World = { ops: [], finishTickets: [], finish: () => ({ ok: true, videoId: VIDEO }), recordings: [], tus: [], patch: "ok", offset: 0 };
+  const w: World = { ops: [], finishTickets: [], finish: () => ({ ok: true, videoId: VIDEO }), recordings: [], tus: [], patch: "ok", headErrors: [], offset: 0 };
   // navigator.onLine is the test's to switch; the TUS client doesn't retry on its own while it's false.
   await page.addInitScript(() => {
     const flags = window as unknown as { __offline?: boolean };
@@ -44,9 +46,12 @@ async function open(page: Page): Promise<World> {
     const method = request.method();
     w.tus.push({ method, headers: request.headers() });
     if (method === "POST") return route.fulfill({ status: 201, headers: { Location: "/fake-tus/1" }, body: "" });
+    const headError = method === "HEAD" ? w.headErrors.shift() : undefined;
+    if (headError) return route.fulfill({ status: headError, body: "" });
     if (method === "HEAD") return route.fulfill({ status: 200, headers: { "Upload-Offset": String(w.offset), "Upload-Length": String(FILE.buffer.length) }, body: "" });
     if (w.patch === "hold") return; // never answered; pausing aborts it
     if (w.patch === "drop") return route.abort("connectionreset");
+    if (typeof w.patch === "number") return route.fulfill({ status: w.patch, body: "" });
     return route.fulfill({ status: 200, headers: { "Upload-Offset": String(FILE.buffer.length) }, body: "" });
   });
   await page.goto("/recordings");
@@ -138,6 +143,50 @@ test("a dropped connection pauses the upload, and it goes on when the browser is
   });
   await expect(slot(page)).toContainText("Published.");
   expect(w.ops).toEqual(["start", "finish"]);
+});
+
+test("too many requests: paused, and Resume goes on from the same place", async ({ page }) => {
+  const w = await open(page);
+  w.patch = 429;
+  await startUpload(page);
+  await expect(slot(page).getByRole("alert")).toContainText("Bunny can't take more of the file right now (HTTP 429).");
+  w.patch = "ok";
+  w.offset = 1_000_000;
+  // Asked too early where to go on: asks again, and doesn't start the file over.
+  w.headErrors = [429];
+  await slot(page).getByRole("button", { name: "Resume" }).click();
+  await expect(slot(page)).toContainText("Published.");
+  expect(w.tus.map((r) => r.method)).toEqual(["POST", "PATCH", "HEAD", "HEAD", "PATCH"]);
+  expect(w.tus[4]!.headers["upload-offset"]).toBe("1000000");
+  expect(w.ops).toEqual(["start", "finish"]);
+});
+
+test("an upload that stays locked is retried, then paused, not given up", async ({ page }) => {
+  await page.clock.install();
+  const w = await open(page);
+  w.patch = 423;
+  await startUpload(page);
+  const resume = slot(page).getByRole("button", { name: "Resume" });
+  await expect.poll(async () => {
+    await page.clock.runFor(30_000);
+    return resume.count();
+  }, { intervals: [100], timeout: 20_000 }).toBe(1);
+  await expect(slot(page).getByRole("alert")).toContainText("HTTP 423");
+  w.patch = "ok";
+  await resume.click();
+  await expect(slot(page)).toContainText("Published.");
+  expect(w.tus.filter((r) => r.method === "POST")).toHaveLength(1);
+  expect(w.ops).toEqual(["start", "finish"]);
+});
+
+test("an upload that Bunny no longer accepts ends, and can be started again", async ({ page }) => {
+  const w = await open(page);
+  w.patch = 403;
+  await startUpload(page);
+  await expect(slot(page).getByRole("alert")).toHaveText("Bunny refused the upload (HTTP 403). Start it again.");
+  await expect(slot(page).getByRole("button", { name: "Resume" })).toHaveCount(0);
+  await expect(slot(page).getByRole("button", { name: /Upload recording/ })).toBeVisible();
+  expect(w.ops).toEqual(["start"]);
 });
 
 test("a commit that fails keeps the ticket: trying again uploads nothing twice", async ({ page }) => {

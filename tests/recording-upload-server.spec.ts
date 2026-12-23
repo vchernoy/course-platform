@@ -53,13 +53,15 @@ import { signRecordingTicket } from "@/lib/recording-ticket";
 import { NextRequest } from "next/server";
 
 /** Bunny and GitHub: the calls made, one library's videos (id → status) and one videos.yaml. */
-const world = { calls: [] as { method: string; url: string }[], videos: new Map<string, { status: number; encodeProgress?: number }>(), text: "videos: {}\n", createStatus: 200, putStatus: 200 };
+const world = { calls: [] as { method: string; url: string }[], videos: new Map<string, { status: number; encodeProgress?: number }>(), text: "videos: {}\n", /** 0: no answer */ createStatus: 200, createBody: null as string | null, putStatus: 200 };
 const fakeFetch = async (input: unknown, init?: RequestInit): Promise<Response> => {
   const url = String(input);
   const method = init?.method ?? "GET";
   world.calls.push({ method, url });
   if (url.startsWith("https://video.bunnycdn.com/library/")) {
     if (method === "POST") {
+      if (world.createStatus === 0) throw new DOMException("timed out", "TimeoutError");
+      if (world.createBody !== null) return new Response(world.createBody);
       if (world.createStatus !== 200) return new Response(`bad ${API_KEY}`, { status: world.createStatus });
       world.videos.set(VIDEO, { status: 0 });
       return Response.json({ guid: VIDEO });
@@ -103,7 +105,7 @@ beforeEach(() => {
   vi.stubEnv("TOK", TOKEN);
   vi.stubGlobal("fetch", fakeFetch);
   Object.assign(state, { email: "owner@x.com", redis: fakeRedis(), deployed: {}, target: { repo: "acme/courses", repoPath: "content/offerings/course-a/videos.yaml", tokenEnv: "TOK" } });
-  Object.assign(world, { calls: [], videos: new Map(), text: "videos: {}\n", createStatus: 200, putStatus: 200 });
+  Object.assign(world, { calls: [], videos: new Map(), text: "videos: {}\n", createStatus: 200, createBody: null, putStatus: 200 });
 });
 
 describe("who may upload a recording: owners of that course", () => {
@@ -159,6 +161,25 @@ describe("starting", () => {
     state.redis = null;
     expect((await startRecordingUpload("course-a", SLOT)).result).toMatchObject({ ok: false, error: expect.stringContaining("Redis") });
     expect(posts()).toBe(before);
+  });
+
+  it("a creation counts unless Bunny said no: after a timeout or a server error the video may exist", async () => {
+    const count = () => (state.redis as { count: () => number }).count();
+    for (const status of [400, 401, 403, 404, 429]) {
+      world.createStatus = status;
+      expect((await startRecordingUpload("course-a", SLOT)).status).toBe(502);
+      expect(count(), String(status)).toBe(0);
+    }
+    for (const [i, status] of [0, 408, 500, 504].entries()) {
+      world.createStatus = status;
+      expect((await startRecordingUpload("course-a", SLOT)).result).toMatchObject({ ok: false, retry: true });
+      expect(count(), String(status)).toBe(i + 1);
+    }
+    // Created, but the answer can't be read.
+    world.createStatus = 200;
+    world.createBody = "<html>";
+    expect((await startRecordingUpload("course-a", SLOT)).result.ok).toBe(false);
+    expect(count()).toBe(5);
   });
 });
 

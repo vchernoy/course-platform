@@ -23,8 +23,12 @@ export const VIDEO_LINK_MESSAGES = {
   unavailable: "This video is not available right now.",
   /** Several renewals in a row got no answer (offline, server errors): the player stops asking. */
   failed: "The video link could not be renewed. Reload the page to keep watching.",
-  /** The player stays silent with a fresh link too, as while Bunny is still encoding a new recording. */
-  notReady: "If the video doesn't start, it may still be being prepared: that can take a few hours after a recording is added. Reload the page later.",
+  /**
+   * The player stays silent with a fresh link too. The page can't tell why (an ad blocker, a firewall,
+   * a recording Bunny is still encoding), or whether the video plays all the same: the text has to be
+   * true next to any video, old or new, working or not.
+   */
+  notReady: "If the video doesn't start, reload the page or check that nothing blocks it. A recording added today may still be being prepared.",
 } as const;
 
 /**

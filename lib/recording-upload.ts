@@ -129,8 +129,10 @@ export async function startRecordingUpload(offeringSlug: unknown, slot: unknown)
   try {
     videoId = await createBunnyVideo(libraryId, apiKey, bunnyTitle);
   } catch (e) {
-    await giveBackDailyUpload(setup.redis, email, now);
-    logProdDiagnostic("recording-upload", `create_failed_${e instanceof BunnyApiError ? e.status : 0}`);
+    const status = e instanceof BunnyApiError ? e.status : 0;
+    // Only when Bunny said no. After a timeout or a server error the video may exist, so it stays counted.
+    if (status >= 400 && status < 500 && status !== 408) await giveBackDailyUpload(setup.redis, email, now);
+    logProdDiagnostic("recording-upload", `create_failed_${status}`);
     return refuse(502, bunnyError(e, libraryId), true);
   }
   // Only for the list on the page: without it the upload still works.

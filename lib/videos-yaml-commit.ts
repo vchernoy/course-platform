@@ -125,7 +125,9 @@ export async function commitVideoEntry(
       }),
     });
     if (res.status === 200 || res.status === 201) return "added";
-    if (res.status !== 409 && res.status !== 422) throw new VideosYamlError(`GitHub refused the change to videos.yaml (HTTP ${res.status}).`);
+    // 409: the file has changed since it was read. Everything else, 422 (an invalid request) included,
+    // would only be refused again.
+    if (res.status !== 409) throw new VideosYamlError(`GitHub refused the change to videos.yaml (HTTP ${res.status}).`);
   }
   throw new VideosYamlError("videos.yaml kept changing in the course repository.");
 }

@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import { bunnyApiKey, BunnyApiError, bunnyUploadSignature, bunnyVideoStatus, createBunnyVideo } from "../lib/bunny-upload";
 import { validateVideosContent } from "../lib/offering-videos";
 import { forgetRecordings, giveBackDailyUpload, listRecordings, NEW_VIDEOS_PER_DAY, saveRecording, takeDailyUpload, type RecordingRedis } from "../lib/recording-store";
+import { uploadRefusedForGood } from "../lib/recording-upload-client";
 import { readRecordingTicket, recordingTicketSecret, signRecordingTicket, type RecordingTicket } from "../lib/recording-ticket";
 import { commitVideoEntry, readVideosYaml, videoEntryIn, VideosYamlError, withVideoEntry } from "../lib/videos-yaml-commit";
 import yaml from "yaml";
@@ -171,6 +172,12 @@ describe("the commit to the content repository", () => {
     assert.equal(busy.puts.length, 2);
   });
 
+  it("a request GitHub finds invalid isn't sent again, nor blamed on a file that kept changing", async () => {
+    const r = repository("videos: {}\n", { put: 422 });
+    await assert.rejects(add(r.deps), { message: "GitHub refused the change to videos.yaml (HTTP 422)." });
+    assert.equal(r.puts.length, 1);
+  });
+
   it("never replaces another recording; the same one again is fine", async () => {
     const r = repository("videos: {}\n", { before: (n, s) => { if (n === 1) { s.text = withVideoEntry(s.text, "lesson-01-recording", { ...ENTRY, videoId: OTHER }); s.sha++; } } });
     assert.equal(await add(r.deps), "taken");
@@ -187,6 +194,11 @@ describe("the commit to the content repository", () => {
     await assert.rejects(readVideosYaml(TARGET, { env, fetch: (async () => new Response("", { status: 404 })) as typeof fetch }), /no videos\.yaml/);
     await assert.rejects(readVideosYaml(TARGET, { env: {} }), /TOK token is missing/);
   });
+});
+
+it("which of Bunny's answers end an upload, and which only pause it", () => {
+  for (const status of [0, 408, 409, 423, 429, 500, 503]) assert.equal(uploadRefusedForGood(status), false, String(status));
+  for (const status of [400, 401, 403, 404, 410, 413]) assert.equal(uploadRefusedForGood(status), true, String(status));
 });
 
 describe("what Redis keeps", () => {

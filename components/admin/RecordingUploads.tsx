@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Upload } from "tus-js-client";
-import { BUNNY_TUS_ENDPOINT, recordingRequest, type RecordingInfo, type StartedUpload } from "@/lib/recording-upload-client";
+import { BUNNY_TUS_ENDPOINT, recordingRequest, uploadRefusedForGood, type RecordingInfo, type StartedUpload } from "@/lib/recording-upload-client";
 
 /**
  * Uploads a lesson's recording from the owner's browser straight to Bunny (#20): one control per
@@ -39,10 +39,18 @@ type Phase =
   | { at: "confirm"; file: File | null; error?: string }
   | { at: "starting" }
   | { at: "uploading"; sent: number; total: number }
-  | { at: "paused"; sent: number; total: number; dropped: boolean }
+  /** `dropped`: not by the owner; `status`: what Bunny answered, 0 for no answer. */
+  | { at: "paused"; sent: number; total: number; dropped: boolean; status: number }
   | { at: "saving" }
   | { at: "unsaved"; error: string }
   | { at: "done" };
+
+/** Bunny can't say right now how much of the file it has (see onAfterResponse). */
+class NoOffsetNow extends Error {
+  constructor(readonly status: number) {
+    super(`HTTP ${status}`);
+  }
+}
 
 const LEAVE = "A recording is still uploading. Leave this page and stop the upload?";
 
@@ -155,16 +163,23 @@ function SlotUpload({ offering, slot, title, onVideo, onChange, onActive }: Slot
         sent = bytes;
         setPhase({ at: "uploading", sent, total: file.size });
       },
+      onAfterResponse: (req, res) => {
+        // To go on, the client asks where it stopped (HEAD), and after most errors there it starts the
+        // file again from the beginning. When the error passes by itself, it asks again instead.
+        const status = res.getStatus();
+        if (req.getMethod() === "HEAD" && status >= 400 && !uploadRefusedForGood(status)) throw new NoOffsetNow(status);
+      },
       onSuccess: () => void finish(),
       onError: (e) => {
-        const status = "originalResponse" in e ? (e.originalResponse?.getStatus() ?? 0) : 0;
-        if (status >= 400 && status < 500) {
+        const cause = "causingError" in e ? e.causingError : null;
+        const status = cause instanceof NoOffsetNow ? cause.status : "originalResponse" in e ? (e.originalResponse?.getStatus() ?? 0) : 0;
+        if (uploadRefusedForGood(status)) {
           // Not a matter of the connection: Bunny no longer takes this upload.
           setPhase({ at: "idle", error: `Bunny refused the upload (HTTP ${status}). Start it again.` });
           onVideo(slot, null);
           onChange();
         } else {
-          setPhase({ at: "paused", sent, total: file.size, dropped: true });
+          setPhase({ at: "paused", sent, total: file.size, dropped: true, status });
         }
       },
     });
@@ -176,7 +191,7 @@ function SlotUpload({ offering, slot, title, onVideo, onChange, onActive }: Slot
   const pause = () => {
     if (phase.at !== "uploading") return;
     void upload.current?.abort();
-    setPhase({ ...phase, at: "paused", dropped: false });
+    setPhase({ ...phase, at: "paused", dropped: false, status: 0 });
   };
   const resume = () => {
     if (phase.at !== "paused") return;
@@ -237,7 +252,7 @@ function SlotUpload({ offering, slot, title, onVideo, onChange, onActive }: Slot
         <p className="text-sm text-zinc-700">
           {phase.at === "paused" ? "Paused at" : "Uploading:"} {percent(phase)}% ({size(phase.sent)} of {size(phase.total)}). {phase.at === "uploading" ? "Keep this tab open." : ""}
         </p>
-        {phase.at === "paused" && phase.dropped ? <Problem>The connection was lost. The upload continues from here when you resume.</Problem> : null}
+        {phase.at === "paused" && phase.dropped ? <Problem>{phase.status ? `Bunny can't take more of the file right now (HTTP ${phase.status}). Wait a moment, then resume: the upload continues from here.` : "The connection was lost. The upload continues from here when you resume."}</Problem> : null}
         <button type="button" className={buttonClass} onClick={phase.at === "paused" ? resume : pause}>{phase.at === "paused" ? "Resume" : "Pause"}</button>
       </div>
     );
@@ -264,7 +279,7 @@ function publishedText(r: RecordingInfo): string {
   if (r.state === "ready") return `${where}Ready to watch.`;
   if (r.state === "failed") return `Bunny couldn't encode this file, so students can't watch it. Remove "${r.slot}" from the course's videos.yaml, then upload the recording again.`;
   if (r.state === "unknown") return `${where}Bunny gave no encoding status.`;
-  return `${where}Bunny is encoding it${r.progress ? ` (${r.progress}%)` : ""}. Until that ends, students see that it is still being prepared.`;
+  return `${where}Bunny is encoding it${r.progress ? ` (${r.progress}%)` : ""}. Until that ends, the video may not start for students.`;
 }
 
 function Unfinished({ r, onAdd }: { r: RecordingInfo; onAdd: (r: RecordingInfo) => Promise<void> }) {

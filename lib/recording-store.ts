@@ -37,7 +37,7 @@ export async function takeDailyUpload(redis: RecordingRedis, email: string, nowM
   return n > 0 && n <= NEW_VIDEOS_PER_DAY;
 }
 
-/** No video came of it after all. Best effort. */
+/** For certain, no video came of it. Best effort. */
 export async function giveBackDailyUpload(redis: RecordingRedis, email: string, nowMs: number): Promise<void> {
   await redis.decr(dayKey(email, nowMs)).catch(() => {});
 }
