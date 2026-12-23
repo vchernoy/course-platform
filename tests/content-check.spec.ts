@@ -189,6 +189,18 @@ describe("content check (lib/content-check.ts)", () => {
     expect(found).toEqual([expect.stringMatching(/^error acme\/blog\/site\.yaml: /)]);
   });
 
+  it("a site mounted in one whose site.yaml is broken: both are named, and its pages are still checked", async () => {
+    const ru = (rel: string, body: string) => put(`repo/content/sites/ru/${rel}`, body);
+    ru("site.yaml", "title: Ru\nvisibility: public\nnavigation: []\nmount: blog/ru\n");
+    ru("pages/index.mdx", "Oops {\n");
+    site("site.yaml", "title: Blog\nvisibility: everyone\nnavigation: []\n");
+    expect((await lines()).lines).toEqual([
+      expect.stringMatching(/^error acme\/blog\/site\.yaml: /),
+      expect.stringMatching(/^error acme\/ru\/site\.yaml: mount: not published at \/s\/blog\/ru, because site "blog" can't be loaded: site\.yaml: "visibility"/),
+      expect.stringMatching(/^error acme\/ru\/pages\/index\.mdx: /),
+    ]);
+  });
+
   describe("async server components (<NotifyMe> on site pages)", () => {
     beforeEach(() => {
       vi.stubEnv("KIT_API_KEY_ACME", "test-key"); // NotifyMe renders (and calls auth()) only with a Kit key

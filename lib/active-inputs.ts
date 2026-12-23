@@ -10,7 +10,7 @@ export const MAX_SNAPSHOT_BYTES = 8 * 1024;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 /**
- * The part of a storage key that says whose values these are (#334): `u.<scope>:` for a signed-in
+ * The part of a storage key that says whose values (or reading marks) these are (#334, #347): `u.<scope>:` for a signed-in
  * reader (lib/reader-scope.ts), nothing for a signed-out one, whose keys stay as they were. Paths
  * start with "/", so the two can't be confused. A scoped reader never reads or changes other keys.
  */

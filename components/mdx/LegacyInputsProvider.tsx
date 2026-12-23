@@ -6,7 +6,7 @@ import type { SharePage } from "../../lib/active-scenario";
 
 export const ScenarioPage = createContext<SharePage | undefined>(undefined);
 export const LegacyInputsPath = createContext<string | undefined>(undefined);
-/** The signed-in reader's storage scope (lib/reader-scope.ts); undefined on signed-out pages. */
+/** The signed-in reader's storage scope (lib/reader-scope.ts), for calculator values and reading marks; undefined on signed-out pages. */
 export const InputsScope = createContext<string | undefined>(undefined);
 
 /** Only the server's validated page migration may identify a previous storage path. */

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { ArticleNavigation } from "@/components/site/ArticleNavigation";
-import { logicalSitePath, mountedPageSlug, publicFeedPath, publicSitePath, siteHomePage } from "@/lib/site-mount";
+import { logicalSitePath, mountedPageSlug, publicFeedPath, publicSitePath, publishedMount, siteHomePage } from "@/lib/site-mount";
 import { LegacyInputsProvider } from "@/components/mdx/LegacyInputsProvider";
 import { legacyInputPath } from "@/lib/site-redirect-manifest";
 import type { Metadata } from "next";
@@ -62,7 +62,8 @@ export async function SiteFrame({ siteSlug, viewer: viewerIn, children }: { site
   });
   // The header's account link speaks the language of the page it's on.
   const pageSlugs = new Set(["index", ...Object.keys(site.pages ?? {}), ...site.navigation.map((i) => i.page)]);
-  const languages = Object.fromEntries([...pageSlugs].map((p) => [mountedPageSlug(p, site), sitePageLanguage(site, p)]));
+  const mount = publishedMount(siteSlug, site);
+  const languages = Object.fromEntries([...pageSlugs].map((p) => [mountedPageSlug(p, mount), sitePageLanguage(site, p)]));
 
   // Links here don't prefetch: each prefetch of a dynamic page is a server render, on every view of
   // every page, and most visitors never follow the header or footer links.
@@ -92,7 +93,7 @@ export async function SiteFrame({ siteSlug, viewer: viewerIn, children }: { site
               </nav>
             ) : null}
             <Suspense fallback={null}>
-              <SiteAccountLink siteSlug={site.mount ?? siteSlug} signedIn={Boolean(viewer.email)} languages={languages} fallback={site.language ?? "en"} />
+              <SiteAccountLink siteSlug={mount.mount ?? siteSlug} signedIn={Boolean(viewer.email)} languages={languages} fallback={site.language ?? "en"} />
             </Suspense>
           </div>
         </div>
@@ -208,7 +209,7 @@ export async function SitePageArticle({
 
   return (
     <>
-      <ArticleNavigation site={hit.site} slug={siteSlug} page={pageSlug} now={siteNowMs()} headline={sitePageTitle(hit.site, pageSlug, source)} />
+      <ArticleNavigation site={hit.site} slug={siteSlug} page={pageSlug} now={siteNowMs()} headline={sitePageTitle(hit.site, pageSlug, source)} scope={hit.viewer.inputsScope} />
       <article className={hasEnNotes(source) ? "lesson-mdx en-switch" : "lesson-mdx"} lang={language}>
         <SitePageStateNote view={hit.view} isTeam={hit.viewer.isTeam} ownLabel={hit.ownLabel} />
         {hasRuNotes(source) ? <RuNotesToggle className="mb-4" /> : null}

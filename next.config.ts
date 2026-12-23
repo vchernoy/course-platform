@@ -1,4 +1,4 @@
-import { readSiteMounts, siteMountRedirects, sitePageRedirects } from "./lib/site-redirect-manifest";
+import { readSiteMounts, siteMountRedirects, sitePageRedirects, unpublishedMountRedirects } from "./lib/site-redirect-manifest";
 import type { NextConfig } from "next";
 import { siteOgAliasRedirects } from "./lib/site-og-images";
 import { reportOnlyPolicy } from "./lib/content-security-policy";
@@ -45,6 +45,7 @@ const nextConfig: NextConfig = {
       ...siteOgAliasRedirects(),
       ...sitePageRedirects(),
       ...siteMountRedirects(mounts.routes),
+      ...unpublishedMountRedirects(mounts.moved),
     ];
   },
   async headers() {

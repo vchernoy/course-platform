@@ -1,5 +1,5 @@
-import { useEffect, useId, useState } from "react";
-import { guidedHref, readKey as key } from "./ReaderShelf";
+import { useCallback, useEffect, useId, useState } from "react";
+import { guidedHref, readKey } from "./ReaderShelf";
 
 type Step = { id: string; title: string; href: string; order: number };
 type Path = { title: string; steps: Step[] };
@@ -25,8 +25,9 @@ export function readingPaths(rows: HTMLElement[]): Path[] {
   return Array.from(paths, ([title, steps]) => ({ title, steps: steps.sort((a, b) => a.order - b.order) }));
 }
 
-
-export function ReadingPaths({ paths, ru }: { paths: Path[]; ru: boolean }) {
+/** `scope`: whose marks (lib/reader-scope.ts). They are read once at the start, so a new reader needs a new `key`. */
+export function ReadingPaths({ paths, ru, scope }: { paths: Path[]; ru: boolean; scope?: string }) {
+  const key = useCallback((id: string) => readKey(id, scope), [scope]);
   const [open, setOpen] = useState<string | null>(null);
   const panel = useId();
   const [ids] = useState(() => Array.from(new Set(paths.flatMap(path => path.steps.map(step => step.id)))));
@@ -51,7 +52,7 @@ export function ReadingPaths({ paths, ru }: { paths: Path[]; ru: boolean }) {
       window.removeEventListener("storage", refresh);
       window.removeEventListener("pageshow", refresh);
     };
-  }, [ids]);
+  }, [ids, key]);
 
   function change(targets: string[], checked: boolean) {
     const done = new Set(progress.done);

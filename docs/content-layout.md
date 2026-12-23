@@ -309,7 +309,7 @@ pages:
 |---|---|---|
 | **`date`** | a real calendar date, `YYYY-MM-DD` | Shown above the article in the page's language, in the structured data (`datePublished`) and as `article:published_time`. Puts the article in the feed. |
 | **`updated`** | the same, not before `date` | Shown next to `date` when it is another day; `dateModified` and `article:modified_time`. |
-| **`canonical`** | a full `https://` address | Search engines are told that copy is the main one (`rel=canonical`), and the page leaves our sitemap and its language pair (`hreflang`). People can still open, share and find it here. The page's own public address changes nothing. |
+| **`canonical`** | a full `https://` address | Search engines are told that copy is the main one (`rel=canonical`), and the page leaves our sitemap and its language pair (`hreflang`). People can still open, share and find it here. The page's own address changes nothing, also with a slash at the end, with `www.`, or as `/s/<siteSlug>/…` of a [mounted site](./content-sources.md#publishing-a-language-section). |
 | **`originals`** | a list of `https://` addresses, each once | A record of the old addresses. Nothing shows them. |
 
 - Dates are calendar dates without a time zone: every reader sees the same day. They don't publish or hide anything; that is `opensAt` and `draft`.

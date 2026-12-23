@@ -1,4 +1,4 @@
-import { mountedPageSlug, publicSitePath, siteHomePage } from "@/lib/site-mount";
+import { mountedPageSlug, publicSitePath, publishedMount, siteHomePage } from "@/lib/site-mount";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
@@ -143,7 +143,7 @@ export default async function AdminSiteDetailPage({ params }: Props) {
                       href={publicSitePath(siteSlug, item.page)}
                       className="text-emerald-700 hover:underline"
                     >
-                      /{mountedPageSlug(item.page, site)}
+                      /{mountedPageSlug(item.page, publishedMount(siteSlug, site))}
                     </Link>
                   )}
                   )

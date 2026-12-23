@@ -79,7 +79,7 @@ describe("discount code tries per user (lib/code-throttle.ts)", () => {
 
 describe("many codes that don't work for one course in an hour", () => {
   // Simulates the Lua script: 0 once the number was reached, else SADD and EXPIRE; 1 for the first
-  // call of the hour that reaches it (SET NX of the second key).
+  // call of the hour that reaches it (SET NX of the second key), 2 for one that reaches it later.
   function counter() {
     const sets = new Map<string, Set<string>>();
     const alerted = new Set<string>();
@@ -91,7 +91,8 @@ describe("many codes that don't work for one course in an hour", () => {
         if (set.size >= Number(limit)) return 0;
         for (const t of tries) set.add(t);
         ttl.set(key!, Number(seconds));
-        if (set.size < Number(limit) || alerted.has(alertedKey!)) return 0;
+        if (set.size < Number(limit)) return 0;
+        if (alerted.has(alertedKey!)) return 2;
         alerted.add(alertedKey!);
         return 1;
       },
@@ -127,13 +128,19 @@ describe("many codes that don't work for one course in an hour", () => {
     assert.deepEqual([...new Set(c.ttl.values())], [7200]);
   });
 
-  it("the same codes tried on several courses alert once in the hour, and again in the next", async () => {
+  it("the same codes tried on several courses alert once in the hour, and again in the next", async (t) => {
     const c = counter();
+    const warn = t.mock.method(console, "warn", () => {});
     const round = async (slug: string, iso: string) => {
       for (let u = 0; u < WRONG_CODES_ALERT / 2; u++) await noteWrongCodes(slug, `user_${u}`, ["OLD10", "OLD20"], { store: c.store, alert: c.alert, now: at(iso) });
     };
     for (const slug of ["course-a", "course-b", "course-c"]) await round(slug, "2027-03-02T10:30:00Z");
     assert.deepEqual(c.alerts.map((a) => a.details?.Offering), ["course-a"]);
+    // The others are in the server log, once each, without the codes or who tried them.
+    for (const slug of ["course-b", "course-c"]) await noteWrongCodes(slug, "user_late", ["OLD30"], { store: c.store, alert: c.alert, now: at("2027-03-02T10:50:00Z") });
+    const logged = warn.mock.calls.map((call) => String(call.arguments[0]));
+    assert.deepEqual(logged.map((line) => line.split(":")[0]), ["[discounts] course-b", "[discounts] course-c"]);
+    assert.doesNotMatch(logged.join("\n"), /user_|OLD/);
     await round("course-b", "2027-03-02T11:30:00Z");
     assert.deepEqual(c.alerts.map((a) => a.details?.Offering), ["course-a", "course-b"]);
   });
