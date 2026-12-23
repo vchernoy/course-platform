@@ -1,8 +1,8 @@
 "use server";
 
-import { forbidden } from "next/navigation";
 import { canAdminAccessOffering } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
+import { notAllowedMessage } from "@/lib/drafts/publish-messages";
 import type { LessonMdxPreviewSerialization } from "@/lib/mdx-lesson-preview-serialize";
 import { serializeLessonMdxPreviewHtml } from "@/lib/mdx-lesson-preview-serialize";
 import { loadOfferingResources } from "@/lib/offering-resources";
@@ -17,7 +17,7 @@ export async function previewLessonMdxAction(
 ): Promise<LessonMdxPreviewSerialization> {
   const email = await getCurrentUserEmail();
   if (!email || !canAdminAccessOffering(email, offeringSlug)) {
-    forbidden();
+    return { ok: false, error: notAllowedMessage("preview") };
   }
 
   if (!isSafeSlug(offeringSlug) || !isSafeSlug(lessonSlug)) {

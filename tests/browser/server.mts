@@ -145,7 +145,7 @@ const foldScan = renderActive([
 ].join("\n"), { locale: "en-US" }).html;
 const generatedCss = activeCss + "\n" + readFileSync("node_modules/@vchernoy/active-runtime/style.css", "utf8");
 // For the editor's preview of blocks with data="market" and shared="tax" (live-preview.pw.ts). The
-// real action, with its access checks and files, is in tests/admin-preview-active.spec.ts.
+// real one, with its access checks and files, is in tests/admin-preview-active.spec.ts.
 const LIVE_MODULES: Record<string, ModuleEntry[]> = {
   "data market": [{ kind: "value", name: "market", value: { price: 17 } }],
   "shared tax": [{ kind: "value", name: "rates", value: { amount: 5 } }, { kind: "calc", name: "rules", source: "import rates\nfn cost(n) n * rates.amount\nexport {cost}" }],
@@ -190,9 +190,9 @@ const checkboxFixture = (extra?: "qty" | "wrap") => renderActive([
   ...(extra === "qty" ? ["", ":edit[Quantity]{input=qty}"] : []),
 ].join("\n"), { locale: "en-US" }).html;
 const persistBundle = await build({ entryPoints: ["tests/browser/persist-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
-// The admin editor with its server actions throwing, all but one; esbuild swaps the action modules for stubs.
+// The admin editor with its server actions throwing; esbuild swaps the action modules for stubs.
 const stub = { name: "editor-failure-stubs", setup(b: import("esbuild").PluginBuild) {
-  b.onResolve({ filter: /^(@\/lib\/(admin-preview-(site|lesson|active)-action|draft-(site|lesson)-actions)|next\/navigation)$/ }, () => ({ path: new URL("./editor-failure-stubs.ts", import.meta.url).pathname }));
+  b.onResolve({ filter: /^(@\/lib\/(admin-preview-(site|lesson)-action|draft-(site|lesson)-actions)|next\/navigation)$/ }, () => ({ path: new URL("./editor-failure-stubs.ts", import.meta.url).pathname }));
 } };
 const editorBundle = await build({ entryPoints: ["tests/browser/editor-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", plugins: [stub], define: { "process.env.NODE_ENV": '"development"' } });
 // The editor's own renderer (live-preview.pw.ts): the same samples, drawn here on the server.
@@ -302,7 +302,8 @@ createServer((req, res) => {
   }
   if (req.url?.startsWith("/fake-bunny/embed/")) { res.setHeader("Content-Type", "text/html"); res.end(fakePlayer); return; }
   if (req.url === "/editor.js") { res.setHeader("Content-Type", "text/javascript"); res.end(editorBundle.outputFiles[0].text); return; }
-  if (req.url === "/live-block") {
+  // Draws a block with data of its own (liveBlock above), in place of app/api/admin-active-preview.
+  if (req.url === "/api/admin-active-preview") {
     let body = "";
     req.on("data", (part) => { body += part; });
     req.on("end", () => {

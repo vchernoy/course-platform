@@ -83,6 +83,10 @@ are kept. The log line says how many fields were merged, never the email.
   ahead without it, no student sees an error, and the owner gets an alert. If that student gets access
   back, the host may have to approve them in Zoom once
   ([content-layout.md](content-layout.md#live-sessions)).
+- **The note of an owner's change of access** (`zoomPayments`, `closedAt`): the change itself is saved without
+  it, no student sees an error, and the alert says what can happen in a course with Zoom registration.
+- **The copy from Clerk for a list of everyone** (self-test results, Telegram): the list may lack those
+  accounts, and the owner gets an alert. The next list or daily backup tries again.
 
 Alerts ([alerts.md](alerts.md)) carry the error, never an email, at most once an hour per kind on
 a server.

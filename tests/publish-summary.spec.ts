@@ -12,14 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  */
 const state = vi.hoisted(() => ({ email: "owner@example.com", breakCheck: false }));
 const { isOwner, canEdit } = vi.hoisted(() => ({
-  isOwner: (email: string) => email.startsWith("owner"),
-  canEdit: (email: string) => /^(?:owner|editor)/.test(email),
-}));
-vi.mock("next/navigation", async (orig) => ({
-  ...(await orig<object>()),
-  forbidden: () => {
-    throw new Error("FORBIDDEN");
-  },
+  isOwner: (email: string) => Boolean(email?.startsWith("owner")),
+  canEdit: (email: string) => /^(?:owner|editor)/.test(email ?? ""),
 }));
 vi.mock("@/lib/authz", () => ({ getCurrentUserEmail: async () => state.email }));
 vi.mock("@/lib/admin-auth", () => ({
@@ -41,7 +35,7 @@ vi.mock("@/lib/drafts/publish-check", async (orig) => {
 
 import { PublishSummaryView } from "@/components/admin/PublishDialog";
 import { discardLessonDraftAction, publishLessonDraftLocally, saveLessonDraftAction, summarizeLessonDraftAction } from "@/lib/draft-lesson-actions";
-import { publishSitePageDraftLocally, saveSitePageDraftAction, summarizeSitePageDraftAction } from "@/lib/draft-site-actions";
+import { discardSitePageDraftAction, publishSitePageDraftLocally, saveSitePageDraftAction, summarizeSitePageDraftAction } from "@/lib/draft-site-actions";
 import { createDraftRepository, hashPublishedMdxSource, resetDraftRepositorySingleton } from "@/lib/drafts";
 import { calculatorChanges, lineChanges, type PublishSummary } from "@/lib/drafts/publish-summary";
 import { lessonRemarkPlugins } from "@/lib/mdx-lesson-compile";
@@ -143,8 +137,28 @@ describe("the summary of a draft", () => {
     expect(await summarizeLessonDraftAction("course", "intro")).toMatchObject({ ok: false, error: expect.stringContaining("Published file changed") });
     expect(await summarizeLessonDraftAction("course", "intro", "stranger@example.com")).toMatchObject({ ok: false, error: "That person can't edit drafts here." });
     state.email = "editor@example.com";
-    await expect(summarizeLessonDraftAction("course", "intro")).rejects.toThrow("FORBIDDEN");
-    await expect(summarizeSitePageDraftAction("blog", "about")).rejects.toThrow("FORBIDDEN");
+    const refused = { ok: false, error: expect.stringContaining("can’t publish this page now") };
+    expect(await summarizeLessonDraftAction("course", "intro")).toEqual(refused);
+    expect(await summarizeSitePageDraftAction("blog", "about")).toEqual(refused);
+  });
+
+  it("someone who lost their rights, or was signed out, gets an answer that leaves the editor in place, and nothing changes", async () => {
+    await saveAs("owner@example.com", "Hello\n");
+    await saveSitePageDraftAction("blog", "about", "About us.\n");
+    const drafts = () => fs.readdirSync(project, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => [e.name, fs.readFileSync(path.join(e.parentPath, e.name), "utf8")]);
+    const before = drafts();
+    // An editor may save but not publish; the others may do neither.
+    for (const [email, mayEdit] of [["editor@example.com", true], ["stranger@example.com", false], [undefined, false]] as const) {
+      state.email = email as string;
+      const publishing = [publishLessonDraftLocally("course", "intro", "owner@example.com"), publishSitePageDraftLocally("blog", "about", "owner@example.com"), summarizeLessonDraftAction("course", "intro"), summarizeSitePageDraftAction("blog", "about")];
+      for (const r of await Promise.all(publishing)) expect(r).toEqual({ ok: false, error: expect.stringMatching(/can’t publish this page now.*signed in.*Nothing was published\.$/) });
+      if (mayEdit) continue;
+      const editing = [saveLessonDraftAction("course", "intro", "Mine\n"), saveSitePageDraftAction("blog", "about", "Mine\n"), discardLessonDraftAction("course", "intro"), discardSitePageDraftAction("blog", "about")];
+      for (const r of await Promise.all(editing)) expect(r).toEqual({ ok: false, error: expect.stringMatching(/can’t edit this page now.*your text is still in the editor\.$/) });
+      // Not even whether the page exists.
+      expect(await saveLessonDraftAction("course", "absent", "Mine\n")).toEqual(await saveLessonDraftAction("course", "intro", "Mine\n"));
+    }
+    expect(drafts()).toEqual(before);
   });
 });
 
@@ -257,6 +271,25 @@ describe("calculatorChanges", () => {
       { change: "added", name: "b.md", line: 1 },
       { change: "removed", name: "a.md", line: 1 },
     ]);
+  });
+
+  it("one file on a page twice: each is told by its ID", () => {
+    const file = (id: string, extra = "") => `<ActiveDocument source="../assets/a.md"${id && ` scenario="${id}"`}${extra} />\n`;
+    const two = `${file("first")}\n${file("second")}`;
+    expect(calculatorChanges(two, `${file("second")}\n${file("first")}`, site)).toEqual([]);
+    // The first one goes and the second is edited: not the other way round.
+    expect(calculatorChanges(two, file("second", ' data="x"'), site)).toEqual([
+      { change: "changed", name: "a.md, second", line: 1 },
+      { change: "removed", name: "a.md, first", line: 1 },
+    ]);
+    // Another ID is another calculator: saved values don't follow. A first ID isn't.
+    expect(calculatorChanges(file("first"), file("third"), site)).toEqual([
+      { change: "added", name: "a.md, third", line: 1 },
+      { change: "removed", name: "a.md, first", line: 1 },
+    ]);
+    expect(calculatorChanges(file(""), file("first"), site)).toEqual([{ change: "changed", name: "a.md, first", line: 1 }]);
+    // The same ID with another file keeps the saved values, so it is the same calculator.
+    expect(calculatorChanges(file("first"), file("first").replace("a.md", "b.md"), site)).toEqual([{ change: "changed", name: "b.md, first", line: 1 }]);
   });
 
   it("can't be told from a text with a syntax error", () => {

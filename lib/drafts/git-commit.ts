@@ -7,7 +7,8 @@
  * the head's one, a commit, and move the branch. The branch moves last, so whatever fails before
  * leaves the repository as it was.
  *
- * Safety: each file must still be exactly what this build serves, or be absent when it is new.
+ * Safety: each file must still be exactly what this build serves, or be absent when it is new. Only a
+ * file that isn't written may have another text by now, when the change says so (`anyText`).
  * `force: false` lets the branch move only from the head that was checked. If someone else moved it
  * meanwhile, the files are checked again on the new head, once.
  */
@@ -15,9 +16,9 @@ import type { GitPublishDeps, GitPublishTarget } from "@/lib/drafts/git-publish"
 
 /**
  * `expected` null: the file must not exist yet. `content` null: delete it. `content` equal to
- * `expected`: only checked, and left out of the commit.
+ * `expected`: only checked, and left out of the commit; with `anyText` it must exist, with any text.
  */
-export type RepoFileChange = { path: string; expected: string | null; content: string | null };
+export type RepoFileChange = { path: string; expected: string | null; content: string | null; anyText?: true };
 
 const TIMEOUT_MS = 20_000;
 /** The only folders an edit may touch: one course's or one site's. Never `config/`. */
@@ -46,7 +47,11 @@ export async function commitFilesToGitHub(
   deps: GitPublishDeps = {}
 ): Promise<"committed" | "changed"> {
   if (!changes.length) throw new Error("nothing to commit");
-  for (const c of changes) assertInFolder(target.repoPath, c.path);
+  for (const c of changes) {
+    assertInFolder(target.repoPath, c.path);
+    // Never a way around the check of a file that this commit writes, creates or deletes.
+    if (c.anyText && (c.expected === null || c.expected !== c.content)) throw new Error("only a file that isn't written may have any text");
+  }
   const env = deps.env ?? process.env;
   const fetchImpl = deps.fetch ?? fetch;
   const token = env[target.tokenEnv]?.trim();
@@ -89,8 +94,9 @@ export async function commitFilesToGitHub(
   for (let attempt = 0; attempt < 2; attempt++) {
     const head = await readHead();
     const now = await Promise.all(changes.map((c) => readFile(c.path, head)));
-    if (changes.every((c, i) => same(now[i]!, c.content))) return "committed";
-    if (!changes.every((c, i) => same(now[i]!, c.expected))) return "changed";
+    const holds = (c: RepoFileChange, i: number, text: string | null) => (c.anyText ? now[i] !== null : same(now[i]!, text));
+    if (changes.every((c, i) => holds(c, i, c.content))) return "committed";
+    if (!changes.every((c, i) => holds(c, i, c.expected))) return "changed";
 
     const baseTree = await read("reading the commit", await send("GET", `/git/commits/${head}`), (j) => j.tree?.sha);
     const tree = await read(

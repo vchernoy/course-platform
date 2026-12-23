@@ -10,6 +10,15 @@ export const PUBLISHED_CHANGED_MSG = "The published file changed since you were 
 export const DRAFT_ELSEWHERE_MSG = "This page has a newer saved draft that your text may not include, for example from another tab or from a save that seemed to fail.";
 export const PUBLISHED_ELSEWHERE_MSG = "The published text of this page changed meanwhile, and your text may not include that change.";
 
+/**
+ * A server action refused to someone who may not do this (any more), or who was signed out. It is an
+ * answer, never forbidden(): that would replace the page, and with it text that isn't saved.
+ */
+export function notAllowedMessage(what: "preview" | "edit" | "publish"): string {
+  const done = { preview: "", edit: " Nothing was changed on the server, and your text is still in the editor.", publish: " Nothing was published." }[what];
+  return `Your account can’t ${what} this page now. Check in another tab that you’re signed in with the right account.${done}`;
+}
+
 /** A server action that threw or never answered (timeout, network, deploy) instead of returning an error. */
 export function serverFailureMessage(what: string, err: unknown): string {
   const detail = err instanceof Error && err.message ? ` (${err.message})` : "";

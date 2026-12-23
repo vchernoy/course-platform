@@ -24,7 +24,8 @@ import {
 import { compileSitePageMdx, prepareSiteMdxSource, siteRemarkPlugins } from "@/lib/mdx-site-compile";
 import { loadOfferingResources } from "@/lib/offering-resources";
 import { loadOfferingVideos } from "@/lib/offering-videos";
-import { checkPage, cleanMessage, inspectPage, withoutTitleHeading, type PageFinding, type PageStats } from "@/lib/page-check";
+import { loadLessonSource, loadOffering } from "@/lib/offerings";
+import { checkPage, cleanMessage, inspectPage, liveNotePages, repeatedIdMessage, withoutTitleHeading, type PageFinding, type PageStats } from "@/lib/page-check";
 import { sitePageTitle } from "@/lib/site-page-meta";
 import { loadSite, sitePageLanguage, type SiteMeta } from "@/lib/sites";
 
@@ -93,10 +94,38 @@ function renderProblem(e: unknown, components: Map<string, number>): PageFinding
 
 async function checkDraftPage(
   compile: () => Promise<ReactElement>,
-  inspect: (findings: PageFinding[], stats: PageStats) => void
+  inspect: (findings: PageFinding[], stats: PageStats) => void,
+  /** Filled with the line of each calculator ID. */
+  scenarios = new Map<string, number>()
 ): Promise<PageFinding[]> {
   const components = new Map<string, number>();
-  return checkPage(compile, inspect, { calculators: 0, selfTests: 0, components }, { render: renderPreview, renderProblem: (e) => renderProblem(e, components) });
+  return checkPage(compile, inspect, { calculators: 0, selfTests: 0, components, scenarios }, { render: renderPreview, renderProblem: (e) => renderProblem(e, components) });
+}
+
+type InspectLesson = (source: string, findings: PageFinding[], stats: PageStats) => void;
+
+/**
+ * Calculator IDs of a lesson's draft that the module's live note (`live.mdx`) has too, when this page
+ * can show the note. The note is another file: the repository may hold a corrected one already.
+ */
+function liveNoteFindings(offeringSlug: string, file: string, scenarios: Map<string, number>, inspect: InspectLesson): PageFinding[] {
+  if (!scenarios.size) return [];
+  const [moduleSlug, page] = file.split("/") as [string, string];
+  const inNote = new Map<string, number>();
+  try {
+    const lessons = loadOffering(offeringSlug).modules.find((m) => m.slug === moduleSlug)?.lessons ?? [];
+    if (!liveNotePages(lessons, Date.now()).some((l) => `${l.slug}.mdx` === page)) return [];
+    // Only its IDs: whatever else is wrong in the note isn't this page's mistake.
+    inspect(loadLessonSource(offeringSlug, moduleSlug, "live"), [], { calculators: 0, selfTests: 0, scenarios: inNote });
+  } catch {
+    return []; // most modules have no note
+  }
+  return [...scenarios].flatMap(([id, line]) => {
+    const other = inNote.get(id);
+    if (other === undefined) return [];
+    const note = { line: other, file: `${moduleSlug}/live.mdx`, what: "the live-session note this page shows" };
+    return [{ level: "error" as const, message: repeatedIdMessage(id, line, note), otherFile: true as const }];
+  });
 }
 
 export async function checkLessonDraft(draft: {
@@ -122,18 +151,22 @@ export async function checkLessonDraft(draft: {
   const resources = load(() => loadOfferingResources(offeringSlug));
   // As the lesson page does: without a leading "# <title>", keeping the line numbers.
   const source = withoutTitleHeading(draft.source, title);
+  const inspect: InspectLesson = (text, f, s) =>
+    inspectPage(
+      prepareLessonMdxSource(text, offeringSlug),
+      [...lessonRemarkPlugins()] as PluggableList,
+      (src) => readActiveDocument(offeringSlug, src),
+      { collection: "offerings", slug: offeringSlug },
+      f,
+      s
+    );
+  const scenarios = new Map<string, number>();
   const findings = await checkDraftPage(
     () => compileLessonMdxContentForHtmlPreview({ offeringSlug, source, videos, resources }),
-    (f, s) =>
-      inspectPage(
-        prepareLessonMdxSource(source, offeringSlug),
-        [...lessonRemarkPlugins()] as PluggableList,
-        (src) => readActiveDocument(offeringSlug, src),
-        { collection: "offerings", slug: offeringSlug },
-        f,
-        s
-      )
+    (f, s) => inspect(source, f, s),
+    scenarios
   );
+  findings.push(...liveNoteFindings(offeringSlug, file, scenarios, inspect));
   return publishCheckResult({ title, file }, findings, draft.contentMayBeOlder || !otherFilesUsable);
 }
 

@@ -55,5 +55,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium firefox webkit
+      # Usually under a minute, but now and then the download hangs. Then it is stopped and tried once more.
+      - name: Install Playwright's browsers
+        timeout-minutes: 12
+        run: |
+          install() { timeout --kill-after=10s 5m npx playwright install --with-deps chromium firefox webkit; }
+          install || { echo "::warning::installing the browsers failed or hung; trying once more"; install; }
       - run: npm run test:browser

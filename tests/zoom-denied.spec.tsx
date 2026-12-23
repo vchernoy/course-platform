@@ -44,6 +44,7 @@ vi.mock("@/lib/enrollment-records", async (orig) => ({ ...(await orig<typeof imp
 
 import { LiveSessionCard } from "@/components/course/LiveSessionCard";
 import type { LiveSession } from "@/lib/live-sessions";
+import { resetUserStateAlerts, setUserStateStoreForTests } from "@/lib/user-state";
 import { clearZoomCache } from "@/lib/zoom";
 import { cancelZoomForRefund, liveForViewer, recordZoomClosure, recordZoomPayment, zoomAfterRefund } from "@/lib/zoom-join";
 
@@ -183,6 +184,22 @@ describe("a student's personal Zoom link", () => {
       clearZoomCache(); // the link just given is otherwise shown for up to 10 minutes
       expect((await open(slug)).joinNote).toBe("denied");
     }
+  });
+
+  it("a closure that can't be marked tells the owner what that means, not that a student's save failed", async () => {
+    resetUserStateAlerts();
+    setUserStateStoreForTests({ hmget: async (_key, fields) => fields.map(() => null), hmgetMany: async () => [], cas: async () => Promise.reject(new Error("redis down")), smembers: async () => [] });
+    try {
+      await expect(recordZoomClosure(EMAIL, "course-a", true)).rejects.toThrow("redis down");
+    } finally {
+      setUserStateStoreForTests(undefined);
+      resetUserStateAlerts();
+    }
+    const alerts = vi.mocked(console.error).mock.calls.map((c) => c.join(" ")).filter((l) => l.startsWith("[alert]"));
+    expect(alerts).toEqual([expect.stringContaining("zoom closure failed")]);
+    expect(alerts[0]).toContain("The access change itself is saved, and no student saw an error.");
+    expect(alerts[0]).not.toContain("A student's save");
+    expect(alerts[0]).not.toContain(EMAIL);
   });
 
   it("a cancellation goes ahead when it can't be remembered; the host then decides", async () => {

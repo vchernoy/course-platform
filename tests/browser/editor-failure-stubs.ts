@@ -1,9 +1,6 @@
 // Server actions that throw, as a crashed or timed-out request does in the browser.
 const fail = async (): Promise<never> => { throw new Error("An unexpected response was received from the server."); };
 export const previewSiteMdxAction = fail, previewLessonMdxAction = fail;
-// This one works: the test server draws the block with data of its own (/live-block in server.mts).
-export const previewActiveBlockAction = async (_page: unknown, source: string, selection: { kind: string; name: string }) =>
-  (await fetch("/live-block", { method: "POST", body: JSON.stringify({ source, selection }) })).json();
 export const saveLessonDraftAction = fail, discardLessonDraftAction = fail, publishLessonDraftLocally = fail, summarizeLessonDraftAction = fail;
 const has = (name: string) => new URLSearchParams(location.search).has(name);
 

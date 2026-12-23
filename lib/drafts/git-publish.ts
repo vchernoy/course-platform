@@ -102,8 +102,9 @@ export async function publishToGitHub(
     }),
   });
   if (res.status === 200 || res.status === 201) return "published";
-  // The file moved on between the read and the write.
-  if (res.status === 409 || res.status === 422) return "changed";
+  // The file moved on between the read and the write. A 422 isn't that: GitHub didn't accept the
+  // request itself (a branch that is gone, a rule of the repository), and waiting for a deploy won't help.
+  if (res.status === 409) return "changed";
   throw new Error(`GitHub refused the publish (HTTP ${res.status})`);
 }
 

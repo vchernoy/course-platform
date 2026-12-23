@@ -38,6 +38,7 @@ type Phase =
   | { at: "idle"; error?: string }
   | { at: "confirm"; file: File | null; error?: string }
   | { at: "starting" }
+  /** `sent`: bytes that left the browser. Bunny may have fewer: it says how many only when the upload goes on after a stop. */
   | { at: "uploading"; sent: number; total: number }
   /** `dropped`: not by the owner; `status`: what Bunny answered, 0 for no answer. */
   | { at: "paused"; sent: number; total: number; dropped: boolean; status: number }
@@ -52,6 +53,7 @@ class NoOffsetNow extends Error {
   }
 }
 
+const CANCEL = "Cancel this upload? What was sent so far can't be used, and the next upload starts from the beginning.";
 const LEAVE = "A recording is still uploading. Leave this page and stop the upload?";
 
 /** Asks before the page is left while `active`: closing or reloading it, or following a link. */
@@ -160,6 +162,7 @@ function SlotUpload({ offering, slot, title, onVideo, onChange, onActive }: Slot
       // The upload can only continue while this page and its ticket are here, so nothing is kept in the browser.
       storeFingerprintForResuming: false,
       onProgress: (bytes) => {
+        if (upload.current !== u) return;
         sent = bytes;
         setPhase({ at: "uploading", sent, total: file.size });
       },
@@ -169,8 +172,11 @@ function SlotUpload({ offering, slot, title, onVideo, onChange, onActive }: Slot
         const status = res.getStatus();
         if (req.getMethod() === "HEAD" && status >= 400 && !uploadRefusedForGood(status)) throw new NoOffsetNow(status);
       },
-      onSuccess: () => void finish(),
+      onSuccess: () => {
+        if (upload.current === u) void finish();
+      },
       onError: (e) => {
+        if (upload.current !== u) return; // cancelled
         const cause = "causingError" in e ? e.causingError : null;
         const status = cause instanceof NoOffsetNow ? cause.status : "originalResponse" in e ? (e.originalResponse?.getStatus() ?? 0) : 0;
         if (uploadRefusedForGood(status)) {
@@ -198,6 +204,16 @@ function SlotUpload({ offering, slot, title, onVideo, onChange, onActive }: Slot
     setPhase({ at: "uploading", sent: phase.sent, total: phase.total });
     upload.current?.start();
   };
+  /** Only here in the browser: the video Bunny made for it stays, and is listed as unfinished. */
+  const cancel = () => {
+    if (phase.at !== "paused" || !window.confirm(CANCEL)) return;
+    void upload.current?.abort();
+    upload.current = null;
+    started.current = null;
+    setPhase({ at: "idle" });
+    onVideo(slot, null);
+    onChange();
+  };
 
   // Back online after a drop: go on without a click.
   const dropped = phase.at === "paused" && phase.dropped;
@@ -209,7 +225,8 @@ function SlotUpload({ offering, slot, title, onVideo, onChange, onActive }: Slot
     return () => window.removeEventListener("online", go);
   }, [dropped]);
 
-  const percent = (p: { sent: number; total: number }) => (p.total ? Math.floor((p.sent / p.total) * 100) : 0);
+  // Never 100: the last bytes are sent before Bunny has them, and its answer ends this phase.
+  const percent = (p: { sent: number; total: number }) => (p.total ? Math.min(99, Math.floor((p.sent / p.total) * 100)) : 0);
 
   if (phase.at === "idle") {
     return (
@@ -250,10 +267,14 @@ function SlotUpload({ offering, slot, title, onVideo, onChange, onActive }: Slot
       <div className="space-y-2">
         <progress max={100} value={percent(phase)} aria-label={`Upload of ${title}`} className="h-2 w-full" />
         <p className="text-sm text-zinc-700">
-          {phase.at === "paused" ? "Paused at" : "Uploading:"} {percent(phase)}% ({size(phase.sent)} of {size(phase.total)}). {phase.at === "uploading" ? "Keep this tab open." : ""}
+          {phase.at === "paused" ? "Paused at" : "Uploading:"} {percent(phase)}% ({size(phase.sent)} of {size(phase.total)} sent).{" "}
+          {phase.at === "uploading" ? "Keep this tab open." : "Bunny may have received a little less; the upload goes on from what it has."}
         </p>
         {phase.at === "paused" && phase.dropped ? <Problem>{phase.status ? `Bunny can't take more of the file right now (HTTP ${phase.status}). Wait a moment, then resume: the upload continues from here.` : "The connection was lost. The upload continues from here when you resume."}</Problem> : null}
-        <button type="button" className={buttonClass} onClick={phase.at === "paused" ? resume : pause}>{phase.at === "paused" ? "Resume" : "Pause"}</button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={buttonClass} onClick={phase.at === "paused" ? resume : pause}>{phase.at === "paused" ? "Resume" : "Pause"}</button>
+          {phase.at === "paused" ? <button type="button" className={buttonClass} onClick={cancel} aria-label={`Cancel the upload for ${title}`}>Cancel</button> : null}
+        </div>
       </div>
     );
   }

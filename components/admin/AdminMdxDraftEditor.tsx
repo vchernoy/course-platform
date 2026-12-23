@@ -5,8 +5,7 @@ import { LiveActivePreview } from "@/components/admin/LiveActivePreview";
 import { PublishDialog } from "@/components/admin/PublishDialog";
 import { ActiveDocumentClient } from "@/components/mdx/ActiveDocumentClient";
 
-import type { ActiveBlockPage } from "@/lib/active-block-preview";
-import { previewActiveBlockAction } from "@/lib/admin-preview-active-action";
+import { askActiveBlock, type ActiveBlockPage } from "@/lib/active-block-preview";
 import { previewLessonMdxAction } from "@/lib/admin-preview-lesson-action";
 import { previewSiteMdxAction } from "@/lib/admin-preview-site-action";
 import {
@@ -365,7 +364,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
           className="mt-3 min-h-[220px] w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 font-mono text-xs leading-relaxed text-zinc-900 focus:border-zinc-500 focus:outline-none focus:ring-2 focus:ring-zinc-400/30"
           aria-label="MDX source editor"
         />
-        <LiveActivePreview editorRef={editorRef} source={mdx} renderOnServer={(source, selection) => previewActiveBlockAction(page, source, selection)} />
+        <LiveActivePreview editorRef={editorRef} source={mdx} renderOnServer={(source, selection) => askActiveBlock(page, source, selection)} />
         <p className="mt-2 text-xs text-zinc-500">{helpText}</p>
       </section>
 

@@ -1,6 +1,5 @@
 "use server";
 
-import { forbidden } from "next/navigation";
 import type { PluggableList } from "unified";
 import { canAdminMutateOffering, canAdminPublishOffering } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
@@ -14,7 +13,7 @@ import { createDraftRepository, tryPublishLocalDraft } from "@/lib/drafts";
 import { unseenText } from "@/lib/drafts/draft-status";
 import { usableGitPublishTarget } from "@/lib/drafts/git-publish";
 import { changedSinceShown, publishRefusal } from "@/lib/drafts/publish-local";
-import { DRAFT_CHANGED_MSG } from "@/lib/drafts/publish-messages";
+import { DRAFT_CHANGED_MSG, notAllowedMessage } from "@/lib/drafts/publish-messages";
 import type { DraftMutationResult, PublishSummaryResult, SeenTexts } from "@/lib/draft-action-result";
 import type { DraftRepository, DraftTarget } from "@/lib/drafts/types";
 import {
@@ -51,7 +50,7 @@ export async function saveLessonDraftAction(
 
   const email = await getCurrentUserEmail();
   if (!email || !canAdminMutateOffering(email, offeringSlug)) {
-    forbidden();
+    return { ok: false, error: notAllowedMessage("edit") };
   }
 
   if (!isSafeSlug(offeringSlug) || !isSafeSlug(lessonSlug)) {
@@ -187,7 +186,7 @@ export async function summarizeLessonDraftAction(
 ): Promise<PublishSummaryResult> {
   const email = await getCurrentUserEmail();
   if (!email || !canAdminPublishOffering(email, offeringSlug)) {
-    forbidden();
+    return { ok: false, error: notAllowedMessage("publish") };
   }
   const p = await loadPublish(email, offeringSlug, lessonSlug, author);
   if (p.error !== undefined) return { ok: false, error: p.error };
@@ -224,7 +223,7 @@ export async function publishLessonDraftLocally(
 ): Promise<DraftMutationResult> {
   const email = await getCurrentUserEmail();
   if (!email || !canAdminPublishOffering(email, offeringSlug)) {
-    forbidden();
+    return { ok: false, error: notAllowedMessage("publish") };
   }
   const p = await loadPublish(email, offeringSlug, lessonSlug, author);
   if (p.error !== undefined) return { ok: false, error: p.error };
@@ -257,7 +256,7 @@ export async function discardLessonDraftAction(
 
   const email = await getCurrentUserEmail();
   if (!email || !canAdminMutateOffering(email, offeringSlug)) {
-    forbidden();
+    return { ok: false, error: notAllowedMessage("edit") };
   }
 
   if (!isSafeSlug(offeringSlug) || !isSafeSlug(lessonSlug)) {

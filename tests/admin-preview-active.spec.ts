@@ -1,5 +1,5 @@
 /**
- * The server's half of the calculator preview as you type (lib/admin-preview-active-action.ts), on two
+ * The server's half of the calculator preview as you type (lib/admin-preview-active.ts), on two
  * customers with real files: for the people the preview of the whole page is for, the same calculator.
  */
 import fs from "node:fs";
@@ -9,14 +9,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({ email: undefined as string | undefined }));
 vi.mock("@/lib/authz", () => ({ getCurrentUserEmail: async () => state.email }));
-vi.mock("next/navigation", () => ({
-  forbidden: () => {
-    throw new Error("FORBIDDEN");
-  },
-}));
 
-import type { ActiveBlockPage } from "../lib/active-block-preview";
-import { previewActiveBlockAction } from "../lib/admin-preview-active-action";
+import { NextRequest } from "next/server";
+import { POST } from "../app/api/admin-active-preview/route";
+import { askActiveBlock, type ActiveBlockPage } from "../lib/active-block-preview";
+import { previewActiveBlock } from "../lib/admin-preview-active";
 import { previewLessonMdxAction } from "../lib/admin-preview-lesson-action";
 import { previewSiteMdxAction } from "../lib/admin-preview-site-action";
 import type { ActiveSelection } from "../lib/mdx-active-blocks";
@@ -74,6 +71,7 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+const preview = (page: ActiveBlockPage, source: string, selection: ActiveSelection) => previewActiveBlock({ page, source, selection });
 /** The preview of the whole page, with only this block on it. */
 const fullPreview = ({ collection, slug, page }: ActiveBlockPage, source: string, { kind, name }: ActiveSelection) => {
   const mdx = `Text\n\n\`\`\`\`active-md ${kind}="${name}"\n${source}\n\`\`\`\`\n`;
@@ -104,7 +102,7 @@ describe("a calculator with data or shared modules, as you type", () => {
       [SITE, SHARED_BLOCK, { kind: "shared", name: "absent" }, 'bundle "absent"'],
     ];
     for (const [page, source, selection, expected] of cases) {
-      const live = await previewActiveBlockAction(page, source, selection);
+      const live = await preview(page, source, selection);
       if ("refused" in live) throw new Error(live.refused);
       const shown = live.ok ? { html: live.html } : { error: live.error };
       expect(shown, `${page.slug} ${selection.name}`).toEqual(await inFullPreview(page, source, selection));
@@ -137,30 +135,30 @@ describe("a calculator with data or shared modules, as you type", () => {
     for (const [email, page, allowed] of people) {
       state.email = email;
       const block = [page, SHARED_BLOCK, tax] as const;
-      const [live, full] = await Promise.allSettled([previewActiveBlockAction(...block), fullPreview(...block)]);
+      const [live, full] = await Promise.allSettled([preview(...block), fullPreview(...block)]);
       const label = `${email} ${page.collection} ${page.slug}`;
-      expect(full.status, label).toBe(allowed ? "fulfilled" : "rejected");
+      expect(full, label).toMatchObject({ status: "fulfilled", value: allowed ? { ok: true } : { ok: false, error: expect.stringContaining("can’t preview") } });
       expect(live, label).toMatchObject({ status: "fulfilled", value: allowed ? { ok: true } : { ok: false, refused: expect.stringContaining("can’t preview") } });
-      if (!allowed) expect(JSON.stringify(live)).not.toContain("html");
+      if (!allowed) expect(JSON.stringify([live, full])).not.toContain("html");
     }
   });
 
   it("needs a page that exists, as the full preview does", async () => {
     for (const page of [{ ...SITE, page: "absent" }, { ...COURSE, page: "absent" }, { ...COURSE, page: "index" }, { ...SITE, page: "../index" }]) {
       expect(await fullPreview(page, SHARED_BLOCK, tax)).toMatchObject({ ok: false });
-      expect(await previewActiveBlockAction(page, SHARED_BLOCK, tax)).toEqual({ ok: false, refused: "The server doesn’t have this page any more." });
+      expect(await preview(page, SHARED_BLOCK, tax)).toEqual({ ok: false, refused: "The server doesn’t have this page any more." });
     }
   });
 
   it("uses only modules that name this site or course, and only this site's data", async () => {
     // "second" and "news" aren't in the bundle's manifest; their owner may edit both.
     for (const page of [{ ...COURSE, slug: "second" }, { ...SITE, slug: "news" }]) {
-      const live = await previewActiveBlockAction(page, SHARED_BLOCK, tax);
+      const live = await preview(page, SHARED_BLOCK, tax);
       expect(live).toMatchObject({ ok: false, error: expect.stringContaining('Cannot load public module bundle "tax"'), messages: [] });
     }
     for (const kind of ["data", "shared"] as const) {
       for (const name of ["../market", "market.json", "../../news/public-data/market", "/etc/passwd", ""]) {
-        const live = await previewActiveBlockAction(SITE, "Hello", { kind, name });
+        const live = await preview(SITE, "Hello", { kind, name });
         expect(live, `${kind} ${name}`).toMatchObject({ ok: false, error: expect.stringMatching(/^Expected a public/) });
         expect(JSON.stringify(live)).not.toContain(root);
       }
@@ -170,26 +168,73 @@ describe("a calculator with data or shared modules, as you type", () => {
   it("keeps the limits on the text and on the HTML", async () => {
     const reads = vi.spyOn(fs, "openSync");
     for (const [page, selection] of [[SITE, market], [COURSE, tax]] as const) {
-      const live = await previewActiveBlockAction(page, "Ж".repeat(64 * 1024 + 1), selection);
+      const live = await preview(page, "Ж".repeat(64 * 1024 + 1), selection);
       expect(live).toEqual({ ok: false, error: "ActiveDocument must contain at most 128 KiB of Markdown.", messages: [] });
     }
     // Refused before the data is read.
     expect(reads).not.toHaveBeenCalled();
     // Together with the data it's too much, too.
-    expect(await previewActiveBlockAction(SITE, "x".repeat(128 * 1024 - 5), market)).toMatchObject({ ok: false, error: "ActiveDocument and its modules must fit within 128 KiB." });
+    expect(await preview(SITE, "x".repeat(128 * 1024 - 5), market)).toMatchObject({ ok: false, error: "ActiveDocument and its modules must fit within 128 KiB." });
     expect(reads).toHaveBeenCalled();
     // One long address, repeated by 500 short links.
     const heavy = "[a] ".repeat(500) + `\n\n[a]: https://example.com/${"x".repeat(10_000)}`;
-    expect(await previewActiveBlockAction(SITE, heavy, market)).toMatchObject({ ok: false, error: expect.stringContaining("more than 4 MiB") });
+    expect(await preview(SITE, heavy, market)).toMatchObject({ ok: false, error: expect.stringContaining("more than 4 MiB") });
   });
 
   it("writes no file and leaves the readers' render cache alone", async () => {
     const before = files();
     const cached = [renderSiteDataset("blog", DATA_BLOCK, "market"), renderPublicBundle({ collection: "sites", slug: "blog" }, SHARED_BLOCK, "tax")];
     // More versions than the cache has room for.
-    for (let i = 0; i < 210; i++) await previewActiveBlockAction(SITE, `Version ${i}`, i % 2 ? market : tax);
+    for (let i = 0; i < 210; i++) await preview(SITE, `Version ${i}`, i % 2 ? market : tax);
     expect(renderSiteDataset("blog", DATA_BLOCK, "market")).toBe(cached[0]);
     expect(renderPublicBundle({ collection: "sites", slug: "blog" }, SHARED_BLOCK, "tax")).toBe(cached[1]);
     expect(files()).toEqual(before);
+  });
+});
+
+describe("the request for it", () => {
+  const send = (body: unknown, headers: Record<string, string> = {}) =>
+    POST(new NextRequest("https://example.com/api/admin-active-preview", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) }));
+  const block = { page: SITE, source: DATA_BLOCK, selection: market };
+
+  it("answers the editor, and refuses in words instead of an error page", async () => {
+    const res = await send(block, { origin: "https://example.com", "sec-fetch-site": "same-origin" });
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await res.json()).toMatchObject({ ok: true, html: expect.stringContaining(">34</output>") });
+    state.email = undefined;
+    const refused = await send(block);
+    expect(refused.status).toBe(200);
+    expect(await refused.json()).toEqual({ ok: false, refused: expect.stringContaining("signed in") });
+  });
+
+  it("only from the site's own pages, as JSON, and not without end", async () => {
+    expect((await send(block, { origin: "https://elsewhere.example" })).status).toBe(403);
+    expect((await send(block, { "sec-fetch-site": "cross-site" })).status).toBe(403);
+    expect((await send(block, { "content-type": "text/plain" })).status).toBe(415);
+    expect((await send(block, { "content-length": String(2 * 1024 * 1024) })).status).toBe(413);
+  });
+
+  it("anything else in it is refused, whatever its shape", async () => {
+    const odd: unknown[] = ["not json", "null", [], {}, { ...block, page: null }, { ...block, page: { ...SITE, slug: ["blog"] } }, { ...block, page: { ...SITE, slug: { toString: "blog" } } }];
+    for (const body of odd) expect(await (await send(body)).json(), JSON.stringify(body)).toMatchObject({ ok: false, refused: expect.any(String) });
+    for (const selection of [null, "market", { kind: "data", name: ["market"] }]) expect(await previewActiveBlock({ ...block, selection })).toMatchObject({ ok: false, error: expect.stringMatching(/^Expected a public/) });
+  });
+
+  it("is given up when no answer comes, so that the next change can ask", async () => {
+    const giveUp = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(giveUp.signal);
+    const fetched = vi.fn((_url: string, init: RequestInit) => new Promise((_, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason))));
+    vi.stubGlobal("fetch", fetched);
+    try {
+      const asked = askActiveBlock(SITE, DATA_BLOCK, market);
+      expect(timeout).toHaveBeenCalledWith(30_000);
+      expect(JSON.parse(String(fetched.mock.calls[0]![1].body))).toEqual(block);
+      giveUp.abort(new Error("too long"));
+      await expect(asked).rejects.toThrow("too long");
+      vi.stubGlobal("fetch", async () => new Response("<html>", { status: 500 }));
+      await expect(askActiveBlock(SITE, DATA_BLOCK, market)).rejects.toThrow("HTTP 500");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
