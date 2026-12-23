@@ -21,7 +21,7 @@ householdSeats: 1   # people one payment may add (default 1); 0 turns this off
    - sends them a welcome email saying who added them (needs `RESEND_API_KEY`);
    - does **not** add them to your Kit list: the payer gave their address, the member didn't agree to a mailing list. They can sign up with **Notify me** on the course page.
 
-   A refund of the payment removes everyone in that household. Changes go live with the next deploy, about 15 minutes.
+   A refund of the payment removes everyone in that household. Changes go live with the next deploy, about 15 minutes. Members' [personal Zoom links](content-layout.md#live-sessions) stop working at once, unless they have access in another way; when the household pays again and you approve the member for the new payment, their link comes back by itself.
 
 ## Referral rewards
 

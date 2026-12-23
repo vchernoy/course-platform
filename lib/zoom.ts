@@ -235,7 +235,8 @@ export type ZoomCancelled = { ids: string[]; at: string };
  * Live payment state per offering in the person's `zoomPayments` (#68; Upstash Redis, or Clerk
  * privateMetadata without it: lib/user-state.ts), written by the Stripe
  * webhook the moment it happens, because the deployed enrollment records lag by a deploy:
- * `paid` (recent checkouts) and `refunded` (refunded checkouts, with when the last refund came).
+ * `paid` (recent checkouts) and `refunded` (refunded checkouts, with when the last refund came; also
+ * someone else's checkout, when its refund ended this person's household place).
  */
 /**
  * `closedAt`: an owner closed this person's access in the admin (lib/access-actions.ts); it holds
@@ -314,6 +315,12 @@ export function withPayment(state: ZoomPayments, event: { kind: "paid" | "refund
 /** How long the live refund state outranks the deployed records (deploys land within ~15 minutes). */
 export const REFUND_FLAG_GRACE_MS = 2 * 3600_000;
 
+/** The refunds in the live state that outrank the deployed records for now (within the deploy grace). */
+export function recentRefunds(live: ZoomPayments, nowMs: number = Date.now()): string[] {
+  const past = live.refundedAt ? nowMs - Date.parse(live.refundedAt) > REFUND_FLAG_GRACE_MS : true;
+  return past ? [] : live.refunded;
+}
+
 /**
  * Whether a refund keeps this person from a new Zoom registration. Grants that still stand lift it:
  * a live students.yaml row; a purchase (deployed record, or one the webhook just saw) that isn't
@@ -332,11 +339,9 @@ export function zoomBlocked(
   if (!live.refunded.length && !deployedRefunds.length) return false;
   if (hasManualAccess) return false;
   const today = new Date(nowMs).toISOString().slice(0, 10);
-  const pastGrace = live.refundedAt ? nowMs - Date.parse(live.refundedAt) > REFUND_FLAG_GRACE_MS : true;
-  const refundedNow = (session: string, deployed?: { refund?: unknown }) =>
-    Boolean(deployed?.refund) || (live.refunded.includes(session) && !(deployed && pastGrace));
+  const recent = recentRefunds(live, nowMs);
   for (const r of mine) {
-    if (!refundedNow(r.stripeSession, r) && (!r.until || r.until >= today)) return false;
+    if (!r.refund && !recent.includes(r.stripeSession) && (!r.until || r.until >= today)) return false;
   }
   // A fresh purchase the webhook saw, not deployed yet (its access length isn't known here; it's new).
   // Only within the deploy grace: a record still absent after that was removed by the owner.

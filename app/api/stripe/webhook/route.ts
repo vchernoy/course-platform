@@ -85,7 +85,8 @@ export async function POST(request: Request) {
         ]);
         if (kit.status === "rejected") throw kit.reason;
       },
-      // The buyer's personal Zoom link stops working (#68; no-op without Zoom registration).
+      // Personal Zoom links the refund ends stop working: the buyer's (every verified address of the
+      // account) and the household members' (#68, #96; no-op without Zoom registration).
       afterRefunded: async (customer, refund, buyer) => {
         // Durable at once (the deployed records lag); the link is cancelled only if access ended (#68).
         await zoomAfterRefund(customer, refund.offering, loadOffering(refund.offering), buyer);
