@@ -103,6 +103,30 @@ lessons:
   still gives access). The course team sees a note instead (start the
   meeting from your Zoom app). Calendar entries and emails carry the lesson link only.
 
+  **The host's denial stands (#119).** Someone you **deny** in Zoom (Registrants) gets no link and is
+  never registered or approved again by the platform: they see a note to write to the course team.
+  Their access to the course doesn't change. To let them in, **approve** them in Zoom; the link is there
+  the next time they open the lesson. When you deny someone who already has a link, the page may show the
+  old one for up to 10 minutes. A denial is by email address and meeting. While Zoom can't be asked, a
+  student whose link isn't known yet sees the note to try again, and nobody is approved.
+
+  The platform never denies anyone; after a refund or closed access it **cancels** the registration. In
+  case Zoom shows those among the denied too, it remembers what it cancelled: the ids of the
+  registrations, per meeting, in the person's `zoomPayments` state under `cancelled`
+  ([user-state.md](user-state.md)). When access comes back (say, they buy again), a denied
+  registration with a remembered id is approved like a new one. So is the newest remembered one when Zoom
+  refuses to register the person again but shows them neither as denied nor as pending. Then the record
+  is removed, so if you deny them later, that stands. What this means in rare cases:
+  - denied by you first, refunded later: the platform had nothing to cancel, so the denial stands even
+    after they buy again;
+  - denied by you while they have no access, on the same registration the platform had cancelled: it can't
+    be told apart, so they are approved when access comes back. Deny them once more and it stands;
+  - no record (cancelled before the platform kept one, or saving it failed): a denied entry counts as
+    yours. They see the note, and you approve them in Zoom. If Zoom refuses to register them again without
+    showing them as denied, they see the note to try again instead, until you let them in from Zoom.
+    The platform has kept this record since December 2026: someone whose registration was cancelled
+    before that may need your approval once when they come back.
+
   One-time setup in Zoom (owner):
   1. One **recurring meeting** for the cohort, **Registration: required**, "attendees register once
      and can attend any of the occurrences". Use the same `meetingId` for every session.
