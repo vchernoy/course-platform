@@ -166,6 +166,7 @@ After the hash checks and before anything is written, the draft goes through the
 - **Errors stop the publish**, also on a lesson or page that isn't open yet. Nothing is written and the draft stays. The message names the page and its file and lists each mistake with its line, when known, and how to fix it.
 - **Warnings don't.** They are shown together with the success message, for example a `<Term>` missing from `glossary.yaml`.
 - **Files outside the page.** The server sees the content of its own build. When publishing makes a commit, the repository may already hold a newer (or smaller) calculator file, dataset, `videos.yaml` or `resources.yaml` that goes live with the page, so a mistake that may lie in one of them is only a warning. When publishing writes to this server's disk, it is an error.
+- **The site's addresses.** A redirect or a mounted section that the next build would leave out ([content sources](./content-sources.md#when-an-address-cant-be-published)) is a warning here, on every page of that site: `npm run check:content` calls it an error, but it is in `site.yaml`, which the draft can't correct.
 - **What it can't check.** The server renders the page with the admin preview's placeholders, so a badly written `<Quiz>` or `<ContactForm>` is found only by `npm run check:content`. If the page can't be rendered there at all, or the check itself fails, the page is published and the message says that it wasn't (fully) checked.
 
 ### Publishing as a commit to the content repository
