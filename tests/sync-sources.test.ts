@@ -175,7 +175,7 @@ describe("scripts/sync-sources.ts", () => {
       assert.doesNotMatch(r.stdout + r.stderr, /Frozen|keeps the sources/);
       assert.match(r.stderr, why);
       assert.match(r.stderr, /ERROR me offering\.yaml: c: salesPage: .*the build continues/);
-      assert.match(r.stderr, /\[alert\] A course's sales page is missing.*me/, "the owner is told");
+      assert.match(r.stderr, /\[alert\] .*A course's sales page is missing \| customers: me /, "the owner is told");
     }
     // Without a good copy from an earlier build, too.
     fs.rmSync(path.join(project, ".next"), { recursive: true });
