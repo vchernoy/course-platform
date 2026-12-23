@@ -68,8 +68,8 @@ export function parseProgress(raw: unknown): Progress {
 /**
  * Progress with one page marked done or not. Pages no longer in the offering (`pageSlugs`) are
  * dropped on the way, so renamed lessons don't pile up. `hiddenSlugs`: pages of the offering this
- * viewer can't open now (hidden or scheduled). Their marks wait for them; over the budget they are
- * the first of this offering to go.
+ * viewer can't open now (hidden or scheduled). Their marks wait for them while there is room; over
+ * the budget they go first, before another offering loses anything.
  */
 export function withPage(progress: Progress, offering: string, page: string, done: boolean, pageSlugs: readonly string[], hiddenSlugs: readonly string[] = []): Progress {
   const valid = new Set([...pageSlugs, ...hiddenSlugs]);
@@ -82,7 +82,20 @@ export function withPage(progress: Progress, offering: string, page: string, don
   if (ordered.length) next[offering] = ordered;
   else delete next[offering];
   if (Object.keys(next).length > MAX_OFFERINGS) delete next[Object.keys(next).find((k) => k !== offering)!];
-  return withinBudget(next, offering);
+  if (bytes(next) <= PROGRESS_BUDGET_BYTES) return next;
+  // Trimmed as if the hidden pages had no marks, so no other offering pays for them. Then the marks
+  // that still fit go back.
+  const hidden = new Set(hiddenSlugs.filter((p) => !pageSlugs.includes(p)));
+  const open = ordered.filter((p) => !hidden.has(p));
+  const out = withinBudget(open.length ? { ...next, [offering]: open } : next, offering);
+  if (!open.length) return out;
+  for (const p of ordered) {
+    if (!hidden.has(p)) continue;
+    const more = { ...out, [offering]: [...pagesOf(out, offering), p] };
+    if (bytes(more) > PROGRESS_BUDGET_BYTES) break;
+    out[offering] = more[offering]!;
+  }
+  return out;
 }
 
 /** Done pages of an offering among the pages this viewer can open, and how many those are. */

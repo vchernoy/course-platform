@@ -132,8 +132,9 @@ visitor isn't remembered. The dashboard card shows the same count. Nothing to co
 the browser as a whole) in Upstash Redis keyed by their email, or in their Clerk account without Redis
 ([student state](user-state.md)); the daily backup copies it to the customer's users repository.
 Renaming a page's slug drops its ✓. The marks take at most 6,000 bytes per person, about 200 pages (fewer with long names).
-Past that, a new ✓ makes room: first the person's other courses lose theirs, oldest first, then this
-course's hidden and scheduled pages, then its latest pages.
+Past that, a new ✓ makes room: the marks of this course's hidden and scheduled pages go first, unless
+they still fit at the end, then the person's other courses lose theirs, oldest first, then this course's
+latest pages.
 
 ### Announcements
 

@@ -93,6 +93,14 @@ describe("student progress", () => {
     const patch = progressPatch(stored, "basics", open[60]!, true, open, hidden);
     assert.equal(patch.older, null);
     assert.deepEqual(patch.basics, { ...marks([...open.slice(0, 61), ...hidden]), removed: null });
+    // When dropping the hidden pages' marks makes enough room, the other course keeps its own.
+    const size = (p: Record<string, unknown>) => storedBytes(parseProgress(p));
+    let n = 0;
+    while (size({ older: marks(open.slice(0, 60)), basics: marks(open.slice(0, n + 1)) }) <= PROGRESS_BUDGET_BYTES) n++;
+    const tight = { older: marks(open.slice(0, 60)), basics: marks([...hidden, ...open.slice(0, n - 1)]) };
+    const kept = withPage(parseProgress(tight), "basics", open[n - 1]!, true, open, hidden);
+    assert.equal(kept.older!.length, 60);
+    assert.deepEqual(kept.basics, open.slice(0, n));
     // One course that is over the budget alone: hidden pages' marks go first, the new one stays.
     const full = { basics: marks([...hidden, ...open]) };
     const count = Math.floor(PROGRESS_BUDGET_BYTES / Buffer.byteLength(JSON.stringify(slug(0)) + ":1,"));
