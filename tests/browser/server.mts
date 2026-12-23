@@ -5,6 +5,11 @@ import { build } from "esbuild";
 import { renderActive } from "@vchernoy/remark-active";
 import { createRequire } from "node:module";
 const { readActiveDocument } = createRequire(import.meta.url)("../../lib/active-document.ts");
+const { reportOnlyPolicy } = createRequire(import.meta.url)("../../lib/content-security-policy.ts");
+const { VideoPlayer } = createRequire(import.meta.url)("../../components/mdx/VideoPlayer.tsx");
+const { createElement } = createRequire(import.meta.url)("react");
+const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server");
+const katex = createRequire(import.meta.url)("katex");
 const { parseSelfTest } = createRequire(import.meta.url)("../../lib/self-test.ts");
 const selfTest = JSON.stringify(parseSelfTest(`
 title: Check yourself
@@ -188,10 +193,34 @@ const videoLinkStubs = { name: "video-link-stubs", setup(b: import("esbuild").Pl
   b.onResolve({ filter: /^@\/lib\/video-link-client$/ }, () => ({ path: new URL("./video-link-client-stub.ts", import.meta.url).pathname }));
 } };
 const videoBundle = await build({ entryPoints: ["tests/browser/video-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", plugins: [videoLinkStubs], define: { "process.env.NODE_ENV": '"development"' } });
+// For the policy test (csp.pw.ts): a formula, and the real iframe of each video provider.
+const embeds = [
+  { provider: "youtube", videoId: "dQw4w9WgXcQ" },
+  { provider: "vimeo", videoId: "123456789" },
+  { provider: "cloudflare", playbackId: "a".repeat(32) },
+  { provider: "bunny", libraryId: "12345", videoId: "00000000-0000-4000-8000-000000000001" },
+].map(video => renderToStaticMarkup(createElement(VideoPlayer, video))).join("");
+const formula = katex.renderToString("\\sum_{i=1}^{n} \\frac{C}{(1+r)^i}", { displayMode: true });
 const fakePlayer = readFileSync(new URL("./fake-bunny-player.html", import.meta.url), "utf8");
 createServer((req, res) => {
   // Some browser builds ask for a favicon; answer it so their console stays free of 404s.
   if (req.url === "/favicon.ico") { res.writeHead(204); res.end(); return; }
+  // The same pages with the site's report-only policy (csp.pw.ts).
+  if (req.url?.startsWith("/csp/")) {
+    res.setHeader("Content-Security-Policy-Report-Only", reportOnlyPolicy({ ...process.env, NODE_ENV: "production" }));
+    req.url = req.url.slice("/csp".length);
+  }
+  const katexFile = /^\/katex\/(katex\.min\.css|fonts\/[A-Za-z0-9_-]+\.(?:woff2|woff|ttf))$/.exec(req.url ?? "")?.[1];
+  if (katexFile) {
+    res.setHeader("Content-Type", katexFile.endsWith(".css") ? "text/css" : `font/${katexFile.split(".").pop()}`);
+    res.end(readFileSync("node_modules/katex/dist/" + katexFile));
+    return;
+  }
+  if (req.url === "/embeds") {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/katex/katex.min.css"><main style="max-width:320px">' + formula + embeds + '</main>');
+    return;
+  }
   if (req.url === "/self-test.js") { res.setHeader("Content-Type", "text/javascript"); res.end(selfTestBundle.outputFiles[0].text); return; }
   if (req.url === "/selftest") {
     res.setHeader("Content-Type", "text/html");

@@ -196,7 +196,7 @@ Each offering and each site has one shared `assets/` folder, so both asset route
 
 - **404:** [`app/not-found.tsx`](../app/not-found.tsx); loaders call `notFound()` for bad slugs or missing files.
 - **403:** offering layout when email lacks slug ([`app/forbidden.tsx`](../app/forbidden.tsx); see above for what it offers).
-- **Headers:** [`next.config.ts`](../next.config.ts) sets baseline security headers.
+- **Headers:** [`next.config.ts`](../next.config.ts) sets baseline security headers. Enforced: no framing by other sites (`frame-ancestors`, `X-Frame-Options`). The full Content-Security-Policy ([`lib/content-security-policy.ts`](../lib/content-security-policy.ts)) is sent as **report-only**: browsers write to the console what it would block, block nothing, and report nothing to us. When the site starts to load something from a new host (a video player, a script), add the host there. The asset routes keep their own policy.
 - **Logging:** [`lib/logger.ts`](../lib/logger.ts); offering-assets avoids PII, coarse codes in production.
 
 ## Testing access
