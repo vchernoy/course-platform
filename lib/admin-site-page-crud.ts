@@ -230,7 +230,7 @@ export function planDeleteSitePage(projectRoot: string, siteSlug: string, pageSl
     const { site, pagePath } = found;
     const blocked = siteDeletePageBlocker(siteSlug, site.meta, pageSlug);
     if (blocked) return { ok: false, error: blocked };
-    const changes: ContentChange[] = [{ path: `pages/${pageSlug}.mdx`, before: fs.readFileSync(pagePath, "utf8"), after: null }];
+    const changes: ContentChange[] = [{ path: `pages/${pageSlug}.mdx`, before: fs.readFileSync(/*turbopackIgnore: true*/ pagePath, "utf8"), after: null }];
     if (!isDeepStrictEqual(withoutPage(site.meta, pageSlug), site.meta)) {
       const nextYaml = editedSiteYaml(site.text, (doc) => removePageFromYaml(doc, pageSlug), (meta) => withoutPage(meta, pageSlug));
       changes.push({ path: "site.yaml", before: site.text, after: nextYaml });
