@@ -78,7 +78,7 @@ test("Publish stays off after a save until the editor has reloaded, and the noti
   const finishReload = () => page.evaluate(() => (window as unknown as { finishReload: () => void }).finishReload());
   const publish = page.getByRole("button", { name: "Publish", exact: true });
   const updated = page.getByRole("region", { name: "Draft status" });
-  const notice = page.getByRole("status");
+  const notice = page.getByRole("status").filter({ hasText: /\S/ }); // the starter list has an empty one
   await expect(publish).toBeEnabled();
   await page.getByLabel("MDX source editor").fill("# Page 2");
   await page.getByRole("button", { name: "Save draft" }).click();
