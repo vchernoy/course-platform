@@ -44,6 +44,7 @@ The admin page `/admin/offerings/<slug>/telegram` shows the setup status, who is
 
 - The Bot API can't list a group's members. The bot knows only people who joined through it. With a new group per stream, that's everyone.
 - One Telegram account per student. Linking another account replaces the old one, and the old one is removed from the groups.
+- If a course's `offering.yaml` can't be read (a mistake in the file), nobody who joined for that course is removed until it is fixed: the daily job skips them, and a student in its group who links another Telegram account is asked to try again later.
 - What is stored: the Telegram id, the username and the groups joined, in the student's state ([user-state.md](user-state.md): Upstash Redis keyed by their email, or private Clerk metadata without Redis). The daily backup copies the link to the users repository of a customer only for people in one of that customer's groups.
 
 ## Which customer a group belongs to (#116)
