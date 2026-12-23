@@ -353,6 +353,11 @@ export function bunnyLibraryOwner(libraryId: string, projectRoot: string = proce
   return null;
 }
 
+/** The Bunny libraries this customer lists, in the order of sources.yaml. */
+export function customerBunnyLibraries(customerId: string, projectRoot: string = process.cwd()): string[] {
+  return loadSourcesConfig(projectRoot).customers.find((c) => c.id === customerId)?.bunnyLibraries ?? [];
+}
+
 /** Customer that lists the Telegram group `chatId` under `telegramChats`, or null. */
 export function telegramChatOwner(chatId: string, projectRoot: string = process.cwd()): string | null {
   for (const c of loadSourcesConfig(projectRoot).customers) {

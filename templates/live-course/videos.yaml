@@ -1,5 +1,6 @@
-# One recording per live lesson. Upload the Zoom MP4 to Bunny Stream, then fill in its video id
-# (docs/video-bunny.md). The library must be listed under bunnyLibraries for this customer.
+# One recording per live lesson. Upload it on the course's admin page, or upload the Zoom MP4 to
+# Bunny Stream and fill in its video id here (docs/video-bunny.md). The library must be
+# listed under bunnyLibraries for this customer.
 # Until an entry exists, the lesson page simply shows no recording.
 videos: {}
 # Replace "{}" above with entries like these once recordings exist:

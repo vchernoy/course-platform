@@ -171,8 +171,17 @@ test("router cache: a silent player is renewed once, not again while the new one
   });
   await page.clock.runFor(11_000);
   await expect.poll(() => tokenNow(page)).toBe("t2");
+  const note = page.locator("[data-video-not-ready]");
+  await expect(note).toHaveCount(0);
+  // Nothing plays with a fresh link either, as while a new recording is still being encoded.
+  await expect.poll(async () => {
+    await page.clock.runFor(5_000);
+    return note.count();
+  }).toBe(1);
+  await expect(note).toContainText("may still be being prepared");
   await page.clock.runFor(5 * 60_000);
   expect(await renewCalls(page)).toHaveLength(1);
+  expect(await tokenNow(page)).toBe("t2");
   expect(errors).toEqual([]);
 });
 

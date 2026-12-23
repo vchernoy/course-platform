@@ -13,6 +13,7 @@
  * - Images: authors may use any https address.
  * - Stripe: no script. The Pay form posts here and is redirected to Stripe's checkout, and some
  *   browsers apply `form-action` to redirects.
+ * - Admin pages only: Bunny's upload host, where the browser sends a recording (docs/video-bunny.md).
  * - Everything else (fonts, styles, calculators, Vercel Analytics) from this site. Inline scripts
  *   and styles are used by Next.js and the pages.
  */
@@ -43,7 +44,10 @@ export function clerkHost(publishableKey: string | undefined): string | null {
   return HOST_RE.test(host) ? host : null;
 }
 
-export function reportOnlyPolicy(env: Env = process.env): string {
+/** Where components/admin/RecordingUploads.tsx sends the file. */
+export const RECORDING_UPLOAD_ORIGIN = "https://video.bunnycdn.com";
+
+export function reportOnlyPolicy(env: Env = process.env, page: { admin?: boolean } = {}): string {
   const key = env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
   const host = clerkHost(key);
   const clerk = host ? [`https://${host}`] : [];
@@ -55,7 +59,7 @@ export function reportOnlyPolicy(env: Env = process.env): string {
     "style-src": ["'self'", "'unsafe-inline'"],
     "img-src": ["'self'", "data:", "blob:", "https:"],
     "font-src": ["'self'", "data:"],
-    "connect-src": ["'self'", ...clerk, `${CLERK_PROTECT}:*`, ...telemetry],
+    "connect-src": ["'self'", ...clerk, `${CLERK_PROTECT}:*`, ...telemetry, ...(page.admin ? [RECORDING_UPLOAD_ORIGIN] : [])],
     "worker-src": ["'self'", "blob:"],
     "frame-src": ["'self'", ...videoFrameHosts(env), BOT_CHECK, CLERK_PROTECT],
     "form-action": ["'self'", "https://checkout.stripe.com"],
