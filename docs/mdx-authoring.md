@@ -690,6 +690,13 @@ Markdown, controls and math; platform JSX components such as `VideoPlayer` stay
 outside the fence. The same 128 KiB source limit, sanitized renderer and client
 lifecycle apply. Diagnostics use line/column positions within the embedded block.
 
+**No ActiveMD quizzes.** ActiveMD's own quiz directives (`:::question`, `:answer`, `::choice`,
+`::quiz-submit`), for example in a document pasted from TypeBridge, don't work in a fence or an asset
+document here: readers would see their source text, right answers included. The content check reports
+them as an error with the page and line. In a lesson, write the questions as a
+[```` ```selftest ```` block](#self-tests-several-questions-with-a-score) next to the calculator; site
+pages have no self-tests. Showing the directives as an example, inside a code fence, is fine.
+
 This form works with MDX `blockJS` enabled: code content is passed as a literal
 string, not as a JSX JavaScript expression. Ordinary `calc` code examples remain
 examples; unmarked calc/controls throughout the MDX page are not automatically
