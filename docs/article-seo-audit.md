@@ -6,8 +6,8 @@ This audit covers source and local rendering tests. Search engine indexing, traf
 
 - Site metadata uses the canonical public path for anonymous indexable pages, including mounted Russian pages. The Open Graph URL matches that path. Configure SITE_URL to the production origin so metadata, JSON-LD and sitemap links agree.
 - At build time, explicit mountTranslations entries create reciprocal hreflang links with self references. Keep an article unpaired until its translation is public. Check both URLs after a translation is published.
-- The dynamic sitemap includes publicly indexable pages at their mounted paths. Test old addresses as redirects separately. Keep redirect sources and share fragments out of the sitemap.
-- For pages listed under articleNavigation, the server emits Article and BreadcrumbList only when the article, collection and publication home all pass anonymous indexing checks. The headline comes from the same title source as the social preview. Supply real bylines and publication dates before extending the schema with those properties.
+- The dynamic sitemap includes publicly indexable pages at their mounted paths. Test old addresses as redirects separately. Keep redirect sources and share fragments out of the sitemap. A page whose `canonical` is on another address is left out too, and carries no hreflang links; its Open Graph URL stays its own, so shared links open it here.
+- For pages listed under articleNavigation, the server emits Article and BreadcrumbList only when the article, collection and publication home all pass anonymous indexing checks. The headline comes from the same title source as the social preview. `pages.<slug>.date` and `updated` in site.yaml add datePublished and dateModified, and the matching article:published_time and article:modified_time. Supply real bylines before extending the schema with them.
 
 ## Analytics boundaries
 

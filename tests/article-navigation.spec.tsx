@@ -59,3 +59,32 @@ it("only includes public steps from literal index cards for the current article"
   ].join("\n\n");
   expect(articleGuides(source, id => id !== "future", "one")).toEqual([{ title: "Plan", pages: ["one", "two"] }]);
 });
+
+it("shows the article's dates in its language, as calendar dates, and adds them to the structured data", () => {
+  const dated = (pageSettings: object, language = "ru") =>
+    render(validateSiteContent({ ...site, language, pages: { fees: pageSettings } }));
+  const article = (html: string) => JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/)![1]!)["@graph"][0];
+
+  const both = dated({ date: "2026-05-01", updated: "2026-06-02" });
+  expect(both).toMatch(/Опубликовано <time dateTime="2026-05-01">1 мая 2026\sг\.<\/time>/);
+  expect(both).toMatch(/Обновлено <time dateTime="2026-06-02">2 июня 2026\sг\.<\/time>/);
+  expect(article(both)).toMatchObject({ datePublished: "2026-05-01", dateModified: "2026-06-02" });
+
+  // The same calendar day whatever the server's time zone.
+  const tz = process.env.TZ;
+  try {
+    for (const zone of ["America/Los_Angeles", "Pacific/Auckland"]) {
+      process.env.TZ = zone;
+      expect(dated({ date: "2026-05-01" }, "en")).toContain('Published <time dateTime="2026-05-01">May 1, 2026</time>');
+    }
+  } finally {
+    if (tz === undefined) delete process.env.TZ;
+    else process.env.TZ = tz;
+  }
+
+  // Updated on the day it was published: one date.
+  expect(dated({ date: "2026-05-01", updated: "2026-05-01" }).match(/<time/g)).toHaveLength(1);
+  const none = dated({ originals: ["https://example.com/fees"] });
+  expect(none).toBe(render(validateSiteContent(site)));
+  expect(none).not.toContain("<time");
+});

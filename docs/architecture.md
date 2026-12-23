@@ -69,6 +69,7 @@ The **`format`** field (`course`, `webinar`, `workshop`, `mini-course`) is metad
 |--------|------|---------|
 | `/p/[offeringSlug]` | None | YAML-derived landing only (syllabus titles); no lesson MDX |
 | `/s/[siteSlug]`, `/s/[siteSlug]/[pageSlug]` | None | Simple site pages from `content/sites/` when `site.yaml` `visibility` is `public` or `unlisted`; **`private`** → **404** |
+| `/s/[siteSlug]/feed.xml` | None | RSS feed of a public site's dated articles, cached like its pages ([Content layout](./content-layout.md#article-dates-canonical-links-and-the-rss-feed)) |
 | `/dashboard` | Clerk (signed in) | Portal UI; lists the offerings the user may open |
 | `/offerings/*` | Clerk + access ([`students.yaml`](../config/students.yaml), a paid enrollment record or a household place; owners and editors always) | Lesson MDX, sidebar |
 

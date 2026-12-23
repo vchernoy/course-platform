@@ -251,7 +251,7 @@ Two separate questions ([#73](https://github.com/vchernoy/course-platform/issues
   - `public`: everyone; listed on the home page; indexed by search engines. The home page and the dashboard link to the site's home page, or, while that page is narrowed to `unlisted` (say, a course's sales page before launch), to the first menu page anyone may find; a public site with no such page is not listed ([`lib/site-access.ts`](../lib/site-access.ts) `siteEntryPage`);
   - `unlisted`: anyone with the link; not listed, not indexed (`noindex, nofollow`);
 
-  Indexed pages are also listed in `/sitemap.xml` (with `/robots.txt` pointing to it), for search engines ([`lib/sitemap.ts`](../lib/sitemap.ts)): the home page, public course pages and every site page a signed-out visitor can read that isn't `noindex`.
+  Indexed pages are also listed in `/sitemap.xml` (with `/robots.txt` pointing to it), for search engines ([`lib/sitemap.ts`](../lib/sitemap.ts)): the home page, public course pages and every site page a signed-out visitor can read that isn't `noindex`, except pages whose main copy is [elsewhere](#article-dates-canonical-links-and-the-rss-feed).
 
   - `private` (the default): the team, plus the people in **`sharedWith`**, signed in with that email. Everyone else gets **404**.
 
@@ -287,6 +287,36 @@ Rules:
 - The header also shows an account link after the menu: **Sign in** (Russian pages: **Войти**) for a signed-out visitor, back to the same page (query included) after signing in, where Clerk also offers **Sign up**; **My courses** (**Мои курсы**), the dashboard, once signed in.
 - Keys under `pages:` must name existing page files; unknown settings are errors.
 - This is about visibility. The admin editor's **draft** (save / discard / publish) is about unpublished edits to a file.
+
+### Article dates, canonical links and the RSS feed
+
+Optional settings for articles, under `pages.<slug>` ([#47](https://github.com/vchernoy/course-platform/issues/47)). A page without them stays as it is.
+
+```yaml
+articleNavigation:
+  index: articles
+  pages: [fees, compound-interest]
+pages:
+  fees:
+    date: 2026-05-01                       # published
+    updated: 2026-06-02                    # last changed; not before date
+    canonical: https://example.com/fees    # only when another copy is the main one
+    originals:                             # where it was published before
+      - https://example.com/fees
+```
+
+| Setting | Value | Effect |
+|---|---|---|
+| **`date`** | a real calendar date, `YYYY-MM-DD` | Shown above the article in the page's language, in the structured data (`datePublished`) and as `article:published_time`. Puts the article in the feed. |
+| **`updated`** | the same, not before `date` | Shown next to `date` when it is another day; `dateModified` and `article:modified_time`. |
+| **`canonical`** | a full `https://` address | Search engines are told that copy is the main one (`rel=canonical`), and the page leaves our sitemap and its language pair (`hreflang`). People can still open, share and find it here. The page's own public address changes nothing. |
+| **`originals`** | a list of `https://` addresses, each once | A record of the old addresses. Nothing shows them. |
+
+- Dates are calendar dates without a time zone: every reader sees the same day. They don't publish or hide anything; that is `opensAt` and `draft`.
+- The date line and the structured data belong to the [article navigation](./content-sources.md#navigation-on-public-articles), so they show on public pages listed in `articleNavigation.pages`. The content check warns about a `date` on any other page.
+- A wrong value is an error in the content check, with the setting's name.
+
+**RSS feed:** `/s/<siteSlug>/feed.xml`, or `/s/<site>/<section>/feed.xml` for a [mounted site](./content-sources.md#publishing-a-language-section) (the old address redirects there). It has the pages in `articleNavigation.pages` that have a `date` and that a signed-out reader can find and read, newest first: title, description (the first prose paragraph) and link, not the full text. Draft, scheduled, private, unlisted, members-only and group pages are never in it. It is cached like the pages, so a change of a scheduled page shows within about ten minutes. While it has at least one article, the site's public pages link it in their head, so feed readers find it from any page address. A site that isn't public, or has no page anyone may find, answers 404 ([`lib/site-feed.ts`](../lib/site-feed.ts)).
 
 ### Link previews and branding
 

@@ -287,6 +287,10 @@ pages:
     access: members
     language: en
     image: previews/bonds.png # 1200x630
+    date: 2026-05-01 # first on Medium
+    updated: 2026-06-02
+    canonical: https://example.com/bonds
+    originals: [ https://example.com/bonds, https://example.org/old-bonds ]
 futureSetting: kept # a field this code doesn't know
 
 # the end
@@ -301,6 +305,10 @@ const FULL_BONDS: Required<SitePageSettings> = {
   access: { kind: "members" },
   language: "en",
   image: "previews/bonds.png",
+  date: "2026-05-01",
+  updated: "2026-06-02",
+  canonical: "https://example.com/bonds",
+  originals: ["https://example.com/bonds", "https://example.org/old-bonds"],
 };
 const FULL_SITE: Required<SiteMeta> = {
   title: "Full site",

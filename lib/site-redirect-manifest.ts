@@ -34,6 +34,12 @@ export function readSiteMounts(): { routes: Record<string, string>; languages: R
 export function siteMountRedirects(routes: Record<string, string>) {
   return Object.entries(routes).flatMap(([source, destination]) => {
     const aliases = source.split("/").length === 3 ? [source, source + "/index"] : [source];
-    return aliases.map((source) => ({ source, destination, permanent: false }));
+    const moves = aliases.map((source) => ({ source, destination, permanent: false }));
+    // The feed goes with the section's home page (/s/<site>/<section>), whichever page file that is.
+    if (destination.split("/").length === 4) {
+      const site = source.split("/").slice(0, 3).join("/");
+      moves.push({ source: site + "/feed.xml", destination: destination + "/feed.xml", permanent: false });
+    }
+    return moves;
   });
 }

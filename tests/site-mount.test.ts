@@ -37,6 +37,10 @@ test("mounted pages require a same-customer public host, unique URLs and public 
     assert.deepEqual(mounts, { "/s/a": "/s/b/ru/course", "/s/a/home": "/s/b/ru", "/s/a/post": "/s/b/ru/post" });
     const redirects = siteMountRedirects(mounts);
     assert.deepEqual(redirects.find(r => r.source === "/s/a/index"), { source: "/s/a/index", destination: "/s/b/ru/course", permanent: false });
+    // One feed address: the section's, for whichever page is its home.
+    assert.deepEqual(redirects.filter(r => r.source.endsWith("feed.xml")), [
+      { source: "/s/a/feed.xml", destination: "/s/b/ru/feed.xml", permanent: false },
+    ]);
     setMount("mount: b/ru\nlanguage: ru\nmountTranslations: [post]");
     const languages = buildSiteMounts().languages;
     assert.deepEqual(languages["/s/b/post"], { en: "/s/b/post", ru: "/s/b/ru/post" });

@@ -66,6 +66,22 @@ describe("content check (lib/content-check.ts)", () => {
     expect(report.counts).toMatchObject({ customers: 1, offerings: 1, lessons: 2, sites: 1, pages: 1, calculators: 2, selfTests: 1, errors: 0, warnings: 0 });
   });
 
+  it("an article's dates and links in site.yaml (#47)", async () => {
+    site("pages/articles.mdx", "# Articles\n");
+    site("pages/fees.mdx", "# Fees\n\nText.\n");
+    const yaml = (settings: string, articles = "[fees]") => site("site.yaml",
+      `title: Blog\nvisibility: public\nnavigation:\n  - { title: Articles, page: articles }\narticleNavigation: { index: articles, pages: ${articles} }\npages:\n  fees: { ${settings} }\n`);
+    yaml("date: 2026-05-01, updated: 2026-05-02, canonical: https://example.com/fees, originals: [https://example.com/fees]");
+    expect((await lines()).lines).toEqual([]);
+    yaml("date: 2026-02-30");
+    expect((await lines()).lines).toEqual(['error acme/blog/site.yaml: pages.fees.date must be a real date written as YYYY-MM-DD, such as 2026-05-01 (got "2026-02-30")']);
+    yaml("canonical: http://example.com/fees");
+    expect((await lines()).lines).toEqual(["error acme/blog/site.yaml: pages.fees.canonical must be a full https:// address, such as https://example.com/article"]);
+    // A date nobody would see is probably a forgotten list entry.
+    yaml("date: 2026-05-01", "[]");
+    expect((await lines()).lines).toEqual([expect.stringMatching(/^warning acme\/blog\/site\.yaml: pages\.fees\.date: fees is not listed in articleNavigation\.pages/)]);
+  });
+
   it("broken MDX in a lesson", async () => {
     course("module-1/intro.mdx", "# Intro\n\nText\n\n<Callout type=\"tip\">\nnever closed\n");
     const { lines: found } = await lines();

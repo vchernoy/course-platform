@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { articleGuides } from "@/lib/article-guides";
 import { ArticleReader } from "@/components/mdx/ReaderShelf";
-import { PLATFORM_URL } from "@/lib/brand";
+import { platformOrigin } from "@/lib/brand";
 import { sitePageView, SIGNED_OUT_SITE_VIEWER } from "@/lib/site-access";
 import { publicSitePath, siteHomePage, siteAlternates } from "@/lib/site-mount";
 import { sitePageLanguage, loadSitePageSource, type SiteMeta } from "@/lib/sites";
+import { ArticleDates } from "./ArticleDates";
 import { CopyPageLink } from "./CopyPageLink";
 
 export function ArticleNavigation({ site, slug, page, now, headline }: {
@@ -23,7 +24,7 @@ export function ArticleNavigation({ site, slug, page, now, headline }: {
   const ru = language === "ru";
   const label = site.navigation.find(item => item.page === group.index)?.title;
   const homeLabel = ru ? "Главная" : "Home";
-  const base = (process.env.SITE_URL || PLATFORM_URL).replace(/\/+$/, "");
+  const base = platformOrigin();
   const url = (id: string) => base + publicSitePath(slug, id);
   function guides() {
     try {
@@ -37,12 +38,15 @@ export function ArticleNavigation({ site, slug, page, now, headline }: {
         }));
     } catch { return []; } // Missing or malformed metadata must not break reading.
   }
+  const { date, updated } = site.pages?.[page] ?? {};
   const structured = {
     "@context": "https://schema.org",
     "@graph": [
       {
         "@type": "Article", headline, url: url(page), mainEntityOfPage: url(page),
         inLanguage: language,
+        ...(date ? { datePublished: date } : {}),
+        ...(updated ? { dateModified: updated } : {}),
       },
       {
         "@type": "BreadcrumbList",
@@ -64,6 +68,7 @@ export function ArticleNavigation({ site, slug, page, now, headline }: {
       <CopyPageLink key={page} path={publicSitePath(slug, page)} language={language} />
       <ArticleReader key={url(page)} page={publicSitePath(slug, page)}
         index={publicSitePath(slug, group.index)} ru={ru} guides={guides()} />
+      <ArticleDates date={date} updated={updated} language={language} />
     </div>
   );
 }

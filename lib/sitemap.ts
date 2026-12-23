@@ -1,3 +1,4 @@
+import { outsideCanonical } from "@/lib/site-canonical";
 import { publicSitePath } from "@/lib/site-mount";
 import { effectiveOfferingVisibility, isPublicOfferingLanding, listOfferingSlugs, loadOffering, type OfferingMeta } from "@/lib/offerings";
 import { sitePageView } from "@/lib/site-access";
@@ -6,7 +7,8 @@ import { listSiteSlugs, loadSite, sitePageSlugsOnDisk, type SiteMeta } from "@/l
 /**
  * The paths search engines may index (app/sitemap.ts): the home page, public course pages
  * (`/p/<slug>`) and every site page a signed-out visitor can read that isn't `noindex`, the same
- * rule as the pages' own robots tag (lib/site-access.ts `indexable`).
+ * rule as the pages' own robots tag (lib/site-access.ts `indexable`), except pages that name a copy
+ * elsewhere as the main one (`canonical`).
  */
 export function indexablePaths(
   sources: {
@@ -22,7 +24,7 @@ export function indexablePaths(
   for (const { slug, meta, pages } of sources.sites) {
     for (const page of pages) {
       const view = sitePageView(meta, page, { isTeam: false }, nowMs);
-      if (view?.indexable) out.push(publicSitePath(slug, page));
+      if (view?.indexable && !outsideCanonical(slug, page, meta)) out.push(publicSitePath(slug, page));
     }
   }
   return out;
