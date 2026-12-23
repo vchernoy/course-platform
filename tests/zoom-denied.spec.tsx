@@ -38,6 +38,8 @@ vi.mock("@clerk/nextjs/server", () => {
 });
 vi.mock("@/lib/redis-env", () => ({ redisFromEnv: () => null, redisCredentials: () => null }));
 vi.mock("@/lib/content-roots", async (orig) => ({ ...(await orig<typeof import("@/lib/content-roots")>()), customerOfOffering: () => "acme" }));
+// Nobody here has a household (tests/zoom-refund.spec.ts).
+vi.mock("@/lib/enrollment-writer", () => ({ readHouseholdEvents: async () => ({ events: [], nextSeq: 1 }) }));
 vi.mock("@/lib/enrollment-records", async (orig) => ({ ...(await orig<typeof import("@/lib/enrollment-records")>()), loadAllEnrollmentRecords: () => state.records }));
 
 import { LiveSessionCard } from "@/components/course/LiveSessionCard";

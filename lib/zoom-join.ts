@@ -2,10 +2,13 @@ import { clerkClient, currentUser } from "@clerk/nextjs/server";
 import { customerOfOffering } from "@/lib/content-roots";
 import { accessMoves, latestAccessChanges, payerAccessEnded } from "@/lib/access-changes";
 import { hasHouseholdAccess, loadAccessChanges, loadAllEnrollmentRecords, loadHouseholds } from "@/lib/enrollment-records";
-import { hasHostedHouseholdAccess, loadManualStudentsForCustomer, loadStudentsForCustomer, normalizeEmail, studentAllowsOffering, todayUtc } from "@/lib/students";
+import { readHouseholdEvents } from "@/lib/enrollment-writer";
+import { foldHousehold, householdHostKey } from "@/lib/household";
+import { hasHostedHouseholdAccess, loadManualStudentsForCustomer, loadStudentsForCustomer, normalizeEmail, studentAllowsOffering, studentsWithoutPayments, todayUtc } from "@/lib/students";
 import { formatMeetingId, type LiveSession } from "@/lib/live-sessions";
 import { metaField, patchState, personKey, personOf, readState, stateBackend, userStateStore } from "@/lib/user-state";
-import { cancelRegistration, personalJoin, ZoomClient, withPayment, zoomBlocked, zoomCancelled, zoomClosed, zoomCredentials, zoomPayments, type ZoomPayments } from "@/lib/zoom";
+import { accountEmails } from "@/lib/verified-email";
+import { cancelRegistration, personalJoin, recentRefunds, ZoomClient, withPayment, zoomBlocked, zoomCancelled, zoomClosed, zoomCredentials, zoomPayments, type ZoomPayments } from "@/lib/zoom";
 
 const clients = new Map<string, ZoomClient>();
 
@@ -88,10 +91,15 @@ export async function liveForViewer(
   }
 }
 
-/** zoomBlocked with this person's deployed records and students.yaml rows. */
-export function refundBlocks(customer: string, offeringSlug: string, email: string, live: ZoomPayments): boolean {
+/**
+ * zoomBlocked with this person's deployed records, students.yaml rows and household places. A payment
+ * the live state saw refunded covers nobody, also before that is deployed; `refunded` names more of
+ * them (the refund being handled, whenever Stripe delivers it).
+ */
+export function refundBlocks(customer: string, offeringSlug: string, email: string, live: ZoomPayments, refunded: readonly string[] = []): boolean {
   const e = normalizeEmail(email);
-  const all = loadAllEnrollmentRecords(customer);
+  const gone = new Set([...recentRefunds(live), ...refunded]);
+  const all = loadAllEnrollmentRecords(customer).map((r) => (gone.has(r.stripeSession) ? { ...r, refund: r.refund ?? true } : r));
   const mine = all.filter((r) => r.offering === offeringSlug && normalizeEmail(r.email) === e);
   // A hand-added row counts only while it still grants access (its `until`, if any, not passed).
   const manual = studentAllowsOffering(loadManualStudentsForCustomer(customer), e, offeringSlug);
@@ -103,7 +111,8 @@ export function refundBlocks(customer: string, offeringSlug: string, email: stri
   const moves = accessMoves(changes);
   const household = hasHouseholdAccess(all.filter((r) => !payerAccessEnded(r, latest, moves)), households, e, offeringSlug, todayUtc());
   // Or in the household of a student who didn't pay (lib/household.ts `host`), while that student has access.
-  const hosted = !household && hasHostedHouseholdAccess(loadStudentsForCustomer(customer, { household: false }), households, e, offeringSlug, todayUtc());
+  const own = () => (gone.size ? studentsWithoutPayments(customer, gone) : loadStudentsForCustomer(customer, { household: false }));
+  const hosted = !household && hasHostedHouseholdAccess(own(), households, e, offeringSlug, todayUtc());
   return zoomBlocked(live, mine, manual || household || hosted);
 }
 
@@ -129,9 +138,9 @@ async function cancelAndRemember(api: ZoomClient, offeringSlug: string, meetingI
 }
 
 /**
- * A full refund (#68): cancel the buyer's registration in every registration meeting of the
- * offering, so their link stops working. No-op without registration or credentials. A registration
- * the host denied is left as it is.
+ * After a full refund or closed access (#68): cancel this email's registration in every registration
+ * meeting of the offering, so their link stops working. No-op without registration; throws when
+ * Zoom's credentials are missing. A registration the host denied is left as it is.
  */
 export async function cancelZoomForRefund(customer: string, offeringSlug: string, offering: WithLive, email: string): Promise<void> {
   const meetings = registrationMeetings(offering);
@@ -222,25 +231,28 @@ export async function recordZoomClosure(email: string, offeringSlug: string, clo
 /**
  * Patches the live state of every account with this email. No account yet: nothing to patch (they
  * can't have a registration), unless Redis already holds state for the email (an account in another
- * Clerk application). `verifiedOnly` skips accounts whose access goes by another address.
+ * Clerk application). `verifiedOnly` skips accounts that haven't verified this email. One that has it
+ * as a second address gets the patch too: in Redis under this email, where the account finds it if it
+ * becomes the main one.
  */
 async function patchStateByEmail(
   email: string,
   makePatch: (stored: unknown) => Record<string, unknown> | null,
-  opts: { alert?: "write" | "zoom mark"; verifiedOnly?: boolean } = {}
+  opts: { alert?: "write" | "payment" | "zoom mark"; verifiedOnly?: boolean } = {}
 ): Promise<void> {
   const clerk = await clerkClient();
   const found = (await clerk.users.getUserList({ emailAddress: [email], limit: 10 })).data;
-  const data = opts.verifiedOnly ? found.filter((u) => personOf(u)?.email === normalizeEmail(email)) : found;
+  const data = opts.verifiedOnly ? found.filter((u) => accountEmails(u).includes(normalizeEmail(email))) : found;
   const store = userStateStore();
   if (store) {
     const people = data.filter((u) => personOf(u)?.email === normalizeEmail(email));
     // Each account's Clerk metadata is migrated first (a read does that); then one write for the email.
     for (const u of people) await readState(u, ["zoomPayments"], { strict: true });
-    const owner = people[0] ?? ((await store.hmget(personKey(email), ["email"]))[0] ? { email: normalizeEmail(email), clerkId: "" } : null);
+    const known = async () => (opts.verifiedOnly && data.length > 0) || Boolean((await store.hmget(personKey(email), ["email"]))[0]);
+    const owner = people[0] ?? ((await known()) ? { email: normalizeEmail(email), clerkId: "" } : null);
     if (owner) await patchState(owner, "zoomPayments", makePatch, { alert: opts.alert });
     // Accounts whose verified email differs (an unverified address matched): their Clerk metadata, as before.
-    for (const u of data.filter((x) => !people.includes(x))) {
+    for (const u of opts.verifiedOnly ? [] : data.filter((x) => !people.includes(x))) {
       const patch = makePatch(metaField(u.privateMetadata, "zoomPayments"));
       if (patch) await clerk.users.updateUserMetadata(u.id, { privateMetadata: { zoomPayments: patch } });
     }
@@ -267,23 +279,106 @@ export async function zoomAfterPaid(userId: string, offeringSlug: string, offeri
   }
 }
 
+/** The members of one household (a payment's or a host's) for this offering, as stored right now, not as of the last deploy. */
+async function membersNow(customer: string, offeringSlug: string, key: string): Promise<string[]> {
+  const household = foldHousehold((await readHouseholdEvents(customer, key)).events).get(key);
+  return household?.offering === offeringSlug ? household.members.map((m) => normalizeEmail(m.email)) : [];
+}
+
 /**
- * A full refund (#68): record it, then cancel the buyer's Zoom registration only if no other grant
- * still stands (another purchase, a students.yaml row, a repurchase after an older refund). When the
- * state can't be saved, cancel anyway (fail closed) and throw so Stripe retries.
+ * The refund of these checkouts of one buyer may have ended this email's access too (a household
+ * place, or another address of the buyer's account): when nothing else gives them access, their live
+ * state remembers the refund first, so a lesson opened before the deploy doesn't register them again,
+ * and then their registration is cancelled. Any later way in (they buy, the household pays again)
+ * lifts it, as it does for the buyer. An owner's closure (recordZoomClosure) isn't used here: it would
+ * hold them off for hours after the household pays again, and end a purchase of their own just made.
+ */
+async function endAfterRefund(customer: string, offeringSlug: string, offering: WithLive, email: string, sessions: readonly string[]): Promise<void> {
+  let ended = false;
+  // Decided inside the compare-and-set: a purchase of their own that lands meanwhile counts.
+  const patch = (stored: unknown) => {
+    const before = zoomPayments({ zoomPayments: stored }, offeringSlug);
+    const at = new Date().toISOString();
+    const after = sessions.reduce((s, session) => withPayment(s, { kind: "refunded", session, at }), before);
+    ended = refundBlocks(customer, offeringSlug, email, after, sessions);
+    return ended && after !== before ? { [offeringSlug]: { refunded: after.refunded, refundedAt: after.refundedAt } } : null;
+  };
+  patch(undefined); // for someone without an account (the patch below is then never asked for)
+  await patchStateByEmail(email, patch, { alert: "payment", verifiedOnly: true });
+  if (ended) await cancelZoomForRefund(customer, offeringSlug, offering, email);
+}
+
+/**
+ * A full refund (#68): record it, then cancel the Zoom registrations it ends, only where no other
+ * grant still stands (another purchase, a students.yaml row, a household place, a repurchase after an
+ * older refund): the checkout's email, every other verified address of the buyer's account, and the
+ * household members who had their access through this payment. One failure doesn't stop the others;
+ * then it throws, so Stripe retries, and every step can repeat. When the refund can't be saved,
+ * cancel the checkout's email anyway (fail closed; not when the deployed records show another way in)
+ * and throw.
  */
 export async function zoomAfterRefund(
   customer: string,
   offeringSlug: string,
-  offering: { modules: readonly { live?: LiveSession }[] },
+  offering: WithLive,
   buyer: { email: string; userId: string; stripeSession: string }
 ): Promise<void> {
+  const session = buyer.stripeSession;
   let state: ZoomPayments;
   try {
-    state = await recordZoomPayment(buyer.userId, offeringSlug, "refunded", buyer.stripeSession);
+    state = await recordZoomPayment(buyer.userId, offeringSlug, "refunded", session);
   } catch (e) {
-    await cancelZoomForRefund(customer, offeringSlug, offering, buyer.email).catch(() => undefined);
+    let ended = true;
+    try {
+      ended = refundBlocks(customer, offeringSlug, buyer.email, { paid: [], refunded: [session] }, [session]);
+    } catch {
+      // The records can't be read either: cancel.
+    }
+    if (ended) await cancelZoomForRefund(customer, offeringSlug, offering, buyer.email).catch(() => undefined);
     throw e;
   }
-  if (refundBlocks(customer, offeringSlug, buyer.email, state)) await cancelZoomForRefund(customer, offeringSlug, offering, buyer.email);
+  if (!registrationMeetings(offering).length) return;
+
+  const failed = new Map<string, unknown>();
+  const step = async <T>(run: () => Promise<T>, otherwise: T): Promise<T> => {
+    try {
+      return await run();
+    } catch (e) {
+      failed.set(e instanceof Error ? e.message : String(e), e);
+      return otherwise;
+    }
+  };
+
+  // With an earlier refund of theirs that isn't deployed yet: it covers nobody either.
+  const refunds = [...new Set([...recentRefunds(state), session])];
+  const paidWith = normalizeEmail(buyer.email);
+  // The buyer's own access stands (say, a second purchase): their registrations stay, whatever the address.
+  const addresses: string[] = [];
+  if (refundBlocks(customer, offeringSlug, paidWith, state, refunds)) {
+    const account = await step(async () => (await clerkClient()).users.getUser(buyer.userId), null);
+    // The account's main address last: the newest cancellation remembered is the one a return goes by.
+    const main = account ? personOf(account)?.email : undefined;
+    addresses.push(...new Set([paidWith, ...(account ? accountEmails(account) : [])]));
+    addresses.sort((a, b) => Number(a === main) - Number(b === main));
+  }
+  for (const email of addresses) {
+    await step(
+      () => (email === paidWith ? cancelZoomForRefund(customer, offeringSlug, offering, email) : endAfterRefund(customer, offeringSlug, offering, email, refunds)),
+      undefined
+    );
+  }
+
+  // Household members (#96) of this payment, and of a household the buyer hosts without a payment of
+  // its own (lib/household.ts `host`), which goes by the buyer's access.
+  const members = new Set<string>();
+  for (const key of [session, ...addresses.map((a) => householdHostKey(offeringSlug, a))]) {
+    for (const m of await step(() => membersNow(customer, offeringSlug, key), [])) members.add(m);
+  }
+  for (const email of members) {
+    if (!addresses.includes(email)) await step(() => endAfterRefund(customer, offeringSlug, offering, email, refunds), undefined);
+  }
+
+  const errors = [...failed.values()];
+  if (errors.length > 1) throw new Error([...failed.keys()].join("; "));
+  if (errors.length) throw errors[0];
 }
