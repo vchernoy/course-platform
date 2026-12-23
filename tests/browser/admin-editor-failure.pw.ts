@@ -32,7 +32,7 @@ test("a starter goes in after the cursor's line, and undo takes it out", async (
 
 test("publishing shows what changes, again when the draft changed, and Escape gives the focus back", async ({ page }) => {
   await page.goto("/editor?draft&summary");
-  const open = page.getByRole("button", { name: "Publish locally" });
+  const open = page.getByRole("button", { name: "Publish", exact: true });
   const dialog = page.getByRole("dialog", { name: "Publish this draft?" });
   await open.click();
   await expect(dialog).toContainText("1 line added, 0 removed.");
@@ -52,7 +52,7 @@ test("publishing shows what changes, again when the draft changed, and Escape gi
 
 test("without a summary, publishing is still offered, and its failure is shown", async ({ page }) => {
   await page.goto("/editor?draft");
-  await page.getByRole("button", { name: "Publish locally" }).click();
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Publish this draft?" });
   await expect(dialog).toContainText("could not be prepared");
   await dialog.getByRole("button", { name: "Publish without a summary" }).click();
