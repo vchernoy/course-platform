@@ -4,7 +4,7 @@ import { customerOfOffering } from "@/lib/content-roots";
 import { listOfferingSlugs, loadOffering, offeringReleased } from "@/lib/offerings";
 import { telegramChatOwner } from "@/lib/sources";
 import { emailHasOfferingAccess } from "@/lib/students";
-import { parseTelegramLink, TelegramApi, type TelegramConfig } from "@/lib/telegram";
+import { parseTelegramLink, TelegramApi, telegramLinkSecret, type TelegramConfig } from "@/lib/telegram";
 import { assignedElsewhere, pausedChats, type BotDeps, type BotUser, type GroupOffering } from "@/lib/telegram-bot";
 import { everyonesState, metaField, patchState, readState, userStateStore, type Person, type StateValues } from "@/lib/user-state";
 import { verifiedAccountEmail } from "@/lib/verified-email";
@@ -115,7 +115,7 @@ export async function botDeps(config: TelegramConfig): Promise<BotDeps> {
         await sendAlert({ title: "Telegram group", details: { Note: text } });
       }
     },
-    linkSecret: config.webhookSecret,
+    linkSecret: telegramLinkSecret(config),
     nowSeconds: () => Math.floor(Date.now() / 1000),
   };
 }

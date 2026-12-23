@@ -19,6 +19,7 @@ The admin page `/admin/offerings/<slug>/telegram` shows the setup status, who is
    - `TELEGRAM_BOT_TOKEN`: the token BotFather gave you. Never paste it in a chat or a repository.
    - `TELEGRAM_BOT_USERNAME`: the bot's username, without `@`.
    - `TELEGRAM_WEBHOOK_SECRET`: a long random string, e.g. from a password manager; letters, digits, `_` and `-`, 16+ characters.
+   - `TELEGRAM_LINK_SECRET`, optional: another long random string, which then signs the bot's sign-in links instead of `TELEGRAM_WEBHOOK_SECRET`. Setting or changing it only ends links not used yet (they last 30 minutes at most): the student presses **Join the Telegram group** again.
    - `CRON_SECRET`, if it isn't set yet (the daily job uses it).
 
    Then redeploy.

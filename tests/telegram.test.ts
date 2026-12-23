@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { validateOfferingContent } from "../lib/offerings";
-import { inviteName, parseTelegramChatId, parseTelegramLink, signStartToken, startLink, telegramConfig, userFromInviteName, verifyStartToken, webhookSecretMatches } from "../lib/telegram";
+import { inviteName, parseTelegramChatId, parseTelegramLink, signStartToken, startLink, telegramConfig, telegramLinkSecret, userFromInviteName, verifyStartToken, webhookSecretMatches } from "../lib/telegram";
 import { handleUpdate, removeExpiredMembers, type BotDeps, type BotUser } from "../lib/telegram-bot";
 
 const SECRET = "s3cret-s3cret-s3cret-0123";
@@ -64,6 +64,25 @@ describe("telegram bot (#97)", () => {
     assert.equal(startLink({ token: "x", username: "my_bot", webhookSecret: SECRET }, t), `https://t.me/my_bot?start=${t}`);
     assert.equal(userFromInviteName(inviteName(UID)!), UID);
     assert.equal(userFromInviteName("x"), null);
+  });
+
+  it("start links use TELEGRAM_LINK_SECRET when it is set, else the webhook secret as before", async () => {
+    const config = { webhookSecret: SECRET };
+    assert.equal(telegramLinkSecret(config, {}), SECRET);
+    assert.equal(telegramLinkSecret(config, { TELEGRAM_LINK_SECRET: "  " }), SECRET);
+    const own = telegramLinkSecret(config, { TELEGRAM_LINK_SECRET: " another-long-secret " });
+    assert.equal(own, "own:another-long-secret");
+    // The same value in both variables is still a different key.
+    assert.notEqual(telegramLinkSecret(config, { TELEGRAM_LINK_SECRET: SECRET }), SECRET);
+
+    // The bot reads links with the key they were signed with; a link of the other key links nobody.
+    const users = { [UID]: { id: UID, email: "pat@mail.net", telegram: null } };
+    const f = fakeDeps(users, { "pat@mail.net": ["basics"] });
+    f.deps.linkSecret = own;
+    await handleUpdate(start(`/start ${signStartToken(SECRET, UID, NOW)}`), f.deps);
+    assert.equal(f.saved.length, 0);
+    await handleUpdate(start(`/start ${signStartToken(own, UID, NOW)}`), f.deps);
+    assert.equal(f.saved.length, 1);
   });
 
   it("offering.yaml telegram.chatId and stored links are validated", () => {
