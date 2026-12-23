@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { beforeEach, describe, it } from "node:test";
 import { sendAlert } from "../lib/alerts";
 import {
@@ -300,6 +302,73 @@ describe("email budget (Resend daily limit)", () => {
       assert.notEqual(res, "skipped-budget");
       assert.equal(r.values.get(DAY), 501);
     }
+  });
+});
+
+describe("email budget: the real Redis client when Redis is unreachable", () => {
+  beforeEach(() => resetEmailBudgetMemory());
+  const input = { record: { email: "pat@example.com", offering: "c", until: undefined }, offeringTitle: "C", siteOrigin: "https://x", modules: [], nowMs: NOW };
+  const listen = (server: Server) => new Promise<string>((resolve) => server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)));
+  const redis = (url: string) => ({ KV_REST_API_URL: url, KV_REST_API_TOKEN: "t" });
+  /** Like the real fetch: refuses once the caller has given up. */
+  const resend = () => {
+    const sent: string[] = [];
+    const f = (async (_url: string, init: RequestInit) => {
+      init.signal?.throwIfAborted();
+      sent.push(String(init.body));
+      return new Response("{}");
+    }) as unknown as typeof fetch;
+    return { sent, f };
+  };
+
+  /** A welcome email (8 s for everything) and an email alert (4 s) both go out, well within their limits. */
+  async function bothGoOut(url: string) {
+    const rec = resend();
+    const started = performance.now();
+    assert.equal(await sendWelcomeEmail("acme", input, { env: { RESEND_API_KEY: "re_x", ...redis(url) }, fetch: rec.f }), "sent");
+    const welcomeMs = performance.now() - started;
+    const alerted = await sendAlert({ title: "t" }, { env: { RESEND_API_KEY: "re_x", ALERTS_EMAIL_TO: "owner@example.com", ...redis(url) }, fetch: rec.f });
+    const alertMs = performance.now() - started - welcomeMs;
+    assert.deepEqual(alerted, ["email"]);
+    assert.equal(rec.sent.length, 2);
+    assert.ok(welcomeMs < 3000 && alertMs < 3000, `welcome ${Math.round(welcomeMs)} ms, alert ${Math.round(alertMs)} ms`);
+    // Counted on this instance meanwhile.
+    assert.equal((await emailBudgetStatus({ env: {}, store: null })).count, 2);
+  }
+
+  it("never answers: the emails still go out in time", async () => {
+    const server = createServer(() => undefined);
+    try {
+      await bothGoOut(await listen(server));
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  it("refuses connections: the emails still go out in time", async () => {
+    const server = createServer();
+    const url = await listen(server);
+    await new Promise((resolve) => server.close(resolve));
+    await bothGoOut(url);
+  });
+
+  it("answers slowly: all the Redis calls of one send share one time limit", async () => {
+    const slow = fakeRedis({ [TODAY()]: 5 });
+    const late = <T extends (...a: never[]) => Promise<unknown>>(f: T) => (async (...a: never[]) => (await new Promise((r) => setTimeout(r, 700)), f(...a))) as never;
+    const store: BudgetStore = { get: late(slow.store.get), incrby: late(slow.store.incrby), decrby: late(slow.store.decrby), expire: late(slow.store.expire), set: late(slow.store.set) };
+    const rec = resend();
+    const started = performance.now();
+    assert.equal(await sendWelcomeEmail("acme", input, { env: { RESEND_API_KEY: "re_x" }, fetch: rec.f, store }), "sent");
+    assert.equal(rec.sent.length, 1);
+    assert.ok(performance.now() - started < 2500);
+  });
+
+  it("a count Redis accepted is used even when setting its expiry fails", async () => {
+    const r = fakeRedis({ [DAY]: 80 });
+    const store: BudgetStore = { ...r.store, expire: failingRedis().expire };
+    assert.equal(await sendViaResend(mail(), { apiKey: "k", priority: "low", env: {}, fetch: recorder().f, store, now }), "skipped-budget");
+    assert.equal(r.values.get(DAY), 80);
   });
 });
 
