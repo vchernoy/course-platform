@@ -103,7 +103,7 @@ Every check runs on the server, in the page or server action itself, and is scop
 
 Sites work the same way with `canAdminAccessSite`, `canAdminMutateSite` and `canAdminPublishSite`. A `platform` assignment grants every offering and site of that customer, with its role.
 
-The table is tested in [`tests/rbac-matrix.test.ts`](../tests/rbac-matrix.test.ts), together with forged slugs, mixed assignments and signed-out callers. The same file fails if any exported server action in a `"use server"` file makes no policy check.
+The table is tested in [`tests/rbac-matrix.test.ts`](../tests/rbac-matrix.test.ts), together with forged slugs, mixed assignments and signed-out callers. The same file reads every server action in `lib/`, `app/` and `components/` (exports of a `"use server"` file, and functions that start with `"use server"`) and fails if one makes no policy check, or calls one and ignores its answer ([`tests/server-action-audit.ts`](../tests/server-action-audit.ts)).
 
 ## Owners and editors on course pages
 
