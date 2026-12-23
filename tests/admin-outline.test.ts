@@ -6,7 +6,7 @@ import path from "node:path";
 import yaml from "yaml";
 import { loadOutline, planOutline, STARTER_LESSON_PAGE_MDX } from "../lib/admin-outline";
 import { applyContentChanges, CONTENT_CHANGED_MSG, writeContentChanges } from "../lib/drafts/content-changes";
-import { validateOfferingContent } from "../lib/offerings";
+import { loadOffering, validateOfferingContent } from "../lib/offerings";
 import { newLessonProblem, newPageProblem, outlineChanges, parseOutline, type OutlineLesson } from "../lib/outline";
 import { FakeGitRepo } from "./fake-git-repo";
 
@@ -162,6 +162,21 @@ describe("saving a course's outline", () => {
     assert.equal(read("one/one-numbers.mdx"), "# Something else\n\nText.\n");
   });
 
+  it("lists the files its change relies on: renamed and opened pages, not hidden or moved ones", () => {
+    const paths = (change: (o: OutlineLesson[]) => OutlineLesson[] | void) => {
+      const o = outline();
+      const p = plan(change(o) ?? o);
+      assert.ok(p.ok);
+      return p.changes.map((c) => [c.path, c.before === null ? "new" : c.before === c.after ? "same" : "changed"]);
+    };
+    const yamlChange = ["offering.yaml", "changed"];
+    assert.deepEqual(paths((o) => void (o[0]!.pages[0]!.title = "Hello")), [["one/one-intro.mdx", "same"], yamlChange]);
+    assert.deepEqual(paths((o) => void ((o[1]!.hidden = false), (o[1]!.pages[0]!.hidden = false))), [["two/two-intro.mdx", "same"], yamlChange]);
+    assert.deepEqual(paths((o) => void (o[0]!.hidden = true)), [yamlChange]);
+    assert.deepEqual(paths((o) => [...o].reverse()), [yamlChange]);
+    assert.deepEqual(paths((o) => void (o[0]!.title = "First")), [yamlChange]);
+  });
+
   it("nothing can disappear, change its slug or go to another lesson", () => {
     const gone = /isn't the outline of this course any more/;
     refused((o) => [o[0]!], gone);
@@ -241,12 +256,33 @@ describe("saving a course's outline", () => {
     assert.deepEqual(Object.keys(repo.files).sort(), ["config/admins.yaml", `${at}/offering.yaml`, `${at}/one/one-intro.mdx`, `${at}/two/two-more.mdx`]);
     assert.match(repo.files[`${at}/offering.yaml`]!, /slug: two-more/);
 
-    // This server still has the old file, so another change waits for the deploy.
-    const later = outline();
-    later[0]!.title = "Later";
-    const q = plan(later);
-    assert.ok(q.ok);
-    assert.deepEqual(await applyContentChanges("offerings", "c", q.changes, "m", { fetch: repo.fetch, env }), { ok: false, error: CONTENT_CHANGED_MSG });
+    // This server still has the old file, so any other change waits for the deploy.
+    const waits = { ok: false, error: CONTENT_CHANGED_MSG };
+    const next = (change: (o: OutlineLesson[]) => OutlineLesson[] | void, on = repo) => {
+      const later = outline();
+      const q = plan(change(later) ?? later);
+      assert.ok(q.ok);
+      return applyContentChanges("offerings", "c", q.changes, "m", { fetch: on.fetch, env });
+    };
+    for (const change of [
+      (o: OutlineLesson[]) => void (o[0]!.title = "Later"),
+      (o: OutlineLesson[]) => void (o[0]!.pages[0]!.title = "Later"),
+      (o: OutlineLesson[]) => void (o[0]!.pages[0]!.hidden = true),
+      (o: OutlineLesson[]) => void ((o[1]!.hidden = false), (o[1]!.pages[0]!.hidden = false)),
+      (o: OutlineLesson[]) => void o[0]!.pages.push({ slug: "one-more", title: "More", hidden: true, isNew: true }),
+      (o: OutlineLesson[]) => [...o].reverse(),
+    ]) {
+      assert.deepEqual(await next(change), waits);
+    }
+    // A page published since the last deploy can be hidden, but its new text wasn't checked for opening or renaming.
+    const published = () => new FakeGitRepo({ [`${at}/offering.yaml`]: COURSE, [`${at}/one/one-intro.mdx`]: "New text.\n", [`${at}/two/two-intro.mdx`]: "New text.\n" });
+    assert.equal((await next((o) => void (o[0]!.pages[0]!.hidden = true), published())).ok, true);
+    assert.deepEqual(await next((o) => void (o[0]!.pages[0]!.title = "Later"), published()), waits);
+    assert.deepEqual(await next((o) => void ((o[1]!.hidden = false), (o[1]!.pages[0]!.hidden = false)), published()), waits);
+
+    // The course in the repository loads, with the one change that was saved.
+    for (const [name, text] of Object.entries(repo.files)) put(`external-content/acme/acme-course/${name}`, text);
+    assert.deepEqual(loadOffering("c").modules.map((m) => m.lessons.map((l) => l.slug)), [["one-intro", "one-numbers"], ["two-intro", "two-more"]]);
     // Another course's folder, and anything that isn't a page or the outline, is out of reach.
     for (const rel of ["../d/offering.yaml", "assets/data.csv", "videos.yaml", "one/a/b.mdx", "site.yaml"]) {
       assert.equal((await applyContentChanges("offerings", "c", [{ path: rel, before: null, after: "x" }], "m", { fetch: repo.fetch, env })).ok, false, rel);

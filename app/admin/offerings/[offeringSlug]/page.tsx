@@ -226,19 +226,21 @@ export default async function AdminOfferingDetailPage({ params }: Props) {
       </section>
 
       <section className="mt-10 space-y-4">
-        <h2 className="text-lg font-semibold text-zinc-900">Coming later</h2>
+        <h2 className="text-lg font-semibold text-zinc-900">Drafts, publishing and preview</h2>
         <div className={placeholderCard}>
-          <p className="font-medium text-zinc-800">Local drafts</p>
+          <p className="font-medium text-zinc-800">Drafts</p>
           <p className="mt-1">
-            Per-admin drafts save under <code className="rounded bg-zinc-100 px-1 text-xs">.data/drafts/</code>{" "}
-            from <span className="font-medium text-zinc-700">Edit draft</span> (dev / self-hosted only — see{" "}
-            <span className="font-medium text-zinc-700">docs/admin-authoring.md</span>). Durable / shared drafts
-            via DB or GitHub are not implemented yet.
+            <span className="font-medium text-zinc-700">Edit draft</span> saves your own copy of a page. Students see
+            nothing of it until it is published.
           </p>
         </div>
         <div className={placeholderCard}>
           <p className="font-medium text-zinc-800">Publishing</p>
-          <p className="mt-1">Git commits / GitHub API workflow (not implemented).</p>
+          <p className="mt-1">
+            Owners publish a draft from its editor and change lessons and pages in the outline. Where the course&apos;s
+            repository is connected, both are commits there, and students see them after the next deploy, in about 15
+            minutes. How it works: <span className="font-medium text-zinc-700">docs/admin-authoring.md</span>.
+          </p>
         </div>
         <div className={placeholderCard}>
           <p className="font-medium text-zinc-800">Preview fidelity</p>

@@ -160,6 +160,8 @@ export function planOutline(offeringSlug: string, sent: OutlineLesson[], hash: s
     const summary = outlineChanges(before, after);
     if (!summary.length) return { ok: false, error: "There is nothing to save." };
 
+    // offering.yaml is in every plan, and always changes: of two saves before a deploy, one waits.
+    const opened = openedPages(before, after);
     const changes: ContentChange[] = [];
     const created: OutlinePlan["created"] = [];
     const fileOf = (lesson: string, page: string) => {
@@ -182,11 +184,15 @@ export function planOutline(offeringSlug: string, sent: OutlineLesson[], hash: s
         }
         // A file that starts with its title as a heading shows it once, because the page leaves out a
         // heading equal to the title. With a new title the old one would appear, so it goes.
+        // A renamed or opened page's file is listed also when it stays the same: it must still be the
+        // text looked at here, and the one the content check reads. Hiding a page doesn't need that,
+        // so a page can be hidden right after it was published.
         const was = old!.pages.find((b) => b.slug === p.slug)!;
-        if (p.title === was.title || !fs.existsSync(file)) continue;
+        const renamed = p.title !== was.title;
+        if (!renamed && !opened.some((o) => o.lesson === l.slug && o.page === p.slug)) continue;
+        if (!fs.existsSync(file)) continue;
         const source = fs.readFileSync(file, "utf8");
-        const stripped = stripDuplicateTitleHeading(source, was.title);
-        if (stripped !== source) changes.push({ path: `${l.slug}/${p.slug}.mdx`, before: source, after: stripped });
+        changes.push({ path: `${l.slug}/${p.slug}.mdx`, before: source, after: renamed ? stripDuplicateTitleHeading(source, was.title) : source });
       }
     }
     const next = editedYaml<RawRow>(
@@ -197,7 +203,7 @@ export function planOutline(offeringSlug: string, sent: OutlineLesson[], hash: s
       validateOfferingContent
     );
     changes.push({ path: "offering.yaml", before: text, after: next });
-    return { ok: true, changes, opened: openedPages(before, after), created, summary };
+    return { ok: true, changes, opened, created, summary };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }

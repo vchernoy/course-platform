@@ -24,7 +24,8 @@ export async function saveOutlineAction(offeringSlug: string, outline: unknown, 
   if (!email || !canAdminPublishOffering(email, offeringSlug)) {
     forbidden();
   }
-  if (!isSafeSlug(offeringSlug)) return { ok: false, error: "Invalid course slug." };
+  // The arguments come from a browser, so they may be anything, whatever their types say.
+  if (typeof offeringSlug !== "string" || !isSafeSlug(offeringSlug)) return { ok: false, error: "Invalid course slug." };
   const blocked = contentChangesBlockedReason("offerings", offeringSlug);
   if (blocked) return { ok: false, error: blocked };
   const sent = parseOutline(outline);

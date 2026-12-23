@@ -3,6 +3,7 @@
 import { auth } from "@clerk/nextjs/server";
 import { revalidatePath } from "next/cache";
 import { canViewOffering, getCurrentUserEmail, loadOfferingForViewer } from "@/lib/authz";
+import { loadOffering } from "@/lib/offerings";
 import { savePageDone } from "@/lib/progress-store";
 import { isSafeSlug } from "@/lib/slug";
 
@@ -18,16 +19,19 @@ export async function setPageDoneAction(formData: FormData): Promise<void> {
   const { userId } = await auth();
   if (!userId) return;
   if (!(await canViewOffering(await getCurrentUserEmail(), offering))) return;
+  const slugsOf = (o: { modules: { lessons: { slug: string }[] }[] }) => o.modules.flatMap((m) => m.lessons.map((l) => l.slug));
   let pageSlugs: string[];
+  let hiddenSlugs: string[];
   try {
     const { offering: viewer } = await loadOfferingForViewer(offering);
-    pageSlugs = viewer.modules.flatMap((m) => m.lessons.map((l) => l.slug));
+    pageSlugs = slugsOf(viewer);
+    hiddenSlugs = slugsOf(loadOffering(offering)).filter((slug) => !pageSlugs.includes(slug));
   } catch {
     return;
   }
   if (!pageSlugs.includes(page)) return;
   try {
-    await savePageDone(userId, offering, page, done, pageSlugs);
+    await savePageDone(userId, offering, page, done, pageSlugs, hiddenSlugs);
   } catch (e) {
     console.error(`[progress] ${offering}: ${e instanceof Error ? e.message : "save failed"}`);
     return;
