@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { buildSiteMounts } from "../lib/build-site-mounts";
-import { siteMountRedirects } from "../lib/site-redirect-manifest";
+import { siteMountRedirects, unpublishedMountRedirects } from "../lib/site-redirect-manifest";
 import { parseSiteMount } from "../lib/site-mount";
 
 test("mounts and page names accept safe segments only", () => {
@@ -49,6 +49,36 @@ test("mounted pages require a same-customer public host, unique URLs and public 
       setMount(settings);
       assert.throws(() => buildSiteMounts(), settings);
     }
+
+    // A mistake in the parent's own site.yaml: the build goes on without the section.
+    const skipped: string[] = [];
+    const skip = (site: string, why: string) => skipped.push(`${site}: ${why}`);
+    setMount("mount: b/ru\nmountPages: {index: course, home: index}\nlanguage: ru\nmountTranslations: [post]");
+    put("content/sites/b/site.yaml", standard + "redirects: {old: 7}\n");
+    const unpublished = buildSiteMounts(undefined, skip);
+    assert.deepEqual(unpublished.routes, {});
+    assert.deepEqual(unpublished.languages, {});
+    // The section's addresses lead to the site's own; members' and draft pages aren't named.
+    assert.deepEqual(unpublished.moved, { "/s/b/ru/course": "/s/a", "/s/b/ru": "/s/a/home", "/s/b/ru/post": "/s/a/post" });
+    assert.deepEqual(unpublishedMountRedirects(unpublished.moved).sort((x, y) => x.source.localeCompare(y.source)), [
+      { source: "/s/b/ru", destination: "/s/a/home", permanent: false },
+      { source: "/s/b/ru/course", destination: "/s/a", permanent: false },
+      { source: "/s/b/ru/feed.xml", destination: "/s/a/feed.xml", permanent: false },
+      { source: "/s/b/ru/post", destination: "/s/a/post", permanent: false },
+    ]);
+    assert.equal(skipped.length, 1);
+    assert.match(skipped[0]!, /^a: not published at \/s\/b\/ru, because site "b" can't be loaded: site\.yaml: redirects/);
+    // A mount that names another customer's site stops the build even when that site is broken.
+    put("other/content/sites/c/site.yaml", "title: 7\n");
+    setMount("mount: c/ru");
+    assert.throws(() => buildSiteMounts(undefined, skip));
+    assert.equal(skipped.length, 1);
+    // Repaired: the section is back, and nothing leads away from it.
+    put("content/sites/b/site.yaml", standard);
+    setMount("mount: b/ru\nmountPages: {index: course, home: index}");
+    assert.deepEqual(buildSiteMounts(undefined, skip).routes, mounts);
+    assert.deepEqual(unpublishedMountRedirects(buildSiteMounts(undefined, skip).moved), []);
+    assert.deepEqual(unpublishedMountRedirects(), []);
   } finally {
     process.chdir(cwd);
     fs.rmSync(dir, { recursive: true, force: true });

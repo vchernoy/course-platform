@@ -79,6 +79,14 @@ export function siteAlternates(site: string, page: string) {
   return { canonical, languages: languages[canonical] };
 }
 
+/**
+ * The site's mount when this build published it, else none: a mount in site.yaml has no effect while
+ * the parent site is broken (lib/build-site-mounts.ts), and the pages are at the site's own address.
+ */
+export function publishedMount(site: string, meta: SiteMount): SiteMount {
+  return meta.mount && published.has(logicalSitePath(site, siteHomePage(meta))) ? meta : {};
+}
+
 export function siteHomePage(site: SiteMount): string {
   return Object.entries(site.mountPages ?? {}).find(([, name]) => name === "index")?.[0] ?? "index";
 }

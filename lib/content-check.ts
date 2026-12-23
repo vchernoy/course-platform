@@ -299,7 +299,11 @@ async function checkSite(customer: string, slug: string, nowMs: number, out: Col
   try {
     site = loadSite(slug);
     siteRedirectsFor(slug, site);
-    if (site.mount) buildSiteMounts(nowMs);
+    if (site.mount) {
+      buildSiteMounts(nowMs, (skipped, why) => {
+        if (skipped === slug) out.add("error", customer, slug, "site.yaml", `mount: ${why}`);
+      });
+    }
   } catch (e) {
     out.add("error", customer, slug, "site.yaml", e);
     return;

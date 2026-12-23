@@ -1,17 +1,29 @@
 import { platformOrigin } from "@/lib/brand";
-import { logicalRequestPath, publicSitePath, siteAlternates } from "@/lib/site-mount";
+import { logicalRequestPath, logicalSitePath, mountedPageSlug, publicSitePath, siteAlternates } from "@/lib/site-mount";
 import { loadSite, type SiteMeta } from "@/lib/sites";
 
 /**
  * The page's `canonical` (#47) when it names another address than the page's own: that copy is the
- * one for search engines, so the page leaves our sitemap. The page's own public address, written
- * out, changes nothing.
+ * one for search engines, so the page leaves our sitemap. The page's own address, written out,
+ * changes nothing, also in a form that only redirects to it: with a slash at the end, with www., or
+ * the address inside the site's own folder when the site is mounted in another one.
  */
 export function outsideCanonical(siteSlug: string, pageSlug: string, site: SiteMeta): string | undefined {
   const canonical = site.pages?.[pageSlug]?.canonical;
   if (!canonical) return undefined;
-  const own = new URL(platformOrigin() + publicSitePath(siteSlug, pageSlug));
-  return new URL(canonical).href === own.href ? undefined : canonical;
+  const own = [publicSitePath(siteSlug, pageSlug), logicalSitePath(siteSlug, pageSlug)];
+  // The section's address even when this build couldn't publish it (lib/build-site-mounts.ts).
+  if (site.mount) own.push(logicalSitePath(site.mount, mountedPageSlug(pageSlug, site)));
+  const same = plainAddress(canonical);
+  return own.some((path) => plainAddress(platformOrigin() + path) === same) ? undefined : canonical;
+}
+
+/** An address without what only makes it another spelling: www. and slashes at the end. */
+function plainAddress(address: string): string {
+  const url = new URL(address);
+  url.hostname = url.hostname.replace(/^www\./, "");
+  url.pathname = url.pathname.replace(/\/+$/, "");
+  return url.href;
 }
 
 /**

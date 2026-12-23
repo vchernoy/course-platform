@@ -18,11 +18,13 @@ vi.mock("@clerk/nextjs/server", () => ({
 }));
 import proxy, { config } from "../proxy";
 import { parseRefCookie, REF_COOKIE } from "@/lib/referral-attribution";
+import { platformOrigin } from "@/lib/brand";
 import { contactPagePath } from "@/lib/contact";
 import { sitePageHref } from "@/lib/no-access";
 import { siteEntryHref } from "@/lib/site-access";
+import { outsideCanonical } from "@/lib/site-canonical";
 import { indexablePaths } from "@/lib/sitemap";
-import { publicFeedPath, publicSitePath } from "@/lib/site-mount";
+import { publicFeedPath, publicSitePath, publishedMount } from "@/lib/site-mount";
 afterAll(() => vi.unstubAllEnvs());
 
 const origin = "https://example.org";
@@ -59,6 +61,25 @@ it("serves a mounted section's feed from its original site, for every reader", a
   expect(publicFeedPath("investing", {})).toBe("/s/investing/feed.xml");
   // Mounted, but its pages weren't public at build time: the original address.
   expect(publicFeedPath("quiet", meta)).toBe("/s/quiet/feed.xml");
+});
+
+it("follows a mount only while it is published", () => {
+  const meta = { mount: "investing/ru", mountPages: { home: "index", index: "course" } };
+  expect(publishedMount("old", meta)).toBe(meta);
+  // The parent was broken at build time (lib/build-site-mounts.ts): the site's own addresses.
+  expect(publishedMount("quiet", meta)).toEqual({});
+  expect(publishedMount("investing", {})).toEqual({});
+  expect(publicSitePath("quiet", "home")).toBe("/s/quiet/home");
+});
+
+it("knows a mounted page's own address in every form", () => {
+  const base = platformOrigin();
+  const other = (canonical: string) => {
+    const meta = { title: "Site", navigation: [], mount: "investing/ru", mountPages: { home: "index", index: "course" }, pages: { index: { canonical } } };
+    return outsideCanonical("old", "index", meta);
+  };
+  for (const own of ["/s/investing/ru/course", "/s/investing/ru/course/", "/s/old", "/s/old/"]) expect(other(base + own), own).toBeUndefined();
+  for (const page of ["/s/investing/ru", "/s/old/home", "/s/investing/course"]) expect(other(base + page), page).toBe(base + page);
 });
 
 it("runs on a mounted feed's address, and still not on files", () => {
