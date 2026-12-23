@@ -2,7 +2,8 @@
  * Daily email budget for Resend. Every email the platform sends goes through sendViaResend, which
  * counts recipients per UTC day, skips less important emails as the day's limit nears, and alerts
  * the owner. Resend Free allows 100 emails a day (each To/CC/BCC recipient counts, and so do received
- * inbound emails); over it Resend refuses and nothing is queued.
+ * inbound emails); over it Resend refuses and nothing is queued. Received emails are counted apart:
+ * anyone can send them, so they never hold back an essential email.
  *
  *   RESEND_DAILY_LIMIT  emails a day (default 100); "0" or "none": no limit, nothing is skipped (the
  *                       count is still kept, for the admin page)
@@ -12,14 +13,18 @@
  * Priorities, with limit L and warn W (defaults 100 / 80). An email of n recipients goes only if the
  * count after it stays within its priority's cap, so a batch fits entirely or is skipped:
  *
- *   low        team notifications, alerts, anything else       cap W        (sent while count < 80)
- *   normal     session reminders to students                   cap L - 10   (count < 90)
- *   essential  welcome emails, replies to students/visitors,   cap L        (count < 100)
+ *   low        team notifications, alerts, anything else       cap W        (sent + received < 80)
+ *   normal     session reminders to students                   cap L - 10   (sent + received < 90)
+ *   essential  welcome emails, replies to students/visitors,   cap L        (sent < 100)
  *              the budget alert itself
+ *
+ * With many received emails an essential one may still be refused by Resend, which counts both
+ * together; then the day is marked exhausted, as below.
  *
  * Counting: Upstash Redis (the same env as lib/referral-stats.ts), key ap:mail:<yyyymmdd> (UTC),
  * INCRBY the recipients before sending and DECRBY back when the email is skipped or not accepted,
- * so concurrent sends can't overshoot and only accepted emails stay counted. Expires after 3 days.
+ * so concurrent sends can't overshoot and only accepted emails stay counted. Received emails are in
+ * ap:mail:<yyyymmdd>:in (recordReceivedEmail). Both expire after 3 days.
  * Without Redis, or when Redis fails, an in-process counter is used instead: per server instance,
  * best effort (Vercel runs several), so it under-counts. A Redis error never blocks a send.
  *
@@ -31,8 +36,8 @@
  * When Resend answers 429 with a quota error (or a 429 that isn't plainly its per-second rate
  * limit), the day is marked exhausted (ap:mail:<day>:full) and later sends today are skipped at once.
  *
- * Alerts (lib/alerts.ts, Slack and email): once a day when the count reaches W, once when the limit
- * is reached or Resend refuses for quota. No addresses in alerts or logs: counts only.
+ * Alerts (lib/alerts.ts, Slack and email): once a day when sent + received reach W, once when the
+ * sent emails reach the limit or Resend refuses for quota. No addresses in alerts or logs: counts only.
  */
 import { createHash } from "node:crypto";
 import { Redis } from "@upstash/redis";
@@ -76,10 +81,10 @@ export function priorityCap(priority: EmailPriority, config: BudgetConfig): numb
   return warnAt;
 }
 
-/** Whether an email of `recipients` may go when `sentToday` were already sent. */
-export function budgetAllows(priority: EmailPriority, sentToday: number, recipients: number, config: BudgetConfig): boolean {
+/** Whether an email of `recipients` may go when `sentToday` were already sent and `receivedToday` received. */
+export function budgetAllows(priority: EmailPriority, sentToday: number, recipients: number, config: BudgetConfig, receivedToday = 0): boolean {
   const cap = priorityCap(priority, config);
-  return cap === null || sentToday + recipients <= cap;
+  return cap === null || sentToday + (priority === "essential" ? 0 : receivedToday) + recipients <= cap;
 }
 
 export function recipientCount(payload: Pick<ResendPayload, "to" | "cc" | "bcc">): number {
@@ -102,9 +107,9 @@ export function budgetStore(env: Env = process.env): BudgetStore | null {
 }
 
 // In-process fallback: per server instance, best effort. Only today's day is kept.
-let memory: { day: string; count: number; flags: Set<string> } = { day: "", count: 0, flags: new Set() };
+let memory: { day: string; count: number; received: number; flags: Set<string> } = { day: "", count: 0, received: 0, flags: new Set() };
 function mem(day: string) {
-  if (memory.day !== day) memory = { day, count: 0, flags: new Set() };
+  if (memory.day !== day) memory = { day, count: 0, received: 0, flags: new Set() };
   return memory;
 }
 
@@ -115,7 +120,7 @@ const idemMemory = new Map<string, number>();
 
 /** For tests. */
 export function resetEmailBudgetMemory(): void {
-  memory = { day: "", count: 0, flags: new Set() };
+  memory = { day: "", count: 0, received: 0, flags: new Set() };
   idemMemory.clear();
 }
 
@@ -157,6 +162,7 @@ function logRedis(e: unknown): void {
 
 type Ctx = { store: BudgetStore | null; day: string };
 const countKey = (day: string) => `ap:mail:${day}`;
+const receivedKey = (day: string) => `ap:mail:${day}:in`;
 const flagKey = (day: string, flag: string) => `ap:mail:${day}:${flag}`;
 
 /** Adds n (may be negative) and returns the new count. Falls back to memory on a Redis error. */
@@ -174,6 +180,18 @@ async function add(ctx: Ctx, n: number): Promise<number> {
   const m = mem(ctx.day);
   m.count = Math.max(0, m.count + n);
   return m.count;
+}
+
+/** Emails received today; from this instance's memory on a Redis error. */
+async function receivedToday(ctx: Ctx): Promise<number> {
+  if (ctx.store) {
+    try {
+      return Number((await ctx.store.get(receivedKey(ctx.day))) ?? 0) || 0;
+    } catch (e) {
+      logRedis(e);
+    }
+  }
+  return mem(ctx.day).received;
 }
 
 async function hasFlag(ctx: Ctx, flag: string): Promise<boolean> {
@@ -202,7 +220,8 @@ async function setFlagOnce(ctx: Ctx, flag: string): Promise<boolean> {
   return true;
 }
 
-export type BudgetStatus = { day: string; count: number; limit: number | null; warnAt: number; exhausted: boolean; shared: boolean };
+/** `count`: emails sent; `received`: emails received, which Resend counts toward the same limit. */
+export type BudgetStatus = { day: string; count: number; received: number; limit: number | null; warnAt: number; exhausted: boolean; shared: boolean };
 
 /** Today's count for the admin page. `shared`: from Redis (all instances) rather than this instance. */
 export async function emailBudgetStatus(opts: { env?: Env; store?: BudgetStore | null; now?: () => number } = {}): Promise<BudgetStatus> {
@@ -212,33 +231,44 @@ export async function emailBudgetStatus(opts: { env?: Env; store?: BudgetStore |
   const store = opts.store === undefined ? budgetStore(env) : opts.store;
   if (store) {
     try {
-      const [count, full] = await Promise.all([store.get(countKey(day)), store.get(flagKey(day, "full"))]);
-      return { day, count: Number(count ?? 0) || 0, limit, warnAt, exhausted: full !== null, shared: true };
+      const [count, received, full] = await Promise.all([store.get(countKey(day)), store.get(receivedKey(day)), store.get(flagKey(day, "full"))]);
+      return { day, count: Number(count ?? 0) || 0, received: Number(received ?? 0) || 0, limit, warnAt, exhausted: full !== null, shared: true };
     } catch (e) {
       logRedis(e);
     }
   }
   const m = mem(day);
-  return { day, count: m.count, limit, warnAt, exhausted: m.flags.has("full"), shared: false };
+  return { day, count: m.count, received: m.received, limit, warnAt, exhausted: m.flags.has("full"), shared: false };
 }
 
-/** Counts emails the platform didn't send but that use the day's quota (e.g. received inbound emails). */
-export async function recordEmailUsage(n: number, opts: { env?: Env; store?: BudgetStore | null; now?: () => number } = {}): Promise<number> {
+/** Counts one received email: it uses the day's quota at Resend, but never blocks an essential email. */
+export async function recordReceivedEmail(opts: { env?: Env; store?: BudgetStore | null; now?: () => number } = {}): Promise<void> {
   const env = opts.env ?? process.env;
-  const ctx: Ctx = { store: opts.store === undefined ? budgetStore(env) : opts.store, day: budgetDay((opts.now ?? Date.now)()) };
-  return add(ctx, n);
+  const store = opts.store === undefined ? budgetStore(env) : opts.store;
+  const day = budgetDay((opts.now ?? Date.now)());
+  if (store) {
+    try {
+      await store.incrby(receivedKey(day), 1);
+      await store.expire(receivedKey(day), TTL_S);
+      return;
+    } catch (e) {
+      logRedis(e);
+    }
+  }
+  mem(day).received++;
 }
 
-function budgetMessage(count: number, limit: number, full: boolean): string {
+function budgetMessage(count: number, received: number, limit: number, full: boolean): string {
+  const today = received ? `${count} emails sent and ${received} received today (UTC), of ${limit} in total` : `${count} of ${limit} emails sent today (UTC)`;
   return full
-    ? `Resend: ${count} of ${limit} emails sent today (UTC); the daily limit is reached and every email is skipped until 00:00 UTC. Upgrade Resend to Pro to lift the daily limit.`
-    : `Resend: ${count} of ${limit} emails sent today (UTC). Low-priority emails (team notifications) are now skipped; upgrade Resend to Pro to lift the daily limit.`;
+    ? `Resend: ${today}; the daily limit is reached and every email is skipped until 00:00 UTC. Upgrade Resend to Pro to lift the daily limit.`
+    : `Resend: ${today}. Low-priority emails (team notifications) are now skipped; upgrade Resend to Pro to lift the daily limit.`;
 }
 
-async function budgetAlert(ctx: Ctx, flag: "warned" | "limit", count: number, limit: number, opts: { env: Env; fetch: Fetch; now?: () => number }): Promise<void> {
+async function budgetAlert(ctx: Ctx, flag: "warned" | "limit", count: number, received: number, limit: number, opts: { env: Env; fetch: Fetch; now?: () => number }): Promise<void> {
   if (!(await setFlagOnce(ctx, flag))) return;
   // The alert's own email is essential and must not raise budget alerts again (no recursion).
-  await sendAlert({ title: budgetMessage(count, limit, flag === "limit") }, { env: opts.env, fetch: opts.fetch, priority: "essential", budgetAlerts: false, store: ctx.store, now: opts.now }).catch(() => undefined);
+  await sendAlert({ title: budgetMessage(count, received, limit, flag === "limit") }, { env: opts.env, fetch: opts.fetch, priority: "essential", budgetAlerts: false, store: ctx.store, now: opts.now }).catch(() => undefined);
 }
 
 /** A 429 (or quota error) that means today's quota is used up, not Resend's per-second rate limit. */
@@ -302,12 +332,19 @@ export async function sendViaResend(payload: ResendPayload, opts: SendViaResendO
     console.warn(`[email-budget] ${label}: skipped (${opts.priority}, ${n} recipient(s)): Resend's daily quota is used up`);
     return "skipped-budget";
   }
+  const received = await receivedToday(ctx);
   // Reserve first (atomic), give back if over the cap or not accepted.
   const after = await add(ctx, n);
-  if (!budgetAllows(opts.priority, after - n, n, config)) {
+  if (!budgetAllows(opts.priority, after - n, n, config, received)) {
     await add(ctx, -n);
-    console.warn(`[email-budget] ${label}: skipped (${opts.priority}, ${n} recipient(s)): ${after - n} of ${config.limit} sent today (UTC)`);
-    if (alerts && config.limit !== null && after - n >= config.limit) await budgetAlert(ctx, "limit", after - n, config.limit, { env, fetch: fetchImpl, now: opts.now });
+    const before = after - n;
+    console.warn(`[email-budget] ${label}: skipped (${opts.priority}, ${n} recipient(s)): ${before} sent and ${received} received of ${config.limit} today (UTC)`);
+    if (alerts && config.limit !== null) {
+      const to = { env, fetch: fetchImpl, now: opts.now };
+      if (before >= config.limit) await budgetAlert(ctx, "limit", before, received, config.limit, to);
+      // Received emails alone can bring the day here without any send crossing the warn level.
+      else if (received && before + received >= config.warnAt) await budgetAlert(ctx, "warned", before, received, config.limit, to);
+    }
     return "skipped-budget";
   }
   let res: Response;
@@ -322,14 +359,14 @@ export async function sendViaResend(payload: ResendPayload, opts: SendViaResendO
     if (await quotaRefusal(res)) {
       await setFlagOnce(ctx, "full");
       console.error(`[email-budget] ${label}: Resend refused for quota (HTTP ${res.status}); emails are skipped for the rest of the day (UTC)`);
-      if (alerts) await budgetAlert(ctx, "limit", count, config.limit ?? count, { env, fetch: fetchImpl, now: opts.now });
+      if (alerts) await budgetAlert(ctx, "limit", count, received, config.limit ?? count, { env, fetch: fetchImpl, now: opts.now });
     }
     return res;
   }
   if (idem) await idemRecord(ctx.store, idem, nowMs);
   if (alerts && config.limit !== null) {
-    if (after >= config.limit) await budgetAlert(ctx, "limit", after, config.limit, { env, fetch: fetchImpl, now: opts.now });
-    else if (after >= config.warnAt) await budgetAlert(ctx, "warned", after, config.limit, { env, fetch: fetchImpl, now: opts.now });
+    if (after >= config.limit) await budgetAlert(ctx, "limit", after, received, config.limit, { env, fetch: fetchImpl, now: opts.now });
+    else if (after + received >= config.warnAt) await budgetAlert(ctx, "warned", after, received, config.limit, { env, fetch: fetchImpl, now: opts.now });
   }
   return res;
 }

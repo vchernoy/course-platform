@@ -6,7 +6,8 @@
  * 1. once per email id (a lease while handled, a 7-day marker once done; see claim);
  * 2. dropped without a trace in any thread: auto-replies and bounces, emails from the platform's own
  *    sending addresses or the inbound domain (loops), emails to no reply address of ours or with a token that doesn't verify;
- * 3. the conversation is loaded, and the sender checked: the From address must pass DKIM or DMARC,
+ * 3. the conversation is loaded, and the sender checked: the From address must pass DMARC, or DKIM
+ *    without failing DMARC (senderVerified),
  *    and be the asker (Help question) or the visitor (contact message) for an email that went to
  *    them, or an admin who may answer that question or message for an email that went to the team;
  * 4. the text (the plain part, else the HTML made plain) without quoted history and signature, with
@@ -17,8 +18,8 @@
  * line saying why (at most FORWARD_DAILY_LIMIT a day per customer), priority "normal" in the daily
  * email budget (lib/email-budget.ts). A forward skipped for the budget answers 503, so Resend sends
  * the event again later (it retries for a while) rather than the email being lost. Each received
- * email is counted once in that budget (Resend counts received emails toward the quota). Logs hold
- * slugs, ids and reasons only, never an address or the text.
+ * email is counted once, apart from the sent ones (Resend counts both toward the quota). Logs hold
+ * slugs, ids, the SPF/DKIM/DMARC results and reasons only, never an address or the text.
  */
 import { Redis } from "@upstash/redis";
 import { redisCredentials } from "@/lib/redis-env";
@@ -27,7 +28,7 @@ import { canAccessOffering, canEditOffering, offeringOpenNow } from "@/lib/authz
 import { contactAdminUrl, type ContactMessage } from "@/lib/contact";
 import { canAdminActOnContact } from "@/lib/contact-access";
 import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
-import { recordEmailUsage } from "@/lib/email-budget";
+import { recordReceivedEmail } from "@/lib/email-budget";
 import { contactMessageInSource, enrollmentsWritable, questionInSource } from "@/lib/enrollment-writer";
 import {
   autoReplyReason,
@@ -234,7 +235,7 @@ async function handledBefore(store: InboundStore | null, id: string): Promise<Ha
 }
 
 /**
- * Counts a received email in the day's email budget once per email id, also when its event is
+ * Counts a received email (apart from the sent ones, lib/email-budget.ts) once per email id, also when its event is
  * handled again after a retry (its own marker, kept like the seen one). Best effort.
  */
 async function countReceived(store: InboundStore | null, id: string, env: Env): Promise<void> {
@@ -251,7 +252,7 @@ async function countReceived(store: InboundStore | null, id: string, env: Env): 
     if (countedHere.size > 10_000) countedHere.clear();
     countedHere.add(id);
   }
-  if (first) await recordEmailUsage(1, { env }).catch(() => undefined);
+  if (first) await recordReceivedEmail({ env }).catch(() => undefined);
 }
 
 /** True while the customer's forwards of today are under FORWARD_DAILY_LIMIT (counted when true). */
@@ -288,9 +289,26 @@ async function releaseForward(store: InboundStore | null, customer: string, day:
   if (n) forwardsHere.set(key, n - 1);
 }
 
+/**
+ * Whether the From address is the real sender, by Resend's own checks. Its `dkim` is `pass` only when
+ * the signing domain matches the From domain. Its `dmarc` is `gray` (not `pass`) for a domain that has
+ * no DMARC policy or `p=none`, which many real senders use, so `gray` with a DKIM pass is enough; a
+ * `fail` never is.
+ */
+export function senderVerified(auth: ReceivedEmail["authentication"]): boolean {
+  if (!auth) return false;
+  return auth.dmarc === "pass" || (auth.dkim === "pass" && auth.dmarc !== "fail");
+}
+
+/** The three results for the log: known words only, so nothing else from the email gets there. */
+function verdicts(auth: ReceivedEmail["authentication"]): string {
+  const word = (v: unknown) => (typeof v === "string" && /^[a-z_]{1,20}$/.test(v) ? v : "none");
+  return `spf=${word(auth?.spf)} dkim=${word(auth?.dkim)} dmarc=${word(auth?.dmarc)}`;
+}
+
 const REASON_TEXT = {
   sender: "it came from an unexpected sender (only the person who wrote the message, or the course team, can answer this way)",
-  unverified: "the sender's address could not be verified (the email passed neither DKIM nor DMARC)",
+  unverified: "the sender's address could not be verified (the email failed DMARC, or passed neither DKIM nor DMARC)",
   missing: "the conversation was not found",
   closed: "the conversation is closed",
   access: "the sender no longer has access to the course",
@@ -425,8 +443,8 @@ async function processEmail(id: string, deps: HandleDeps, env: Env, mark: (h: Ha
     return { status: 200, result: `forwarded: ${reason} (${sent})` };
   };
 
-  const auth = email.authentication;
-  if (!auth || (auth.dkim !== "pass" && auth.dmarc !== "pass")) return forward("unverified");
+  console.log(`[inbound] ${id}: ${verdicts(email.authentication)}`);
+  if (!senderVerified(email.authentication)) return forward("unverified");
   if (!enrollmentsWritable(ref.customer)) return forward("unavailable");
 
   const body = replyBody(email);
