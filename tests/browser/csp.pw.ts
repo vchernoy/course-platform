@@ -68,6 +68,7 @@ test("a source outside the policy is noticed, and not blocked", async ({ page })
     frame.src = "https://not-listed.example/";
     document.body.append(frame);
   });
-  await expect.poll(() => violations()).toEqual([expect.stringMatching(/^frame-src https:\/\/not-listed\.example/)]);
+  // Firefox reports the same frame twice.
+  await expect.poll(async () => [...new Set(await violations())]).toEqual([expect.stringMatching(/^frame-src https:\/\/not-listed\.example/)]);
   await expect.poll(() => hosts.has("not-listed.example")).toBe(true);
 });
