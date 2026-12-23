@@ -60,5 +60,10 @@ jobs:
         timeout-minutes: 12
         run: |
           install() { timeout --kill-after=10s 5m npx playwright install --with-deps chromium firefox webkit; }
-          install || { echo "::warning::installing the browsers failed or hung; trying once more"; install; }
+          install && exit 0
+          echo "::warning::installing the browsers failed or hung; trying once more"
+          # apt runs as root, so the timeout can't stop it: it would go on and keep the package lock.
+          for _ in $(seq 10); do sudo pkill -x apt-get || break; sleep 1; done
+          sudo dpkg --configure -a
+          install
       - run: npm run test:browser
