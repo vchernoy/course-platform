@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useContext, useState } from "react";
+import { Fragment, useCallback, useContext, useState } from "react";
 import { InputsScope } from "./LegacyInputsProvider";
 import { ReaderShelf } from "./ReaderShelf";
 import { readingPaths, ReadingPaths } from "./ReadingPaths";
@@ -25,7 +25,7 @@ function topicLinks(el: Element | null, ids: Set<string>): HTMLElement | null {
 /** Enhance only the ArticleRows already admitted by the server, under their existing h2s. */
 export function ArticleTopics({ language }: { language: "en" | "ru" }) {
   const ru = language === "ru";
-  // The `key`s below start both lists again when another person signs in without a full reload.
+  // The `key` below starts both lists again when another person signs in without a full reload.
   const scope = useContext(InputsScope);
   const [pages, setPages] = useState<{ href: string; title: string }[]>([]);
   const [paths, setPaths] = useState<ReturnType<typeof readingPaths>>([]);
@@ -162,8 +162,10 @@ export function ArticleTopics({ language }: { language: "en" | "ru" }) {
       <output className="mr-3 text-sm" />
       <button type="button" hidden className="text-sm underline">{ru ? "Сбросить фильтры" : "Clear filters"}</button>
       <div data-guides="">
-        {paths.length > 0 && <ReadingPaths key={scope ?? ""} paths={paths} ru={ru} scope={scope} />}
-        {pages.length > 0 && <ReaderShelf key={scope ?? ""} pages={pages} ru={ru} scope={scope} />}
+        <Fragment key={scope ?? ""}>
+          {paths.length > 0 && <ReadingPaths paths={paths} ru={ru} scope={scope} />}
+          {pages.length > 0 && <ReaderShelf pages={pages} ru={ru} scope={scope} />}
+        </Fragment>
       </div>
     </div>
   );
