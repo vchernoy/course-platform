@@ -15,7 +15,7 @@ import {
   saveSitePageDraftAction,
 } from "@/lib/draft-site-actions";
 import type { DraftStatus } from "@/lib/drafts/draft-status";
-import { CONFLICT_MSG } from "@/lib/drafts/publish-messages";
+import { CONFLICT_MSG, serverFailureMessage } from "@/lib/drafts/publish-messages";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
@@ -59,12 +59,6 @@ export type AdminMdxDraftEditorProps =
       helpText: string;
     };
 
-/** A server action that threw or never answered (timeout, network, deploy) instead of returning an error. */
-function failureMessage(what: string, err: unknown): string {
-  const detail = err instanceof Error && err.message ? ` (${err.message})` : "";
-  return `${what} failed${detail}. Reload the page to see what was saved, then try again.`;
-}
-
 export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
   const {
     initialSource,
@@ -93,7 +87,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
 
   function showFailure(err: unknown) {
     setNoticeTone("err");
-    setNotice(failureMessage("The server request", err));
+    setNotice(serverFailureMessage("The server request", err));
   }
 
   function runPreview() {
@@ -103,7 +97,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
         props.variant === "lesson"
           ? previewLessonMdxAction(props.offeringSlug, props.lessonSlug, mdx)
           : previewSiteMdxAction(props.siteSlug, props.pageSlug, mdx);
-      void promise.then(setPreview, (err: unknown) => setPreview({ ok: false, error: failureMessage("Preview", err) }));
+      void promise.then(setPreview, (err: unknown) => setPreview({ ok: false, error: serverFailureMessage("Preview", err) }));
     });
   }
 

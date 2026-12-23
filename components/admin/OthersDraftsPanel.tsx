@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { publishLessonDraftLocally } from "@/lib/draft-lesson-actions";
 import { publishSitePageDraftLocally } from "@/lib/draft-site-actions";
+import { serverFailureMessage } from "@/lib/drafts/publish-messages";
 
 /** `sourceHash`: what the owner reviews here; publishing refuses a newer save. */
 export type OthersDraft = { author: string; updatedAt: string; source: string; sourceHash: string; stale: boolean };
@@ -41,7 +42,7 @@ export function OthersDraftsPanel(
         // After a refresh the published draft, and with the last one this panel, is gone: keep warnings on screen.
         setNotice({ ok: true, text: r.warnings ? `${done}\n\n${r.warnings}\n\nReload the page to update this list.` : done });
         if (!r.warnings) router.refresh();
-      });
+      }, (err: unknown) => setNotice({ ok: false, text: serverFailureMessage("Publishing", err) }));
     });
   }
 
