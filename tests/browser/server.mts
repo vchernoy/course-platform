@@ -212,9 +212,9 @@ const actionStubs = { name: "students-action-stubs", setup(b: import("esbuild").
   b.onResolve({ filter: /^@\/lib\/(access|credit|discount-code|household)-actions$/ }, () => ({ path: new URL("./students-action-stubs.ts", import.meta.url).pathname }));
 } };
 const studentsBundle = await build({ entryPoints: ["tests/browser/students-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", plugins: [actionStubs], define: { "process.env.NODE_ENV": '"development"' } });
-// The admin's forms and buttons for creating, hiding and deleting pages, with the server's answers in the test's hands.
+// The admin's forms and buttons for creating, hiding and deleting pages and for a course's outline, with the server's answers in the test's hands.
 const structureStubs = { name: "structure-action-stubs", setup(b: import("esbuild").PluginBuild) {
-  b.onResolve({ filter: /^(@\/lib\/admin-site-page-actions|next\/navigation)$/ }, () => ({ path: new URL("./structure-action-stubs.ts", import.meta.url).pathname }));
+  b.onResolve({ filter: /^(@\/lib\/admin-(site-page|outline)-actions|next\/navigation)$/ }, () => ({ path: new URL("./structure-action-stubs.ts", import.meta.url).pathname }));
 } };
 const structureBundle = await build({ entryPoints: ["tests/browser/structure-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", plugins: [structureStubs], define: { "process.env.NODE_ENV": '"development"' } });
 // A lesson's renewing Bunny player against a fake player.js iframe (fake-bunny-player.html); the

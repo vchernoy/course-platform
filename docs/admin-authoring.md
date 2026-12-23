@@ -1,6 +1,6 @@
 # Admin authoring (preview, local drafts, Git-backed publishing)
 
-This document describes the **admin authoring architecture**. The app ships: [`/admin`](../app/admin/layout.tsx), [`config/admins.yaml`](../config/admins.yaml), [`lib/content-repository/`](../lib/content-repository/), YAML-driven admin **assignments** (scopes on offerings and sites), shared lesson and site MDX compilation, **sites** admin UI, **lesson/site preview**, [creating, hiding and deleting site pages](#phase-4a-create--delete-published-site-pages), **Save draft** via [`createDraftRepository()`](../lib/drafts/index.ts) (**`DRAFT_BACKEND`**: filesystem **`.data/drafts/`** or **Vercel Blob** — production-compatible drafts when **`blob`**), **Phase 3B Publish locally** (overwrites **only** one **`content/***.mdx`** after **`baseHash`** checks — local / self-hosted only), and **publishing as a commit** to a GitHub content source with `publish:` ([below](#git-backed-publish); works on Vercel). No Monaco/TipTap or collaborative editing yet.
+This document describes the **admin authoring architecture**. The app ships: [`/admin`](../app/admin/layout.tsx), [`config/admins.yaml`](../config/admins.yaml), [`lib/content-repository/`](../lib/content-repository/), YAML-driven admin **assignments** (scopes on offerings and sites), shared lesson and site MDX compilation, **sites** admin UI, **lesson/site preview**, [creating, hiding and deleting site pages](#phase-4a-create--delete-published-site-pages), [editing a course's outline](#course-outline), **Save draft** via [`createDraftRepository()`](../lib/drafts/index.ts) (**`DRAFT_BACKEND`**: filesystem **`.data/drafts/`** or **Vercel Blob** — production-compatible drafts when **`blob`**), **Phase 3B Publish locally** (overwrites **only** one **`content/***.mdx`** after **`baseHash`** checks — local / self-hosted only), and **publishing as a commit** to a GitHub content source with `publish:` ([below](#git-backed-publish); works on Vercel). No Monaco/TipTap or collaborative editing yet.
 
 Related: [Architecture](./architecture.md), [Auth and visibility](./auth-and-visibility.md), [Content layout](./content-layout.md).
 
@@ -14,7 +14,7 @@ Each row uses an **`assignments`** array (**non-empty**). Do **not** mix **`assi
 
 Every assignment has:
 
-- **`role`** — `owner` \| `editor` \| `viewer` (validated at load time). **`canAdminAccess*`** (read-only admin pages and preview) does not distinguish roles. Anything that writes — saving, discarding or publishing a lesson or site page draft, and creating, hiding or deleting a site page — additionally requires **`canAdminMutateOffering`** / **`canAdminMutateSite`** (see below): a **`viewer`** assignment is read-only. Publishing and changing which pages there are further require **`owner`** (`canAdminPublish*`).
+- **`role`** — `owner` \| `editor` \| `viewer` (validated at load time). **`canAdminAccess*`** (read-only admin pages and preview) does not distinguish roles. Anything that writes — saving, discarding or publishing a lesson or site page draft, and creating, hiding or deleting a site page, and saving a course's outline — additionally requires **`canAdminMutateOffering`** / **`canAdminMutateSite`** (see below): a **`viewer`** assignment is read-only. Publishing and changing which pages there are further require **`owner`** (`canAdminPublish*`).
 - **`scope`** — a mapping **`type`** and optional **`slug`**:
   - **`platform`** — no **`slug`**; **`slug` must not** be present. Grants access to **all offerings** **and** **all sites** (same breadth as legacy **`"*"`** on both **`offerings`** and **`sites`** together). Does **not** add separate capabilities such as manage-admins, billing, or global settings — only the same **`/admin/offerings/*`** / **`/admin/sites/*`** gates as elsewhere.
   - **`offering`** — **`slug`** required — a safe slug under **`content/offerings/<slug>/`** grants only that offering.
@@ -76,6 +76,24 @@ A **reference copy** of an all-legacy admins file (same shape as an earlier `con
 - **Where it runs:** where [publishing](#git-backed-publish) does: [one commit](#structural-commit) to the content repository when the source has `publish:`; otherwise a direct write, off Vercel only ([`lib/drafts/content-changes.ts`](../lib/drafts/content-changes.ts)).
 - **The slug never changes.** A new one would break links and orphan drafts, so it stays a manual job (site pages have `redirects` for it). The title is the page's heading, edited as text, and its menu entry in `site.yaml`.
 - **Out of scope:** images, reordering the menu.
+
+### The course outline: lessons and pages
+
+<a id="course-outline"></a>
+
+Owners of a course edit its outline at [`/admin/offerings/[offeringSlug]/outline`](../app/admin/offerings/[offeringSlug]/outline/page.tsx) (**Edit the outline** on the course's admin page), and save all changes at once:
+
+- **Add** a page to a lesson, or a lesson with its first page (`<lesson>-overview`). Each gets a short starter file and an entry in **`offering.yaml`** with **`draft: true`**: new ones are always **hidden**, whatever the browser sends. (For a new lesson the flag is on the lesson, so opening it opens its pages.) An address already used in the course, or by the course itself (`help`, `search`, `calendar`, `telegram`, `live`, a folder such as `assets`), is refused.
+- **Hide / open** a lesson or a page: sets or removes its `draft`. Students don't see it [anywhere](./content-layout.md#draft-and-scheduled-pages), and their "done" marks and saved values wait for it (when a person's marks outgrow [their space](./content-layout.md#student-progress), those of hidden pages are the first of the course to go). Hiding a lesson also takes its live session out of the calendar and the reminders. An `opensAt` date still holds a page back after it is opened. Pages that would open first go through the [content check](#publish-check); with errors nothing is saved.
+- **Rename**: titles only. When a page's file starts with its old title as a heading, that heading goes, since the page shows the title above the text; a draft of that page then counts as [stale](#publish-and-conflict-detection).
+- **Reorder** lessons, and pages within their lesson.
+
+What it doesn't do: **slugs never change** (a new one drops "done" marks and saved calculator values and breaks links), pages don't move to another lesson (their file is in the lesson's folder), and **nothing is deleted**: hide it, or delete the file and its entry by hand.
+
+- **How `offering.yaml` changes:** in place, as [`site.yaml`](#phase-4a-create--delete-published-site-pages) does: other fields, comments (they move with their entry) and line endings stay, and a file that can't be changed safely is left alone.
+- **Two people at once:** the browser says which version of `offering.yaml` its outline was made from. If the file is another one by then, nothing is saved. Every save changes `offering.yaml`, so of two saves before a deploy the second waits. A renamed or opened page's own file must also be unchanged since the deploy; a page published a moment ago can still be hidden.
+- **Who:** [`canAdminPublishOffering`](../lib/admin-auth.ts): owners of the course, as for publishing. **Where it runs:** as for site pages, [one commit](#structural-commit) or a direct write. The commit message lists the changes.
+- **Code:** [`lib/outline.ts`](../lib/outline.ts) (rules shared with the browser), [`lib/admin-outline.ts`](../lib/admin-outline.ts) (files), [`lib/admin-outline-actions.ts`](../lib/admin-outline-actions.ts) (server action), [`OutlineEditor`](../components/admin/OutlineEditor.tsx).
 
 ## Draft vs published vs preview (today)
 
@@ -200,7 +218,7 @@ Vercel. The site serves the build's clone, so the change goes live with the next
 
 <a id="structural-commit"></a>
 
-[Creating, hiding and deleting pages](#phase-4a-create--delete-published-site-pages) changes several files that only work
+[Creating, hiding and deleting pages](#phase-4a-create--delete-published-site-pages) and [saving an outline](#course-outline) change several files that only work
 together: a build that finds a menu naming a missing page leaves the whole site out. So they go in **one commit**, through
 GitHub's Git Data API ([`lib/drafts/git-commit.ts`](../lib/drafts/git-commit.ts)), with the same token. The branch moves
 last and never by force, so a failure on the way leaves the repository as it was.
@@ -213,8 +231,8 @@ last and never by force, so a failure on the way leaves the repository as it was
   hiding or deleting a page whose text was just published waits too.
 - **If the branch moved meanwhile**, the files are checked again on top of the new commit, once.
 - **The same change twice** (a double click, or a second try after an answer that got lost) makes one commit.
-- **Only that site's (or course's) own pages and settings** can be in it. The paths come from the server's slugs, never from
-  the browser, and nothing under `config/` can be changed.
+- **Only that site's (or course's) own pages and settings** can be in it. The paths come from slugs the server has checked, never from
+  a path the browser sends, and nothing under `config/` can be changed.
 - Commit message: `Create page <site>/<page> (hidden) from the admin`, no email.
 
 ### Future draft backends (planned only)

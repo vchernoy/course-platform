@@ -13,10 +13,13 @@ export function currentLiveSession(offeringSlug: string, moduleSlug: string, now
   return state === "ended" ? null : { live, state };
 }
 
-/** Every session of an offering, with Zoom details (server-only, after an access check). */
+/**
+ * Every session of an offering, with Zoom details (server-only, after an access check). `firstPage`,
+ * which the calendar links to, skips hidden pages: their address is "not found" for students.
+ */
 export function offeringSessions(offeringSlug: string): { moduleSlug: string; title: string; firstPage?: string; live: LiveSession }[] {
   return loadOffering(offeringSlug).modules.flatMap((m) =>
-    m.live ? [{ moduleSlug: m.slug, title: m.title, firstPage: m.lessons[0]?.slug, live: m.live }] : []
+    m.live ? [{ moduleSlug: m.slug, title: m.title, firstPage: m.lessons.find((l) => !l.draft)?.slug, live: m.live }] : []
   );
 }
 

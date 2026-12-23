@@ -13,4 +13,5 @@ export const record = (action: string) => (...args: unknown[]) => {
   });
 };
 export const createSitePageAction = record("create");
+export const saveOutlineAction = record("outline");
 export const useRouter = () => ({ refresh: () => void w.__refreshed++ });

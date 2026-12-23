@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
 import { RecordingUploadSection } from "@/components/admin/RecordingUploadSection";
-import { canAdminAccessOffering, canAdminMutateOffering, canAdminSeeEnrollments } from "@/lib/admin-auth";
+import { canAdminAccessOffering, canAdminMutateOffering, canAdminPublishOffering, canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { loadOfferingResources } from "@/lib/offering-resources";
 import { loadOfferingVideos } from "@/lib/offering-videos";
@@ -178,10 +178,21 @@ export default async function AdminOfferingDetailPage({ params }: Props) {
 
       <section className="mt-10">
         <h2 className="text-lg font-semibold text-zinc-900">Modules & lessons</h2>
+        {canAdminPublishOffering(email, offeringSlug) ? (
+          <p className="mt-2 text-sm">
+            <Link href={`/admin/offerings/${offeringSlug}/outline`} className="font-medium text-emerald-700 underline-offset-2 hover:underline">
+              Edit the outline
+            </Link>
+            <span className="text-zinc-600">: add, rename, hide and reorder lessons and pages</span>
+          </p>
+        ) : null}
         <ol className="mt-4 space-y-6">
           {offering.modules.map((mod) => (
             <li key={mod.slug} className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
-              <p className="font-semibold text-zinc-900">{mod.title}</p>
+              <p className="font-semibold text-zinc-900">
+                {mod.title}
+                {mod.draft ? <HiddenBadge /> : null}
+              </p>
               <p className="text-xs text-zinc-500">{mod.slug}</p>
               <ul className="mt-3 space-y-2 border-l border-zinc-200 pl-4">
                 {mod.lessons.map((les) => (
@@ -189,6 +200,7 @@ export default async function AdminOfferingDetailPage({ params }: Props) {
                     <span>
                       <span className="font-medium text-zinc-900">{les.title}</span>
                       <span className="text-zinc-400"> · {les.slug}</span>
+                      {les.draft ? <HiddenBadge /> : null}
                     </span>
                     <span className="flex flex-wrap gap-x-3 gap-y-1">
                       {canEditDrafts ? (
@@ -217,19 +229,21 @@ export default async function AdminOfferingDetailPage({ params }: Props) {
       <RecordingUploadSection email={email} offeringSlug={offeringSlug} offering={offering} videos={videos} />
 
       <section className="mt-10 space-y-4">
-        <h2 className="text-lg font-semibold text-zinc-900">Coming later</h2>
+        <h2 className="text-lg font-semibold text-zinc-900">Drafts, publishing and preview</h2>
         <div className={placeholderCard}>
-          <p className="font-medium text-zinc-800">Local drafts</p>
+          <p className="font-medium text-zinc-800">Drafts</p>
           <p className="mt-1">
-            Per-admin drafts save under <code className="rounded bg-zinc-100 px-1 text-xs">.data/drafts/</code>{" "}
-            from <span className="font-medium text-zinc-700">Edit draft</span> (dev / self-hosted only — see{" "}
-            <span className="font-medium text-zinc-700">docs/admin-authoring.md</span>). Durable / shared drafts
-            via DB or GitHub are not implemented yet.
+            <span className="font-medium text-zinc-700">Edit draft</span> saves your own copy of a page. Students see
+            nothing of it until it is published.
           </p>
         </div>
         <div className={placeholderCard}>
           <p className="font-medium text-zinc-800">Publishing</p>
-          <p className="mt-1">Git commits / GitHub API workflow (not implemented).</p>
+          <p className="mt-1">
+            Owners publish a draft from its editor and change lessons and pages in the outline. Where the course&apos;s
+            repository is connected, both are commits there, and students see them after the next deploy, in about 15
+            minutes. How it works: <span className="font-medium text-zinc-700">docs/admin-authoring.md</span>.
+          </p>
         </div>
         <div className={placeholderCard}>
           <p className="font-medium text-zinc-800">Preview fidelity</p>
@@ -245,4 +259,8 @@ export default async function AdminOfferingDetailPage({ params }: Props) {
       </section>
     </main>
   );
+}
+
+function HiddenBadge() {
+  return <span className="ml-2 text-[0.65rem] font-semibold uppercase tracking-wider text-amber-700">Hidden</span>;
 }

@@ -67,20 +67,35 @@ export function parseProgress(raw: unknown): Progress {
 
 /**
  * Progress with one page marked done or not. Pages no longer in the offering (`pageSlugs`) are
- * dropped on the way, so renamed lessons don't pile up.
+ * dropped on the way, so renamed lessons don't pile up. `hiddenSlugs`: pages of the offering this
+ * viewer can't open now (hidden or scheduled). Their marks wait for them while there is room; over
+ * the budget they go first, before another offering loses anything.
  */
-export function withPage(progress: Progress, offering: string, page: string, done: boolean, pageSlugs: readonly string[]): Progress {
-  const valid = new Set(pageSlugs);
+export function withPage(progress: Progress, offering: string, page: string, done: boolean, pageSlugs: readonly string[], hiddenSlugs: readonly string[] = []): Progress {
+  const valid = new Set([...pageSlugs, ...hiddenSlugs]);
   const current = new Set(pagesOf(progress, offering).filter((p) => valid.has(p)));
   if (done && valid.has(page)) current.add(page);
   else current.delete(page);
   const next: Progress = { ...progress };
-  // Keep the offering's pages in course order.
-  const ordered = pageSlugs.filter((p) => current.has(p)).slice(0, MAX_PAGES_PER_OFFERING);
+  // The offering's pages in course order, then the hidden ones.
+  const ordered = [...pageSlugs, ...hiddenSlugs].filter((p) => current.has(p)).slice(0, MAX_PAGES_PER_OFFERING);
   if (ordered.length) next[offering] = ordered;
   else delete next[offering];
   if (Object.keys(next).length > MAX_OFFERINGS) delete next[Object.keys(next).find((k) => k !== offering)!];
-  return withinBudget(next, offering);
+  if (bytes(next) <= PROGRESS_BUDGET_BYTES) return next;
+  // Trimmed as if the hidden pages had no marks, so no other offering pays for them. Then the marks
+  // that still fit go back.
+  const hidden = new Set(hiddenSlugs.filter((p) => !pageSlugs.includes(p)));
+  const open = ordered.filter((p) => !hidden.has(p));
+  const out = withinBudget(open.length ? { ...next, [offering]: open } : next, offering);
+  if (!open.length) return out;
+  for (const p of ordered) {
+    if (!hidden.has(p)) continue;
+    const more = { ...out, [offering]: [...pagesOf(out, offering), p] };
+    if (bytes(more) > PROGRESS_BUDGET_BYTES) break;
+    out[offering] = more[offering]!;
+  }
+  return out;
 }
 
 /** Done pages of an offering among the pages this viewer can open, and how many those are. */
@@ -123,7 +138,7 @@ export function fullPatch(stored: unknown, next: Progress): Record<string, Recor
  * withPage) instead whenever the merged result would not read back with the page in it: over the
  * byte budget, past the offering cap or past the page cap.
  */
-export function progressPatch(stored: unknown, offering: string, page: string, done: boolean, pageSlugs: readonly string[]): Record<string, Record<string, 1 | null> | null> {
+export function progressPatch(stored: unknown, offering: string, page: string, done: boolean, pageSlugs: readonly string[], hiddenSlugs: readonly string[] = []): Record<string, Record<string, 1 | null> | null> {
   if (!done) return pagePatch(offering, page, false);
   const current = parseProgress(stored);
   const pages = pagesOf(current, offering);
@@ -135,5 +150,5 @@ export function progressPatch(stored: unknown, offering: string, page: string, d
     (!isNewOffering || rawOfferings < MAX_OFFERINGS) &&
     grown[offering]!.length <= MAX_PAGES_PER_OFFERING &&
     parseProgress({ ...(stored as object), ...toStored(grown) })[offering]?.includes(page) === true;
-  return fits ? pagePatch(offering, page, true) : fullPatch(stored, withPage(current, offering, page, true, pageSlugs));
+  return fits ? pagePatch(offering, page, true) : fullPatch(stored, withPage(current, offering, page, true, pageSlugs, hiddenSlugs));
 }

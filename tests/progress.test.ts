@@ -82,6 +82,34 @@ describe("student progress", () => {
     assert.ok(storedBytes({ basics: ["intro"] }) > 0);
   });
 
+  it("over the byte budget, marks of hidden pages stay as long as there is room", () => {
+    const slug = (n: number) => `lesson-${String(n).padStart(3, "0")}-${"x".repeat(30)}`;
+    const marks = (pages: string[]) => Object.fromEntries(pages.map((p) => [p, 1 as const]));
+    const hidden = [slug(0), slug(1)];
+    const open = Array.from({ length: 200 }, (_, i) => slug(i + 2));
+    // Two courses that together leave no room: the older one goes, not the marks of hidden pages.
+    const stored = { older: marks(open.slice(0, 80)), basics: marks([...hidden, "removed", ...open.slice(0, 60)]) };
+    assert.ok(storedBytes(parseProgress(stored)) > PROGRESS_BUDGET_BYTES);
+    const patch = progressPatch(stored, "basics", open[60]!, true, open, hidden);
+    assert.equal(patch.older, null);
+    assert.deepEqual(patch.basics, { ...marks([...open.slice(0, 61), ...hidden]), removed: null });
+    // When dropping the hidden pages' marks makes enough room, the other course keeps its own.
+    const size = (p: Record<string, unknown>) => storedBytes(parseProgress(p));
+    let n = 0;
+    while (size({ older: marks(open.slice(0, 60)), basics: marks(open.slice(0, n + 1)) }) <= PROGRESS_BUDGET_BYTES) n++;
+    const tight = { older: marks(open.slice(0, 60)), basics: marks([...hidden, ...open.slice(0, n - 1)]) };
+    const kept = withPage(parseProgress(tight), "basics", open[n - 1]!, true, open, hidden);
+    assert.equal(kept.older!.length, 60);
+    assert.deepEqual(kept.basics, open.slice(0, n));
+    // One course that is over the budget alone: hidden pages' marks go first, the new one stays.
+    const full = { basics: marks([...hidden, ...open]) };
+    const count = Math.floor(PROGRESS_BUDGET_BYTES / Buffer.byteLength(JSON.stringify(slug(0)) + ":1,"));
+    const next = withPage(parseProgress(full), "basics", open[count - 2]!, true, open.slice(0, count - 1), hidden);
+    assert.ok(storedBytes(next) <= PROGRESS_BUDGET_BYTES);
+    assert.ok(next.basics!.includes(open[count - 2]!));
+    assert.ok(!next.basics!.includes(hidden[1]!));
+  });
+
   it("a page in one offering too many is still saved (the oldest offering makes room)", () => {
     // Clerk's deep merge: null removes a key, objects merge, new keys go last.
     const apply = (stored: Record<string, Record<string, 1>>, patch: Record<string, Record<string, 1 | null> | null>) => {

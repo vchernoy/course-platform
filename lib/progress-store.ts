@@ -19,8 +19,11 @@ export const currentProgress = cache(async (): Promise<Progress> => parseProgres
 /** The last page the signed-in person opened in each course; {} when signed out. */
 export const currentLastPages = cache(async (): Promise<LastPages> => parseLastPages((await currentLearningState()).lastPages));
 
-/** Marks one page done or not for a Clerk user (see progressPatch for how the write stays safe). */
-export async function savePageDone(userId: string, offering: string, page: string, done: boolean, pageSlugs: readonly string[]): Promise<void> {
+/**
+ * Marks one page done or not for a Clerk user (see progressPatch for how the write stays safe).
+ * `pageSlugs`: the pages this person can open; `hiddenSlugs`: the offering's other pages.
+ */
+export async function savePageDone(userId: string, offering: string, page: string, done: boolean, pageSlugs: readonly string[], hiddenSlugs: readonly string[]): Promise<void> {
   const user = await (await clerkClient()).users.getUser(userId);
-  await patchState(user, "progress", (stored) => progressPatch(stored, offering, page, done, pageSlugs));
+  await patchState(user, "progress", (stored) => progressPatch(stored, offering, page, done, pageSlugs, hiddenSlugs));
 }

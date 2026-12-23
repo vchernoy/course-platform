@@ -98,6 +98,7 @@ The reserved URL segment **`search`** is documented with slug rules in [Content 
 - **Lesson MDX compile:** shared helper [`lib/mdx-lesson-compile.tsx`](../lib/mdx-lesson-compile.tsx) keeps learner and admin preview on the same remark/rehype + component map; admin-only HTML serialization lives in [`lib/mdx-lesson-preview-serialize.tsx`](../lib/mdx-lesson-preview-serialize.tsx) (temporary skeleton — [Admin authoring](./admin-authoring.md)).
 - **Site MDX preview (admin):** [`lib/mdx-site-preview-serialize.tsx`](../lib/mdx-site-preview-serialize.tsx) mirrors the lesson preview pattern for **`compileSitePageMdx`** output.
 - **Site pages:** owners create (hidden at first), open, hide and delete them from **`/admin/sites/[siteSlug]`**, gated by **`canAdminPublishSite`**. The page and **`site.yaml`** change together: one commit to the content repository when its source has `publish:` ([`git-commit.ts`](../lib/drafts/git-commit.ts)), otherwise a direct write, blocked on Vercel ([`content-changes.ts`](../lib/drafts/content-changes.ts)). See [site pages](./admin-authoring.md#phase-4a-create--delete-published-site-pages).
+- **Course outline:** owners add (hidden at first), rename, hide, open and reorder lessons and pages at **`/admin/offerings/[offeringSlug]/outline`**, gated by **`canAdminPublishOffering`**; the page files and **`offering.yaml`** change together, the same way. See [the course outline](./admin-authoring.md#course-outline).
 
 ### Draft persistence and publish
 
