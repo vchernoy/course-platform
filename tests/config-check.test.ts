@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { checkCustomerConfig, maskEmails } from "../lib/config-check";
+import { checkCustomerConfig, maskEmails, missingSalesPages } from "../lib/config-check";
 import { inAnyDiscountGroup, mayShare } from "../lib/referral-profile";
 
 describe("build-time config check (lib/config-check.ts)", () => {
@@ -60,7 +60,7 @@ describe("build-time config check (lib/config-check.ts)", () => {
     assert.deepEqual(checkCustomerConfig("acme"), []);
   });
 
-  it("an offering's salesPage must name an existing page of a site of the same customer", () => {
+  it("an offering's salesPage: a missing page is only reported, another customer's site is a mistake", () => {
     put("config/sources.yaml", "customers:\n  - id: acme\n    sources:\n      - dir: acme-users\n  - id: other\n    sources:\n      - dir: other-content\n");
     const offering = (salesPage: string) =>
       `title: C\nformat: course\nmodules:\n  - slug: m1\n    title: M1\n    lessons:\n      - slug: l1\n        title: L1\n${salesPage}`;
@@ -69,16 +69,26 @@ describe("build-time config check (lib/config-check.ts)", () => {
     put("other-content/content/sites/theirs/site.yaml", "title: Theirs\nvisibility: public\nnavigation: []\n");
     put("other-content/content/sites/theirs/pages/index.mdx", "# Theirs\n");
     put("acme-users/content/offerings/c/offering.yaml", offering("salesPage: { site: shop }\n"));
-    assert.deepEqual(checkCustomerConfig("acme"), []);
+    const found = () => [checkCustomerConfig("acme"), missingSalesPages("acme")];
+    assert.deepEqual(found(), [[], []]);
 
     put("acme-users/content/offerings/c/offering.yaml", offering("salesPage: { site: nosuch }\n"));
-    assert.deepEqual(checkCustomerConfig("acme"), ["acme offering.yaml: c: salesPage: site nosuch not found"]);
+    assert.deepEqual(found(), [[], ["acme offering.yaml: c: salesPage: site nosuch not found"]]);
 
     put("acme-users/content/offerings/c/offering.yaml", offering("salesPage: { site: shop, page: buy }\n"));
-    assert.deepEqual(checkCustomerConfig("acme"), ["acme offering.yaml: c: salesPage: site shop has no page buy"]);
+    assert.deepEqual(found(), [[], ["acme offering.yaml: c: salesPage: site shop has no page buy"]]);
+
+    put("acme-users/content/sites/shop/site.yaml", "title: Shop\nvisibility: unlisted\nnavigation:\n  - title: Gone\n    page: gone\n");
+    const [config, missing] = found();
+    assert.deepEqual(config, []);
+    assert.match(missing![0]!, /^acme offering\.yaml: c: salesPage: site shop can't be loaded \(site\.yaml: navigation\[0\] points to missing page file/);
+    assert.ok(!missing![0]!.includes(tmp), "no absolute paths");
 
     put("acme-users/content/offerings/c/offering.yaml", offering("salesPage: { site: theirs }\n"));
-    assert.deepEqual(checkCustomerConfig("acme"), ["acme offering.yaml: c: salesPage: site theirs belongs to another customer"]);
+    assert.deepEqual(found(), [["acme offering.yaml: c: salesPage: site theirs belongs to another customer"], []]);
+    // The name in both customers' sources: nobody knows whose page it is.
+    put("acme-users/content/sites/theirs/site.yaml", "title: Ours\nvisibility: public\nnavigation: []\n");
+    assert.match(found()[0]![0]!, /^acme offering\.yaml: c: salesPage: Duplicate sites slug "theirs"/);
   });
 
   it("a group member may share a course they never bought here", () => {

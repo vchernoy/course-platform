@@ -102,6 +102,15 @@ describe("content check (lib/content-check.ts)", () => {
     expect(found).toEqual(['error acme/course/offering.yaml: "format" must be one of: course | webinar | workshop | mini-course']);
   });
 
+  it("a sales page that is gone (#353): an error in an open course, a warning in a draft", async () => {
+    course("offering.yaml", `${OFFERING}salesPage: { site: blog }\n`);
+    expect((await lines()).lines).toEqual([]);
+    course("offering.yaml", `${OFFERING}salesPage: { site: blog, page: buy }\n`);
+    expect((await lines()).lines).toEqual(["error acme/course/offering.yaml: salesPage: site blog has no page buy"]);
+    course("offering.yaml", `${OFFERING}salesPage: { site: nosuch }\ndraft: true\n`);
+    expect((await lines()).lines).toEqual(["warning acme/course/offering.yaml [draft]: salesPage: site nosuch not found"]);
+  });
+
   it("a broken self-test, a missing <ActiveDocument> file and an unknown component", async () => {
     course("module-1/calc.mdx", `${SELFTEST.replace("answer: Four", "answer: Five")}\n<ActiveDocument source="../assets/missing.md" />\n`);
     course("module-1/intro.mdx", "Hello <NoSuchThing />\n");
@@ -222,6 +231,25 @@ describe("content check (lib/content-check.ts)", () => {
     ]);
     blog("draft: true\n");
     expect((await lines()).lines).toContainEqual(expect.stringMatching(/^error acme\/ru\/site\.yaml: mount: not published at \/s\/blog\/ru, because the home page of site "blog"/));
+    // The team alone opens a draft or scheduled site: there it's work in progress.
+    for (const [settings, label] of [["draft: true", "draft"], ["opensAt: 2999-01-01T00:00-07:00", "scheduled"]]) {
+      ru("site.yaml", `title: Ru\nvisibility: public\nnavigation: []\nmount: blog/ru\nredirects: {older: blog/none}\n${settings}\n`);
+      expect((await lines()).lines.slice(0, 2)).toEqual([
+        expect.stringMatching(new RegExp(`^warning acme/ru/site\\.yaml \\[${label}\\]: redirects: older `)),
+        expect.stringMatching(new RegExp(`^warning acme/ru/site\\.yaml \\[${label}\\]: mount: not published at `)),
+      ]);
+    }
+  });
+
+  it("two sites that claim one section: an error on both", async () => {
+    for (const s of ["alt", "ru"]) {
+      put(`repo/content/sites/${s}/site.yaml`, "title: Ru\nvisibility: public\nnavigation: []\nmount: blog/ru\n");
+      put(`repo/content/sites/${s}/pages/index.mdx`, "Hello.\n");
+    }
+    expect((await lines()).lines).toEqual([
+      expect.stringMatching(/^error acme\/alt\/site\.yaml: mount: published at \/s\/blog\/ru, but site "ru" asks for the same section/),
+      expect.stringMatching(/^error acme\/ru\/site\.yaml: mount: not published at \/s\/blog\/ru, because site "alt" is already published there/),
+    ]);
   });
 
   describe("async server components (<NotifyMe> on site pages)", () => {

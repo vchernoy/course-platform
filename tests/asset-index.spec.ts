@@ -434,6 +434,17 @@ describe("the build's index (production on Vercel, content fixed for the deploym
     expect(() => offeringAssetIndex("course")).toThrow();
   });
 
+  it("out of time (#353): the rest is left out, and the server builds it on first use with the same rules", () => {
+    const list = (collection: string) => (collection === "offerings" ? ["course"] : ["blog"]);
+    const { file, errors, late } = buildAllAssetIndexes(list, Date.now());
+    expect([file.items, file.failed, errors, late]).toEqual([{}, [], [], ["offering:course", "site:blog"]]);
+    put(ASSET_INDEX_FILE, JSON.stringify(file));
+    const index = offeringAssetIndex("course");
+    expect(usesOf(index, selfAsset("md-image.png"))).toEqual(["lesson:intro"]);
+    expect(index).toEqual(buildOfferingAssetIndex("course"));
+    expect(buildAllAssetIndexes(list, Date.now() + 60_000).late).toEqual([]);
+  });
+
   it("lists items whose index can't be built as failed, leaving them out", () => {
     put("content/offerings/course/resources.yaml", "resources: [broken]\n");
     const file = writeIndexFile();

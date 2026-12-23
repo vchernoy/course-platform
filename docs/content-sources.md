@@ -84,7 +84,7 @@ Without `config/sources.yaml`, this repository is the only source (customer `def
 
 **When a config file has a mistake**
 
-After fetching, the same script loads each customer's `admins.yaml`, `students.yaml`, `discounts.yaml` (with its group files), `referrals.yaml` and `groups.yaml`, the way the site does, and checks that each offering's `salesPage` names an existing page of a site of the same customer ([`lib/config-check.ts`](../lib/config-check.ts)). The site reads them on every request, and one bad entry makes the whole file unusable: a bad `admins.yaml` would lock every admin out. So a mistake never goes live: that customer is frozen at their last good sources and everyone else deploys. The log names the file and the entry, with email addresses shortened:
+After fetching, the same script loads each customer's `admins.yaml`, `students.yaml`, `discounts.yaml` (with its group files), `referrals.yaml` and `groups.yaml`, the way the site does, and checks that no offering's `salesPage` names a site of another customer ([`lib/config-check.ts`](../lib/config-check.ts)). The site reads them on every request, and one bad entry makes the whole file unusable: a bad `admins.yaml` would lock every admin out. So a mistake never goes live: that customer is frozen at their last good sources and everyone else deploys. The log names the file and the entry, with email addresses shortened:
 
 ```text
 [content-sources] ERROR vchernoy admins.yaml: … admins[0].assignments[0].scope.slug is required when type is offering
@@ -92,6 +92,12 @@ After fetching, the same script loads each customer's `admins.yaml`, `students.y
 ```
 
 The next commit to the customer's repository (the fix) triggers a new deploy through the scheduled redeploy check.
+
+A `salesPage` whose site is broken or deleted, or whose page is missing, is no such mistake: it freezes nobody and stops nothing, because the same build makes paid enrollments go live. It is logged (`npm run check:content` reports it too), and until it's fixed the course's 403 page and its referral links lead to `/p/<slug>`, if that is open to everyone ([`salesPage`](./content-layout.md#offeringyaml)):
+
+```text
+[content-sources] ERROR vchernoy offering.yaml: investing-basics-2026-05: salesPage: site shop has no page buy; the build continues
+```
 
 **One customer's problem doesn't stop the others**
 
@@ -122,7 +128,8 @@ Drafts and scheduled pages are checked too, and labelled `[draft]` or `[schedule
 **The asset index.** Last, `prebuild` writes `generated/asset-index.json` ([`scripts/build-asset-index.ts`](../scripts/build-asset-index.ts), `npm run build:asset-index`): which lessons and pages use each file under `assets/` ([Per-file asset access](./auth-and-visibility.md#per-file-asset-access)). It is bundled with the server, and production on Vercel reads it instead of parsing every lesson when an asset is first requested; content from this repository and GitHub sources can't change within a deployment there. Folder (`dir:`) sources, `npm run dev` and self-hosted servers (`next start` off Vercel, where the admin can publish to disk) build the index on request instead and follow edits within a couple of seconds, symlinked files and folders included.
 
 - An offering or site it can't index is logged as `[asset-index] ERROR …` and left out; the build goes on (a content problem never stops it). The server tries that index again on first use, and serves the files it covers to the team only if that fails too.
-- If the file can't be written at all (the step crashes or times out), the build **fails on Vercel** (or with `SOURCES_STRICT=1`), like a source that can't be fetched, so the previous deployment keeps serving. Elsewhere it logs an ERROR and goes on, and the server builds each index on first use.
+- After 5 minutes it starts no further index: the offerings and sites that are left are logged as an ERROR and left out the same way, and the build goes on. One that is being indexed isn't interrupted.
+- If the file can't be written at all (the step crashes, or its modules don't load), the build **fails on Vercel** (or with `SOURCES_STRICT=1`), like a source that can't be fetched, so the previous deployment keeps serving. Elsewhere it logs an ERROR and goes on, and the server builds each index on first use.
 
 **The self-test index.** The same script then writes `generated/self-test-index.json` ([`lib/self-test-index.ts`](../lib/self-test-index.ts)): the self-tests of every lesson, which the course page lists while they have no saved score. It is used under the same rule as the asset index, so production on Vercel doesn't read the lessons for that list. A lesson the file lacks, or whose size has changed since, is read as before, and so is every lesson when the file is missing or broken. It includes drafts and scheduled lessons but stays on the server; the page looks up only lessons the viewer may open. A failure to write it is logged as `[self-test-index] ERROR …` and never stops the build.
 
@@ -327,7 +334,10 @@ redirected to, an address that something else answers at is never led away, and
 neither are addresses under a parent that isn't the same customer's. A deleted parent
 counts as the customer's while its folder is still there. The next build after the
 mistake is fixed publishes everything again. If two sites claim one section, the first
-one by name gets it.
+one by name that fits gets it, and both are reported: a build can't tell which of them
+readers know at that address.
+
+In a draft or scheduled site these problems are warnings: nobody but its team opens it yet.
 
 ### Navigation on public articles
 

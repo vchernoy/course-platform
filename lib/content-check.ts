@@ -31,6 +31,7 @@ import type { ReactElement } from "react";
 import type { PluggableList } from "unified";
 import { readActiveDocument, readSiteActiveDocument } from "@/lib/active-document";
 import { loadOfferingAnnouncements } from "@/lib/announcements";
+import { salesPageProblem } from "@/lib/config-check";
 import { contentRoots, listCollectionSlugs, siteDir, type ContentCollection } from "@/lib/content-roots";
 import { loadOfferingGlossary } from "@/lib/glossary";
 import { compileAnnouncementMarkdown, compileLessonMdxContent, lessonRemarkPlugins, prepareLessonMdxSource } from "@/lib/mdx-lesson-compile";
@@ -198,6 +199,8 @@ async function checkOffering(customer: string, slug: string, nowMs: number, out:
     return; // without a valid offering.yaml there is no list of lessons
   }
   const offeringRelease = itemRelease(offering, nowMs);
+  const salesPage = salesPageProblem(customer, slug);
+  if (salesPage) out.add("error", customer, slug, "offering.yaml", salesPage.message, offeringRelease);
 
   let videos: OfferingVideoMap = {};
   let resources: OfferingResourceMap = {};
@@ -298,7 +301,8 @@ async function checkSite(customer: string, slug: string, nowMs: number, out: Col
   try {
     site = loadSite(slug);
     // A build goes on without them, so nothing else would say that the addresses don't work.
-    for (const problem of siteAddressProblems(slug, site, nowMs)) out.add("error", customer, slug, "site.yaml", problem);
+    // Nobody but the team opens a draft or scheduled site yet, so there it is a warning.
+    for (const problem of siteAddressProblems(slug, site, nowMs)) out.add("error", customer, slug, "site.yaml", problem, itemRelease(site, nowMs));
   } catch (e) {
     out.add("error", customer, slug, "site.yaml", e);
     return;
