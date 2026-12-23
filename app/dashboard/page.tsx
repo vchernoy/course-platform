@@ -112,12 +112,18 @@ function OfferingCard({ slug, offering, accessUntil, recordingsUntil, unlisted, 
             ) : null}
           </div>
         </div>
-        <Link
-          href={href}
-          className="inline-flex w-full shrink-0 justify-center rounded-lg bg-zinc-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-zinc-800 sm:w-auto sm:self-start"
-        >
-          Open
-        </Link>
+        <div className="flex w-full shrink-0 flex-col gap-2 sm:w-auto sm:self-start">
+          <Link href={href} className="inline-flex justify-center rounded-lg bg-zinc-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-zinc-800">
+            Open
+          </Link>
+          <Link
+            href={`${href}/help`}
+            className="inline-flex justify-center rounded-lg border border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-900 hover:bg-zinc-50"
+            data-help-link
+          >
+            Help<span className="sr-only"> with {offering.title}</span>
+          </Link>
+        </div>
       </div>
     </article>
   );

@@ -1,12 +1,14 @@
 # Help page and students' questions
 
-Every course has a **Help & questions** page (`/offerings/<slug>/help`, linked from the course sidebar and from the bottom of each lesson as "Ask the course team"). Signed-in students with access, and the offering's owners and editors, can ask the team a question:
+Every course has a **Help & questions** page (`/offerings/<slug>/help`, linked from the course sidebar, from the course's card on the dashboard and from the bottom of each lesson as "Ask the course team"). Signed-in students with access, and the offering's owners and editors, can ask the team a question:
 
 - **Topic**: Technical (sign-in, access, household), Course material, Payment, or Something else.
 - **Lesson** (optional): prefilled when opened from a lesson.
 - **Message**: plain text, up to 4,000 characters, no links.
 
 The student never types an email: the team's replies show on the Help page, and the student gets a short email at the address they signed in with when one arrives. After sending, the page shows a **✓ Question sent** panel; an error shows in a red box.
+
+The page also has **Join the Telegram group** ([telegram.md](telegram.md)) and **Household members** ([household.md](household.md)), shown to the same people as on the course page ([`lib/student-blocks.ts`](../lib/student-blocks.ts)); a household request sent from here comes back here.
 
 ## Where a question goes
 
