@@ -38,6 +38,17 @@ export function readGoodSnapshot(projectRoot: string, customer: string): Snapsho
   }
 }
 
+/** Whether the customer's last good copy has this file (its path under `external-content/<customer>/`). */
+export function goodSnapshotHas(projectRoot: string, customer: string, file: string): boolean {
+  return readGoodSnapshot(projectRoot, customer) !== null && fs.existsSync(path.join(goodDir(projectRoot, customer), file));
+}
+
+/** No copy at all, not even one that can't be used: no build has had this customer's fetched sources yet. */
+export function neverHadGoodSnapshot(projectRoot: string, customer: string): boolean {
+  const dir = goodDir(projectRoot, customer);
+  return !fs.existsSync(dir) && !fs.existsSync(`${dir}.tmp`);
+}
+
 /**
  * Keeps this build's copy of a customer's sources as their last good one. `commits`: the sources'
  * commits ("owner/repo@ref=sha"); the same commits as the copy already kept skip the copy.

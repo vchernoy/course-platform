@@ -5,6 +5,7 @@ import { InputsScope, LegacyInputsPath, ScenarioPage } from "./LegacyInputsProvi
 import { mount, type Mounted } from "@vchernoy/active-runtime";
 import { inputsKey, parseSnapshot, sameInputs, sameValue, serializeSnapshot, type InputMap, type InputValue } from "../../lib/active-inputs";
 
+import { carryOverOldValues } from "../../lib/active-carry-over";
 import { readScenario, type Scenario, type SharePage } from "../../lib/active-scenario";
 import { namedScenarios } from "./named-scenarios";
 import { scenarioButton, shareControls, type ShareBlock } from "./scenario-controls";
@@ -298,9 +299,44 @@ function temporary(doc: HTMLElement, incoming: Scenario, share: ShareBlock, key:
   };
 }
 
-function activate(element: HTMLElement, legacyPath?: string, page?: SharePage, revision?: string, scenario?: string, scope?: string) {
+/** The ID of the block this calculator is in, when it names this calculator alone. */
+function ownId(doc: HTMLElement): string | undefined {
+  const block = doc.closest<HTMLElement>("[data-scenario-id]");
+  const id = block?.dataset.scenarioId;
+  return id && block.querySelectorAll(".active-doc").length === 1 &&
+    [...document.querySelectorAll<HTMLElement>("[data-scenario-id]")].filter(b => b.dataset.scenarioId === id).length === 1 ? id : undefined;
+}
+
+/** Whether the block takes all these values unchanged, tried on a detached copy. */
+function accepts(doc: HTMLElement, values: InputMap): boolean {
+  const copy = doc.cloneNode(true) as HTMLElement;
+  const probe = mount(copy, { locale: "en-US", initialInputs: values as ReturnType<Mounted["session"]["allInputValues"]> });
+  try {
+    return sameInputs(probe.session.allInputValues(), values);
+  } finally {
+    probe.destroy();
+  }
+}
+
+/** Runs with the page's first block, before any of them reads or clears a saved position. */
+function carryOver(all: HTMLElement[], scope?: string) {
+  try {
+    const store = storage();
+    if (store) carryOverOldValues(store, window.location.pathname, all.map(doc => ({
+      id: ownId(doc),
+      fields: () => authoredDefaults(doc).keys(),
+      accepts: values => accepts(doc, values),
+    })), scope);
+  } catch {
+    // Blocked or full storage: the blocks start from the author's values.
+  }
+}
+
+function activate(element: HTMLElement, legacyPath?: string, page?: SharePage, revision?: string, scenario?: string, scope?: string,
+  carry?: boolean) {
   const docs = [...element.querySelectorAll<HTMLElement>(".active-doc")];
   const all = [...document.querySelectorAll<HTMLElement>(`[${PERSIST_ATTR}] .active-doc`)];
+  if (carry) carryOver(all, scope);
   const blocks = [...document.querySelectorAll<HTMLElement>("[data-scenario-revision]")];
   const incoming = page && location.hash.startsWith("#state=") ? readScenario(page.path, location.hash) : null;
   // v2 never falls back to a revision, DOM position, or an input-name similarity match.
@@ -341,8 +377,10 @@ function activate(element: HTMLElement, legacyPath?: string, page?: SharePage, r
 }
 
 /** Only a server-selected public article can enable sharing. */
-export function ActiveDocumentClient({ html, className = "active-document", persist = false, revision, scenario }: {
+export function ActiveDocumentClient({ html, className = "active-document", persist = false, revision, scenario, carryOver = false }: {
   html: string; className?: string; persist?: boolean; revision?: string; scenario?: string;
+  /** Values saved by position may move to a new scenario ID: lessons only (lib/active-carry-over.ts). */
+  carryOver?: boolean;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const legacyPath = useContext(LegacyInputsPath);
@@ -358,7 +396,7 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
     function restart(host: HTMLElement) {
       cleanups.forEach(done => done());
       host.innerHTML = html;
-      cleanups = persist ? activate(host, legacyPath, enabled, revision, scenario, scope)
+      cleanups = persist ? activate(host, legacyPath, enabled, revision, scenario, scope, carryOver)
         : [...host.querySelectorAll<HTMLElement>(".active-doc")].map(doc => {
           const live = mount(doc, { locale: "en-US" });
           return () => live.destroy();
@@ -376,7 +414,7 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
       cleanups.forEach(done => done());
       element.innerHTML = html;
     };
-  }, [html, persist, legacyPath, enabled, revision, scenario, scope]);
+  }, [html, persist, legacyPath, enabled, revision, scenario, scope, carryOver]);
   return <div className={className} ref={root} {...(persist ? { [PERSIST_ATTR]: "" } : {})}
     data-scenario-revision={enabled ? revision : undefined} data-scenario-id={persist ? scenario : undefined} dangerouslySetInnerHTML={{ __html: html }} />;
 }

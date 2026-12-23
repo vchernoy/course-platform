@@ -701,6 +701,36 @@ saved block. Other tabs follow changes when the reader isn't editing that block.
 ActiveMD validates saved values against the current model and control options on restore.
 Nothing is sent to the server. Admin previews never save reader inputs.
 
+**Give a calculator an ID, so its saved values follow it.** Without one, values are saved by the
+calculator's position on the page: moving, adding or removing a calculator above it loses or mixes
+them. With an ID they stay with it. The attribute is the same in lessons and on site pages, last on
+the first line of a block (after `data` or `shared`), or on `<ActiveDocument>`:
+
+`````mdx
+````active-md scenario="loan-payment"
+```calc
+input amount = 5000 in 0..100000
+```
+:edit[Amount]{input=amount}
+````
+
+<ActiveDocument source="../assets/savings.md" scenario="first-savings" />
+`````
+
+- An ID is a lowercase letter, then up to 63 lowercase letters, digits or hyphens, unique on the page.
+  The content check reports a repeated one with both lines; until then neither calculator saves values.
+  A live-session note (`live.mdx`) counts as part of the module's first page.
+- Keep the ID when you move the calculator or edit its text. Don't rename it or give it to another
+  calculator. Use a new ID when a field changes its meaning or units.
+- **Adding an ID to a calculator in a published lesson:** each reader's old values move to it once, on
+  their next visit. That happens only when the calculator is still at the same position, the names of
+  its fields are the same, no other calculator on the page has the same fields, no other
+  saved position holds them, and every value still fits. With any doubt it starts from the
+  author's values, so that nobody gets another calculator's numbers. So publish new IDs first, and
+  move or edit the calculators in a later change. Site pages don't carry old values over.
+- In lessons an ID only names saved values. Shareable links and named copies stay on
+  [public articles](content-sources.md#sharing-a-calculator-scenario).
+
 Existing numeric snapshots stay readable. Nested numbers use version 2. Text inputs
 and records or arrays containing text use version 3. All versions share the same browser
 key and preserve array order and duplicates. Use only non-sensitive data in remembered
