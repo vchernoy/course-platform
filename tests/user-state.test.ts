@@ -28,7 +28,7 @@ import {
 import { redisFromEnv } from "../lib/redis-env";
 import { backupForCustomer, backupUserState, BACKUP_PATH, parseBackup, restoreUserState, serializeBackup } from "../lib/user-state-backup";
 import { gitBlobSha, putEnrollmentsFile } from "../lib/enrollment-writer";
-import { closurePatch, paymentPatch } from "../lib/zoom-join";
+import { cancelledOverPatch, cancelledPatch, closurePatch, paymentPatch } from "../lib/zoom-join";
 import { linkedUsers } from "../lib/telegram-deps";
 import { zoomPayments } from "../lib/zoom";
 import { progressPatch, parseProgress } from "../lib/progress";
@@ -271,6 +271,25 @@ describe("user state", () => {
     assert.deepEqual(z.refunded, ["cs_1"]);
     assert.equal(z.closedAt, undefined);
     assert.equal(z.wasClosed, true);
+  });
+
+  it("cancelled Zoom registrations are remembered per meeting, next to the payments, until they're over", async () => {
+    const user = clerkUser(A, EMAIL);
+    const [t1, t2] = ["2026-12-01T00:00:00.000Z", "2026-12-02T00:00:00.000Z"];
+    const now = () => zoomPayments({ zoomPayments: store.field(EMAIL, "zoomPayments") }, "c1");
+    await patchState(user, "zoomPayments", (s) => paymentPatch(s, "c1", "paid", "cs_1", t1), { store });
+    await patchState(user, "zoomPayments", (s) => cancelledPatch(s, "c1", "83212345678", ["r1"], t1), { store });
+    await patchState(user, "zoomPayments", (s) => cancelledPatch(s, "c1", "83212345678", ["r1", "r2"], t2), { store });
+    // Later payments and closures keep it.
+    await patchState(user, "zoomPayments", (s) => paymentPatch(s, "c1", "paid", "cs_2", t2), { store });
+    await patchState(user, "zoomPayments", (s) => closurePatch(s, "c1", true, t2), { store });
+    assert.deepEqual({ ...now().cancelled }, { "83212345678": { ids: ["r1", "r2"], at: t2 } });
+    // Forgetting the first cancellation doesn't forget the newer one.
+    await patchState(user, "zoomPayments", (s) => cancelledOverPatch(s, "c1", "83212345678", t1), { store });
+    assert.ok(now().cancelled);
+    await patchState(user, "zoomPayments", (s) => cancelledOverPatch(s, "c1", "83212345678", t2), { store });
+    assert.equal(now().cancelled, undefined);
+    assert.deepEqual(now().paid, ["cs_1", "cs_2"]);
   });
 
   it("gives up (throws) when writes keep colliding", async () => {

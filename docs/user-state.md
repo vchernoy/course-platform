@@ -8,7 +8,7 @@ What each student does on the site, kept per person:
 | `selftests` | Last score per self-test, per offering | Self-tests on lesson pages ([`lib/self-test-store.ts`](../lib/self-test-store.ts)) |
 | `lastPages` | The last page opened, per offering | Opening a lesson page ([`lib/last-page-visit.ts`](../lib/last-page-visit.ts)) |
 | `telegram` | Linked Telegram account and the groups the bot let them into | The Telegram bot and its daily cleanup ([telegram.md](telegram.md)) |
-| `zoomPayments` | Live payment state per offering (paid, refunded, an owner's closure) | The Stripe webhook, credit checkouts, the admin's access changes ([`lib/zoom-join.ts`](../lib/zoom-join.ts)) |
+| `zoomPayments` | Live payment state per offering (paid, refunded, an owner's closure), and which of the person's Zoom registrations the platform cancelled | The Stripe webhook, credit checkouts, the admin's access changes, the lesson page's Zoom link ([`lib/zoom-join.ts`](../lib/zoom-join.ts)) |
 | `referrals` | Referral clicks per course (first and last), up to 40 courses | Sign-in, course pages, checkout ([discounts.md](discounts.md)) |
 
 ## Where it is stored

@@ -5,7 +5,7 @@ import { hasHouseholdAccess, loadAccessChanges, loadAllEnrollmentRecords, loadHo
 import { hasHostedHouseholdAccess, loadManualStudentsForCustomer, loadStudentsForCustomer, normalizeEmail, studentAllowsOffering, todayUtc } from "@/lib/students";
 import { formatMeetingId, type LiveSession } from "@/lib/live-sessions";
 import { metaField, patchState, personKey, personOf, readState, stateBackend, userStateStore } from "@/lib/user-state";
-import { cancelRegistration, personalJoin, ZoomClient, withPayment, zoomBlocked, zoomClosed, zoomCredentials, zoomPayments, type ZoomPayments } from "@/lib/zoom";
+import { cancelRegistration, personalJoin, ZoomClient, withPayment, zoomBlocked, zoomCancelled, zoomClosed, zoomCredentials, zoomPayments, type ZoomPayments } from "@/lib/zoom";
 
 const clients = new Map<string, ZoomClient>();
 
@@ -17,12 +17,13 @@ function clientFor(customer: string): ZoomClient | null {
   return c;
 }
 
-export type JoinNote = "team" | "unavailable";
+export type JoinNote = "team" | "unavailable" | "denied";
 
 /**
  * The session as this viewer should see it (#68). With Zoom registration, an enrolled student gets
  * their own join link (registered on first view); the course team gets a note instead (they start
- * the meeting from Zoom); when Zoom can't be reached, a note to try again. Server-only, after the
+ * the meeting from Zoom); someone the host denied in Zoom a note to contact the team (#119); when
+ * Zoom can't be reached, a note to try again. Server-only, after the
  * caller checked the viewer may open the offering.
  */
 export async function liveForViewer(
@@ -45,7 +46,8 @@ export async function liveForViewer(
     // A refunded buyer may still open the lesson for a while (deploy lag, the post-payment grant):
     // registering them would undo the cancellation the refund made.
     // Strict: when the live state can't be read, no link (a stale copy could miss a refund).
-    const payments = zoomPayments(user ? await readState(user, ["zoomPayments"], { strict: true }) : undefined, offeringSlug);
+    const state = user ? await readState(user, ["zoomPayments"], { strict: true }) : undefined;
+    const payments = zoomPayments(state, offeringSlug);
     // So may someone whose access an owner just closed (lib/access-actions.ts).
     if (zoomClosed(payments) || refundBlocks(customer!, offeringSlug, viewer.email, payments)) {
       return { live: rest, joinNote: "unavailable" };
@@ -54,7 +56,12 @@ export async function liveForViewer(
     const lastName = user?.lastName?.trim() || undefined;
     // Anyone with a refund or an owner's closure on record (access since restored) gets a fresh look
     // at Zoom: a cached link may have been cancelled on another server.
-    const { url, approved } = await personalJoin(api, reg.meetingId, { email: viewer.email, firstName, lastName }, Date.now(), { fresh: payments.refunded.length > 0 || Boolean(payments.wasClosed || payments.closedAt) });
+    const cancelled = zoomCancelled(state, reg.meetingId);
+    const { url, approved } = await personalJoin(api, reg.meetingId, { email: viewer.email, firstName, lastName }, Date.now(), {
+      fresh: payments.refunded.length > 0 || Boolean(payments.wasClosed || payments.closedAt) || cancelled.length > 0,
+      cancelledByUs: cancelled.flatMap((c) => c.ids),
+    });
+    if (!url) return { live: rest, joinNote: "denied" };
     // A refund may have landed (and cancelled) while this request was registering: look again and
     // undo the approval if access ended. The webhook records the refund before it cancels.
     if (approved && user) {
@@ -62,9 +69,16 @@ export async function liveForViewer(
       const fresh = stateBackend(user) === "redis" ? user : await (await clerkClient()).users.getUser(user.id);
       const now = zoomPayments(await readState(fresh, ["zoomPayments"], { strict: true }), offeringSlug);
       if (zoomClosed(now) || refundBlocks(customer!, offeringSlug, viewer.email, now)) {
-        await cancelRegistration(api, reg.meetingId, viewer.email);
+        await cancelAndRemember(api, offeringSlug, reg.meetingId, viewer.email);
         return { live: rest, joinNote: "unavailable" };
       }
+    }
+    // They have a link again, so our earlier cancellation is over: a denial from here on is the
+    // host's. Best effort: the next view tries again.
+    for (const c of user ? cancelled : []) {
+      await patchState(user!, "zoomPayments", (stored) => cancelledOverPatch(stored, c.offering, reg.meetingId, c.at)).catch((e) =>
+        console.error(`[zoom] ${offeringSlug}: cancellation mark not cleared: ${e instanceof Error ? e.message : String(e)}`)
+      );
     }
     return { live: { ...rest, zoom: { url, meetingId: formatMeetingId(reg.meetingId) } } };
   } catch (e) {
@@ -101,15 +115,29 @@ export function registrationMeetings(offering: WithLive): string[] {
 }
 
 /**
- * A full refund (#68): cancel the buyer's registration in every registration meeting of the
- * offering, so their link stops working. No-op without registration or credentials.
+ * Cancels this person's registration and remembers its ids in their live state first, so that when
+ * access comes back it isn't taken for a denial by the host. The cancellation matters more: when the
+ * mark can't be saved it goes ahead (at worst the host then approves the returning student in Zoom).
  */
-export async function cancelZoomForRefund(customer: string, offering: WithLive, email: string): Promise<void> {
+async function cancelAndRemember(api: ZoomClient, offeringSlug: string, meetingId: string, email: string): Promise<void> {
+  await cancelRegistration(api, meetingId, email, (ids) =>
+    patchStateByEmail(email, (stored) => cancelledPatch(stored, offeringSlug, meetingId, ids, new Date().toISOString())).catch((e) =>
+      console.error(`[zoom] ${offeringSlug}: cancellation mark not saved: ${e instanceof Error ? e.message : String(e)}`)
+    )
+  );
+}
+
+/**
+ * A full refund (#68): cancel the buyer's registration in every registration meeting of the
+ * offering, so their link stops working. No-op without registration or credentials. A registration
+ * the host denied is left as it is.
+ */
+export async function cancelZoomForRefund(customer: string, offeringSlug: string, offering: WithLive, email: string): Promise<void> {
   const meetings = registrationMeetings(offering);
   if (!meetings.length) return;
   const api = clientFor(customer);
   if (!api) throw new Error("Zoom registration is on but Zoom credentials are not set");
-  for (const id of meetings) await cancelRegistration(api, id, email);
+  for (const id of meetings) await cancelAndRemember(api, offeringSlug, id, email);
 }
 
 /**
@@ -166,32 +194,54 @@ export function closurePatch(stored: unknown, offeringSlug: string, closed: bool
   return { [offeringSlug]: closed ? { ...rest, closedAt: nowIso, wasClosed: true as const } : { ...rest, closedAt: null, wasClosed: true as const } };
 }
 
+const MAX_CANCELLED = 10;
+
+/** The patch that remembers registrations about to be cancelled, with any remembered before. */
+export function cancelledPatch(stored: unknown, offeringSlug: string, meetingId: string, ids: readonly string[], atIso: string): Record<string, unknown> {
+  const before = zoomPayments({ zoomPayments: stored }, offeringSlug).cancelled?.[meetingId]?.ids ?? [];
+  return { [offeringSlug]: { cancelled: { [meetingId]: { ids: [...new Set([...before, ...ids])].slice(-MAX_CANCELLED), at: atIso } } } };
+}
+
+/** The patch that forgets a cancellation once it's over, or null when a newer one (or none) is there. */
+export function cancelledOverPatch(stored: unknown, offeringSlug: string, meetingId: string, atIso: string): Record<string, unknown> | null {
+  if (zoomPayments({ zoomPayments: stored }, offeringSlug).cancelled?.[meetingId]?.at !== atIso) return null;
+  return { [offeringSlug]: { cancelled: { [meetingId]: null } } };
+}
+
 /**
  * An owner closed (or gave back) this email's access in the admin: mark it on every account with
  * that email, so a lesson opened before the closure deploys doesn't register them again. Giving
- * access back clears the mark. No account yet: nothing to mark (they can't have a registration),
- * unless Redis already holds state for the email (an account in another Clerk application).
+ * access back clears the mark.
  */
 export async function recordZoomClosure(email: string, offeringSlug: string, closed: boolean): Promise<void> {
+  const now = new Date().toISOString();
+  await patchStateByEmail(email, (stored) => closurePatch(stored, offeringSlug, closed, now));
+}
+
+/**
+ * Patches the live state of every account with this email. No account yet: nothing to patch (they
+ * can't have a registration), unless Redis already holds state for the email (an account in another
+ * Clerk application).
+ */
+async function patchStateByEmail(email: string, makePatch: (stored: unknown) => Record<string, unknown> | null): Promise<void> {
   const clerk = await clerkClient();
   const { data } = await clerk.users.getUserList({ emailAddress: [email], limit: 10 });
   const store = userStateStore();
-  const now = new Date().toISOString();
   if (store) {
     const people = data.filter((u) => personOf(u)?.email === normalizeEmail(email));
     // Each account's Clerk metadata is migrated first (a read does that); then one write for the email.
     for (const u of people) await readState(u, ["zoomPayments"], { strict: true });
     const owner = people[0] ?? ((await store.hmget(personKey(email), ["email"]))[0] ? { email: normalizeEmail(email), clerkId: "" } : null);
-    if (owner) await patchState(owner, "zoomPayments", (stored) => closurePatch(stored, offeringSlug, closed, now));
+    if (owner) await patchState(owner, "zoomPayments", makePatch);
     // Accounts whose verified email differs (an unverified address matched): their Clerk metadata, as before.
     for (const u of data.filter((x) => !people.includes(x))) {
-      const patch = closurePatch(metaField(u.privateMetadata, "zoomPayments"), offeringSlug, closed, now);
+      const patch = makePatch(metaField(u.privateMetadata, "zoomPayments"));
       if (patch) await clerk.users.updateUserMetadata(u.id, { privateMetadata: { zoomPayments: patch } });
     }
     return;
   }
   for (const u of data) {
-    const patch = closurePatch(metaField(u.privateMetadata, "zoomPayments"), offeringSlug, closed, now);
+    const patch = makePatch(metaField(u.privateMetadata, "zoomPayments"));
     if (patch) await clerk.users.updateUserMetadata(u.id, { privateMetadata: { zoomPayments: patch } });
   }
 }
@@ -226,8 +276,8 @@ export async function zoomAfterRefund(
   try {
     state = await recordZoomPayment(buyer.userId, offeringSlug, "refunded", buyer.stripeSession);
   } catch (e) {
-    await cancelZoomForRefund(customer, offering, buyer.email).catch(() => undefined);
+    await cancelZoomForRefund(customer, offeringSlug, offering, buyer.email).catch(() => undefined);
     throw e;
   }
-  if (refundBlocks(customer, offeringSlug, buyer.email, state)) await cancelZoomForRefund(customer, offering, buyer.email);
+  if (refundBlocks(customer, offeringSlug, buyer.email, state)) await cancelZoomForRefund(customer, offeringSlug, offering, buyer.email);
 }

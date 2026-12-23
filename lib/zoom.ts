@@ -8,7 +8,8 @@
  *
  * The platform registers and approves an enrolled student the first time their lesson page shows
  * the session, and cancels the registration on a full refund. Strangers who register with the
- * meeting ID stay pending. Server-only. Credentials of a Server-to-Server OAuth app, per customer:
+ * meeting ID stay pending, and someone the host denied stays out until the host approves them (#119).
+ * Server-only. Credentials of a Server-to-Server OAuth app, per customer:
  *
  *   ZOOM_ACCOUNT_ID_<CUSTOMER>, ZOOM_CLIENT_ID_<CUSTOMER>, ZOOM_CLIENT_SECRET_<CUSTOMER>
  *
@@ -73,18 +74,22 @@ export class ZoomClient {
     return res.status === 204 ? null : res.json().catch(() => null);
   }
 
-  /** Every registrant of a meeting with this status (approved, pending, denied). */
+  /**
+   * Every registrant of a meeting with this status (approved, pending, denied). Throws rather than
+   * return a list that may be incomplete: a missing name there would read as "not denied".
+   */
   async registrants(meetingId: string, status: "approved" | "pending" | "denied"): Promise<Registrant[]> {
     const out: Registrant[] = [];
     let next = "";
     for (let page = 0; page < 50; page++) {
       const q = new URLSearchParams({ status, page_size: "300", ...(next ? { next_page_token: next } : {}) });
       const r = (await this.call("GET", `/meetings/${meetingId}/registrants?${q}`)) as { registrants?: Registrant[]; next_page_token?: string } | null;
-      out.push(...(r?.registrants ?? []).map((x) => ({ ...x, status })));
-      next = r?.next_page_token ?? "";
-      if (!next) break;
+      if (!r) throw new Error(`Zoom GET /meetings/${meetingId}/registrants returned no list`);
+      out.push(...(r.registrants ?? []).map((x) => ({ ...x, status })));
+      next = r.next_page_token ?? "";
+      if (!next) return out;
     }
-    return out;
+    throw new Error(`Zoom GET /meetings/${meetingId}/registrants has too many pages`);
   }
 
   async register(meetingId: string, person: { email: string; firstName: string; lastName?: string }): Promise<Registrant> {
@@ -136,29 +141,40 @@ async function approvedLinks(api: ZoomClient, meetingId: string, nowMs: number, 
   return links;
 }
 
-/**
- * This student's own join link: registered and approved on first use. Call only for someone who may
- * join (enrolled; not the host). Throws ZoomError / Error when Zoom can't be reached.
- */
+type JoinOptions = {
+  /** Skip this server's cache (after a refund another server may have cancelled the cached link). */
+  fresh?: boolean;
+  /** Registrations the platform itself cancelled (zoomCancelled): one listed as denied is still ours to approve. */
+  cancelledByUs?: readonly string[];
+};
+
+/** personalJoin's link alone; throws when there is none because the host denied them. */
 export async function personalJoinUrl(
   api: ZoomClient,
   meetingId: string,
   person: { email: string; firstName: string; lastName?: string },
   nowMs: number = Date.now(),
-  /** Skip this server's cache (after a refund another server may have cancelled the cached link). */
-  opts: { fresh?: boolean } = {}
+  opts: JoinOptions = {}
 ): Promise<string> {
-  return (await personalJoin(api, meetingId, person, nowMs, opts)).url;
+  const { url } = await personalJoin(api, meetingId, person, nowMs, opts);
+  if (!url) throw new Error(`Zoom registration for meeting ${meetingId} was denied by the host`);
+  return url;
 }
 
-/** personalJoinUrl, also saying whether this call approved a registration (vs. an existing link). */
+/**
+ * This student's own join link: registered and approved on first use; `approved` says whether this
+ * call approved a registration (vs. an existing link). No link (`denied`) when the host denied them:
+ * only the host lets them in again, by approving them in Zoom. Call only for someone who may join
+ * (enrolled; not the host). Throws ZoomError / Error when Zoom can't be reached, so an unknown
+ * status is never approved.
+ */
 export async function personalJoin(
   api: ZoomClient,
   meetingId: string,
   person: { email: string; firstName: string; lastName?: string },
   nowMs: number = Date.now(),
-  opts: { fresh?: boolean } = {}
-): Promise<{ url: string; approved: boolean }> {
+  opts: JoinOptions = {}
+): Promise<{ url: string; approved: boolean; denied?: undefined } | { url: null; approved: false; denied: true }> {
   const key = person.email.trim().toLowerCase();
   const known = opts.fresh ? undefined : (await approvedLinks(api, meetingId, nowMs)).get(key);
   if (known) return { url: known, approved: false };
@@ -166,16 +182,18 @@ export async function personalJoin(
   const fresh = (await approvedLinks(api, meetingId, nowMs, true)).get(key);
   if (fresh) return { url: fresh, approved: false };
 
+  // Asked every time, never cached, so an approval by the host counts at once. An entry the platform
+  // itself cancelled isn't the host's denial (it isn't documented where Zoom lists those).
+  const denied = (await api.registrants(meetingId, "denied")).filter((r) => sameEmail(r.email, person.email));
+  if (denied.some((r) => !opts.cancelledByUs?.includes(r.id))) return { url: null, approved: false, denied: true };
+
   let mine: Registrant | undefined;
   try {
     mine = await api.register(meetingId, person);
   } catch (e) {
-    // Already registered (pending or denied, e.g. registered themselves): find that registration.
+    // Already registered (pending, e.g. registered themselves; or cancelled by us): find that registration.
     if (!(e instanceof ZoomError) || e.status >= 500) throw e;
-    for (const status of ["pending", "denied"] as const) {
-      mine = (await api.registrants(meetingId, status)).find((r) => sameEmail(r.email, person.email));
-      if (mine) break;
-    }
+    mine = (await api.registrants(meetingId, "pending")).find((r) => sameEmail(r.email, person.email)) ?? denied[0];
     if (!mine) throw e;
   }
   await api.setStatus(meetingId, "approve", [{ id: mine.id, email: person.email }]);
@@ -185,16 +203,24 @@ export async function personalJoin(
   return { url, approved: true };
 }
 
-/** Cancels this person's registration (their link stops working). True when one was cancelled. */
-export async function cancelRegistration(api: ZoomClient, meetingId: string, email: string): Promise<boolean> {
+/**
+ * Cancels this person's registration (their link stops working). True when one was cancelled.
+ * `before` gets the ids about to be cancelled, so they can be remembered (ZoomCancelled) even when
+ * the answer to the cancellation is lost.
+ */
+export async function cancelRegistration(api: ZoomClient, meetingId: string, email: string, before?: (ids: string[]) => Promise<void>): Promise<boolean> {
   const found: Registrant[] = [];
   for (const status of ["approved", "pending"] as const) {
     found.push(...(await api.registrants(meetingId, status)).filter((r) => sameEmail(r.email, email)));
   }
+  if (found.length) await before?.(found.map((r) => r.id));
   await api.setStatus(meetingId, "cancel", found.map((r) => ({ id: r.id, email: r.email })));
   cache.get(cacheKey(api, meetingId))?.links.delete(email.trim().toLowerCase());
   return found.length > 0;
 }
+
+/** The registrations of one meeting that the platform itself cancelled, and when (the last time). */
+export type ZoomCancelled = { ids: string[]; at: string };
 
 /**
  * Live payment state per offering in the person's `zoomPayments` (#68; Upstash Redis, or Clerk
@@ -206,8 +232,10 @@ export async function cancelRegistration(api: ZoomClient, meetingId: string, ema
  * `closedAt`: an owner closed this person's access in the admin (lib/access-actions.ts); it holds
  * off a new registration until the closure is deployed (ZOOM_CLOSE_GRACE_MS) or a later payment.
  * `wasClosed`: access was closed at some point, so a cached join link may have been cancelled.
+ * `cancelled`: by meeting id, what the platform cancelled in Zoom (a refund, closed access) since it
+ * last gave this person a link; it tells our own cancellation from a denial by the host (#119).
  */
-export type ZoomPayments = { paid: string[]; refunded: string[]; refundedAt?: string; paidAt?: Record<string, string>; closedAt?: string; wasClosed?: true };
+export type ZoomPayments = { paid: string[]; refunded: string[]; refundedAt?: string; paidAt?: Record<string, string>; closedAt?: string; wasClosed?: true; cancelled?: Record<string, ZoomCancelled> };
 const MAX_SESSIONS = 10;
 
 export function zoomPayments(meta: unknown, offeringSlug: string): ZoomPayments {
@@ -218,6 +246,12 @@ export function zoomPayments(meta: unknown, offeringSlug: string): ZoomPayments 
   const rawAt = f?.paidAt && typeof f.paidAt === "object" ? (f.paidAt as Record<string, unknown>) : null;
   const paidAt: Record<string, string> = Object.create(null);
   for (const s of paid) if (rawAt && Object.hasOwn(rawAt, s) && typeof rawAt[s] === "string") paidAt[s] = rawAt[s] as string;
+  const rawCancelled = f?.cancelled && typeof f.cancelled === "object" ? (f.cancelled as Record<string, unknown>) : {};
+  const cancelled: Record<string, ZoomCancelled> = Object.create(null);
+  for (const [meeting, v] of Object.entries(rawCancelled)) {
+    const c = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+    if (c && typeof c.at === "string" && list(c.ids).length) cancelled[meeting] = { ids: list(c.ids), at: c.at };
+  }
   return {
     paid,
     refunded: list(f?.refunded),
@@ -225,7 +259,18 @@ export function zoomPayments(meta: unknown, offeringSlug: string): ZoomPayments 
     ...(Object.keys(paidAt).length ? { paidAt } : {}),
     ...(typeof f?.closedAt === "string" ? { closedAt: f.closedAt } : {}),
     ...(f?.wasClosed === true ? { wasClosed: true as const } : {}),
+    ...(Object.keys(cancelled).length ? { cancelled } : {}),
   };
+}
+
+/** What the platform cancelled in this meeting, under any offering (two courses may share a meeting). */
+export function zoomCancelled(meta: unknown, meetingId: string): (ZoomCancelled & { offering: string })[] {
+  const m = meta && typeof meta === "object" ? (meta as Record<string, unknown>).zoomPayments : undefined;
+  if (!m || typeof m !== "object") return [];
+  return Object.keys(m).flatMap((offering) => {
+    const c = zoomPayments(meta, offering).cancelled;
+    return c && Object.hasOwn(c, meetingId) ? [{ offering, ...c[meetingId]! }] : [];
+  });
 }
 
 /**
