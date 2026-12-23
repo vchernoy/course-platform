@@ -3,6 +3,10 @@
  * the course's sales page, `/s/<site>[/<page>]?ref=<code>`, lib/referral-sales-page.ts) and
  * moves the browser's clicks into the signed-in visitor's profile. Server-only; work runs after the
  * response (next/server `after`), and nothing here can break the page.
+ *
+ * Counting is only for the reports: a click that isn't counted (a daily limit, a referrer who may not
+ * share this course, Redis or Clerk not answering) is still kept for attribution, which has its own
+ * checks at checkout (referrerForPurchase).
  */
 import { after } from "next/server";
 import { cookies, headers } from "next/headers";
@@ -11,8 +15,24 @@ import { isBot, parseRefCookie, REF_CODE_RE, REF_COOKIE, referralSecret, salesPa
 import { salesPageClickCounts } from "@/lib/referral-sales-page";
 import { isSafeSlug } from "@/lib/slug";
 import { verifyReferralCode } from "@/lib/referrals";
-import { syncReferralProfile } from "@/lib/referral-profile";
+import { contactHashSecret, throttleStore } from "@/lib/contact-throttle";
+import { clientIp, referralClickThrottle } from "@/lib/referral-click-throttle";
+import { referrerMayShare, syncReferralProfile } from "@/lib/referral-profile";
 import { recordClick, statsStore } from "@/lib/referral-stats";
+
+type Click = { offering: string; referrer: string; visitor: string | null; source: string; ip: string | null };
+
+/** Counts one click, within the daily limits and only for a referrer who may share this course. */
+async function countClick(click: Click, clerk: Awaited<ReturnType<typeof clerkClient>>): Promise<void> {
+  const store = statsStore();
+  if (!store) return;
+  // The limits first: they also bound the Clerk calls of the next check.
+  const limits = throttleStore();
+  const secret = contactHashSecret();
+  if (limits && secret && (await referralClickThrottle(click, new Date().toISOString(), limits, secret)) !== "ok") return;
+  if (!(await referrerMayShare(click.offering, click.referrer, clerk))) return;
+  await recordClick(store, click.offering, click.referrer, click.visitor, click.source);
+}
 
 /**
  * On a course landing page: count this click and, when signed in, keep it in the profile.
@@ -34,14 +54,15 @@ export async function trackReferralVisit(offering: string, refParam: unknown, co
     const visitor = h.get("x-cp-visitor");
     const source = sourceHost(h.get("referer"), h.get("host") ?? "");
     const human = !isBot(h.get("user-agent"));
+    const ip = clientIp(h);
     // Request APIs can't be used inside `after` in a page: read the user now (only with clicks).
     const user = cookieValue ? await currentUser().catch(() => null) : null;
-    const clerk = user ? await clerkClient() : undefined;
+    const counted = referrer && human && user?.id !== referrer ? { offering, referrer, visitor, source, ip } : null;
+    const clerk = user || counted ? await clerkClient() : undefined;
     after(async () => {
       try {
         if (user) await syncReferralProfile(user, cookieValue, clerk);
-        const store = statsStore();
-        if (store && referrer && human && user?.id !== referrer) await recordClick(store, offering, referrer, visitor, source);
+        if (counted && clerk) await countClick(counted, clerk);
       } catch (e) {
         console.error(`[referrals] visit: ${e instanceof Error ? e.message : String(e)}`);
       }

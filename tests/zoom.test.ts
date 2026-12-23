@@ -5,7 +5,7 @@ import { cancelRegistration, clearZoomCache, personalJoin, personalJoinUrl, Zoom
 type Reg = { id: string; email: string; join_url: string; status: "approved" | "pending" | "denied" | "cancelled" };
 
 /** A fake Zoom: token endpoint, registrant list/create/status. Records each call (method + path). */
-function fakeZoom(initial: Reg[] = [], opts: { duplicateIs400?: boolean } = {}) {
+function fakeZoom(initial: Reg[] = [], opts: { duplicateIs400?: boolean; customer?: string } = {}) {
   const regs = [...initial];
   const calls: string[] = [];
   let n = 0;
@@ -33,7 +33,7 @@ function fakeZoom(initial: Reg[] = [], opts: { duplicateIs400?: boolean } = {}) 
     if (!dup) regs.push(r);
     return json({ registrant_id: r.id, join_url: r.join_url }, 201);
   }) as typeof fetch;
-  return { regs, calls, api: new ZoomClient({ accountId: "a", clientId: "c", clientSecret: "s" }, f) };
+  return { regs, calls, api: new ZoomClient(opts.customer ?? "acme", { accountId: "a", clientId: "c", clientSecret: "s" }, f) };
 }
 
 const pat = { email: "pat@mail.net", firstName: "Pat" };
@@ -91,8 +91,20 @@ describe("zoom registration (#68)", () => {
     assert.equal(z.regs.at(-1)!.status, "approved");
   });
 
+  it("two customers with the same meeting id never share cached links", async () => {
+    const a = fakeZoom([{ id: "a1", email: "pat@mail.net", join_url: "https://zoom.us/w/1?tk=acme", status: "approved" }], { customer: "acme" });
+    const b = fakeZoom([{ id: "b1", email: "pat@mail.net", join_url: "https://zoom.us/w/1?tk=other", status: "approved" }], { customer: "other" });
+    assert.equal(await personalJoinUrl(a.api, "83212345678", pat, 0), "https://zoom.us/w/1?tk=acme");
+    assert.equal(await personalJoinUrl(b.api, "83212345678", pat, 1000), "https://zoom.us/w/1?tk=other");
+    // Cancelling at one customer leaves the other's cached link.
+    await cancelRegistration(b.api, "83212345678", "pat@mail.net");
+    const before = a.calls.length;
+    assert.equal(await personalJoinUrl(a.api, "83212345678", pat, 2000), "https://zoom.us/w/1?tk=acme");
+    assert.equal(a.calls.length, before, "still served from the cache");
+  });
+
   it("errors name the status and path, never the email", async () => {
-    const api = new ZoomClient({ accountId: "a", clientId: "c", clientSecret: "s" }, (async (u: string | URL | Request) =>
+    const api = new ZoomClient("acme", { accountId: "a", clientId: "c", clientSecret: "s" }, (async (u: string | URL | Request) =>
       String(u).includes("oauth") ? new Response(JSON.stringify({ access_token: "t" })) : new Response("{}", { status: 500 })) as typeof fetch);
     await assert.rejects(personalJoinUrl(api, "83212345678", pat), (e: Error) => /HTTP 500/.test(e.message) && !e.message.includes("pat@"));
   });

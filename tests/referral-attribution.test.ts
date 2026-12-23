@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, before, describe, it } from "node:test";
 import {
   countingTouch,
   signedTouch,
@@ -7,12 +10,15 @@ import {
   type Touch,
   isBot,
   landingOffering,
+  MAX_PROFILE_COURSES,
   mergeProfileEntry,
   parseSalesPageKey,
   referralLandingKey,
   salesPageKey,
   parseRefCookie,
+  profilePatch,
   profileReferrals,
+  type ProfileEntry,
   serializeRefCookie,
   sourceHost,
   withClick,
@@ -132,6 +138,55 @@ describe("referral clicks in the profile", () => {
       last: { referrer: B, at: 30 },
     });
     assert.deepEqual(mergeProfileEntry(undefined, prev), prev);
+  });
+
+  describe("what a browser's clicks change (profilePatch)", () => {
+    const now = 1000 * DAY * 1000;
+    const click = (day: number, referrer = A): ProfileEntry => ({ first: { referrer, at: day * DAY }, last: { referrer, at: day * DAY } });
+    const real = () => true;
+    /** `n` stored courses c0, c1, …, each clicked a day after the one before, up to yesterday. */
+    const stored = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`c${i}`, click(1000 - n + i)]));
+    /** What is stored after the patch (null removes, as in Redis and Clerk). */
+    const applied = (have: Record<string, ProfileEntry>, patch: Record<string, ProfileEntry | null>) =>
+      profileReferrals({ referrals: Object.fromEntries(Object.entries({ ...have, ...patch }).filter(([, v]) => v !== null)) });
+
+    it("adds and merges, and removes nothing below the cap", () => {
+      const have = stored(MAX_PROFILE_COURSES - 1);
+      assert.deepEqual(profilePatch(have, { fresh: click(1000, B) }, real, now), { fresh: click(1000, B) });
+      assert.deepEqual(profilePatch(have, { c0: click(1000, B) }, real, now), { c0: { first: have.c0!.first, last: { referrer: B, at: 1000 * DAY } } });
+    });
+
+    it("a new course over the cap takes the place of the one clicked longest ago", () => {
+      const have = stored(MAX_PROFILE_COURSES);
+      const patch = profilePatch(have, { fresh: click(1000) }, real, now);
+      assert.deepEqual(patch, { fresh: click(1000), c0: null });
+      const kept = applied(have, patch);
+      assert.equal(Object.keys(kept).length, MAX_PROFILE_COURSES);
+      assert.deepEqual(profilePatch(kept, { fresh: click(1000) }, real, now), {}, "nothing more to write");
+    });
+
+    it("clicks no purchase can count any more go first, even recent ones", () => {
+      const have = { ...stored(MAX_PROFILE_COURSES), c0: click(100), c1: click(999) };
+      // c0 is older than any window; c1, clicked yesterday, isn't a course that takes clicks.
+      assert.deepEqual(profilePatch(have, { x: click(1000), y: click(1000) }, (o) => o !== "c1", now), { x: click(1000), y: click(1000), c0: null, c1: null });
+    });
+
+    it("the browser's own courses always stay, even with the oldest clicks", () => {
+      const have = stored(MAX_PROFILE_COURSES);
+      const patch = profilePatch(have, { c0: click(900), old: click(1) }, real, now);
+      assert.deepEqual(patch, { c0: { first: { referrer: A, at: 900 * DAY }, last: have.c0!.last }, old: click(1), c1: null });
+    });
+
+    it("a profile stored over the cap keeps working as it is, and is trimmed by the next new click", () => {
+      const have = stored(MAX_PROFILE_COURSES + 60);
+      assert.equal(Object.keys(profileReferrals({ referrals: have })).length, MAX_PROFILE_COURSES + 60);
+      assert.deepEqual(profilePatch(have, { c0: have.c0! }, real, now), {}, "nothing new: nothing removed");
+      const kept = applied(have, profilePatch(have, { fresh: click(1000) }, real, now));
+      assert.equal(Object.keys(kept).length, MAX_PROFILE_COURSES);
+      assert.ok(Object.hasOwn(kept, "fresh"));
+      assert.ok(Object.hasOwn(kept, `c${MAX_PROFILE_COURSES + 59}`), "the latest stay");
+      assert.ok(!Object.hasOwn(kept, "c0"));
+    });
   });
 
   it("the counting click: first or last, inside the window", () => {
@@ -296,6 +351,29 @@ describe("moving clicks into the profile", () => {
   delete process.env.KV_REST_API_URL;
   delete process.env.UPSTASH_REDIS_REST_URL;
   const code = (u: string) => referralCode(SECRET, u)!;
+
+  // Clicks are kept only for offerings that exist and have a landing page.
+  let tmp: string;
+  const origCwd = process.cwd();
+  before(() => {
+    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "referral-profile-")));
+    const put = (rel: string, body: string) => {
+      const file = path.join(tmp, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, body, "utf8");
+    };
+    const offering = (extra: string) => `title: C\nformat: course\nmodules:\n  - slug: m1\n    title: M1\n    lessons:\n      - slug: l1\n        title: L1\n${extra}`;
+    put("config/sources.yaml", "customers:\n  - id: acme\n    sources:\n      - dir: acme\n");
+    put("acme/content/offerings/spring/offering.yaml", offering("visibility: public\n"));
+    put("acme/content/offerings/hidden/offering.yaml", offering("visibility: private\n"));
+    put("acme/content/offerings/paused/offering.yaml", offering("visibility: unlisted\ndraft: true\n"));
+    process.chdir(tmp);
+  });
+  after(() => {
+    process.chdir(origCwd);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
   /** A Clerk stand-in: privateMetadata.referrals deep-merges per course, like Clerk's merge. */
   const client = (writes: unknown[], db: { referrals: Record<string, unknown> } = { referrals: {} }) =>
     ({
@@ -333,6 +411,22 @@ describe("moving clicks into the profile", () => {
       client([])
     );
     assert.deepEqual({ ...r2.spring }, { first: { referrer: A, at: 900 }, last: { referrer: A, at: 900 } });
+  });
+
+  it("only clicks for an offering with a landing page are stored, also while it is a draft", async () => {
+    const entry = async (offering: string) => {
+      const touch = await signedTouch(SECRET, offering, code(A), 1000);
+      return { offering, first: touch, last: touch };
+    };
+    const writes: unknown[] = [];
+    const cookie = serializeRefCookie([await entry("spring"), await entry("nosuch"), await entry("hidden"), await entry("paused")]);
+    const r = await syncReferralProfile({ id: ME, createdAt: 0, privateMetadata: {} }, cookie, client(writes));
+    assert.deepEqual(Object.keys(r).sort(), ["paused", "spring"]);
+    assert.equal(writes.length, 1);
+    // Clicks stored before for another slug stay where they are.
+    const stored = { nosuch: { first: { referrer: B, at: 500 }, last: { referrer: B, at: 500 } } };
+    const r2 = await syncReferralProfile({ id: ME, createdAt: 0, privateMetadata: { referrals: stored } }, cookie, client([], { referrals: { ...stored } }));
+    assert.deepEqual(Object.keys(r2).sort(), ["nosuch", "paused", "spring"]);
   });
 
   it("nothing to write when the profile already has these clicks", async () => {

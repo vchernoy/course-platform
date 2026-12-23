@@ -42,6 +42,8 @@ export class ZoomClient {
   private token: { value: string; expiresMs: number } | null = null;
 
   constructor(
+    /** Whose Zoom account this is: the join-link cache below keeps customers apart. */
+    readonly customer: string,
     private readonly creds: ZoomCredentials,
     private readonly fetchImpl: Fetch = fetch,
     private readonly now: () => number = Date.now
@@ -114,20 +116,23 @@ export class ZoomError extends Error {
 
 const sameEmail = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-/** Approved join links by meeting and email, for a few minutes: one Zoom list call per page burst. */
+/** Approved join links by customer, meeting and email, for a few minutes: one Zoom list call per page burst. */
 const CACHE_MS = 10 * 60_000;
 const cache = new Map<string, { atMs: number; links: Map<string, string> }>();
+/** One customer's meeting. Neither part has a ":" (a customer id is a slug, a meeting id digits). */
+const cacheKey = (api: ZoomClient, meetingId: string) => `${api.customer}:${meetingId}`;
 
 export function clearZoomCache(): void {
   cache.clear();
 }
 
 async function approvedLinks(api: ZoomClient, meetingId: string, nowMs: number, fresh = false): Promise<Map<string, string>> {
-  const hit = cache.get(meetingId);
+  const key = cacheKey(api, meetingId);
+  const hit = cache.get(key);
   if (hit && !fresh && nowMs - hit.atMs < CACHE_MS) return hit.links;
   const links = new Map<string, string>();
   for (const r of await api.registrants(meetingId, "approved")) if (r.join_url) links.set(r.email.trim().toLowerCase(), r.join_url);
-  cache.set(meetingId, { atMs: nowMs, links });
+  cache.set(key, { atMs: nowMs, links });
   return links;
 }
 
@@ -176,7 +181,7 @@ export async function personalJoin(
   await api.setStatus(meetingId, "approve", [{ id: mine.id, email: person.email }]);
   const url = mine.join_url ?? (await approvedLinks(api, meetingId, nowMs, true)).get(key);
   if (!url) throw new Error(`Zoom registrant for meeting ${meetingId} has no join link`);
-  cache.get(meetingId)?.links.set(key, url);
+  cache.get(cacheKey(api, meetingId))?.links.set(key, url);
   return { url, approved: true };
 }
 
@@ -187,7 +192,7 @@ export async function cancelRegistration(api: ZoomClient, meetingId: string, ema
     found.push(...(await api.registrants(meetingId, status)).filter((r) => sameEmail(r.email, email)));
   }
   await api.setStatus(meetingId, "cancel", found.map((r) => ({ id: r.id, email: r.email })));
-  cache.get(meetingId)?.links.delete(email.trim().toLowerCase());
+  cache.get(cacheKey(api, meetingId))?.links.delete(email.trim().toLowerCase());
   return found.length > 0;
 }
 

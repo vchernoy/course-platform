@@ -4,7 +4,7 @@
  */
 import yaml from "yaml";
 import { clerkClient } from "@clerk/nextjs/server";
-import { customerConfigFiles, readContentFile } from "@/lib/content-roots";
+import { customerConfigFiles, customerOfOffering, readContentFile } from "@/lib/content-roots";
 import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
 import { loadManualStudentsForCustomer, normalizeEmail } from "@/lib/students";
 import { referralCredit, verifyReferralCode } from "@/lib/referrals";
@@ -14,6 +14,7 @@ import {
   countingTouch,
   mergeProfileEntry,
   parseRefCookie,
+  profilePatch,
   profileReferrals,
   referralSecret,
   touchValid,
@@ -34,7 +35,7 @@ import { recordSignup, statsStore } from "@/lib/referral-stats";
 import { rateAt, REFERRAL_DISCOUNT_ID } from "@/lib/referral-rewards";
 import type { DiscountRule } from "@/lib/discounts";
 import { groupsForEmail, loadDiscountsForCustomer } from "@/lib/discounts-load";
-import { offeringForClickKey } from "@/lib/referral-sales-page";
+import { offeringForClickKey, offeringTakesClicks } from "@/lib/referral-sales-page";
 
 export function loadReferralSettings(customer: string): ReferralSettings {
   return mergeReferralSettings(customerConfigFiles(customer, "referrals.yaml").map((f) => parseReferralSettingsFile(yaml.parse(readContentFile(f)))));
@@ -77,13 +78,50 @@ export function mayShare(customer: string, offering: string, person: { email: st
   });
 }
 
+/** referrerMayShare's answers on this server, for a few minutes: a burst of clicks asks once. */
+const SHARE_CACHE_MS = 10 * 60_000;
+const MAX_SHARE_CACHE = 5_000;
+const shareCache = new Map<string, { atMs: number; ok: boolean }>();
+
+/** For tests. */
+export function clearShareCache(): void {
+  shareCache.clear();
+}
+
+/**
+ * mayShare for a referrer known only by user id (whether to count a click on their link). Reads
+ * their account from Clerk, so call it after the response, never while a page renders. False for a
+ * deleted account; throws when Clerk can't be reached (not remembered).
+ */
+export async function referrerMayShare(
+  offering: string,
+  referrer: string,
+  clerk: Awaited<ReturnType<typeof clerkClient>>,
+  nowMs: number = Date.now()
+): Promise<boolean> {
+  const key = `${offering}:${referrer}`;
+  const hit = shareCache.get(key);
+  if (hit && nowMs - hit.atMs < SHARE_CACHE_MS) return hit.ok;
+  const customer = customerOfOffering(offering);
+  if (!customer) return false;
+  const user = await clerk.users.getUser(referrer).catch((e: unknown) => {
+    if ((e as { status?: unknown } | null)?.status === 404) return null;
+    throw e;
+  });
+  const ok = user !== null && mayShare(customer, offering, { email: verifiedAccountEmail(user) ?? null, userId: referrer });
+  if (shareCache.size >= MAX_SHARE_CACHE) shareCache.clear(); // only a cache: forgetting is safe
+  shareCache.set(key, { atMs: nowMs, ok });
+  return ok;
+}
+
 /** A Clerk user (its verified email keys the profile in Redis, lib/user-state.ts). */
 type ClerkUserLike = ClerkLike & { createdAt: number };
 
 /**
  * The browser's clicks that may go into this user's profile: each signed by us, our code, not their
- * own link. A click on a course's sales page counts for the course its link named (merged with that
- * course's `/p` clicks), only while that page is still its sales page, open to anyone; else it's dropped.
+ * own link, for a course that takes clicks (offeringTakesClicks). A click on a course's sales page
+ * counts for the course its link named (merged with that course's `/p` clicks), only while that page
+ * is still its sales page, open to anyone; else it's dropped.
  */
 async function cookieClicks(userId: string, cookieValue: string | undefined): Promise<Record<string, ProfileEntry>> {
   const entries = parseRefCookie(cookieValue);
@@ -130,16 +168,8 @@ export async function syncReferralProfile(
   const adds = await cookieClicks(user.id, cookieValue);
   // Never throws: a Redis read error falls back to the Clerk copy.
   const current = profileReferrals(await readState(user, ["referrals"]));
-  // What our clicks change, against a given copy of the profile.
-  const needed = (have: Record<string, ProfileEntry>) => {
-    const out: Record<string, ProfileEntry> = {};
-    for (const [offering, add] of Object.entries(adds)) {
-      const prev = Object.hasOwn(have, offering) ? have[offering] : undefined;
-      const want = mergeProfileEntry(prev, add);
-      if (JSON.stringify(want) !== JSON.stringify(prev)) out[offering] = want;
-    }
-    return out;
-  };
+  // What our clicks change, against a given copy of the profile (at most MAX_PROFILE_COURSES stay).
+  const needed = (have: Record<string, ProfileEntry>) => profilePatch(have, adds, offeringTakesClicks);
   if (!Object.keys(needed(current)).length) return current;
   try {
     let before: Record<string, ProfileEntry>;
@@ -172,7 +202,7 @@ export async function syncReferralProfile(
 /** Without Redis: the clicks into Clerk privateMetadata.referrals (read back until they hold). */
 async function syncInClerk(
   userId: string,
-  needed: (have: Record<string, ProfileEntry>) => Record<string, ProfileEntry>,
+  needed: (have: Record<string, ProfileEntry>) => Record<string, ProfileEntry | null>,
   client: Awaited<ReturnType<typeof clerkClient>> | undefined
 ): Promise<{ before: Record<string, ProfileEntry>; stored: Record<string, ProfileEntry> }> {
   const clerk = client ?? (await clerkClient());
