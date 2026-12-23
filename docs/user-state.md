@@ -8,7 +8,7 @@ What each student does on the site, kept per person:
 | `selftests` | Last score per self-test, per offering | Self-tests on lesson pages ([`lib/self-test-store.ts`](../lib/self-test-store.ts)) |
 | `lastPages` | The last page opened, per offering | Opening a lesson page ([`lib/last-page-visit.ts`](../lib/last-page-visit.ts)) |
 | `telegram` | Linked Telegram account and the groups the bot let them into | The Telegram bot and its daily cleanup ([telegram.md](telegram.md)) |
-| `zoomPayments` | Live payment state per offering (paid, refunded, an owner's closure) | The Stripe webhook, credit checkouts, the admin's access changes ([`lib/zoom-join.ts`](../lib/zoom-join.ts)) |
+| `zoomPayments` | Live payment state per offering (paid, refunded, an owner's closure), and which of the person's Zoom registrations the platform cancelled | The Stripe webhook, credit checkouts, the admin's access changes, the lesson page's Zoom link ([`lib/zoom-join.ts`](../lib/zoom-join.ts)) |
 | `referrals` | Referral clicks per course (first and last), up to 40 courses | Sign-in, course pages, checkout ([discounts.md](discounts.md)) |
 
 ## Where it is stored
@@ -78,6 +78,10 @@ are kept. The log line says how many fields were merged, never the email.
   cancellation still happens (fail closed). A payment for a course without Zoom registration and a
   credit enrollment aren't retried: access doesn't depend on this record. The owner gets an alert
   either way.
+- **The note of a cancelled Zoom registration** (`zoomPayments`, `cancelled`): the cancellation goes
+  ahead without it, no student sees an error, and the owner gets an alert. If that student gets access
+  back, the host may have to approve them in Zoom once
+  ([content-layout.md](content-layout.md#live-sessions)).
 
 Alerts ([alerts.md](alerts.md)) carry the error, never an email, at most once an hour per kind on
 a server.

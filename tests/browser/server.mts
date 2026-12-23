@@ -223,6 +223,10 @@ const videoLinkStubs = { name: "video-link-stubs", setup(b: import("esbuild").Pl
   b.onResolve({ filter: /^@\/lib\/video-link-client$/ }, () => ({ path: new URL("./video-link-client-stub.ts", import.meta.url).pathname }));
 } };
 const videoBundle = await build({ entryPoints: ["tests/browser/video-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", plugins: [videoLinkStubs], define: { "process.env.NODE_ENV": '"development"' } });
+// Uploading a recording (recording-upload.pw.ts), with Bunny's upload host replaced by this server's,
+// so that no browser needs CORS answers for the requests the test takes over.
+const recordingBundle = await build({ entryPoints: ["tests/browser/recording-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
+const recordingScript = recordingBundle.outputFiles[0].text.replaceAll("https://video.bunnycdn.com/tusupload", "http://127.0.0.1:4317/fake-tus");
 // For the policy test (csp.pw.ts): a formula, and the real iframe of each video provider.
 const embeds = [
   { provider: "youtube", videoId: "dQw4w9WgXcQ" },
@@ -282,6 +286,12 @@ createServer((req, res) => {
   if (req.url === "/structure") {
     res.setHeader("Content-Type", "text/html");
     res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><div id="root"></div><script type="module" src="/structure.js"></script>');
+    return;
+  }
+  if (req.url === "/recordings.js") { res.setHeader("Content-Type", "text/javascript"); res.end(recordingScript); return; }
+  if (req.url === "/recordings") {
+    res.setHeader("Content-Type", "text/html");
+    res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><div id="root"></div><script type="module" src="/recordings.js"></script>');
     return;
   }
   if (req.url === "/video.js") { res.setHeader("Content-Type", "text/javascript"); res.end(videoBundle.outputFiles[0].text); return; }

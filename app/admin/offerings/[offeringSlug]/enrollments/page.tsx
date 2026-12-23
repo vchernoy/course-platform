@@ -4,7 +4,7 @@ import { forbidden, notFound } from "next/navigation";
 import { canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
-import { loadAccessChanges, loadAllEnrollmentRecords, loadCredits, loadHouseholds, usedCreditIds } from "@/lib/enrollment-records";
+import { loadAccessChanges, loadAllEnrollmentRecords, loadCredits, loadHouseholdEvents, loadHouseholds, usedCreditIds } from "@/lib/enrollment-records";
 import { accessChangeFor, latestAccessChanges, type AccessChange } from "@/lib/access-changes";
 import { changeAccessAction } from "@/lib/access-actions";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
@@ -12,9 +12,11 @@ import { giveCreditAction } from "@/lib/credit-actions";
 import { createDiscountCodeAction, stopDiscountCodeAction } from "@/lib/discount-code-actions";
 import { discountUses, loadDiscountsForCustomer } from "@/lib/discounts-load";
 import type { DiscountRule } from "@/lib/discounts";
-import { enrollmentReport, type EnrollmentStatus } from "@/lib/enrollments-report";
+import { enrollmentReport, type EnrollmentStatus, type PaidRow } from "@/lib/enrollments-report";
 import { formatMoney, loadOffering } from "@/lib/offerings";
-import { AdminHostedHouseholds, AdminHousehold } from "@/components/admin/AdminHousehold";
+import { AdminHostedHouseholds, AdminHousehold, type EndedRewardNote } from "@/components/admin/AdminHousehold";
+import { loadReferralRewards } from "@/lib/referral-payouts";
+import { rewardsEndedByApproval } from "@/lib/referral-household";
 import { Person } from "@/components/admin/Person";
 import { PromoCodeInput } from "@/components/admin/PromoCodeInput";
 import { personNames } from "@/lib/person-names";
@@ -78,6 +80,32 @@ function discountRowsFor(customer: string, offeringSlug: string): { rows: Discou
   }
 }
 
+/**
+ * Per payment with a pending household request, and per requested email: the unpaid referral rewards
+ * approving it would end (#24). A reward for a course whose payments this admin may not see is
+ * mentioned without its details. Empty when the referral settings can't be read.
+ */
+function rewardsEndedByRequests(customer: string, offering: string, admin: string | undefined, paid: readonly PaidRow[], payments: ReturnType<typeof loadAllEnrollmentRecords>): Map<string, Map<string, EndedRewardNote[]>> {
+  const out = new Map<string, Map<string, EndedRewardNote[]>>();
+  const asked = paid.filter((r) => r.status !== "refunded" && r.household.pending.length);
+  if (!asked.length) return out;
+  try {
+    const rewards = loadReferralRewards(customer);
+    const events = loadHouseholdEvents(customer);
+    for (const r of asked) {
+      const byEmail = new Map<string, EndedRewardNote[]>();
+      for (const p of r.household.pending) {
+        const ended = rewardsEndedByApproval({ events, payments, rewards, request: { stripeSession: r.stripeSession, offering, email: p.email } });
+        if (ended.length) byEmail.set(p.email, ended.map((e) => (canAdminSeeEnrollments(admin, e.offering) ? e : null)));
+      }
+      if (byEmail.size) out.set(r.stripeSession, byEmail);
+    }
+  } catch (e) {
+    console.error(`[referral-rewards] ${offering}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return out;
+}
+
 const REASON: Record<NonNullable<AccessChange["reason"]>, string> = {
   added: "added",
   extended: "access set",
@@ -95,7 +123,8 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
   const welcomeState = query.welcome;
   const discountState = query.discount;
   if (!isSafeSlug(offeringSlug)) notFound();
-  if (!canAdminSeeEnrollments(await getCurrentUserEmail(), offeringSlug)) forbidden();
+  const admin = await getCurrentUserEmail();
+  if (!canAdminSeeEnrollments(admin, offeringSlug)) forbidden();
   let offering;
   try {
     offering = loadOffering(offeringSlug);
@@ -108,6 +137,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
   const allRecords = loadAllEnrollmentRecords(customer);
   const names = personNames(allRecords, loadPastStudents(customer));
   const report = enrollmentReport(offeringSlug, allRecords, loadManualStudentsForCustomer(customer), todayUtc(), loadHouseholds(customer));
+  const endsRewards = rewardsEndedByRequests(customer, offeringSlug, admin, report.paid, allRecords);
   // Discount-code links (lib/code-link-stats.ts): opens need Redis; paid uses come from the records.
   const store = statsStore();
   let codeRows: CodeLinkRow[] = [];
@@ -218,7 +248,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
                     <td className="px-3 py-2">
                       <div className="font-medium text-zinc-900">{r.email}</div>
                       {r.name ? <div className="text-xs text-zinc-500">{r.name}</div> : null}
-                      <AdminHousehold offering={offeringSlug} row={r} seats={seats} names={names} />
+                      <AdminHousehold offering={offeringSlug} row={r} seats={seats} names={names} endsRewards={endsRewards.get(r.stripeSession)} />
                     </td>
                     <td className="whitespace-nowrap px-3 py-2">{r.paidAt.slice(0, 10)}</td>
                     <td className="whitespace-nowrap px-3 py-2">

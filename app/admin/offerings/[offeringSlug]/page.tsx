@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
+import { RecordingUploadSection } from "@/components/admin/RecordingUploadSection";
 import { canAdminAccessOffering, canAdminMutateOffering, canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { loadOfferingResources } from "@/lib/offering-resources";
@@ -212,6 +213,8 @@ export default async function AdminOfferingDetailPage({ params }: Props) {
           ))}
         </ol>
       </section>
+
+      <RecordingUploadSection email={email} offeringSlug={offeringSlug} offering={offering} videos={videos} />
 
       <section className="mt-10 space-y-4">
         <h2 className="text-lg font-semibold text-zinc-900">Coming later</h2>
