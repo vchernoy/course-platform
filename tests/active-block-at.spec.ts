@@ -67,9 +67,10 @@ describe("the calculator at the cursor", () => {
     }
   });
 
-  it("leaves blocks that need the server to the Preview button", () => {
-    expect(at('```active-md data="market"\n|\n```')).toEqual({ kind: "data", name: "market", line: 1 });
-    expect(at('```active-md shared="costs" scenario="a"\n|\n```')).toEqual({ kind: "shared", name: "costs", line: 1 });
+  it("says what a block needs from the server", () => {
+    expect(at('```active-md data="market"\n|\n```')).toEqual({ ...plain(1, ""), kind: "data", name: "market" });
+    expect(at('x\n````active-md shared="costs" scenario="a"\n```calc\n|x = 1\n```\n````')).toEqual({ ...plain(2, "```calc\nx = 1\n```", "````"), kind: "shared", name: "costs" });
+    expect(at('```active-md shared="costs"\n|x')).toEqual({ ...plain(1, "x", "```", false), kind: "shared", name: "costs" });
     expect(at('```active-md scenario="savings"\nx|\n```')).toEqual(plain(1, "x"));
     expect(at('\n```active-md data=market\n|\n```')).toEqual({ kind: "invalid", line: 2 });
     expect(at('a\n\n<ActiveDocument\n  source="../assets/a>b.md"|\n/>\n')).toEqual({ kind: "file", line: 3 });

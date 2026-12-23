@@ -2,7 +2,7 @@ import fs from "node:fs";
 import type { ModuleEntry } from "@vchernoy/calc";
 import path from "node:path";
 import { ACTIVE_DOCUMENT_MAX_BYTES } from "./active-document";
-import { renderActiveWithDataset, renderActiveWithModules, type ActiveRenderResult } from "./active-render";
+import { renderActiveWithDataset, renderActiveWithModules, type ActiveRenderResult, type CachePolicy } from "./active-render";
 import { isSafeSlug } from "./slug";
 import { containedFileRealPath, contentRoots, isPathInside, findCollectionItem, type ContentCollection } from "./content-roots";
 
@@ -76,13 +76,13 @@ function publicReader(dir: string, budget = { remaining: ACTIVE_DOCUMENT_MAX_BYT
 
 /** The caller authorizes the page and supplies its site slug. Every field in
  * that site's public-data directory may be embedded in the browser. */
-export function renderSiteDataset(siteSlug: string, source: string, name: string): ActiveRenderResult {
+export function renderSiteDataset(siteSlug: string, source: string, name: string, cachePolicy: CachePolicy = "cache"): ActiveRenderResult {
   if (!isSiteDatasetName(name)) {
     return { ok: false, error: "Expected a public dataset name such as market.", messages: [] };
   }
   try {
     const read = publicReader(path.join(ownerFolder({ collection: "sites", slug: siteSlug }), "public-data"));
-    return renderActiveWithDataset(source, name, parseDataset(read(name + ".json")));
+    return renderActiveWithDataset(source, name, parseDataset(read(name + ".json")), cachePolicy);
   } catch {
     // Never expose filesystem paths, source names or fragments of malformed JSON.
     return {
@@ -187,12 +187,17 @@ function bundleEntries(owner: DocumentOwner, name: string): ModuleEntry[] {
 }
 
 /** Every selected file, including helper source, is public. Always re-check the allowlist before cache lookup. */
-export function renderPublicBundle(owner: DocumentOwner, source: string, name: string): ActiveRenderResult {
+export function renderPublicBundle(
+  owner: DocumentOwner,
+  source: string,
+  name: string,
+  cachePolicy: CachePolicy = owner.collection === "sites" ? "cache" : "no-store"
+): ActiveRenderResult {
   if (!isSiteDatasetName(name)) {
     return { ok: false, error: "Expected a public module bundle name such as tax2026.", messages: [] };
   }
   try {
-    return renderActiveWithModules(source, bundleEntries(owner, name), owner.collection === "sites" ? "cache" : "no-store");
+    return renderActiveWithModules(source, bundleEntries(owner, name), cachePolicy);
   } catch {
     // Do not reveal whether another document has a matching bundle, or any contents of a malformed file.
     return { ok: false, error: `Cannot load public module bundle "${name}" for this ${owner.collection === "sites" ? "site" : "offering"}. Check the manifest and files.`, messages: [] };

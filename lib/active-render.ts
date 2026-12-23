@@ -16,17 +16,19 @@ const CACHE_MAX_BYTES = 32 * 1024 * 1024;
 const cache = new Map<string, { result: ActiveRenderResult; bytes: number }>();
 let cachedBytes = 0;
 
+export type CachePolicy = "cache" | "no-store";
+
 /**
  * Server-only opt-in. The caller must authorize the complete public record for this
  * document and bound the input before decoding it. Even unused fields reach readers.
  * No paths, source code or module options are accepted from the document.
  */
-export function renderActiveWithDataset(source: string, name: string, value: unknown): ActiveRenderResult {
-  return renderActiveWithModules(source, [{ kind: "value", name, value }]);
+export function renderActiveWithDataset(source: string, name: string, value: unknown, cachePolicy: CachePolicy = "cache"): ActiveRenderResult {
+  return renderActiveWithModules(source, [{ kind: "value", name, value }], cachePolicy);
 }
 
 /** All supplied data and library source go to the reader. Authorize before every call, even on cache hits. */
-export function renderActiveWithModules(source: string, entries: readonly ModuleEntry[], cachePolicy: "cache" | "no-store" = "cache"): ActiveRenderResult {
+export function renderActiveWithModules(source: string, entries: readonly ModuleEntry[], cachePolicy: CachePolicy = "cache"): ActiveRenderResult {
   const snapshot = prepareModules(entries);
   if (!snapshot.ok) {
     return { ok: false, error: "ActiveDocument received invalid public data or Calc modules.", messages: [] };
@@ -38,14 +40,15 @@ export function renderActiveSource(source: string): ActiveRenderResult {
   return renderChecked(source);
 }
 
-function renderChecked(source: string, snapshot?: ActiveModules, cachePolicy: "cache" | "no-store" = "cache"): ActiveRenderResult {
+function renderChecked(source: string, snapshot?: ActiveModules, cachePolicy: CachePolicy = "cache"): ActiveRenderResult {
   const tooLarge = sourceTooLarge(source);
   if (tooLarge) return tooLarge;
   const dataBytes = snapshot?.blocks.reduce((n, block) => n + utf8Bytes(block.text), 0) ?? 0;
   if (utf8Bytes(source) + dataBytes > ACTIVE_DOCUMENT_MAX_BYTES) {
     return { ok: false, error: "ActiveDocument and its modules must fit within 128 KiB.", messages: [] };
   }
-  // Private lesson documents using public modules never enter the public HTML cache.
+  // Private lesson documents using public modules never enter the public HTML cache, and neither does
+  // what an author is still typing (lib/admin-preview-active-action.ts).
   if (cachePolicy === "no-store") return renderActiveUncached(source, snapshot);
   // Separate namespaces prevent plain Markdown from impersonating a serialized snapshot.
   const key = snapshot

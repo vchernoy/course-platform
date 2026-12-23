@@ -31,7 +31,10 @@ describe("the calculator preview as you type", () => {
   });
 
   it("waits longer after a slow drawing, up to a limit", () => {
-    expect([0, 50, 100, 400, 60_000].map(previewDelay)).toEqual([300, 300, 300, 1200, 5000]);
+    const times = [0, 50, 100, 400, 60_000];
+    expect(times.map((ms) => previewDelay(ms))).toEqual([300, 300, 300, 1200, 5000]);
+    // The server draws after a longer pause.
+    expect(times.map((ms) => previewDelay(ms, 800))).toEqual([800, 800, 800, 1200, 5000]);
   });
 
   it("the renderer has no Node modules and loads only when the preview asks for it", async () => {
@@ -49,5 +52,9 @@ describe("the calculator preview as you type", () => {
       expect(files).toContain(reader);
       for (const file of renderer) expect(files, entry).not.toContain(file);
     }
+    // What the preview needs besides (finding the block, asking the server) is the editor's own too.
+    const preview = ["components/admin/LiveActivePreview.tsx", "lib/active-block-at.ts", "lib/one-at-a-time.ts"];
+    expect(loaded(metafile, editor)).toEqual(expect.arrayContaining(preview));
+    for (const file of loaded(metafile, reader, true)) expect(file).not.toMatch(/\/admin|active-block-|one-at-a-time|active-render/);
   });
 });
