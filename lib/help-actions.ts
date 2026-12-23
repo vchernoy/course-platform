@@ -4,12 +4,12 @@ import { redirect } from "next/navigation";
 import { canAdminMutateOffering } from "@/lib/admin-auth";
 import { loadAdminsForCustomer } from "@/lib/admins";
 import { sendAlert } from "@/lib/alerts";
-import { canViewOffering, getCurrentUserEmail } from "@/lib/authz";
+import { canViewOffering, getCurrentUserEmail, loadOfferingForViewer } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
 import { enrollmentsWritable, writeQuestion, writeQuestionStatus } from "@/lib/enrollment-writer";
 import { threadReplyTo } from "@/lib/inbound-email";
 import { pushLive } from "@/lib/live-store";
-import { findLessonMeta, loadOffering } from "@/lib/offerings";
+import { findLessonMeta } from "@/lib/offerings";
 import { fallbackRecipient, sendQuestionEmail } from "@/lib/question-email";
 import { noteQuestionLimit, questionThrottle, releaseQuestionThrottle } from "@/lib/question-throttle";
 import { cleanMessage, composeQuestionEmail, helpRecipients, isQuestionId, isQuestionStatus, isQuestionTopic } from "@/lib/questions";
@@ -33,7 +33,8 @@ export async function askQuestionAction(formData: FormData): Promise<void> {
   if (!email || !(await canViewOffering(email, slug))) redirect(`/offerings/${slug}`);
   let offering;
   try {
-    offering = loadOffering(slug);
+    // As this person sees it, so a question never names a page that is hidden from them.
+    ({ offering } = await loadOfferingForViewer(slug));
   } catch {
     redirect("/");
   }

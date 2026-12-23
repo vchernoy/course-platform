@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
-import { canAdminAccessOffering, canAdminMutateOffering, canAdminSeeEnrollments } from "@/lib/admin-auth";
+import { canAdminAccessOffering, canAdminMutateOffering, canAdminPublishOffering, canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { loadOfferingResources } from "@/lib/offering-resources";
 import { loadOfferingVideos } from "@/lib/offering-videos";
@@ -177,10 +177,21 @@ export default async function AdminOfferingDetailPage({ params }: Props) {
 
       <section className="mt-10">
         <h2 className="text-lg font-semibold text-zinc-900">Modules & lessons</h2>
+        {canAdminPublishOffering(email, offeringSlug) ? (
+          <p className="mt-2 text-sm">
+            <Link href={`/admin/offerings/${offeringSlug}/outline`} className="font-medium text-emerald-700 underline-offset-2 hover:underline">
+              Edit the outline
+            </Link>
+            <span className="text-zinc-600">: add, rename, hide and reorder lessons and pages</span>
+          </p>
+        ) : null}
         <ol className="mt-4 space-y-6">
           {offering.modules.map((mod) => (
             <li key={mod.slug} className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
-              <p className="font-semibold text-zinc-900">{mod.title}</p>
+              <p className="font-semibold text-zinc-900">
+                {mod.title}
+                {mod.draft ? <HiddenBadge /> : null}
+              </p>
               <p className="text-xs text-zinc-500">{mod.slug}</p>
               <ul className="mt-3 space-y-2 border-l border-zinc-200 pl-4">
                 {mod.lessons.map((les) => (
@@ -188,6 +199,7 @@ export default async function AdminOfferingDetailPage({ params }: Props) {
                     <span>
                       <span className="font-medium text-zinc-900">{les.title}</span>
                       <span className="text-zinc-400"> · {les.slug}</span>
+                      {les.draft ? <HiddenBadge /> : null}
                     </span>
                     <span className="flex flex-wrap gap-x-3 gap-y-1">
                       {canEditDrafts ? (
@@ -242,4 +254,8 @@ export default async function AdminOfferingDetailPage({ params }: Props) {
       </section>
     </main>
   );
+}
+
+function HiddenBadge() {
+  return <span className="ml-2 text-[0.65rem] font-semibold uppercase tracking-wider text-amber-700">Hidden</span>;
 }
