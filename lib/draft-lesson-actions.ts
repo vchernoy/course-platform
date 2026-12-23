@@ -163,7 +163,7 @@ export async function publishLessonDraftLocally(
     draft,
     publishedSource,
     publishedFilePath,
-    onDeleteDraft: () => repo.deleteDraft(target, from),
+    onDeleteDraft: (draftHash) => repo.deleteDraft(target, from, draftHash),
     // No email in the commit message: repositories (and their history) may be shared.
     ...(git.target ? { git: { target: git.target, message: `Publish lesson ${offeringSlug}/${lessonSlug} from the admin` } } : {}),
     // Loaded here, so saving never needs it and a check that fails to load doesn't stop a publish.

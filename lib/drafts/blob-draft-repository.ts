@@ -46,10 +46,11 @@ export class BlobDraftRepository implements DraftRepository {
   }
 
   /** Load raw MDX file bytes as UTF-8; hide blob transport inside this class. */
-  private async loadDraftRawUtf8(pathname: string): Promise<string | null> {
+  private async loadDraftRawUtf8(pathname: string, fresh = false): Promise<string | null> {
     const opts = this.blobOptions();
     const got = await this.sdk.get(pathname, {
       access: "private",
+      ...(fresh ? { useCache: false } : {}),
       ...opts,
     });
     if (!got || got.statusCode !== 200 || !got.stream) {
@@ -58,6 +59,7 @@ export class BlobDraftRepository implements DraftRepository {
     try {
       return await readableStreamToUtf8(got.stream);
     } catch {
+      if (fresh) return null; // the fallback below may answer from the cache
       try {
         const meta = await this.sdk.head(pathname, opts);
         const token = opts.token;
@@ -72,8 +74,9 @@ export class BlobDraftRepository implements DraftRepository {
     }
   }
 
-  private async readDraftAt(pathname: string): Promise<DraftStored | null> {
-    const raw = await this.loadDraftRawUtf8(pathname);
+  /** `fresh`: past the CDN cache, which may still hold the version before the last save. */
+  private async readDraftAt(pathname: string, fresh = false): Promise<DraftStored | null> {
+    const raw = await this.loadDraftRawUtf8(pathname, fresh);
     if (raw === null) return null;
     try {
       const { meta, body } = parseDraftMdxFile(raw);
@@ -95,8 +98,8 @@ export class BlobDraftRepository implements DraftRepository {
   }
 
   /** This admin's draft under the current file name; null when missing or written by someone else. */
-  private async ownCurrentDraft(target: DraftTarget, adminEmail: string): Promise<DraftStored | null> {
-    const d = await this.readDraftAt(draftBlobPathname(target, adminEmail));
+  private async ownCurrentDraft(target: DraftTarget, adminEmail: string, fresh = false): Promise<DraftStored | null> {
+    const d = await this.readDraftAt(draftBlobPathname(target, adminEmail), fresh);
     return d && draftIsOwn(d.updatedBy, adminEmail) ? d : null;
   }
 
@@ -151,8 +154,13 @@ export class BlobDraftRepository implements DraftRepository {
     if (await this.ownLegacyDraft(target, adminEmail)) await this.sdk.del(draftBlobPathname(target, adminEmail, "legacy"), this.blobOptions());
   }
 
-  async deleteDraft(target: DraftTarget, adminEmail: string): Promise<void> {
-    if (await this.ownCurrentDraft(target, adminEmail)) await this.sdk.del(draftBlobPathname(target, adminEmail), this.blobOptions());
+  async deleteDraft(target: DraftTarget, adminEmail: string, onlySourceHash?: string): Promise<void> {
+    const current = await this.ownCurrentDraft(target, adminEmail, onlySourceHash !== undefined);
+    if (onlySourceHash !== undefined) {
+      const stored = current ?? (await this.ownLegacyDraft(target, adminEmail));
+      if (!stored || hashPublishedMdxSource(stored.source) !== onlySourceHash) return;
+    }
+    if (current) await this.sdk.del(draftBlobPathname(target, adminEmail), this.blobOptions());
     await this.deleteOwnLegacy(target, adminEmail);
   }
 

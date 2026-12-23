@@ -36,7 +36,8 @@ export async function tryPublishLocalDraft(params: {
   draft: DraftStored | null;
   publishedSource: string;
   publishedFilePath: string;
-  onDeleteDraft: () => void | Promise<void>;
+  /** Deletes the published draft, given the hash of its source: a newer save of it must stay. */
+  onDeleteDraft: (publishedDraftHash: string) => void | Promise<void>;
   /** Publish as a commit to the content source's GitHub repository (lib/drafts/git-publish.ts). */
   git?: { target: GitPublishTarget; message: string };
   /** The content check of the draft (lib/drafts/publish-check.ts), run just before anything is written. */
@@ -61,6 +62,7 @@ export async function tryPublishLocalDraft(params: {
     return { ok: false, error: CONFLICT_MSG };
   }
 
+  const draftHash = hashPublishedMdxSource(draft.source);
   let warnings: { warnings?: string } = {};
   if (check) {
     try {
@@ -85,7 +87,7 @@ export async function tryPublishLocalDraft(params: {
       return { ok: false, error: "Publishing to the course repository failed; nothing was changed. Try again in a minute." };
     }
     try {
-      await Promise.resolve(onDeleteDraft());
+      await Promise.resolve(onDeleteDraft(draftHash));
     } catch {
       // Published; a leftover draft is harmless (it shows as published content once deployed).
     }
@@ -95,7 +97,7 @@ export async function tryPublishLocalDraft(params: {
   try {
     assertWritablePublishedMdxPath(publishedFilePath);
     fs.writeFileSync(publishedFilePath, draft.source, "utf8");
-    await Promise.resolve(onDeleteDraft());
+    await Promise.resolve(onDeleteDraft(draftHash));
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     return { ok: false, error: msg };
