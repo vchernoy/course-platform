@@ -23,6 +23,12 @@ With Upstash Redis configured (the same variables as the other Redis features: `
 - a set `ap:users` of every person's key (the admin's self-test report, the Telegram group list and
   cleanup, the backup).
 
+Self-test scores have a size limit per person, over all their courses, and the oldest go first
+([`lib/self-test-results.ts`](../lib/self-test-results.ts)): 12,000 bytes in Redis (about 450 scores),
+1,200 in Clerk metadata (about 45), which holds 8 KB in all. A dropped score shows as "not taken yet"
+on the course page. Scores saved under the old limit stay; nothing to migrate. The limit also keeps the
+daily backup small: at most about 40 KB per person for scores, and usually far less.
+
 Clerk is only the login. The key is the account's **verified** email (the primary address when
 verified, else the first verified one; the same email that decides access), so state follows the
 person across Clerk applications (one per custom domain later) and survives a new Clerk user id.

@@ -7,9 +7,9 @@
  *   selftests: { <offering>: { <self-test id>: [score, total, day] } }
  *
  * The id is a hash of the self-test's validated content: editing the questions starts a new one
- * (old scores no longer match). `day` counts days since 1970-01-01 UTC. The budget dates from Clerk
- * metadata (8 KB in all, most of it progress) and is kept in Redis too: the oldest results go first
- * once it is reached.
+ * (old scores no longer match). `day` counts days since 1970-01-01 UTC. The oldest results go first
+ * once a person's results reach the budget of the store they are in (selfTestBudget): what is
+ * dropped shows as not taken yet on the course page (#331).
  */
 import { createHash } from "node:crypto";
 
@@ -17,7 +17,18 @@ export type SelfTestResult = { score: number; total: number; day: number };
 export type SelfTestResults = Record<string, Record<string, SelfTestResult>>;
 type Stored = Record<string, Record<string, [number, number, number]>>;
 
+/** In Clerk metadata, which holds 8 KB in all, most of it progress: about 45 results. */
 export const SELFTEST_BUDGET_BYTES = 1200;
+/**
+ * In Redis: about 450 results, over all of a person's courses. Still a limit, so the daily backup
+ * file and the owners' report, which read everyone's results, stay small.
+ */
+export const SELFTEST_REDIS_BUDGET_BYTES = 12_000;
+
+export function selfTestBudget(backend: "redis" | "clerk"): number {
+  return backend === "redis" ? SELFTEST_REDIS_BUDGET_BYTES : SELFTEST_BUDGET_BYTES;
+}
+
 const ID_RE = /^[0-9a-f]{10}$/;
 
 /** Stable id of a self-test from its validated JSON (what the remark plugin passes as `data`). */
