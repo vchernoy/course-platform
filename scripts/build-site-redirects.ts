@@ -5,7 +5,7 @@ import { maskEmails } from "../lib/alerts";
 import { buildSiteRedirects } from "../lib/site-redirects";
 import { SITE_REDIRECTS, SITE_MOUNTS } from "../lib/site-redirect-manifest";
 
-/** A site another one depends on is broken: say so and go on (no absolute paths or emails in the log). */
+/** A redirect, a mounted section or a language pair is left out: say so and go on (no absolute paths or emails in the log). */
 function skip(site: string, why: string) {
   const line = why.split("\n")[0]!.split(`${process.cwd()}${path.sep}`).join("");
   console.error(`[site-redirects] ERROR ${site}: ${maskEmails(line)}; the build continues`);

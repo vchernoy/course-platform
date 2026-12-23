@@ -15,6 +15,7 @@
 import type { ReactElement } from "react";
 import type { PluggableList } from "unified";
 import { readActiveDocument, readSiteActiveDocument } from "@/lib/active-document";
+import { siteAddressProblems } from "@/lib/build-site-mounts";
 import {
   compileLessonMdxContentForHtmlPreview,
   lessonRemarkPlugins,
@@ -25,7 +26,7 @@ import { loadOfferingResources } from "@/lib/offering-resources";
 import { loadOfferingVideos } from "@/lib/offering-videos";
 import { checkPage, cleanMessage, inspectPage, withoutTitleHeading, type PageFinding, type PageStats } from "@/lib/page-check";
 import { sitePageTitle } from "@/lib/site-page-meta";
-import { loadSite, sitePageLanguage } from "@/lib/sites";
+import { loadSite, sitePageLanguage, type SiteMeta } from "@/lib/sites";
 
 /**
  * Text for the author: `error` when the draft must not be published, `warnings` to show after
@@ -136,6 +137,21 @@ export async function checkLessonDraft(draft: {
   return publishCheckResult({ title, file }, findings, draft.contentMayBeOlder || !otherFilesUsable);
 }
 
+/**
+ * What a build leaves out because of the site's redirects and mount: an error in the offline check.
+ * Here only a warning, wherever the page is published to: a draft can't correct site.yaml, and a
+ * mistake there must not keep the page's own text from being published.
+ */
+function addressWarnings(siteSlug: string, site: SiteMeta): PageFinding[] {
+  try {
+    return siteAddressProblems(siteSlug, site).map((p) => ({ level: "warning", message: `not on this page, but in the site.yaml of site "${siteSlug}": ${cleanMessage(p)}` }));
+  } catch (e) {
+    // It reads other sites too: whatever is wrong there isn't this page's mistake.
+    console.error(`[publish] could not check the site's redirects and mount: ${cleanMessage(e)}`);
+    return [];
+  }
+}
+
 export async function checkSitePageDraft(draft: {
   siteSlug: string;
   pageSlug: string;
@@ -156,5 +172,6 @@ export async function checkSitePageDraft(draft: {
         s
       )
   );
+  findings.push(...addressWarnings(siteSlug, site));
   return publishCheckResult({ title: sitePageTitle(site, pageSlug, source), file: `pages/${pageSlug}.mdx` }, findings, draft.contentMayBeOlder);
 }

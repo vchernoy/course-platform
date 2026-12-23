@@ -1,7 +1,7 @@
 /**
  * What a site page's create or delete in the admin (lib/admin-site-page-crud.ts) would break
  * outside the page's own menu entry and settings: other pages' addresses, redirects, language
- * pairs and courses. The build stops on most of these (lib/site-redirects.ts,
+ * pairs and courses. A build leaves out most of what breaks this way (lib/site-redirects.ts,
  * lib/build-site-mounts.ts), so the admin refuses and says what to change first.
  */
 import yaml from "yaml";
