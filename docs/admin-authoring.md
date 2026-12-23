@@ -119,6 +119,22 @@ Then it runs the [content check](#publish-check) on the draft. If that passes to
 
 Status helper for the edit UI: [`getDraftStatus`](../lib/drafts/draft-status.ts) (**async** — reads via **`DraftRepository`**).
 
+### Summary before publishing
+
+<a id="publish-summary"></a>
+
+**Publish** opens a dialog ([`PublishDialog`](../components/admin/PublishDialog.tsx)) that first asks the server what the draft would change: `summarizeLessonDraftAction` / `summarizeSitePageDraftAction`, for the same people and under the same conditions as publishing. They write nothing. The owner sees:
+
+- the file that is replaced (and the repository, when publishing makes a commit), and how many lines are added and removed;
+- the calculators added, changed and removed, by their heading, scenario or file. Moving one isn't a change. A changed calculator file isn't seen here, since publishing doesn't change it;
+- what the [content check](#publish-check) finds. With errors there is no Publish button, since publishing would be refused.
+
+Confirming sends back the hashes of the draft and of the published file the summary was made of. If either is another text by then, nothing is published, and the dialog says so and shows a new summary. The checks above still run after that. A change in the content repository that this build doesn't have yet is found only when publishing (see [below](#git-backed-publish)).
+
+**Drafts by other admins** work the same way. If the author saved again after the owner opened the page, the summary comes with the new text to read.
+
+If the summary can't be prepared, for example because the request failed, the dialog says so and offers to publish without it. Another admin's draft is then published only if it is still the text shown on the page.
+
 ### Content check before publishing
 
 <a id="publish-check"></a>

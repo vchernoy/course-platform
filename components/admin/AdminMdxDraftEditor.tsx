@@ -1,6 +1,7 @@
 "use client";
 
 import { InsertStarter } from "@/components/admin/InsertStarter";
+import { PublishDialog } from "@/components/admin/PublishDialog";
 import { ActiveDocumentClient } from "@/components/mdx/ActiveDocumentClient";
 
 import { previewLessonMdxAction } from "@/lib/admin-preview-lesson-action";
@@ -9,11 +10,13 @@ import {
   discardLessonDraftAction,
   publishLessonDraftLocally,
   saveLessonDraftAction,
+  summarizeLessonDraftAction,
 } from "@/lib/draft-lesson-actions";
 import {
   discardSitePageDraftAction,
   publishSitePageDraftLocally,
   saveSitePageDraftAction,
+  summarizeSitePageDraftAction,
 } from "@/lib/draft-site-actions";
 import type { DraftStatus } from "@/lib/drafts/draft-status";
 import { CONFLICT_MSG, serverFailureMessage } from "@/lib/drafts/publish-messages";
@@ -74,6 +77,8 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
 
   const router = useRouter();
   const [mdx, setMdx] = useState(initialSource);
+  const [saved, setSaved] = useState(initialSource);
+  const [confirming, setConfirming] = useState(false);
   const [preview, setPreview] = useState<AdminMdxPreviewResult>(initialPreview);
   const [notice, setNotice] = useState<string | null>(null);
   const [noticeTone, setNoticeTone] = useState<"ok" | "err">("ok");
@@ -116,6 +121,7 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
           setNotice(r.error);
           return;
         }
+        setSaved(mdx);
         setNoticeTone("ok");
         setNotice("Draft saved (not published).");
         router.refresh();
@@ -146,44 +152,37 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
     });
   }
 
-  function runPublish() {
-    if (localPublishDisabledReason) return;
-    if (
-      !window.confirm(
-        publishMode === "git"
-          ? "Publish this draft to the course repository (a commit) and delete the draft? It goes live with the next deploy, in about 15 minutes."
-          : "Overwrite the published MDX file under content/ with this draft and delete the draft? This does not create a Git commit."
-      )
-    ) {
+  function published(r: { message?: string; warnings?: string }) {
+    setNoticeTone("ok");
+    const done = r.message ?? "Published locally: content MDX updated and draft removed.";
+    if (r.warnings) {
+      // Refreshing starts the editor afresh, without this notice: leave that to the reader.
+      setNotice(`${done}\n\n${r.warnings}\n\nReload the page before editing it again.`);
       return;
     }
-    setNotice(null);
-    startTransition(() => {
-      const promise =
-        props.variant === "lesson"
-          ? publishLessonDraftLocally(props.offeringSlug, props.lessonSlug)
-          : publishSitePageDraftLocally(props.siteSlug, props.pageSlug);
-      void promise.then((r) => {
-        if (!r.ok) {
-          setNoticeTone("err");
-          setNotice(r.error);
-          return;
-        }
-        setNoticeTone("ok");
-        const done = r.message ?? "Published locally: content MDX updated and draft removed.";
-        if (r.warnings) {
-          // Refreshing starts the editor afresh, without this notice: leave that to the reader.
-          setNotice(`${done}\n\n${r.warnings}\n\nReload the page before editing it again.`);
-          return;
-        }
-        setNotice(done);
-        router.refresh();
-      }, showFailure);
-    });
+    setNotice(done);
+    router.refresh();
   }
 
   return (
     <div className="space-y-8">
+      {confirming ? (
+        <PublishDialog
+          title="Publish this draft?"
+          mode={publishMode}
+          note={mdx === saved ? null : "The editor has changes that aren’t saved in the draft. They won’t be published: to include them, cancel and save the draft first."}
+          summarize={() =>
+            props.variant === "lesson" ? summarizeLessonDraftAction(props.offeringSlug, props.lessonSlug) : summarizeSitePageDraftAction(props.siteSlug, props.pageSlug)
+          }
+          publish={(shown) =>
+            props.variant === "lesson"
+              ? publishLessonDraftLocally(props.offeringSlug, props.lessonSlug, undefined, shown?.sourceHash, shown?.publishedHash)
+              : publishSitePageDraftLocally(props.siteSlug, props.pageSlug, undefined, shown?.sourceHash, shown?.publishedHash)
+          }
+          onPublished={published}
+          onClose={() => setConfirming(false)}
+        />
+      ) : null}
       <section
         aria-label="Draft status"
         className="rounded-lg border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-800 shadow-sm"
@@ -260,7 +259,10 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
             </button>
             <button
               type="button"
-              onClick={runPublish}
+              onClick={() => {
+                setNotice(null);
+                setConfirming(true);
+              }}
               disabled={pending || publishDisabledInUi}
               title={
                 localPublishDisabledReason

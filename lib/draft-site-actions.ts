@@ -1,6 +1,7 @@
 "use server";
 
 import { forbidden } from "next/navigation";
+import type { PluggableList } from "unified";
 import { canAdminMutateSite, canAdminPublishSite } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import {
@@ -9,10 +10,13 @@ import {
   vercelFilesystemDraftMutationBlockedReason,
 } from "@/lib/drafts/deployment-policy";
 import { invalidateAssetIndex } from "@/lib/asset-index";
-import { createDraftRepository, hashPublishedMdxSource, tryPublishLocalDraft } from "@/lib/drafts";
+import { createDraftRepository, tryPublishLocalDraft } from "@/lib/drafts";
 import { usableGitPublishTarget } from "@/lib/drafts/git-publish";
-import type { DraftMutationResult } from "@/lib/draft-action-result";
+import { changedSinceShown, publishRefusal } from "@/lib/drafts/publish-local";
+import { DRAFT_CHANGED_MSG } from "@/lib/drafts/publish-messages";
+import type { DraftMutationResult, PublishSummaryResult } from "@/lib/draft-action-result";
 import type { DraftRepository, DraftTarget } from "@/lib/drafts/types";
+import { sitePageTitle } from "@/lib/site-page-meta";
 import { listSitePageSlugs, loadSite, loadSitePageSource, sitePageFilePath } from "@/lib/sites";
 import { isSafeSlug } from "@/lib/slug";
 import { normalizeEmail } from "@/lib/students";
@@ -88,49 +92,42 @@ export async function saveSitePageDraftAction(
 }
 
 /**
- * Publish a draft: the owner's own, or (with `author`) the draft another admin of this item saved,
- * so editors hand their work to an owner (#7).
+ * Everything a publish of this page needs, or why it isn't possible. Publishing and its summary
+ * both start here, so they look at the same files and refuse for the same reasons. The caller has
+ * checked that `email` may publish here. `author`: the draft another admin of this item saved, so
+ * editors hand their work to an owner (#7).
  */
-export async function publishSitePageDraftLocally(
-  siteSlug: string,
-  pageSlug: string,
-  author?: string,
-  /** With `author`: hash of the draft source the owner reviewed; a newer save is not published. */
-  expectedSourceHash?: string
-): Promise<DraftMutationResult> {
-  const email = await getCurrentUserEmail();
-  if (!email || !canAdminPublishSite(email, siteSlug)) {
-    forbidden();
-  }
-  if (author !== undefined && typeof author !== "string") return { ok: false, error: "Invalid author." };
+async function loadPublish(email: string, siteSlug: string, pageSlug: string, author: string | undefined) {
+  if (author !== undefined && typeof author !== "string") return { error: "Invalid author." };
   const from = author === undefined ? email : normalizeEmail(author);
   if (from !== email && !canAdminMutateSite(from, siteSlug)) {
-    return { ok: false, error: "That person can't edit drafts here." };
+    return { error: "That person can't edit drafts here." };
   }
 
   if (!isSafeSlug(siteSlug)) {
-    return { ok: false, error: "Invalid site slug." };
+    return { error: "Invalid site slug." };
   }
   if (pageSlug !== "index" && !isSafeSlug(pageSlug)) {
-    return { ok: false, error: "Invalid page slug." };
+    return { error: "Invalid page slug." };
   }
 
+  let site;
   try {
-    loadSite(siteSlug);
+    site = loadSite(siteSlug);
   } catch {
-    return { ok: false, error: "Site not found." };
+    return { error: "Site not found." };
   }
 
   const pages = listSitePageSlugs(siteSlug);
   if (!pages.includes(pageSlug)) {
-    return { ok: false, error: "Page not found on disk." };
+    return { error: "Page not found on disk." };
   }
 
   let publishedSource: string;
   try {
     publishedSource = loadSitePageSource(siteSlug, pageSlug);
   } catch {
-    return { ok: false, error: "Site page file missing on disk." };
+    return { error: "Site page file missing on disk." };
   }
 
   const target: DraftTarget = {
@@ -140,34 +137,99 @@ export async function publishSitePageDraftLocally(
   };
 
   const init = initDraftRepo();
-  if (init.kind === "err") return { ok: false, error: init.error };
+  if (init.kind === "err") return { error: init.error };
   const { repo } = init;
 
-  const draft = await repo.getDraft(target, from);
-  if (from !== email) {
-    if (typeof expectedSourceHash !== "string" || !draft || hashPublishedMdxSource(draft.source) !== expectedSourceHash) {
-      return { ok: false, error: "That draft changed since you opened this page. Reload to review the latest version." };
-    }
-  }
   const publishedFilePath = sitePageFilePath(siteSlug, pageSlug);
 
   // A commit to the content repository when its source is set up for that; otherwise a direct
   // write, which only works off Vercel.
   const git = usableGitPublishTarget(publishedFilePath);
   if (!git.target && (git.reason || isVercelDeployment())) {
-    return { ok: false, error: git.reason ?? LOCAL_PUBLISH_BLOCKED_ON_VERCEL_MESSAGE };
+    return { error: git.reason ?? LOCAL_PUBLISH_BLOCKED_ON_VERCEL_MESSAGE };
   }
+
+  return {
+    draft: await repo.getDraft(target, from),
+    deleteDraft: () => repo.deleteDraft(target, from),
+    /** Someone else's draft. */
+    others: from !== email,
+    publishedSource,
+    publishedFilePath,
+    gitTarget: git.target,
+    title: () => sitePageTitle(site, pageSlug, publishedSource),
+    file: `content/sites/${siteSlug}/pages/${pageSlug}.mdx`,
+    // Loaded here, so saving never needs it and a check that fails to load doesn't stop a publish.
+    check: async (source: string) =>
+      (await import("@/lib/drafts/publish-check")).checkSitePageDraft({ siteSlug, pageSlug, source, contentMayBeOlder: git.target !== null }),
+  };
+}
+
+/** What publishing the draft would change (lib/drafts/publish-summary.ts); writes nothing. */
+export async function summarizeSitePageDraftAction(
+  siteSlug: string,
+  pageSlug: string,
+  author?: string,
+  /** With `author`: hash of the draft text on the owner's page. */
+  seenSourceHash?: string
+): Promise<PublishSummaryResult> {
+  const email = await getCurrentUserEmail();
+  if (!email || !canAdminPublishSite(email, siteSlug)) {
+    forbidden();
+  }
+  const p = await loadPublish(email, siteSlug, pageSlug, author);
+  if (p.error !== undefined) return { ok: false, error: p.error };
+  const refused = publishRefusal(p.draft, p.publishedSource);
+  if (refused !== null || !p.draft) return { ok: false, error: refused ?? "No draft to publish." };
+  const { summarizePublish } = await import("@/lib/drafts/publish-summary");
+  return {
+    ok: true,
+    summary: await summarizePublish({
+      title: p.title(),
+      file: p.gitTarget?.repoPath ?? p.file,
+      repo: p.gitTarget?.repo ?? null,
+      published: p.publishedSource,
+      draft: p.draft.source,
+      remarkPlugins: [...(await import("@/lib/mdx-site-compile")).siteRemarkPlugins()] as PluggableList,
+      check: p.check,
+      seenSourceHash: p.others ? seenSourceHash : undefined,
+    }),
+  };
+}
+
+/**
+ * Publish a draft: the owner's own, or (with `author`) another admin's. The hashes say which texts
+ * the owner agreed to: nothing is published when the draft or the published file is another one now.
+ */
+export async function publishSitePageDraftLocally(
+  siteSlug: string,
+  pageSlug: string,
+  author?: string,
+  /** The draft text the owner saw; always needed for another admin's draft. */
+  expectedSourceHash?: string,
+  /** The published text the summary compared it with. */
+  expectedPublishedHash?: string
+): Promise<DraftMutationResult> {
+  const email = await getCurrentUserEmail();
+  if (!email || !canAdminPublishSite(email, siteSlug)) {
+    forbidden();
+  }
+  const p = await loadPublish(email, siteSlug, pageSlug, author);
+  if (p.error !== undefined) return { ok: false, error: p.error };
+  const { draft, publishedSource, publishedFilePath, gitTarget } = p;
+
+  if (p.others && typeof expectedSourceHash !== "string") return { ok: false, error: DRAFT_CHANGED_MSG, changed: true };
+  const changed = changedSinceShown(draft, publishedSource, { sourceHash: expectedSourceHash, publishedHash: expectedPublishedHash });
+  if (changed) return { ok: false, error: changed, changed: true };
 
   const result = await tryPublishLocalDraft({
     draft,
     publishedSource,
     publishedFilePath,
-    onDeleteDraft: () => repo.deleteDraft(target, from),
+    onDeleteDraft: p.deleteDraft,
     // No email in the commit message: repositories (and their history) may be shared.
-    ...(git.target ? { git: { target: git.target, message: `Publish page ${siteSlug}/${pageSlug} from the admin` } } : {}),
-    // Loaded here, so saving never needs it and a check that fails to load doesn't stop a publish.
-    check: async (source) =>
-      (await import("@/lib/drafts/publish-check")).checkSitePageDraft({ siteSlug, pageSlug, source, contentMayBeOlder: git.target !== null }),
+    ...(gitTarget ? { git: { target: gitTarget, message: `Publish page ${siteSlug}/${pageSlug} from the admin` } } : {}),
+    check: p.check,
   });
   // A direct write changes what the page shows now: re-index its files on the next request.
   if (result.ok) invalidateAssetIndex("sites", siteSlug);

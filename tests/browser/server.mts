@@ -226,7 +226,7 @@ createServer((req, res) => {
   }
   if (req.url?.startsWith("/fake-bunny/embed/")) { res.setHeader("Content-Type", "text/html"); res.end(fakePlayer); return; }
   if (req.url === "/editor.js") { res.setHeader("Content-Type", "text/javascript"); res.end(editorBundle.outputFiles[0].text); return; }
-  if (req.url === "/editor") {
+  if (req.url === "/editor" || req.url?.startsWith("/editor?")) {
     res.setHeader("Content-Type", "text/html");
     res.end('<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module" src="/editor.js"></script>');
     return;
