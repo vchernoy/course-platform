@@ -21,33 +21,35 @@ function renderDocument(source: string, preview: boolean, { data, shared, scenar
   </section>;
   // The HTML includes the authored calculator, defaults, controls and any imported modules.
   // Keep this exact revision algorithm for v1 links. For named blocks it detects changes.
+  // Lessons get none: without it a block has no links or named copies, whatever its scenario.
   const revision = owner.collection === "sites" ? createHash("sha256")
     .update(dependencies["@vchernoy/active-runtime"]).update(rendered.html).digest("hex").slice(0, 32) : undefined;
-  return <section aria-label="Interactive document"><ActiveDocumentClient html={rendered.html} revision={revision} scenario={scenario} persist /></section>;
+  return <section aria-label="Interactive document"><ActiveDocumentClient html={rendered.html} revision={revision} scenario={scenario}
+    carryOver={owner.collection === "offerings"} persist /></section>;
 }
 
 export function createActiveDocument(offeringSlug: string, preview = false) {
-  return function ActiveDocument({ source, data, shared }: { source: string } & Selection) {
+  return function ActiveDocument({ source, data, shared, scenario }: { source: string } & Selection) {
     let text: string;
     try {
       text = readActiveDocument(offeringSlug, source);
     } catch {
       return <aside role="alert" data-content-error="ActiveDocument">ActiveDocument could not load. Use an existing .md file under this offering’s ../assets/ directory (maximum 128 KiB, no symlinks).</aside>;
     }
-    return renderDocument(text, preview, { data, shared }, { collection: "offerings", slug: offeringSlug });
+    return renderDocument(text, preview, { data, shared, scenario }, { collection: "offerings", slug: offeringSlug });
   };
 }
 
 /** `<ActiveDocument source="../assets/x.md" />` on site pages: reads the site's own assets. */
 export function createSiteActiveDocument(siteSlug: string, preview = false) {
-  return function ActiveDocument({ source, data, shared }: { source: string } & Selection) {
+  return function ActiveDocument({ source, data, shared, scenario }: { source: string } & Selection) {
     let text: string;
     try {
       text = readSiteActiveDocument(siteSlug, source);
     } catch {
       return <aside role="alert" data-content-error="ActiveDocument">ActiveDocument could not load. Use an existing .md file under this site’s ../assets/ directory (maximum 128 KiB, no symlinks).</aside>;
     }
-    return renderDocument(text, preview, { data, shared }, { collection: "sites", slug: siteSlug });
+    return renderDocument(text, preview, { data, shared, scenario }, { collection: "sites", slug: siteSlug });
   };
 }
 

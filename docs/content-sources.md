@@ -392,7 +392,7 @@ capability. Only opt in articles where every calculator is suitable for public
 sharing. Avoid sensitive or identifying inputs.
 
 Give each calculator a durable ID, unique on its canonical page. Put it last
-on the opening fence, after the optional data or shared attribute.
+on the opening fence, after the optional data or shared attribute, or on `<ActiveDocument>` in any order.
 
 `````md
 ````active-md shared="fees" scenario="index-vs-managed"
@@ -437,8 +437,9 @@ A received scenario starts a temporary session. Reload restores the link.
 **Return to my values** restores this browser's saved inputs. **Save as my
 values** requires confirmation before replacing the local snapshot for the
 current block. Named blocks store local values by page path and scenario ID, even
-after reordering. They ignore older positional snapshots because those cannot
-identify the original calculator. Only unnamed blocks still use page order.
+after reordering. On site pages they ignore older positional snapshots because those cannot
+identify the original calculator; lessons move them to a new ID when nothing is in doubt
+([mdx-authoring.md](mdx-authoring.md)). Only unnamed blocks still use page order.
 
 ### My scenarios
 
@@ -467,11 +468,15 @@ storage key contains a short one-way hash of the account id
 
 ```text
 active-inputs:v1:[u.<hash>:]<page path>:<position | scenario:<id>>
+active-inputs:v1:[u.<hash>:]<page path>:ids
 active-scenarios:v1:[u.<hash>:]<page path>:<scenario id>
 activepress:bookmark:v1:[u.<hash>:]<article path>
 activepress:recent:v1:[u.<hash>:]<path of the article list>
 activepress:read:v1:[u.<hash>:]<article path, the English one of a pair>
 ```
+
+The `ids` entry lists the calculator IDs a reader has opened in a lesson, so that old values are
+looked at only once for each ([`lib/active-carry-over.ts`](../lib/active-carry-over.ts)).
 
 - Signed-out readers share one set per browser, under keys without the hash. Their
   pages come from the shared CDN cache and know nothing about the reader.

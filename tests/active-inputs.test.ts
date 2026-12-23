@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { MAX_INPUTS, inputsKey, parseSnapshot, sameInputs, serializeSnapshot } from "../lib/active-inputs";
+import { MAX_INPUTS, idsKey, inputsKey, parseSnapshot, sameInputs, serializeSnapshot } from "../lib/active-inputs";
 
 describe("active inputs (remembered reader values)", () => {
   it("keys by page path and block", () => {
@@ -15,6 +15,8 @@ describe("active inputs (remembered reader values)", () => {
     assert.equal(inputsKey("/s/site/page", "savings"), "active-inputs:v1:/s/site/page:scenario:savings");
     const keys = [undefined, "", "aaaa", "bbbb"].map(scope => inputsKey("/s/site/page", 0, scope));
     assert.equal(new Set(keys).size, keys.length);
+    assert.equal(idsKey("/s/site/page?x#y"), "active-inputs:v1:/s/site/page:ids");
+    assert.equal(idsKey("/s/site/page", "aaaa"), "active-inputs:v1:u.aaaa:/s/site/page:ids");
   });
 
   it("round-trips the TypeBridge snapshot format", () => {

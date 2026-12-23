@@ -427,6 +427,36 @@ describe("authored scenario IDs", () => {
     site("pages/index.mdx", block("bad/id"));
     expect((await lines()).lines.join(" ")).toContain("expected a single");
   });
+
+  const file = (attributes: string) => `<ActiveDocument source="../assets/savings.md" ${attributes} />\n`;
+  const fence = CALC.replace("active-md", 'active-md scenario="growth"');
+
+  it("works the same in lessons and on <ActiveDocument>", async () => {
+    site("assets/savings.md", "```calc\ninput x = 2\n```\n\n:value[x]\n");
+    for (const [put, page, name] of [[course, "module-1/calc.mdx", "course/module-1/calc.mdx"], [site, "pages/index.mdx", "blog/pages/index.mdx"]] as const) {
+      put(page, fence + file('scenario="savings"'));
+      expect((await lines()).lines).toEqual([]);
+      put(page, `${fence}\n${file('scenario="growth"')}`);
+      expect((await lines()).lines).toEqual([
+        `error acme/${name}: <ActiveDocument source="../assets/savings.md"> at line 12: scenario must be unique on a page; "growth" is already used at line 1; give the newer calculator another name`,
+      ]);
+      for (const wrong of ['scenario="Growth"', "scenario", "scenario={'growth'}", 'scenario="a" scenario="b"']) {
+        put(page, file(wrong));
+        expect((await lines()).lines).toEqual([expect.stringMatching(/ at line 1: expected a single .*scenario="name"/)]);
+      }
+      put(page, "Text\n");
+    }
+  });
+
+  it("the live-session note shares its IDs with the module's first page, not with the others", async () => {
+    course("module-1/live.mdx", fence);
+    course("module-1/calc.mdx", fence);
+    expect((await lines()).lines).toEqual([]);
+    course("module-1/intro.mdx", `Hello\n\n${fence}`);
+    expect((await lines()).lines).toEqual([
+      'error acme/course/module-1/live.mdx: calculator at line 1: scenario must be unique on a page; "growth" is already used at line 3 of module-1/intro.mdx, the page that shows this note; give the newer calculator another name',
+    ]);
+  });
 });
 
 describe("ActiveMD quiz directives (pages show them as source text)", () => {
