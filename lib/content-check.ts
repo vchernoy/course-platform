@@ -43,6 +43,7 @@ import { getLessonFilePath, loadLessonSource, loadOffering, type OfferingMeta } 
 import { checkPage, cleanMessage, inspectPage, withoutTitleHeading, type PageRenderer, type PageStats, type ProblemLevel } from "@/lib/page-check";
 import { listSitePageSlugs, loadSite, loadSitePageSource, sitePageFilePath, sitePageLanguage, type SiteMeta } from "@/lib/sites";
 import { isSafeSlug } from "@/lib/slug";
+import { platformSymlinks } from "@/lib/source-prune";
 import { loadSourcesConfig, sourceRootDir } from "@/lib/sources";
 
 export { withoutTitleHeading };
@@ -341,18 +342,6 @@ async function checkSite(customer: string, slug: string, nowMs: number, out: Col
   }
 }
 
-/** Relative paths of symlinks under `dir` (skipping .git); the build refuses sources that have any. */
-export function findSymlinks(dir: string, base = dir): string[] {
-  const out: string[] = [];
-  for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (d.name === ".git") continue;
-    const p = path.join(dir, d.name);
-    if (d.isSymbolicLink()) out.push(path.relative(base, p));
-    else if (d.isDirectory()) out.push(...findSymlinks(p, base));
-  }
-  return out;
-}
-
 /**
  * Check every offering and site of every customer in config/sources.yaml (or only `customers`).
  * Sources that are not on disk are skipped and listed in `missingSources`.
@@ -373,10 +362,10 @@ export async function checkContent(opts: { customers?: string[]; nowMs?: number 
         if (source.type === "dir") missingDirSources.push(`${customer.id}/${source.id}`);
         continue;
       }
-      // scripts/sync-sources.ts refuses a repository with symlinks; a folder source would deploy them.
+      // scripts/sync-sources.ts refuses a repository with symlinks here; a folder source would deploy them.
       if (source.type !== "self") {
-        const links = findSymlinks(root);
-        if (links.length) out.add("error", customer.id, source.id, links[0]!, `symlinks are not allowed in content sources (${links.length} found; the build refuses this repository)`);
+        const links = platformSymlinks(root);
+        if (links.length) out.add("error", customer.id, source.id, links[0]!, `symlinks are not allowed in config/ and content/ (${links.length} found; the build refuses this repository)`);
       }
     }
     for (const [collection, check] of [
