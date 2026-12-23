@@ -29,7 +29,7 @@ const records = [rec("cs_test_000000000001", "referrer@example.com", REF), rec("
 const addr = (emailAddress: string, status = "verified") => ({ emailAddress, verification: { status } });
 const user = (...emails: ReturnType<typeof addr>[]) => ({ primaryEmailAddress: emails[0], emailAddresses: emails });
 
-async function pay(accounts: Record<string, unknown>) {
+async function pay(accounts: Record<string, unknown>, sentMinor?: number) {
   getUser.mockReset().mockImplementation(async (id: string) => {
     const a = accounts[id];
     if (a instanceof Error) throw a;
@@ -47,7 +47,7 @@ async function pay(accounts: Record<string, unknown>) {
     readCredit: async () => null,
     recorded: async () => false,
     write: async (_c, p) => (written.push(p), "created"),
-  });
+  }, sentMinor);
   return { result, written };
 }
 
@@ -66,6 +66,10 @@ describe("the household check before a payout, from Clerk", () => {
       const ok = { [REF]: user(addr("referrer@example.com")), [BUYER]: user(addr("buyer@example.com")) };
       const got = await pay({ ...ok, [id]: Object.assign(new Error("unavailable"), { status: 503 }) });
       expect(got).toEqual({ result: { result: "household-unchecked" }, written: [] });
+      // Sent already, and the owner says so: recorded, marked as unchecked.
+      const sent = await pay({ ...ok, [id]: Object.assign(new Error("unavailable"), { status: 503 }) }, 2000);
+      expect(sent.result).toEqual({ result: "paid", method: "manual" });
+      expect(sent.written).toMatchObject([{ method: "manual", amount: 2000, household: "unchecked" }]);
     }
   });
   it("a deleted account is an answer: the addresses on its payments are compared", async () => {

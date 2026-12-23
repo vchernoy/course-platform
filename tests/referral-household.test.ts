@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import yaml from "yaml";
 import type { Credit } from "../lib/credits";
 import type { EnrollmentRecord, RefundRecord } from "../lib/enrollment-records";
 import { householdHostKey, type HouseholdEvent } from "../lib/household";
 import { householdPurchaseCheck, referralHouseholds, rewardsEndedByApproval, sameHousehold } from "../lib/referral-household";
 import { markRewardPaidManually, payRewardAsCashback, payRewardAsCredit, REWARD_REFUND_KIND } from "../lib/referral-payouts";
-import { referralRewards, referrerRewardsText, rewardTotals, type ReferralPayout } from "../lib/referral-rewards";
+import { referralRewards, referrerRewardsText, rewardByHand, serializeReferralPayout, validateReferralPayout, rewardTotals, type ReferralPayout } from "../lib/referral-rewards";
 import { rewardsFor, validateReferralSettings } from "../lib/referral-settings";
 
 const PAYER = "user_PPPPPPPPPPPP";
@@ -313,6 +314,117 @@ describe("payouts and households", () => {
       });
     });
   }
+
+  describe("already sent by hand, confirmed by the owner", () => {
+    const confirm = (s: string, d: Deps, sentMinor = 2000) => markRewardPaidManually("c", s, d, sentMinor);
+    const clerkDown = async () => Promise.reject(new Error("timeout"));
+    /** The usual by-hand record of this reward. */
+    const byHandRecord = (session: string, over: Partial<ReferralPayout> = {}): ReferralPayout => ({ ...paidByHand(session), paidAt: new Date(T0).toISOString(), ...over });
+
+    it("one household: recorded as usual, flagged; without the confirmation nothing is", async () => {
+      // Known in the list already, and found only in Clerk.
+      const listed = setup(EVENTS);
+      const inClerk = setup([ev(S(1), "second@mail.net")], { verified: { [MEMBER]: ["second@mail.net"] } });
+      for (const t of [listed, inClerk]) {
+        assert.deepEqual(await markRewardPaidManually("c", S(2), t.deps), { result: "same-household" });
+        t.nothingPaid();
+        assert.deepEqual(await confirm(S(2), t.deps), { result: "paid", method: "manual" });
+        assert.deepEqual(t.written, [byHandRecord(S(2), { household: "same" })]);
+        assert.deepEqual([[...t.fake.refunds.values()].flat().length, t.credits.length], [0, 0]);
+        // Confirmed twice: one record.
+        assert.deepEqual(await confirm(S(2), t.deps), { result: "already-paid" });
+        assert.equal(t.written.length, 1);
+      }
+    });
+    it("Clerk didn't answer: recorded as unchecked, or as the check says once it answers", async () => {
+      const t = setup([ev(S(1), "someone@mail.net")]);
+      assert.deepEqual(await markRewardPaidManually("c", S(2), { ...t.deps, verifiedEmails: clerkDown }), { result: "household-unchecked" });
+      t.nothingPaid();
+      assert.deepEqual(await confirm(S(2), { ...t.deps, verifiedEmails: clerkDown }), { result: "paid", method: "manual" });
+      assert.deepEqual(t.written, [byHandRecord(S(2), { household: "unchecked" })]);
+      const back = setup([ev(S(1), "someone@mail.net")]);
+      assert.deepEqual(await confirm(S(2), back.deps), { result: "paid", method: "manual" });
+      assert.deepEqual(back.written, [byHandRecord(S(2))]);
+    });
+    it("a promoter whose account is gone and who never paid here: by hand only, once confirmed", async () => {
+      const records = [payment, { ...memberBuys, referredBy: OTHER }];
+      const t = setup([ev(S(1), "someone@mail.net")], { records, verified: { [OTHER]: [] } });
+      const refused = await markRewardPaidManually("c", S(2), t.deps);
+      assert.deepEqual([refused.result, refused.result === "unavailable" && refused.noAddress], ["unavailable", true]);
+      assert.equal((await payRewardAsCashback("c", S(2), ADMIN, t.deps)).result, "unavailable");
+      assert.equal((await payRewardAsCredit("c", S(2), ADMIN, t.deps)).result, "unavailable");
+      t.nothingPaid();
+      assert.deepEqual(await confirm(S(2), t.deps), { result: "paid", method: "manual" });
+      assert.deepEqual(t.written, [byHandRecord(S(2), { referrer: OTHER, household: "unchecked" })]);
+    });
+    it("only the household check gives way: not the hold, a refund, or a payout already made or running", async () => {
+      const held = setup(EVENTS);
+      const inHold = { ...held.deps, nowMs: T0 - 15 * DAY, rewards: ledger(EVENTS, [], RECORDS, T0 - 15 * DAY).rows };
+      assert.deepEqual(await confirm(S(2), inHold), { result: "not-due" });
+      held.nothingPaid();
+      const refunded = setup(EVENTS);
+      refunded.fake.refunds.set(refunded.fake.pi(S(2)), [{ id: "re_REFUNDED0001", amount: 500, metadata: {}, status: "succeeded", created: T0 / 1000 }]);
+      assert.deepEqual(await confirm(S(2), refunded.deps), { result: "not-due" });
+      const known = setup(EVENTS, { records: [payment, { ...memberBuys, refund: refundOf(memberBuys) }] });
+      assert.deepEqual(await confirm(S(2), known.deps), { result: "not-due" });
+      const sent = setup(EVENTS);
+      sent.fake.refunds.set(sent.fake.pi(S(1)), [{ id: "re_SENTEARLIER1", amount: 2000, metadata: { kind: REWARD_REFUND_KIND, referred_session: S(2), offset: "0" }, status: "succeeded", created: T0 / 1000 - 60 }]);
+      assert.deepEqual(await confirm(S(2), sent.deps), { result: "already-paid" });
+      assert.deepEqual(sent.written.map((p) => [p.method, p.household]), [["cashback", undefined]]);
+      const pending = setup(EVENTS);
+      pending.fake.refunds.set(pending.fake.pi(S(1)), [{ id: "re_PENDING00001", amount: 2000, metadata: { kind: REWARD_REFUND_KIND, referred_session: S(2) }, status: "pending", created: T0 / 1000 }]);
+      assert.deepEqual(await confirm(S(2), pending.deps), { result: "pending" });
+      const busy = setup(EVENTS);
+      assert.equal((await confirm(S(2), { ...busy.deps, lock: async () => "busy" as const })).result, "unavailable");
+      assert.deepEqual([refunded, known, pending, busy].map((t) => t.written.length), [0, 0, 0, 0]);
+    });
+    it("records the amount it had while due, less what the referrer owes back, and only if that is what was sent", async () => {
+      const gone = rec(8, { email: "gone@mail.net", offering: "course-b", referredBy: PAYER, amount: 500, paidAt: "2026-12-02T00:00:00.000Z" });
+      const records = [...RECORDS, { ...gone, refund: refundOf(gone) }];
+      const owes = [{ ...paidByHand(S(8)), amount: 500 }];
+      // While the household wasn't known, $5 of it went against the refunded referral.
+      const before = ledger([], owes, records).row(S(2));
+      assert.deepEqual([before.amountMinor, before.offsetMinor], [1500, 500]);
+      const { rows, row } = ledger(EVENTS, owes, records);
+      const byHand = rewardByHand(rows, row(S(2)), T0)!;
+      assert.deepEqual([byHand.amountMinor, byHand.offsetMinor], [1500, 500]);
+      const t = setup(EVENTS, { records });
+      assert.deepEqual(await confirm(S(2), { ...t.deps, rewards: rows }, 2000), { result: "amount-changed" });
+      t.nothingPaid();
+      assert.deepEqual(await confirm(S(2), { ...t.deps, rewards: rows }, 1500), { result: "paid", method: "manual" });
+      assert.deepEqual(t.written, [byHandRecord(S(2), { amount: 1500, offset: 500, household: "same" })]);
+      // A due reward before it had taken that already: this one is whole.
+      const later = { ...memberBuys, paidAt: new Date(T0 - 18 * DAY).toISOString() };
+      const after = ledger(EVENTS, owes, [payment, later, strangerBuys, records[3]!]);
+      assert.deepEqual([after.row(S(3)).offsetMinor, rewardByHand(after.rows, after.row(S(2)), T0)!.amountMinor], [500, 2000]);
+    });
+    it("a reward that is nothing after what the referrer owes back can't be confirmed", async () => {
+      const gone = rec(8, { email: "gone@mail.net", offering: "course-b", referredBy: PAYER, paidAt: "2026-12-02T00:00:00.000Z" });
+      const records = [...RECORDS, { ...gone, refund: refundOf(gone) }];
+      for (const known of [EVENTS, []]) {
+        const t = setup(EVENTS, { records });
+        const rewards = ledger(known, [paidByHand(S(8))], records).rows;
+        assert.equal(rewardByHand(rewards, rewards.find((r) => r.referredSession === S(2))!, T0)!.amountMinor, 0);
+        assert.deepEqual(await confirm(S(2), { ...t.deps, rewards }), { result: "same-household" });
+        t.nothingPaid();
+      }
+    });
+    it("the record keeps its flag when read back; a wrong one, or on another method, is refused", () => {
+      for (const household of ["same", "unchecked"] as const) {
+        const p = byHandRecord(S(2), { household });
+        assert.deepEqual(validateReferralPayout(yaml.parse(serializeReferralPayout(p))), p);
+      }
+      assert.throws(() => validateReferralPayout({ ...byHandRecord(S(2)), household: "maybe" }), /household/);
+      assert.throws(() => validateReferralPayout({ ...byHandRecord(S(2)), method: "cashback", cashback: { stripeSession: S(1), refund: "re_ABCDEFGHIJKL" }, household: "same" }), /household is only/);
+    });
+    it("only an unpaid reward past its hold can be marked by hand", () => {
+      assert.equal(rewardByHand(ledger(EVENTS, [], RECORDS, T0 - 15 * DAY).rows, ledger(EVENTS, [], RECORDS, T0 - 15 * DAY).row(S(2)), T0 - 15 * DAY), null);
+      const paid = ledger(EVENTS, [paidByHand(S(2))]);
+      assert.equal(rewardByHand(paid.rows, paid.row(S(2)), T0), null);
+      const refunded = ledger([], [], [payment, { ...memberBuys, refund: refundOf(memberBuys) }]);
+      assert.equal(rewardByHand(refunded.rows, refunded.row(S(2)), T0), null);
+    });
+  });
 });
 
 describe("what approving a request ends", () => {

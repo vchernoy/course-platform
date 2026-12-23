@@ -17,6 +17,8 @@
  * Every payout then asks whether the referrer and the buyer are in one household
  * (lib/referral-household.ts), by their verified addresses in Clerk too: such a referral earns no
  * reward, and when Clerk doesn't answer nothing is paid. What was already sent is recorded first.
+ * Money the owner sent by hand can't be found that way, so there the owner may confirm that it was
+ * sent; it is then recorded, flagged (markRewardPaidManually).
  */
 import { createHash } from "node:crypto";
 import type Stripe from "stripe";
@@ -26,7 +28,7 @@ import { creditInSource, referralPayoutRecorded, writeCredit, writeReferralPayou
 import type { Credit } from "@/lib/credits";
 import { loadReferralSettings } from "@/lib/referral-profile";
 import { rewardsFor, type ReferralSettings } from "@/lib/referral-settings";
-import { cashbackCandidates, cashbackRoom, courseStartMs, referralRewards, REWARD_REFUND_KIND, type ReferralPayout, type RewardRow } from "@/lib/referral-rewards";
+import { cashbackCandidates, cashbackRoom, courseStartMs, referralRewards, rewardByHand, REWARD_REFUND_KIND, type ReferralPayout, type RewardRow } from "@/lib/referral-rewards";
 import { paymentLock, type PaymentLock } from "@/lib/referral-stats";
 import { stripeClient } from "@/lib/stripe";
 import { platformCheckoutMetadata } from "@/lib/checkout";
@@ -61,7 +63,10 @@ export type PayResult =
   | { result: "pending" }
   | { result: "not-due" }
   | { result: "no-cashback"; reason: string }
-  | { result: "unavailable"; reason: string }
+  /** `noAddress`: only because no address is left to check for a shared household (a deleted account). */
+  | { result: "unavailable"; reason: string; noAddress?: true }
+  /** By hand, confirmed as already sent: the reward isn't the confirmed amount (any more). Nothing is recorded. */
+  | { result: "amount-changed" }
   /** The referrer and the buyer are in one household (lib/referral-household.ts): no reward. */
   | { result: "same-household" }
   /** Clerk didn't answer, so whether they are in one household isn't known: nothing is paid; try again. */
@@ -234,7 +239,7 @@ async function householdRefusal(customer: string, row: RewardRow, records: Retur
   referrerEmails = [...referrerEmails, ...paymentEmails(records, row.referrer)];
   if (purchase) buyerEmails = [...buyerEmails, ...buyerPaymentEmails(records, purchase)];
   // No known address to compare (a deleted account that never paid here): not paid either.
-  if (!referrerEmails.length || !buyerEmails.length) return { result: "unavailable", reason: "no address is left to check for a shared household" };
+  if (!referrerEmails.length || !buyerEmails.length) return { result: "unavailable", reason: "no address is left to check for a shared household", noAddress: true };
   return sameHousehold(referrerEmails, buyerEmails, households) ? { result: "same-household" } : null;
 }
 
@@ -266,6 +271,7 @@ async function context(customer: string, referredSession: string, deps: Deps) {
   return {
     nowMs,
     settings,
+    rows,
     row,
     records: deps.records ?? loadAllEnrollmentRecords(customer),
     write: deps.write ?? writeReferralPayout,
@@ -411,13 +417,17 @@ async function cashbackInner(customer: string, referredSession: string, deps: De
 /**
  * The owner paid a due reward outside the platform (or chose to): records it. If a cashback for it
  * is found on Stripe, that is recorded instead.
+ *
+ * The household rule refuses here too, but the money may already be on its way, and a reward already
+ * paid stays paid. So the owner can confirm that they sent it, naming the amount (`alreadySentMinor`):
+ * the refusal then only becomes a flag on the record. Every other check stays.
  */
-export function markRewardPaidManually(customer: string, referredSession: string, deps: Deps = {}): Promise<PayResult> {
-  return oneAtATime(referredSession, deps, () => manualInner(customer, referredSession, deps));
+export function markRewardPaidManually(customer: string, referredSession: string, deps: Deps = {}, alreadySentMinor?: number): Promise<PayResult> {
+  return oneAtATime(referredSession, deps, () => manualInner(customer, referredSession, deps, alreadySentMinor));
 }
 
-async function manualInner(customer: string, referredSession: string, deps: Deps): Promise<PayResult> {
-  const { nowMs, settings, row, records, write, recorded, readCredit } = await context(customer, referredSession, deps);
+async function manualInner(customer: string, referredSession: string, deps: Deps, alreadySentMinor: number | undefined): Promise<PayResult> {
+  const { nowMs, settings, rows, row, records, write, recorded, readCredit } = await context(customer, referredSession, deps);
   if (!row || row.status === "holding") return { result: "not-due" };
   if (row.status === "paid" || (await recorded(customer, referredSession))) return { result: "already-paid" };
   const asCredit = await recoverCredit(customer, row, readCredit, write);
@@ -433,12 +443,19 @@ async function manualInner(customer: string, referredSession: string, deps: Deps
     // A cashback in progress might still succeed: don't record a second payment over it.
     if (prior.pending) return { result: "pending" };
   }
-  if (row.sameHousehold) return { result: "same-household" };
-  if (row.status === "void" || (stripe && !(await referredStillPaid(stripe, customer, row)))) return { result: "not-due" };
-  const refusal = await householdRefusal(customer, row, records, deps);
-  if (refusal) return refusal;
-  if (row.amountMinor === 0) return recordOffset(customer, row, nowMs, write);
-  const written = await write(customer, payoutOf(row, nowMs, "manual"));
+  const confirmed = alreadySentMinor !== undefined;
+  if (row.sameHousehold && !confirmed) return { result: "same-household" };
+  const byHand = rewardByHand(rows, row, nowMs);
+  if (!byHand || (stripe && !(await referredStillPaid(stripe, customer, row)))) return { result: "not-due" };
+  const refusal: PayResult | null = row.sameHousehold ? { result: "same-household" } : await householdRefusal(customer, row, records, deps);
+  // With nothing to send there is nothing the owner could have sent: refused all the same.
+  if (refusal && (!confirmed || byHand.amountMinor === 0)) return refusal;
+  // The record says what was really sent: the amount the owner confirmed, or nothing is written.
+  if (confirmed && alreadySentMinor !== byHand.amountMinor) return { result: "amount-changed" };
+  if (byHand.amountMinor === 0) return recordOffset(customer, byHand, nowMs, write);
+  const payout = payoutOf(byHand, nowMs, "manual");
+  if (refusal) payout.household = refusal.result === "same-household" ? "same" : "unchecked";
+  const written = await write(customer, payout);
   return written === "created" ? { result: "paid", method: "manual" } : { result: "already-paid" };
 }
 

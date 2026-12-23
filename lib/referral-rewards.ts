@@ -51,6 +51,11 @@ export type ReferralPayout = {
   cashback?: { stripeSession: string; refund: string };
   /** With credit: the id of the credit given (lib/credits.ts). */
   credit?: string;
+  /**
+   * With manual: the owner had already sent the money when the household check (lib/referral-household.ts)
+   * refused, and confirmed it: "same" (one household) or "unchecked" (it couldn't be checked). Only a flag.
+   */
+  household?: "same" | "unchecked";
   source: "platform";
 };
 
@@ -104,6 +109,11 @@ export function validateReferralPayout(raw: unknown): ReferralPayout {
   } else if (r.credit !== undefined) {
     throw new Error("credit is only for method: credit");
   }
+  if (r.household !== undefined) {
+    if (out.method !== "manual") throw new Error("household is only for method: manual");
+    if (r.household !== "same" && r.household !== "unchecked") throw new Error('household must be "same" or "unchecked"');
+    out.household = r.household;
+  }
   return out;
 }
 
@@ -120,6 +130,7 @@ export function serializeReferralPayout(p: ReferralPayout): string {
     `paidAt: "${p.paidAt}"`,
     ...(p.cashback ? ["cashback:", `  stripeSession: ${p.cashback.stripeSession}`, `  refund: ${p.cashback.refund}`] : []),
     ...(p.credit ? [`credit: ${p.credit}`] : []),
+    ...(p.household ? [`household: ${p.household}`] : []),
     "source: platform",
   ];
   return `${yaml.join("\n")}\n`;
@@ -249,6 +260,28 @@ export function referralRewards(
     r.amountMinor = r.earnedMinor - take;
   }
   return out;
+}
+
+/**
+ * An unpaid reward as marking it paid by hand records it, or null when it can't be marked (paid, in
+ * its hold, refunded). One that ended because of the household rule had perhaps been paid by hand
+ * before that was known: it gets the amount it had while it was due, with what the referrer owes back
+ * taken off in the same order as above. `rows` are all the customer's rewards.
+ */
+export function rewardByHand(rows: readonly RewardRow[], row: RewardRow, nowMs: number = Date.now()): RewardRow | null {
+  if (row.status === "due") return row;
+  const dueAt = row.dueAtMs;
+  if (row.status !== "void" || !row.sameHousehold || dueAt === null || nowMs < dueAt) return null;
+  let owed = 0;
+  for (const r of rows) {
+    if (r.referrer !== row.referrer || r.currency !== row.currency) continue;
+    if (r.refundedAfterPayout) owed += r.earnedMinor;
+    if (r.payout?.offset) owed -= r.payout.offset;
+    const before = (r.dueAtMs ?? 0) - dueAt || r.referredSession.localeCompare(row.referredSession);
+    if (r.status === "due" && before < 0) owed -= r.offsetMinor;
+  }
+  const offsetMinor = Math.min(Math.max(0, owed), row.earnedMinor);
+  return { ...row, offsetMinor, amountMinor: row.earnedMinor - offsetMinor };
 }
 
 /** Totals per status and currency, e.g. for the referrer's dashboard. */
