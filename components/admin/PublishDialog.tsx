@@ -144,6 +144,19 @@ export function PublishDialog({
   const [problem, setProblem] = useState<string | null>(null);
   const [newSummary, setNewSummary] = useState(false);
 
+  // The browser's own "close" event can come a frame late, when the owner may have opened a new
+  // dialog already. So closing it here tells the parent at once, and the event only counts for Escape.
+  const closed = useRef(false);
+  function finish() {
+    if (closed.current) return;
+    closed.current = true;
+    onClose();
+  }
+  function close() {
+    dialog.current?.close(); // gives the focus back
+    finish();
+  }
+
   function load(): Promise<void> {
     return summarize().then(
       (r) => setPhase(r.ok ? { kind: "summary", summary: r.summary } : { kind: "refused", error: r.error }),
@@ -168,7 +181,7 @@ export function PublishDialog({
       const r = await publish(phase.kind === "summary" ? { sourceHash: phase.summary.sourceHash, publishedHash: phase.summary.publishedHash } : undefined);
       if (r.ok) {
         onPublished(r);
-        dialog.current?.close();
+        close();
         return;
       }
       setProblem(r.error);
@@ -195,7 +208,7 @@ export function PublishDialog({
         // Escape: not while the answer is on its way.
         if (publishing) e.preventDefault();
       }}
-      onClose={onClose}
+      onClose={finish}
       className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-xl flex-col rounded-xl border border-zinc-200 bg-white p-0 text-sm text-zinc-800 shadow-xl backdrop:bg-black/40 open:flex"
     >
       <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain px-5 pt-5 pb-4">
@@ -230,7 +243,7 @@ export function PublishDialog({
         <button
           type="button"
           onClick={() => {
-            if (!publishing) dialog.current?.close();
+            if (!publishing) close();
           }}
           aria-disabled={publishing}
           className="rounded-lg border border-zinc-300 bg-white px-4 py-2 font-medium text-zinc-800 hover:bg-zinc-50 aria-disabled:opacity-60"
