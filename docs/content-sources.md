@@ -154,7 +154,7 @@ It checks out this platform's `main` (public) and the pull request's code, write
 
 - **No secrets.** The repository's own checkout gives its files (also for a private repository), and the platform is public.
 - **No users repository needed.** Only `content/` is checked; students, admins and groups are not read.
-- **Only this repository is checked:** slugs that clash with another source's only show up in the build.
+- **Only this repository is checked:** slugs that clash with another source's only show up in the build, and a site of another source counts as missing (in `salesPage`, `redirects` and `mount`).
 - Optional inputs: `path` (the source's subfolder), `customer` (the id shown in messages; default the repository owner), `platform-ref` (default `main`).
 - It takes about a minute or two (mostly `npm ci`).
 
