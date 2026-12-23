@@ -1,5 +1,5 @@
 /**
- * What a site page's create or delete in the admin (lib/admin-site-page-crud.ts) would break
+ * What a site page's create, delete or hide in the admin (lib/admin-site-page-crud.ts) would break
  * outside the page's own menu entry and settings: other pages' addresses, redirects, language
  * pairs and courses. A build leaves out most of what breaks this way (lib/site-redirects.ts,
  * lib/build-site-mounts.ts), so the admin refuses and says what to change first.
@@ -40,9 +40,9 @@ function coursesSoldOn(siteSlug: string, pageSlug: string): string[] {
   });
 }
 
-/** Why this page can't be deleted (a sentence for the admin), or null. */
-export function siteDeletePageBlocker(siteSlug: string, meta: SiteMeta, pageSlug: string): string | null {
-  const no = (why: string) => `Page "${pageSlug}" can't be deleted: ${why}`;
+/** Why this page can't be deleted, or hidden (a sentence for the admin), or null. */
+export function siteDeletePageBlocker(siteSlug: string, meta: SiteMeta, pageSlug: string, what: "deleted" | "hidden" = "deleted"): string | null {
+  const no = (why: string) => `Page "${pageSlug}" can't be ${what}: ${why}`;
   if (meta.articleNavigation?.index === pageSlug) {
     return no("it is the article library (articleNavigation.index in site.yaml). Choose another library page there first.");
   }
@@ -72,8 +72,8 @@ export function siteCreatePageBlocker(siteSlug: string, meta: SiteMeta, pageSlug
   if (meta.redirects && Object.hasOwn(meta.redirects, pageSlug)) {
     return no("its address redirects to another page (redirects in site.yaml). Remove that redirect first.");
   }
-  if (meta.mount && (pageSlug === "opengraph-image" || Object.values(meta.mountPages ?? {}).includes(pageSlug))) {
-    return no("another page already has this public address (mountPages in site.yaml), or it is reserved. Choose another slug.");
+  if (meta.mount && Object.values(meta.mountPages ?? {}).includes(pageSlug)) {
+    return no("another page already has this public address (mountPages in site.yaml). Choose another slug.");
   }
   const section = otherSites(siteSlug).find((s) => s.meta.mount === `${siteSlug}/${pageSlug}`);
   if (section) return no(`site "${section.slug}" is published at this address (mount in its site.yaml). Choose another slug.`);

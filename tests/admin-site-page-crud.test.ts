@@ -12,12 +12,15 @@ import {
 } from "../lib/admins";
 import {
   buildStarterSitePageMdx,
-  createSitePageOnDisk,
-  deleteSitePageOnDisk,
+  planCreateSitePage,
+  planDeleteSitePage,
+  planHideSitePage,
   tryReadSiteMetaFromYaml,
   validateNewSitePageSlug,
   validatePageTitle,
+  type CreateSitePageInput,
 } from "../lib/admin-site-page-crud";
+import { writeContentChanges, type ContentPlan } from "../lib/drafts/content-changes";
 import {
   LOCAL_PUBLISH_BLOCKED_ON_VERCEL_MESSAGE,
   localPublishDisabledReason,
@@ -67,10 +70,17 @@ function seedMinimalSite(projectRoot: string, siteSlug: string, navAbout: boolea
   );
 }
 
+/** Plans a change and writes it to disk, as the actions do in local development. */
+const onDisk = (root: string, site: string, plan: ContentPlan) => (plan.ok ? writeContentChanges(path.join(root, "content", "sites", site), plan.changes) : plan);
+const createSitePageOnDisk = (root: string, site: string, input: CreateSitePageInput) => onDisk(root, site, planCreateSitePage(root, site, input));
+const deleteSitePageOnDisk = (root: string, site: string, page: string) => onDisk(root, site, planDeleteSitePage(root, site, page));
+const hideSitePageOnDisk = (root: string, site: string, page: string, hidden: boolean) => onDisk(root, site, planHideSitePage(root, site, page, hidden));
+
 describe("validateNewSitePageSlug / validatePageTitle", () => {
   it("rejects index and invalid slugs", () => {
     assert.equal(validateNewSitePageSlug(""), "Page slug is required.");
     assert.equal(validateNewSitePageSlug("index"), 'The "index" page cannot be created here.');
+    assert.match(validateNewSitePageSlug("opengraph-image") ?? "", /reserved for link previews/);
     assert.match(validateNewSitePageSlug("Bad") ?? "", /lowercase/);
     assert.equal(validateNewSitePageSlug("ok-page"), null);
   });
@@ -86,6 +96,8 @@ describe("validateNewSitePageSlug / validatePageTitle", () => {
 describe("buildStarterSitePageMdx", () => {
   it("uses markdown H1 title", () => {
     assert.equal(buildStarterSitePageMdx("My title"), "# My title\n\n");
+    // One line, and nothing in it reads as markup.
+    assert.equal(buildStarterSitePageMdx(" A\n\n<b>  {x} $5 a_b "), "# A \\<b> \\{x\\} \\$5 a\\_b\n\n");
   });
 });
 
@@ -198,12 +210,12 @@ describe("site.yaml rewrites keep visibility settings (#73)", () => {
       assert.equal(meta.draft, true);
       assert.equal(meta.opensAt, "2027-03-01");
       assert.deepEqual(meta.sharedWith, ["a@x.com"]);
-      assert.deepEqual(meta.pages, { about: { draft: true }, secret: { sharedWith: ["b@x.com"], opensAt: "2027-04-01" } });
+      assert.deepEqual(meta.pages, { about: { draft: true }, "new-page": { draft: true }, secret: { sharedWith: ["b@x.com"], opensAt: "2027-04-01" } });
 
       r = deleteSitePageOnDisk(tmp, siteSlug, "about");
       assert.equal(r.ok, true);
       meta = tryReadSiteMetaFromYaml(tmp, siteSlug)!;
-      assert.deepEqual(meta.pages, { secret: { sharedWith: ["b@x.com"], opensAt: "2027-04-01" } });
+      assert.deepEqual(meta.pages, { "new-page": { draft: true }, secret: { sharedWith: ["b@x.com"], opensAt: "2027-04-01" } });
       assert.equal(meta.draft, true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
@@ -363,24 +375,28 @@ describe("site.yaml edits change only what they must (#330)", () => {
     assert.deepEqual(validateSiteContent(yaml.parse(FULL_SITE_YAML)), FULL_SITE);
   });
 
-  it("create adds one menu line and nothing else", () => {
+  /** The new page is hidden: its settings follow the last page's. */
+  const withHiddenPage = (text: string, page: string) => text.replace("  originals: [ https://example.com/bonds, https://example.org/old-bonds ]\n", (l) => `${l}  ${page}:\n    draft: true\n`);
+
+  it("create adds one menu line and the page's settings, and nothing else", () => {
     withContent((dir, put) => {
       seed(put);
       assert.deepEqual(createSitePageOnDisk(dir, "full", { title: "Taxes: a start", slug: "taxes", addToNavigation: true }), { ok: true });
       const line = "  - { title: Fees, page: fees } # menu entry of fees\n";
-      assert.equal(read(), FULL_SITE_YAML.replace(line, `${line}  - { title: "Taxes: a start", page: taxes }\n`));
+      assert.equal(read(), withHiddenPage(FULL_SITE_YAML, "taxes").replace(line, `${line}  - { title: "Taxes: a start", page: taxes }\n`));
       assert.deepEqual(tryReadSiteMetaFromYaml(dir, "full"), {
         ...FULL_SITE,
         navigation: [...FULL_SITE.navigation, { title: "Taxes: a start", page: "taxes" }],
+        pages: { ...FULL_SITE.pages, taxes: { draft: true } },
       });
     });
   });
 
-  it("create without a menu entry leaves the file alone", () => {
+  it("create without a menu entry adds only the page's settings", () => {
     withContent((dir, put) => {
       seed(put);
       assert.deepEqual(createSitePageOnDisk(dir, "full", { title: "Taxes", slug: "taxes", addToNavigation: false }), { ok: true });
-      assert.equal(read(), FULL_SITE_YAML);
+      assert.equal(read(), withHiddenPage(FULL_SITE_YAML, "taxes"));
     });
   });
 
@@ -411,7 +427,7 @@ describe("site.yaml edits change only what they must (#330)", () => {
       assert.deepEqual(deleteSitePageOnDisk(dir, "full", "fees"), { ok: true });
       assert.deepEqual(tryReadSiteMetaFromYaml(dir, "full"), { title: "T", navigation: [], pages: {} });
       assert.deepEqual(createSitePageOnDisk(dir, "full", { title: "New", slug: "new", addToNavigation: true }), { ok: true });
-      assert.deepEqual(tryReadSiteMetaFromYaml(dir, "full")?.navigation, [{ title: "New", page: "new" }]);
+      assert.deepEqual(tryReadSiteMetaFromYaml(dir, "full"), { title: "T", navigation: [{ title: "New", page: "new" }], pages: { new: { draft: true } } });
     });
   });
 
@@ -464,7 +480,7 @@ describe("site.yaml edits change only what they must (#330)", () => {
       seed(put, crlf(FULL_SITE_YAML));
       assert.deepEqual(createSitePageOnDisk(dir, "full", { title: "Taxes", slug: "taxes", addToNavigation: true }), { ok: true });
       const line = "  - { title: Fees, page: fees } # menu entry of fees\n";
-      assert.equal(read(), crlf(FULL_SITE_YAML.replace(line, `${line}  - { title: Taxes, page: taxes }\n`)));
+      assert.equal(read(), crlf(withHiddenPage(FULL_SITE_YAML, "taxes").replace(line, `${line}  - { title: Taxes, page: taxes }\n`)));
     });
   });
 
@@ -475,7 +491,74 @@ describe("site.yaml edits change only what they must (#330)", () => {
       assert.equal(read(), "title: T\nnavigation:\n  # the menu\n  - { title: Fees, page: fees } # fees\n");
       assert.deepEqual(createSitePageOnDisk(dir, "full", { title: "Taxes", slug: "taxes", addToNavigation: true }), { ok: true });
       assert.deepEqual(deleteSitePageOnDisk(dir, "full", "fees"), { ok: true });
-      assert.equal(read(), "title: T\nnavigation:\n  # the menu\n  - { title: Taxes, page: taxes }\n");
+      assert.equal(read(), "title: T\nnavigation:\n  # the menu\n  - { title: Taxes, page: taxes }\npages:\n  taxes:\n    draft: true\n");
+    });
+  });
+
+  it("hide and open change one setting; a page left without settings follows its site", () => {
+    withContent((dir, put) => {
+      seed(put);
+      assert.deepEqual(hideSitePageOnDisk(dir, "full", "fees", false), { ok: true });
+      assert.equal(read(), FULL_SITE_YAML.replace("  fees:\n    draft: true\n", ""));
+      assert.deepEqual(hideSitePageOnDisk(dir, "full", "bonds", false), { ok: true });
+      const { draft: _hidden, ...open } = FULL_BONDS;
+      assert.deepEqual(tryReadSiteMetaFromYaml(dir, "full"), { ...FULL_SITE, pages: { bonds: open } });
+      assert.deepEqual(hideSitePageOnDisk(dir, "full", "bonds", true), { ok: true });
+      assert.deepEqual(hideSitePageOnDisk(dir, "full", "fees", true), { ok: true });
+      assert.deepEqual(tryReadSiteMetaFromYaml(dir, "full"), FULL_SITE);
+
+      for (const [page, hidden, why] of [
+        ["fees", true, /already hidden/],
+        ["articles", false, /is not hidden/],
+        ["index", true, /home page/],
+        ["home", true, /home page/],
+        ["articles", true, /can't be hidden: it is the article library/],
+        ["ru-bonds", true, /can't be hidden: it is paired/],
+        ["gone", true, /not found/],
+        ["../../full/pages/fees", true, /Invalid page slug/],
+      ] as const) {
+        const r = hideSitePageOnDisk(dir, "full", page, hidden);
+        assert.equal(r.ok, false, page);
+        assert.match(r.error, why);
+      }
+    });
+  });
+
+  it("a page hidden by draft: false written out, or named by a number, works too", () => {
+    withContent((dir, put) => {
+      seed(put, "title: T\nnavigation: []\npages: { fees: { draft: false }, 2026: { language: ru } }\n");
+      put(page("2026"), "# P\n");
+      assert.deepEqual(hideSitePageOnDisk(dir, "full", "fees", true), { ok: true });
+      assert.deepEqual(hideSitePageOnDisk(dir, "full", "2026", true), { ok: true });
+      assert.equal(read(), "title: T\nnavigation: []\npages: { fees: { draft: true }, 2026: { language: ru, draft: true } }\n");
+    });
+  });
+
+  it("two creates of the same page at once: the second finds the file and changes nothing", () => {
+    withContent((dir, put) => {
+      seed(put);
+      const plans = [1, 2].map((n) => planCreateSitePage(dir, "full", { title: `New ${n}`, slug: "new", addToNavigation: true }));
+      assert.deepEqual(onDisk(dir, "full", plans[0]!), { ok: true });
+      const after = read();
+      const second = onDisk(dir, "full", plans[1]!);
+      assert.equal(second.ok, false);
+      assert.match(second.error, /changed meanwhile/);
+      assert.equal(read(), after);
+      assert.equal(fs.readFileSync(page("new"), "utf8"), "# New 1\n\n");
+    });
+  });
+
+  it("hide and delete of a page planned from the same files: the second changes nothing", () => {
+    withContent((dir, put) => {
+      for (const order of [["hide", "delete"], ["delete", "hide"]]) {
+        seed(put, "title: T\nnavigation: []\n");
+        const plans = { hide: planHideSitePage(dir, "full", "fees", true), delete: planDeleteSitePage(dir, "full", "fees") };
+        const [first, second] = order.map((what) => onDisk(dir, "full", plans[what as keyof typeof plans]));
+        assert.deepEqual(first, { ok: true });
+        assert.match(second!.ok ? "" : second!.error, /changed meanwhile/);
+        assert.equal(fs.existsSync(page("fees")), order[0] === "hide");
+        assert.equal(Boolean(tryReadSiteMetaFromYaml(dir, "full")!.pages?.fees), order[0] === "hide");
+      }
     });
   });
 
@@ -528,6 +611,8 @@ describe("a page something else depends on is not deleted, nor its address reuse
         ["main", "old", /redirects to another page/],
         ["main", "ru", /site "ru" is published at this address/],
         ["ru", "course", /already has this public address/],
+        ["ru", "opengraph-image", /reserved/],
+        ["main", "opengraph-image", /reserved/],
       ] as const) {
         const r = createSitePageOnDisk(dir, site, { title: "New", slug, addToNavigation: true });
         assert.equal(r.ok, false, `${site}/${slug}`);

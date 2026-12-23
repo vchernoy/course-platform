@@ -1,15 +1,16 @@
 import fs from "fs";
 import path from "path";
 import { isDeepStrictEqual } from "node:util";
-import yaml, { isMap, isScalar, isSeq, type Document, type YAMLSeq } from "yaml";
+import yaml, { isMap, isScalar, type Document } from "yaml";
 import { assertNoCrossSourceLink } from "@/lib/content-roots";
+import type { ContentPlan } from "@/lib/drafts/content-changes";
+import { siteHomePage } from "@/lib/site-mount";
 import { validateSiteContent, type SiteMeta } from "@/lib/sites";
 import { siteCreatePageBlocker, siteDeletePageBlocker } from "@/lib/site-page-references";
 import { assertSafeSlug, isSafeSlug, SLUG_MAX_LENGTH } from "@/lib/slug";
+import { appendToYamlList, editedYaml, yamlList, yamlPair } from "@/lib/yaml-edit";
 
 const PAGE_TITLE_MAX = 240;
-
-export type SiteCrudResult = { ok: true } | { ok: false; error: string };
 
 export type CreateSitePageInput = {
   title: string;
@@ -55,43 +56,44 @@ export function tryReadSiteMetaFromYaml(projectRoot: string, siteSlug: string): 
 }
 
 /**
- * The new text of a site.yaml after `edit` changes its nodes in place, so comments, line endings, the
- * order of fields and every field this code doesn't know stay as they are (#330). `change` is the same
- * change on the parsed file, whose result the new text must mean, unknown fields included: anything
- * else (an unusual file, say one where a list is shared through a YAML alias) throws and nothing is
- * written, so a setting can never be lost silently.
+ * The new text of a site.yaml (lib/yaml-edit.ts). `change` must hold for the file as parsed and for
+ * the settings the platform reads from it.
  */
 function editedSiteYaml(text: string, edit: (doc: Document.Parsed) => void, change: (meta: SiteMeta) => SiteMeta): string {
-  const crlf = text.includes("\r\n");
-  const source = crlf ? text.replace(/\r\n/g, "\n") : text;
-  const doc = yaml.parseDocument(source);
-  if (doc.errors.length) throw doc.errors[0]!;
-  edit(doc);
-  const next = doc.toString({
-    lineWidth: 0, // never re-wrap long lines
-    indentSeq: !/^[\w-]+:[ \t]*(#.*)?\n-[ \t]/m.test(source), // `- item` under its key, as the file has it
-  });
-  const [before, after] = [yaml.parse(source), yaml.parse(next)];
-  if (!isDeepStrictEqual(after, change(before)) || !isDeepStrictEqual(validateSiteContent(after), change(validateSiteContent(before)))) {
+  const next = editedYaml("site.yaml", text, edit, change, validateSiteContent);
+  if (!isDeepStrictEqual(validateSiteContent(yaml.parse(next)), change(validateSiteContent(yaml.parse(text))))) {
     throw new Error("site.yaml can't be changed safely from here. Edit it by hand.");
   }
-  return crlf ? next.replace(/\n/g, "\r\n") : next;
-}
-
-/** A list in site.yaml, such as `navigation`; null when the file doesn't have it as a plain list. */
-function yamlList(doc: Document.Parsed, keys: string[]): YAMLSeq | null {
-  const node = doc.getIn(keys);
-  return isSeq(node) ? node : null;
+  return next;
 }
 
 function addMenuEntry(doc: Document.Parsed, title: string, page: string): void {
   const list = yamlList(doc, ["navigation"]);
-  if (!list) return; // editedSiteYaml refuses the unchanged file
-  const entry = doc.createNode({ title, page });
-  // One line, `{ title: …, page: … }`, where the entry above is written so.
-  const last = list.items.at(-1);
-  if (isMap(last) && last.flow) entry.flow = true;
-  list.items.push(entry);
+  if (list) appendToYamlList(doc, list, { title, page }); // editedYaml refuses the unchanged file
+}
+
+/** `pages.<page>.draft: true`, or without it: the page follows its site again. */
+function setPageDraft(doc: Document.Parsed, page: string, draft: boolean): void {
+  if (draft && !doc.has("pages")) doc.set("pages", doc.createNode({}));
+  const pages = doc.get("pages");
+  if (!isMap(pages)) return; // editedYaml refuses the unchanged file
+  const settings = yamlPair(pages, page)?.value;
+  if (isMap(settings)) {
+    if (draft) settings.set("draft", true);
+    else settings.delete("draft");
+    if (settings.items.length === 0) pages.items = pages.items.filter((p) => p !== yamlPair(pages, page));
+  } else if (settings === undefined && draft) {
+    if (pages.items.length === 0) pages.flow = false; // `pages: {}`
+    pages.add(doc.createPair(page, { draft: true }));
+  }
+}
+
+/** Also for the file as parsed (see withoutPage). */
+function withPageDraft(meta: SiteMeta, page: string, draft: boolean): SiteMeta {
+  const { draft: _was, ...rest } = meta.pages?.[page] ?? {};
+  const others = Object.fromEntries(Object.entries(meta.pages ?? {}).filter(([slug]) => slug !== page));
+  const settings = draft ? { ...rest, draft: true } : rest;
+  return { ...meta, pages: Object.keys(settings).length ? { ...others, [page]: settings } : others };
 }
 
 /** Removes what names the page and would otherwise point to a missing file. */
@@ -138,6 +140,7 @@ export function validateNewSitePageSlug(slug: string): string | null {
   const t = slug.trim();
   if (!t) return "Page slug is required.";
   if (t === "index") return 'The "index" page cannot be created here.';
+  if (t === "opengraph-image") return 'The address "opengraph-image" is reserved for link previews. Choose another slug.';
   if (t.length > SLUG_MAX_LENGTH) return "Page slug is too long.";
   if (!isSafeSlug(t)) {
     return "Page slug must be lowercase letters, digits, and hyphen-separated segments.";
@@ -152,21 +155,23 @@ export function validatePageTitle(title: string): string | null {
   return null;
 }
 
+const oneLine = (title: string) => title.trim().replace(/\s+/g, " ");
+
+/** The title as a heading; characters that Markdown or MDX would read as markup are escaped. */
 export function buildStarterSitePageMdx(title: string): string {
-  return `# ${title.trim()}\n\n`;
+  return `# ${oneLine(title).replace(/[\\`*_{}[\]<$~]/g, "\\$&")}\n\n`;
 }
 
-export function createSitePageOnDisk(
-  projectRoot: string,
-  siteSlug: string,
-  input: CreateSitePageInput
-): SiteCrudResult {
+/** The files a new page needs. It starts hidden (`draft: true`), so nothing half-written is ever public. */
+export function planCreateSitePage(projectRoot: string, siteSlug: string, input: CreateSitePageInput): ContentPlan {
+  if (typeof input.title !== "string" || typeof input.slug !== "string") return { ok: false, error: "Title and slug are required." };
   const titleErr = validatePageTitle(input.title);
   if (titleErr) return { ok: false, error: titleErr };
   const slugErr = validateNewSitePageSlug(input.slug);
   if (slugErr) return { ok: false, error: slugErr };
 
   const pageSlug = input.slug.trim();
+  const title = oneLine(input.title);
 
   const siteRootResolved = path.resolve(path.join(projectSitesRoot(projectRoot), siteSlug));
   const pagePath = resolveSitePageFilePath(projectRoot, siteSlug, pageSlug);
@@ -177,83 +182,100 @@ export function createSitePageOnDisk(
   if (fs.existsSync(pagePath)) {
     return { ok: false, error: `A page with slug "${pageSlug}" already exists.` };
   }
-
-  const title = input.title.trim();
   try {
     const blocked = siteCreatePageBlocker(siteSlug, site.meta, pageSlug);
     if (blocked) return { ok: false, error: blocked };
-    // The new site.yaml is ready and checked before anything is written.
-    let nextYaml: string | null = null;
-    if (input.addToNavigation) {
-      if (site.meta.navigation.some((n) => n.page === pageSlug)) {
-        return { ok: false, error: `Navigation already includes page "${pageSlug}".` };
-      }
-      nextYaml = editedSiteYaml(
-        site.text,
-        (doc) => addMenuEntry(doc, title, pageSlug),
-        (meta) => ({ ...meta, navigation: [...meta.navigation, { title, page: pageSlug }] })
-      );
+    if (input.addToNavigation && site.meta.navigation.some((n) => n.page === pageSlug)) {
+      return { ok: false, error: `Navigation already includes page "${pageSlug}".` };
     }
-    fs.mkdirSync(path.dirname(pagePath), { recursive: true });
-    fs.writeFileSync(pagePath, buildStarterSitePageMdx(title), "utf8");
-    if (nextYaml !== null) {
-      try {
-        fs.writeFileSync(site.file, nextYaml, "utf8");
-      } catch (e) {
-        restore(() => fs.unlinkSync(pagePath));
-        restore(() => fs.writeFileSync(site.file, site.text, "utf8"));
-        throw e;
-      }
-    }
+    const nextYaml = editedSiteYaml(
+      site.text,
+      (doc) => {
+        if (input.addToNavigation) addMenuEntry(doc, title, pageSlug);
+        setPageDraft(doc, pageSlug, true);
+      },
+      (meta) =>
+        withPageDraft(input.addToNavigation ? { ...meta, navigation: [...meta.navigation, { title, page: pageSlug }] } : meta, pageSlug, true)
+    );
+    return {
+      ok: true,
+      changes: [
+        { path: `pages/${pageSlug}.mdx`, before: null, after: buildStarterSitePageMdx(title) },
+        { path: "site.yaml", before: site.text, after: nextYaml },
+      ],
+    };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
-
-  return { ok: true };
 }
 
-/** Undo one step after a failed write; the write's own error is the one to report. */
-function restore(undo: () => void): void {
-  try {
-    undo();
-  } catch {
-    /* best effort */
-  }
-}
-
-export function deleteSitePageOnDisk(
-  projectRoot: string,
-  siteSlug: string,
-  pageSlug: string
-): SiteCrudResult {
-  if (!isSafeSlug(siteSlug)) return { ok: false, error: "Invalid site slug." };
-  if (pageSlug === "index") return { ok: false, error: "The home page (index) cannot be deleted." };
-  if (!isSafeSlug(pageSlug)) return { ok: false, error: "Invalid page slug." };
-
+/**
+ * An existing page of the site: its site.yaml and its own file's text, or why there is none. Every
+ * plan for it lists both files, also one that stays the same (`before` equal to `after`): both must
+ * still be what this server has. Otherwise hiding a page and deleting it, before a deploy shows the
+ * first of the two here, could each succeed and leave a site.yaml that names a missing file.
+ */
+function existingPage(projectRoot: string, siteSlug: string, pageSlug: string) {
+  if (!isSafeSlug(siteSlug)) return { error: "Invalid site slug." };
+  if (pageSlug !== "index" && !isSafeSlug(pageSlug)) return { error: "Invalid page slug." };
   const siteRootResolved = path.resolve(path.join(projectSitesRoot(projectRoot), siteSlug));
   const pagePath = resolveSitePageFilePath(projectRoot, siteSlug, pageSlug);
   assertPathUnderSitesRoot(siteRootResolved, pagePath);
-
   const site = readSiteYaml(projectRoot, siteSlug);
-  if (!site) return { ok: false, error: "Site not found." };
+  if (!site) return { error: "Site not found." };
+  if (!fs.existsSync(pagePath)) return { error: "Page not found." };
+  return { site, page: { path: `pages/${pageSlug}.mdx`, before: fs.readFileSync(/*turbopackIgnore: true*/ pagePath, "utf8") } };
+}
 
+/** The page's file and everything in site.yaml that names it go together. */
+export function planDeleteSitePage(projectRoot: string, siteSlug: string, pageSlug: string): ContentPlan {
+  if (pageSlug === "index") return { ok: false, error: "The home page (index) cannot be deleted." };
   try {
+    const found = existingPage(projectRoot, siteSlug, pageSlug);
+    if (found.error !== undefined) return { ok: false, error: found.error };
+    const { site, page } = found;
     const blocked = siteDeletePageBlocker(siteSlug, site.meta, pageSlug);
     if (blocked) return { ok: false, error: blocked };
-    const nextYaml = isDeepStrictEqual(withoutPage(site.meta, pageSlug), site.meta)
-      ? null
-      : editedSiteYaml(site.text, (doc) => removePageFromYaml(doc, pageSlug), (meta) => withoutPage(meta, pageSlug));
-    try {
-      if (nextYaml !== null) fs.writeFileSync(site.file, nextYaml, "utf8");
-      if (fs.existsSync(pagePath)) fs.unlinkSync(pagePath);
-    } catch (e) {
-      // The page is still there: give it back its settings, or a draft or private page would open.
-      if (nextYaml !== null) restore(() => fs.writeFileSync(site.file, site.text, "utf8"));
-      throw e;
-    }
+    const named = !isDeepStrictEqual(withoutPage(site.meta, pageSlug), site.meta);
+    const nextYaml = named ? editedSiteYaml(site.text, (doc) => removePageFromYaml(doc, pageSlug), (meta) => withoutPage(meta, pageSlug)) : site.text;
+    return {
+      ok: true,
+      changes: [
+        { ...page, after: null },
+        { path: "site.yaml", before: site.text, after: nextYaml },
+      ],
+    };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
+}
 
-  return { ok: true };
+/**
+ * Hides a page from everyone but the site's team, or opens it. A page that a redirect, a mount or a
+ * course needs can't be hidden, for the same reasons it can't be deleted.
+ */
+export function planHideSitePage(projectRoot: string, siteSlug: string, pageSlug: string, hidden: boolean): ContentPlan {
+  try {
+    const found = existingPage(projectRoot, siteSlug, pageSlug);
+    if (found.error !== undefined) return { ok: false, error: found.error };
+    const { site, page } = found;
+    if (Boolean(site.meta.pages?.[pageSlug]?.draft) === hidden) {
+      return { ok: false, error: hidden ? "This page is already hidden." : "This page is not hidden." };
+    }
+    if (hidden) {
+      if (pageSlug === siteHomePage(site.meta) || pageSlug === "index") return { ok: false, error: "The home page can't be hidden." };
+      const blocked = siteDeletePageBlocker(siteSlug, site.meta, pageSlug, "hidden");
+      if (blocked) return { ok: false, error: blocked };
+    }
+    const nextYaml = editedSiteYaml(site.text, (doc) => setPageDraft(doc, pageSlug, hidden), (meta) => withPageDraft(meta, pageSlug, hidden));
+    return {
+      ok: true,
+      changes: [
+        { ...page, after: page.before },
+        { path: "site.yaml", before: site.text, after: nextYaml },
+      ],
+    };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
 }

@@ -43,6 +43,8 @@ const SITE_ACTIONS: Record<string, Check> = {
   "content.read": canAdminAccessSiteFromConfig,
   "content.edit": canAdminMutateSiteFromConfig,
   "content.publish": canAdminPublishSiteFromConfig,
+  // Create, open, hide and delete pages (lib/admin-site-page-actions.ts): who may publish, nobody else.
+  "content.structure": canAdminPublishSiteFromConfig,
 };
 
 // [who, offering, read, edit, publish, enrollments]
@@ -64,14 +66,16 @@ const OFFERING_MATRIX: [string | undefined, string, boolean, boolean, boolean, b
   ["platform@x.com", "../course-a", false, false, false, false],
 ];
 
-// [who, site, read, edit, publish]
-const SITE_MATRIX: [string | undefined, string, boolean, boolean, boolean][] = [
-  ["mixed@x.com", "site-s", true, true, true],
-  ["site-editor@x.com", "site-s", true, true, false],
-  ["site-editor@x.com", "site-t", false, false, false],
-  ["owner-a@x.com", "site-s", false, false, false],
-  ["platform@x.com", "site-s", true, true, true],
-  [undefined, "site-s", false, false, false],
+// [who, site, read, edit, publish, structure]
+const SITE_MATRIX: [string | undefined, string, boolean, boolean, boolean, boolean][] = [
+  ["mixed@x.com", "site-s", true, true, true, true],
+  ["mixed@x.com", "site-t", false, false, false, false],
+  ["site-editor@x.com", "site-s", true, true, false, false],
+  ["site-editor@x.com", "site-t", false, false, false, false],
+  ["owner-a@x.com", "site-s", false, false, false, false],
+  ["platform@x.com", "site-s", true, true, true, true],
+  ["platform@x.com", "../site-s", false, false, false, false],
+  [undefined, "site-s", false, false, false, false],
 ];
 
 describe("authorization matrix (#7)", () => {

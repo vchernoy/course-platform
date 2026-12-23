@@ -212,6 +212,11 @@ const actionStubs = { name: "students-action-stubs", setup(b: import("esbuild").
   b.onResolve({ filter: /^@\/lib\/(access|credit|discount-code|household)-actions$/ }, () => ({ path: new URL("./students-action-stubs.ts", import.meta.url).pathname }));
 } };
 const studentsBundle = await build({ entryPoints: ["tests/browser/students-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", plugins: [actionStubs], define: { "process.env.NODE_ENV": '"development"' } });
+// The admin's forms and buttons for creating, hiding and deleting pages, with the server's answers in the test's hands.
+const structureStubs = { name: "structure-action-stubs", setup(b: import("esbuild").PluginBuild) {
+  b.onResolve({ filter: /^(@\/lib\/admin-site-page-actions|next\/navigation)$/ }, () => ({ path: new URL("./structure-action-stubs.ts", import.meta.url).pathname }));
+} };
+const structureBundle = await build({ entryPoints: ["tests/browser/structure-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", plugins: [structureStubs], define: { "process.env.NODE_ENV": '"development"' } });
 // A lesson's renewing Bunny player against a fake player.js iframe (fake-bunny-player.html); the
 // renewal request (POST /api/video-link) is a stub that records requests and hands out new links.
 const videoLinkStubs = { name: "video-link-stubs", setup(b: import("esbuild").PluginBuild) {
@@ -275,6 +280,12 @@ createServer((req, res) => {
   if (req.url === "/students" || req.url?.startsWith("/students?")) {
     res.setHeader("Content-Type", "text/html");
     res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><div id="root"></div><script type="module" src="/students.js"></script>');
+    return;
+  }
+  if (req.url === "/structure.js") { res.setHeader("Content-Type", "text/javascript"); res.end(structureBundle.outputFiles[0].text); return; }
+  if (req.url === "/structure") {
+    res.setHeader("Content-Type", "text/html");
+    res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><div id="root"></div><script type="module" src="/structure.js"></script>');
     return;
   }
   if (req.url === "/recordings.js") { res.setHeader("Content-Type", "text/javascript"); res.end(recordingScript); return; }

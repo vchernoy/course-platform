@@ -22,7 +22,7 @@ export function localPublishDisabledReason(): string | null {
   return LOCAL_PUBLISH_BLOCKED_ON_VERCEL_MESSAGE;
 }
 
-/** Published site page create/delete (direct `content/sites` writes): blocked on Vercel with the same message as local publish. */
+/** Structural edits as direct writes (lib/drafts/content-changes.ts): blocked on Vercel with the same message as local publish. */
 export function sitePageFilesystemMutationBlockedReason(): string | null {
   if (isVercelDeployment()) return LOCAL_PUBLISH_BLOCKED_ON_VERCEL_MESSAGE;
   return null;

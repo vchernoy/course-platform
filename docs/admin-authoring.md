@@ -1,6 +1,6 @@
 # Admin authoring (preview, local drafts, Git-backed publishing)
 
-This document describes the **admin authoring architecture**. The app ships: [`/admin`](../app/admin/layout.tsx), [`config/admins.yaml`](../config/admins.yaml), [`lib/content-repository/`](../lib/content-repository/), YAML-driven admin **assignments** (scopes on offerings and sites), shared lesson and site MDX compilation, **sites** admin UI, **lesson/site preview**, **Phase 4A create/delete site pages**, **Save draft** via [`createDraftRepository()`](../lib/drafts/index.ts) (**`DRAFT_BACKEND`**: filesystem **`.data/drafts/`** or **Vercel Blob** — production-compatible drafts when **`blob`**), **Phase 3B Publish locally** (overwrites **only** one **`content/***.mdx`** after **`baseHash`** checks — local / self-hosted only), and **publishing as a commit** to a GitHub content source with `publish:` ([below](#git-backed-publish); works on Vercel). No Monaco/TipTap or collaborative editing yet.
+This document describes the **admin authoring architecture**. The app ships: [`/admin`](../app/admin/layout.tsx), [`config/admins.yaml`](../config/admins.yaml), [`lib/content-repository/`](../lib/content-repository/), YAML-driven admin **assignments** (scopes on offerings and sites), shared lesson and site MDX compilation, **sites** admin UI, **lesson/site preview**, [creating, hiding and deleting site pages](#phase-4a-create--delete-published-site-pages), **Save draft** via [`createDraftRepository()`](../lib/drafts/index.ts) (**`DRAFT_BACKEND`**: filesystem **`.data/drafts/`** or **Vercel Blob** — production-compatible drafts when **`blob`**), **Phase 3B Publish locally** (overwrites **only** one **`content/***.mdx`** after **`baseHash`** checks — local / self-hosted only), and **publishing as a commit** to a GitHub content source with `publish:` ([below](#git-backed-publish); works on Vercel). No Monaco/TipTap or collaborative editing yet.
 
 Related: [Architecture](./architecture.md), [Auth and visibility](./auth-and-visibility.md), [Content layout](./content-layout.md).
 
@@ -14,7 +14,7 @@ Each row uses an **`assignments`** array (**non-empty**). Do **not** mix **`assi
 
 Every assignment has:
 
-- **`role`** — `owner` \| `editor` \| `viewer` (validated at load time). **`canAdminAccess*`** (read-only admin pages and preview) does not distinguish roles. Anything that writes — saving, discarding or publishing a lesson or site page draft, and **Phase 4A** site page create/delete — additionally requires **`canAdminMutateOffering`** / **`canAdminMutateSite`** (see below): a **`viewer`** assignment is read-only. Publishing and Phase 4A create/delete further require **`owner`** (`canAdminPublish*`).
+- **`role`** — `owner` \| `editor` \| `viewer` (validated at load time). **`canAdminAccess*`** (read-only admin pages and preview) does not distinguish roles. Anything that writes — saving, discarding or publishing a lesson or site page draft, and creating, hiding or deleting a site page — additionally requires **`canAdminMutateOffering`** / **`canAdminMutateSite`** (see below): a **`viewer`** assignment is read-only. Publishing and changing which pages there are further require **`owner`** (`canAdminPublish*`).
 - **`scope`** — a mapping **`type`** and optional **`slug`**:
   - **`platform`** — no **`slug`**; **`slug` must not** be present. Grants access to **all offerings** **and** **all sites** (same breadth as legacy **`"*"`** on both **`offerings`** and **`sites`** together). Does **not** add separate capabilities such as manage-admins, billing, or global settings — only the same **`/admin/offerings/*`** / **`/admin/sites/*`** gates as elsewhere.
   - **`offering`** — **`slug`** required — a safe slug under **`content/offerings/<slug>/`** grants only that offering.
@@ -52,7 +52,7 @@ A **reference copy** of an all-legacy admins file (same shape as an earlier `con
 - `listAdminAllowedOfferingSlugs(email, allOfferingSlugs)` — drives **`/admin/offerings`**.
 - `canAdminAccessSite(email, siteSlug)` — gate **`/admin/sites/[siteSlug]`**.
 - `listAdminAllowedSiteSlugs(email, allSiteSlugs)` — drives **`/admin/sites`**.
-- `canAdminMutateSite(email, siteSlug)` — site page draft edit page and save/discard actions (**Phase 4A** create/delete of published pages uses `canAdminPublishSite`, owners only); requires **`owner`** or **`editor`** on an assignment that **grants this site** (`platform` / **`wildcard_sites`** / scoped **`site`**). **Offering-only** editors do not qualify; **viewer** never qualifies.
+- `canAdminMutateSite(email, siteSlug)` — site page draft edit page and save/discard actions (creating, hiding and deleting pages uses `canAdminPublishSite`, owners only); requires **`owner`** or **`editor`** on an assignment that **grants this site** (`platform` / **`wildcard_sites`** / scoped **`site`**). **Offering-only** editors do not qualify; **viewer** never qualifies.
 
 [`lib/admins.ts`](../lib/admins.ts) holds pure parsers plus **`…FromConfig`** helpers — useful for tests and offline validation; route handlers and server actions should prefer **`admin-auth`** wrappers above.
 
@@ -60,19 +60,22 @@ A **reference copy** of an all-legacy admins file (same shape as an earlier `con
 
 **Customers and sources:** Several customers can share the platform. Each lists its sources (this repo, GitHub repos, local folders) in [`config/sources.yaml`](../config/sources.yaml); [`lib/sources.ts`](../lib/sources.ts) loads that file and the build combines each customer's `config/` and `content/` ([content sources](./content-sources.md)). Each customer has its own `admins.yaml` and `students.yaml` (merged across its sources), and they apply only to that customer's offerings and sites.
 
-### Phase 4A: Create / delete published site pages
+### Create, open, hide and delete site pages
 
 <a id="phase-4a-create--delete-published-site-pages"></a>
 
-- **Where:** [`/admin/sites/[siteSlug]`](../app/admin/sites/[siteSlug]/page.tsx) — form to create a page (title, slug, optional **add to navigation**); per-page **Delete** (not **`index`** / home).
-- **What it writes:** `content/sites/<siteSlug>/pages/<slug>.mdx` with a minimal starter body; optional append to **`site.yaml` `navigation`**. **Delete** removes the MDX file and what names the page in **`site.yaml`**: its **`navigation`** entry, its settings under **`pages`** and its **`articleNavigation`** `pages` / `shareInputs` entries. **Assets are not deleted.**
-- **How `site.yaml` changes:** only those entries ([#330](https://github.com/vchernoy/course-platform/issues/330)). Every other field, the order, the comments and the line endings (Unix or Windows) stay; spacing may be tidied. A comment beside or above a deleted entry goes with it, except one above the first entry of a list, which stays. The new text is checked before anything is written: read again, it must differ from the old one only in those entries, fields the platform doesn't know included. A file that can't be changed safely (for example, a menu that is a YAML alias, or that another field repeats through one) is left alone, and the admin asks to edit it by hand.
+- **Where:** [`/admin/sites/[siteSlug]`](../app/admin/sites/[siteSlug]/page.tsx) — a form to create a page (title, slug, optional entry in the menu); per page **Hide** or **Open to visitors**, and **Delete page**. The home page has neither.
+- **Create** adds `content/sites/<siteSlug>/pages/<slug>.mdx` with the title as its heading, and in **`site.yaml`** the page's settings with **`draft: true`** and, when asked, its entry in **`navigation`**. A new page is always **hidden**: only the site's team can open it or see it in the menu, until an owner opens it.
+- **Hide / Open** sets or removes `pages.<slug>.draft`. Opening first runs the [content check](#publish-check) on the published text; with errors the page stays hidden. An `opensAt` date still holds the page back.
+- **Delete** removes the MDX file and what names the page in **`site.yaml`**: its **`navigation`** entry, its settings under **`pages`** and its **`articleNavigation`** `pages` / `shareInputs` entries; then every admin's saved draft of it ([`orphan-drafts.ts`](../lib/drafts/orphan-drafts.ts)). **Assets are not deleted.** Hiding keeps the text and can be undone.
+- **How `site.yaml` changes:** only those entries ([#330](https://github.com/vchernoy/course-platform/issues/330), [`lib/yaml-edit.ts`](../lib/yaml-edit.ts)). Every other field, the order, the comments and the line endings (Unix or Windows) stay; spacing may be tidied. A comment beside or above a deleted entry goes with it, except one above the first entry of a list, which stays. The new text is checked before anything is written: read again, it must differ from the old one only in those entries, fields the platform doesn't know included. A file that can't be changed safely (for example, a menu that is a YAML alias, or that another field repeats through one) is left alone, and the admin asks to edit it by hand.
 - **When it refuses:** the admin says what to change first ([`lib/site-page-references.ts`](../lib/site-page-references.ts)).
-  - **Delete:** the home page; the `articleNavigation` library page; a page in `mountPages` or `mountTranslations`, or whose translation another site lists; the target of a redirect; a course's `salesPage`. Links written in page text are not checked.
-  - **Create:** a slug that already redirects elsewhere or is another page's or site's public address (`mountPages`, `mount`).
-- **Who:** [`canAdminPublishSite`](../lib/admin-auth.ts) plus signed-in user: **`owner`** on an assignment that grants this site (#118). Create/delete change published files with no draft step, so they need the same right as publishing; editors and viewers see the controls disabled.
-- **Where it runs:** Local / self-hosted only — same guard as the filesystem **Publish**: [`sitePageFilesystemMutationBlockedReason()`](../lib/drafts/deployment-policy.ts) on Vercel (`VERCEL=1`) returns the same message as blocked local publish (`LOCAL_PUBLISH_BLOCKED_ON_VERCEL_MESSAGE`). Server actions: [`lib/admin-site-page-actions.ts`](../lib/admin-site-page-actions.ts); filesystem helpers: [`lib/admin-site-page-crud.ts`](../lib/admin-site-page-crud.ts).
-- **Out of scope:** No automatic draft cleanup when deleting a published page (orphan drafts remain possible). No commit to a content repository (unlike draft [Publish](#git-backed-publish)), DB, offering/lesson CRUD, rename, or drag/drop nav reorder.
+  - **Delete and hide:** the home page; the `articleNavigation` library page; a page in `mountPages` or `mountTranslations`, or whose translation another site lists; the target of a redirect; a course's `salesPage`. Links written in page text are not checked.
+  - **Create:** a slug that already redirects elsewhere or is another page's or site's public address (`mountPages`, `mount`), and `opengraph-image`, the address of link preview pictures.
+- **Who:** [`canAdminPublishSite`](../lib/admin-auth.ts) plus signed-in user: **`owner`** on an assignment that grants this site (#118). These change published files with no draft step, so they need the same right as publishing; editors and viewers can't. Server actions: [`lib/admin-site-page-actions.ts`](../lib/admin-site-page-actions.ts); what each one changes: [`lib/admin-site-page-crud.ts`](../lib/admin-site-page-crud.ts).
+- **Where it runs:** where [publishing](#git-backed-publish) does: [one commit](#structural-commit) to the content repository when the source has `publish:`; otherwise a direct write, off Vercel only ([`lib/drafts/content-changes.ts`](../lib/drafts/content-changes.ts)).
+- **The slug never changes.** A new one would break links and orphan drafts, so it stays a manual job (site pages have `redirects` for it). The title is the page's heading, edited as text, and its menu entry in `site.yaml`.
+- **Out of scope:** images, reordering the menu.
 
 ## Draft vs published vs preview (today)
 
@@ -192,7 +195,27 @@ Vercel. The site serves the build's clone, so the change goes live with the next
   *Sensitive* under the name given in `tokenEnv` (for this site: `GITHUB_TOKEN_PUBLISH_VCHERNOY` for
   `vchernoy/investing-courses`). Keep it separate from the read-only clone token. Until it's set, Publish stays off and
   says the token is missing.
-- Creating or deleting site pages (Phase 4A) still writes files and works off Vercel only.
+
+### One commit for a page and its settings
+
+<a id="structural-commit"></a>
+
+[Creating, hiding and deleting pages](#phase-4a-create--delete-published-site-pages) changes several files that only work
+together: a build that finds a menu naming a missing page leaves the whole site out. So they go in **one commit**, through
+GitHub's Git Data API ([`lib/drafts/git-commit.ts`](../lib/drafts/git-commit.ts)), with the same token. The branch moves
+last and never by force, so a failure on the way leaves the repository as it was.
+
+- **Every file must be exactly what this build serves**, and a new one must not exist. Otherwise nothing is written and the
+  admin says to reload after the next deploy. So after one such change to a site, the next change to the same files waits for
+  the deploy (about 15 minutes).
+- **`site.yaml` and the page's own file are both checked every time**, also when only one of them changes: hiding a page changes
+  only `site.yaml`, but its file must still be there. So of two such changes to the same page before a deploy, one always waits, and
+  hiding or deleting a page whose text was just published waits too.
+- **If the branch moved meanwhile**, the files are checked again on top of the new commit, once.
+- **The same change twice** (a double click, or a second try after an answer that got lost) makes one commit.
+- **Only that site's (or course's) own pages and settings** can be in it. The paths come from the server's slugs, never from
+  the browser, and nothing under `config/` can be changed.
+- Commit message: `Create page <site>/<page> (hidden) from the admin`, no email.
 
 ### Future draft backends (planned only)
 

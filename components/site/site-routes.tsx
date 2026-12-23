@@ -60,10 +60,11 @@ export async function SiteFrame({ siteSlug, viewer: viewerIn, children }: { site
     if (!view?.listed) return [];
     return [{ ...item, label: viewer.isTeam ? sitePageOwnLabel(site, view, now) : null }];
   });
-  // The header's account link speaks the language of the page it's on.
-  const pageSlugs = new Set(["index", ...Object.keys(site.pages ?? {}), ...site.navigation.map((i) => i.page)]);
+  // The header's account link speaks the language of the page it's on. The list goes to the browser, so
+  // it names only pages this viewer may know of: never a hidden one.
+  const pageSlugs = ["index", ...Object.keys(site.pages ?? {}), ...site.navigation.map((i) => i.page)].filter((p) => sitePageView(site, p, viewer, now));
   const mount = publishedMount(siteSlug, site);
-  const languages = Object.fromEntries([...pageSlugs].map((p) => [mountedPageSlug(p, mount), sitePageLanguage(site, p)]));
+  const languages = Object.fromEntries(pageSlugs.map((p) => [mountedPageSlug(p, mount), sitePageLanguage(site, p)]));
 
   // Links here don't prefetch: each prefetch of a dynamic page is a server render, on every view of
   // every page, and most visitors never follow the header or footer links.
