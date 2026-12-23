@@ -37,6 +37,17 @@ function customerOrNull(slug: string): string | null {
   }
 }
 
+/** The offering's folder is there, but its offering.yaml can't be loaded. A deleted offering is not "unreadable". */
+export function offeringUnreadable(slug: string): boolean {
+  if (!listOfferingSlugs().includes(slug)) return false;
+  try {
+    loadOffering(slug);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 /** Groups already reported as not assigned to a customer: once per process, not on every bot update. */
 const reportedUnassigned = new Set<string>();
 
@@ -107,6 +118,7 @@ export async function botDeps(config: TelegramConfig): Promise<BotDeps> {
       }
     },
     groups: () => (groups ??= telegramGroups()),
+    offeringUnreadable,
     notifyOwner: async (text) => {
       if (config.ownerChatId) {
         await api.sendMessage(config.ownerChatId, text).catch((e) => console.error(`[telegram] owner note failed: ${e instanceof Error ? e.message : "error"}`));

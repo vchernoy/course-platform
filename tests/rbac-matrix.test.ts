@@ -141,6 +141,7 @@ describe("the server action audit itself", () => {
     ["a dropped result next to a used one", "if (!canAdminX(email, slug)) return; await canViewOffering(email, slug); save();", /canViewOffering is ignored/],
     ["a variable nobody reads", "const ok = canAdminX(email, slug); save({ ok: true });", /canAdminX is ignored/],
     ["a missing await", "if (!canViewOffering(email, slug)) return; save();", /canViewOffering is async and isn't awaited/],
+    ["an async callback in every()", "if (![slug].every(async (s) => await canViewOffering(email, s))) return; save();", /no policy check/],
     ["a result only passed on", "log(canAdminX(email, slug)); save();", /no policy check/],
     ["a check in a function that may never run", "const guard = () => { if (!canAdminX(email, slug)) throw new Error(); }; save();", /no policy check/],
   ];

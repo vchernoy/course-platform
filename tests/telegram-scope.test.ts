@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { handleUpdate, pausedChats, removeExpiredMembers, type BotDeps, type BotUser, type GroupOffering } from "../lib/telegram-bot";
-import { telegramGroups } from "../lib/telegram-deps";
+import { offeringUnreadable, telegramGroups } from "../lib/telegram-deps";
 import { inviteName, signStartToken } from "../lib/telegram";
 
 const CHAT = "-1001234567890";
@@ -94,6 +94,31 @@ describe("a group assigned to one customer", () => {
   });
 });
 
+describe("nobody is removed while the bot can't tell where they belong", () => {
+  it("linking another Telegram account keeps the old one in a paused group", async () => {
+    const old: BotUser = { id: UID, email: "pat@mail.net", telegram: { id: 222, linkedAt: "x", chats: { [CHAT]: "basics" } } };
+    const s = bot([group("other", "acme")], { [UID]: old });
+    await handleUpdate(start(), s.deps);
+    assert.deepEqual(s.calls, ["sendMessage"]);
+    assert.deepEqual(s.saved, []);
+    // Not paused: the switch works as before.
+    const ok = bot([group("acme", "acme")], { [UID]: old });
+    await handleUpdate(start(), ok.deps);
+    assert.deepEqual(ok.calls, ["banChatMember", "unbanChatMember", "createChatInviteLink", "sendMessage"]);
+    assert.equal(ok.saved.length, 1);
+  });
+
+  it("the daily job skips people whose offering can't be read", async () => {
+    const broken = bot([]);
+    broken.deps.offeringUnreadable = (slug) => slug === "basics";
+    assert.equal(await removeExpiredMembers([linked({ [CHAT]: "basics" })], broken.deps), 0);
+    assert.deepEqual(broken.calls, []);
+    assert.deepEqual(broken.saved, []);
+    // An offering that is gone, or no longer names the group, still ends membership.
+    assert.equal(await removeExpiredMembers([linked({ [CHAT]: "gone" })], broken.deps), 1);
+  });
+});
+
 describe("telegramGroups reads who a group is assigned to from sources.yaml", () => {
   const cwd = process.cwd();
   const { error, warn } = console;
@@ -154,5 +179,12 @@ describe("telegramGroups reads who a group is assigned to from sources.yaml", ()
     assert.equal(telegramGroups()[0]!.chatOwner, null);
     assert.equal(logged.length, 1);
     assert.match(logged[0]!, /-1003333333333 .*not assigned to a customer yet; it works as before/);
+  });
+
+  it("an offering with a mistake is unreadable; a missing one is not", () => {
+    sources("");
+    offering("acme", "acme-course", "-1003333333333");
+    write(path.join(tmp, "acme/content/offerings/broken/offering.yaml"), "title: [\n");
+    assert.deepEqual(["acme-course", "broken", "never-was"].map(offeringUnreadable), [false, true, false]);
   });
 });

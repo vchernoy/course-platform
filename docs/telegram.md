@@ -65,6 +65,6 @@ To assign a group, take its id from the course's `offering.yaml` (or the admin p
 
 ## Paused groups
 
-Only one offering may name a group, and only an offering of the customer the group is assigned to. While that isn't so, the bot pauses the group: no invitations, no approvals, and the daily job removes nobody from it. The records of who joined stay, so everything goes on where it was once the conflict is fixed.
+Only one offering may name a group, and only an offering of the customer the group is assigned to. While that isn't so, the bot pauses the group: no invitations, no approvals, and nobody is removed from it: not by the daily job, and not when a student links another Telegram account (they are asked to try again later). The records of who joined stay, so everything goes on where it was once the conflict is fixed.
 
 The admin page then says that the group is paused, without looking up the group, showing who is in it or naming the other offering or customer. The platform's log names them. The platform owner checks with the group's administrator which offering is the right one, and corrects the `chatId` in the other `offering.yaml`, or the `telegramChats` lists.

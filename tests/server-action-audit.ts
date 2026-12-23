@@ -203,6 +203,8 @@ function fate(expr: ts.Expression, action: Fn, seen: Set<string>): "used" | "dro
   const returnedFrom = ts.isReturnStatement(p) ? enclosingFn(p) : ts.isArrowFunction(p) && p.body === expr ? p : undefined;
   if (returnedFrom) {
     if (returnedFrom === action) return "used";
+    // `list.every(async (x) => …)`: every/some/find/filter read a promise, which always counts as true.
+    if (ts.isArrowFunction(returnedFrom) || ts.isFunctionExpression(returnedFrom) ? returnedFrom.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) : false) return "other";
     const call = returnedFrom.parent;
     if (ts.isCallExpression(call) && call.arguments[0] === returnedFrom && ts.isPropertyAccessExpression(call.expression) && PREDICATE_METHODS.has(call.expression.name.text)) {
       return fate(call, action, seen);
