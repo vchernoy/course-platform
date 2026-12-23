@@ -1,5 +1,5 @@
 import { CopyPageLink } from "../../components/site/CopyPageLink";
-import { StrictMode } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ActiveDocumentClient } from "../../components/mdx/ActiveDocumentClient";
 import { LegacyInputsProvider } from "../../components/mdx/LegacyInputsProvider";
@@ -10,11 +10,22 @@ const share = location.pathname === "/persist-share" ? { path: "/persist-share",
 const first = <div key="a" data-testid="a"><ActiveDocumentClient scenario={share && "savings"} revision={"a".repeat(32)} html={html} persist /></div>;
 const second = <div key="b" data-testid="b"><ActiveDocumentClient scenario={share && (query.has("duplicate") ? "savings" : "retire")}
   revision={(updated ? "c" : "b").repeat(32)} html={html} persist /></div>;
+// `?user=` stands for the scope the server gives a signed-in reader. A "test-user" event changes it
+// in place, as the page's refresh does after someone signs in or out without a full reload.
+function Page() {
+  const [scope, setScope] = useState(query.get("user") ?? undefined);
+  useEffect(() => {
+    const change = (e: Event) => setScope((e as CustomEvent<string | null>).detail ?? undefined);
+    window.addEventListener("test-user", change);
+    return () => window.removeEventListener("test-user", change);
+  }, []);
+  return <LegacyInputsProvider scope={scope} share={share} legacyPath={location.pathname === "/persist-moved" ? "/persist" : undefined}>
+    {updated ? [second, first] : [first, second]}
+  </LegacyInputsProvider>;
+}
 createRoot(document.querySelector("#root")!).render(
   <StrictMode>
     {location.pathname === "/persist-copy" && <CopyPageLink language="en" path="/s/example/article" />}
-    <LegacyInputsProvider share={share} legacyPath={location.pathname === "/persist-moved" ? "/persist" : undefined}>
-      {updated ? [second, first] : [first, second]}
-    </LegacyInputsProvider>
+    <Page />
   </StrictMode>
 );

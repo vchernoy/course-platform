@@ -399,3 +399,29 @@ never appear in links. Opening a copy leaves the address and history alone.
 Anyone using the same browser profile can see the saved values. Blocked,
 malformed or full storage does not prevent the calculator from working.
 Clear site data to remove all local copies and other browser progress.
+
+### Several people on one browser
+
+Remembered calculator values and named copies belong to one reader. On a page
+rendered for someone signed in (lessons, and site pages while signed in) the
+storage key contains a short one-way hash of the account id
+([`lib/reader-scope.ts`](../lib/reader-scope.ts)), never the id itself:
+
+```text
+active-inputs:v1:[u.<hash>:]<page path>:<position | scenario:<id>>
+active-scenarios:v1:[u.<hash>:]<page path>:<scenario id>
+```
+
+- Signed-out readers share one set per browser, under keys without the hash. Their
+  pages come from the shared CDN cache and know nothing about the reader.
+- Signing in shows that account's own values, or the author's defaults. Values entered
+  while signed out aren't carried over. They come back on public pages after signing out.
+- Signing out or switching accounts deletes nothing. An edit made just before the
+  switch is saved for the person who made it, also without a page reload.
+- Values saved before accounts had their own keys (#334) don't say whose they are, so
+  a signed-in reader starts fresh. The old entries stay in the browser, unread in lessons.
+- A page move, **Reset values** and **Save as my values** touch only the current reader's
+  keys. A shared link takes precedence over saved values for everyone, as before.
+
+This keeps one reader's numbers off another's page. It isn't encryption: the values
+stay in the browser profile, and only clearing site data removes them.

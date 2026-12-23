@@ -1,4 +1,4 @@
-import type { InputMap } from "../../lib/active-inputs";
+import { readerKeyPart, type InputMap } from "../../lib/active-inputs";
 import { readScenario, scenarioLink, type Scenario } from "../../lib/active-scenario";
 import { scenarioButton, type ShareBlock } from "./scenario-controls";
 
@@ -6,12 +6,12 @@ const LIMIT = 10;
 const valid = (s: string) => !!s && s === s.trim() && s.length <= 60 && !/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(s);
 type Entry = { name: string; hash: string };
 
-/** Explicit local copies of a public scenario. Never navigate to the saved fragment. */
+/** Explicit local copies of a public scenario, one list per reader (`scope`, #334). Never navigate to the saved fragment. */
 export function namedScenarios(target: ShareBlock, current: () => InputMap,
-  open: (name: string, snapshot: Scenario) => boolean) {
+  open: (name: string, snapshot: Scenario) => boolean, scope?: string) {
   const { scenario, path, article, revision } = target;
   if (!scenario) return;
-  const key = "active-scenarios:v1:" + path + ":" + scenario;
+  const key = "active-scenarios:v1:" + readerKeyPart(scope) + path + ":" + scenario;
   const ru = target.language === "ru";
   const panel = document.createElement("details");
   panel.className = "active-saved";

@@ -4,6 +4,7 @@ import type { ImgHTMLAttributes } from "react";
 import { notFound } from "next/navigation";
 import { LessonPager } from "@/components/course/LessonPager";
 import { MarkDoneButton } from "@/components/course/MarkDoneButton";
+import { LegacyInputsProvider } from "@/components/mdx/LegacyInputsProvider";
 import { SelfTestResultsProvider } from "@/components/mdx/SelfTestResultsContext";
 import { currentSelfTestResults } from "@/lib/self-test-store";
 import { resultsFor } from "@/lib/self-test-results";
@@ -35,6 +36,7 @@ import { releaseLabel } from "@/components/course/ReleaseBadge";
 import { LiveSessionCard } from "@/components/course/LiveSessionCard";
 import { liveForViewer } from "@/lib/zoom-join";
 import { googleCalendarUrl } from "@/lib/live-sessions";
+import { currentReaderScope } from "@/lib/reader-scope";
 import { requestOrigin } from "@/lib/request-origin";
 
 type Props = {
@@ -148,6 +150,9 @@ export default async function LessonPage({ params }: Props) {
   // "Continue" on the course page leads back here (#294).
   await rememberLastPage(offeringSlug, hit);
 
+  // Calculator values saved in the browser belong to this account (#334), in the live note too.
+  const inputsScope = await currentReaderScope();
+
   return (
     <div className="mx-auto max-w-7xl px-6 py-8 lg:py-12">
       <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_220px] lg:gap-10 xl:grid-cols-[minmax(0,1fr)_260px]">
@@ -173,7 +178,7 @@ export default async function LessonPage({ params }: Props) {
             <LiveSessionCard
               live={session.live}
               state={session.state}
-              note={liveNote}
+              note={liveNote ? <LegacyInputsProvider scope={inputsScope}>{liveNote}</LegacyInputsProvider> : null}
               joinNote={viewerLive?.joinNote}
               calendar={{
                 googleUrl: googleCalendarUrl({
@@ -194,7 +199,7 @@ export default async function LessonPage({ params }: Props) {
             </section>
           ) : null}
           <SelfTestResultsProvider value={{ offering: offeringSlug, page: lessonSlug, results: resultsFor(await currentSelfTestResults(), offeringSlug), save: saveSelfTestResultAction }}>
-            <article className="lesson-mdx mt-10">{content}</article>
+            <article className="lesson-mdx mt-10"><LegacyInputsProvider scope={inputsScope}>{content}</LegacyInputsProvider></article>
           </SelfTestResultsProvider>
           <MarkDoneButton offering={offeringSlug} page={lessonSlug} done={pagesOf(await currentProgress(), offeringSlug).includes(lessonSlug)} />
           <p className="mt-8 text-sm text-zinc-600">

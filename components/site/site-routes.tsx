@@ -202,6 +202,7 @@ export async function SitePageArticle({
         {hasRuNotes(source) ? <RuNotesToggle className="mb-4" /> : null}
         {hasEnNotes(source) ? <EnNotesToggle className="mb-4" /> : null}
         <LegacyInputsProvider
+          scope={hit.viewer.inputsScope}
           share={hit.view.indexable && hit.site.articleNavigation?.shareInputs?.includes(pageSlug) ? {
             path, language, article: createHash("sha256").update(source).digest("hex").slice(0, 32),
           } : undefined}
