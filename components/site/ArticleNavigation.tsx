@@ -8,12 +8,14 @@ import { sitePageLanguage, loadSitePageSource, type SiteMeta } from "@/lib/sites
 import { ArticleDates } from "./ArticleDates";
 import { CopyPageLink } from "./CopyPageLink";
 
-export function ArticleNavigation({ site, slug, page, now, headline }: {
+export function ArticleNavigation({ site, slug, page, now, headline, scope }: {
   site: SiteMeta;
   slug: string;
   page: string;
   now: number;
   headline: string;
+  /** Whose bookmarks and reading marks (lib/reader-scope.ts); none on pages for signed-out readers. */
+  scope?: string;
 }) {
   const group = site.articleNavigation;
   if (!group?.pages.includes(page)) return null;
@@ -66,7 +68,7 @@ export function ArticleNavigation({ site, slug, page, now, headline }: {
         <Link prefetch={false} className="inline-flex min-h-10 items-center hover:underline" href={publicSitePath(slug, group.index)}>{label}</Link>
       </nav>
       <CopyPageLink key={page} path={publicSitePath(slug, page)} language={language} />
-      <ArticleReader key={url(page)} page={publicSitePath(slug, page)}
+      <ArticleReader key={`${url(page)} ${scope ?? ""}`} scope={scope} page={publicSitePath(slug, page)}
         index={publicSitePath(slug, group.index)} ru={ru} guides={guides()} />
       <ArticleDates date={date} updated={updated} language={language} />
     </div>

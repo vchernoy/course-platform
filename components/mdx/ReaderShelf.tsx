@@ -2,12 +2,15 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { readerKeyPart } from "../../lib/active-inputs";
 
 type Page = { href: string; title: string };
 type Guide = { title: string; pages: { href: string; id: string }[] };
-const savedKey = (href: string) => "activepress:bookmark:v1:" + href;
-const recentKey = (index: string) => "activepress:recent:v1:" + index;
-export const readKey = (id: string) => "activepress:read:v1:" + id;
+// One set per signed-in reader (`scope`, lib/reader-scope.ts), as for calculator values (#347).
+// Signed-out readers keep the keys without it; nobody reads or changes another reader's.
+const savedKey = (href: string, scope?: string) => "activepress:bookmark:v1:" + readerKeyPart(scope) + href;
+const recentKey = (index: string, scope?: string) => "activepress:recent:v1:" + readerKeyPart(scope) + index;
+export const readKey = (id: string, scope?: string) => "activepress:read:v1:" + readerKeyPart(scope) + id;
 export const guidedHref = (href: string, title: string) => href + "#guide=" + encodeURIComponent(title);
 
 function subscribe(refresh: () => void) {
@@ -38,7 +41,7 @@ function useLocal(snapshot: () => string) {
   return useSyncExternalStore(subscribe, snapshot, () => null);
 }
 
-export function ReaderShelf({ pages, ru }: { pages: Page[]; ru: boolean }) {
+export function ReaderShelf({ pages, ru, scope }: { pages: Page[]; ru: boolean; scope?: string }) {
   const [failed, setFailed] = useState(false);
   // The switch goes under the list when the page has a place for it there (site-routes.tsx).
   const [footer, setFooter] = useState<HTMLElement | null>(null);
@@ -46,8 +49,8 @@ export function ReaderShelf({ pages, ru }: { pages: Page[]; ru: boolean }) {
     if (section) setFooter(document.getElementById("article-index-footer"));
   }, []);
   const snapshot = useLocal(() => JSON.stringify({
-    saved: pages.filter(page => read(savedKey(page.href)) === "1"),
-    history: read(recentKey(location.pathname)),
+    saved: pages.filter(page => read(savedKey(page.href, scope)) === "1"),
+    history: read(recentKey(location.pathname, scope)),
   }));
   if (!snapshot) return null;
   const { saved, history }: { saved: Page[]; history: string | null } = JSON.parse(snapshot);
@@ -56,7 +59,7 @@ export function ReaderShelf({ pages, ru }: { pages: Page[]; ru: boolean }) {
   const remember = (
     <label className="flex items-center gap-2 py-2 text-sm text-zinc-800">
       <input type="checkbox" className="size-5 shrink-0" checked={history !== null}
-        onChange={e => setFailed(!save(recentKey(location.pathname), e.currentTarget.checked ? "[]" : null))} />
+        onChange={e => setFailed(!save(recentKey(location.pathname, scope), e.currentTarget.checked ? "[]" : null))} />
       {ru ? "Запоминать шесть последних статей в этом браузере. Отключите, чтобы очистить список."
         : "Remember six recent articles in this browser. Uncheck to clear the list."}
     </label>
@@ -67,7 +70,7 @@ export function ReaderShelf({ pages, ru }: { pages: Page[]; ru: boolean }) {
       {saved.map(item => <div key={item.href} className="flex justify-between gap-2 py-1">
         <a className="text-blue-700 underline" href={item.href}>{item.title}</a>
         <button type="button" aria-label={(ru ? "Удалить · " : "Remove · ") + item.title}
-          onClick={() => setFailed(!save(savedKey(item.href), null))}>{ru ? "Удалить" : "Remove"}</button>
+          onClick={() => setFailed(!save(savedKey(item.href, scope), null))}>{ru ? "Удалить" : "Remove"}</button>
       </div>)}
       {visited.length > 0 && <>
         <h3 className="mt-2 font-semibold">{ru ? "Продолжить чтение" : "Continue reading"}</h3>
@@ -79,8 +82,8 @@ export function ReaderShelf({ pages, ru }: { pages: Page[]; ru: boolean }) {
   );
 }
 
-export function ArticleReader({ page, index, guides, ru }: {
-  page: string; index: string; guides: Guide[]; ru: boolean;
+export function ArticleReader({ page, index, guides, ru, scope }: {
+  page: string; index: string; guides: Guide[]; ru: boolean; scope?: string;
 }) {
   const [failed, setFailed] = useState(false);
   // Resolve the portal target after the sibling article has been committed.
@@ -90,14 +93,14 @@ export function ArticleReader({ page, index, guides, ru }: {
   }, []);
   const snapshot = useLocal(() => {
     const guide = guides.find(path => location.hash === guidedHref("", path.title));
-    return JSON.stringify({ title: guide?.title, saved: read(savedKey(page)) === "1",
-      done: guide?.pages.map(step => read(readKey(step.id)) === "1") });
+    return JSON.stringify({ title: guide?.title, saved: read(savedKey(page, scope)) === "1",
+      done: guide?.pages.map(step => read(readKey(step.id, scope)) === "1") });
   });
   useEffect(() => {
-    const key = recentKey(index);
+    const key = recentKey(index, scope);
     const history = read(key);
     if (history !== null) save(key, JSON.stringify([page, ...recent(history).filter(h => h !== page)].slice(0, 6)));
-  }, [page, index]);
+  }, [page, index, scope]);
   if (!snapshot) return null;
   const { title, saved, done }: { title?: string; saved: boolean; done?: boolean[] } = JSON.parse(snapshot);
   const guide = guides.find(path => path.title === title);
@@ -116,7 +119,7 @@ export function ArticleReader({ page, index, guides, ru }: {
         {adjacent(-1, ru ? "← Назад" : "← Previous")}
         <label className="flex items-center gap-2 py-2">
           <input type="checkbox" className="size-5" checked={done[position]}
-            onChange={e => setFailed(!save(readKey(step.id), e.currentTarget.checked ? "1" : null))} />
+            onChange={e => setFailed(!save(readKey(step.id, scope), e.currentTarget.checked ? "1" : null))} />
           {ru ? "Прочитано" : "Completed"}
         </label>
         {adjacent(1, ru ? "Далее →" : "Next →") ??
@@ -126,7 +129,7 @@ export function ArticleReader({ page, index, guides, ru }: {
   );
   return <>
     <button ref={attach} type="button" className="min-h-10 text-blue-700 underline" aria-pressed={saved}
-      onClick={() => setFailed(!save(savedKey(page), saved ? null : "1"))}>
+      onClick={() => setFailed(!save(savedKey(page, scope), saved ? null : "1"))}>
       {saved ? (ru ? "Убрать закладку" : "Remove bookmark") : (ru ? "В закладки" : "Bookmark")}
     </button>
     {failed && <span role="status">{ru ? "Не удалось сохранить" : "Could not save in this browser"}</span>}

@@ -168,3 +168,101 @@ test("public reading context follows guide links and keeps bookmarks and opt-in 
   await page.getByRole("button", { name: "Remove · one" }).click();
   await expect(page.getByRole("link")).toHaveCount(0);
 });
+
+test("each signed-in reader has their own bookmarks, recent articles and marks, also after a switch without a reload", async ({ page }) => {
+  const bundle = await build({
+    stdin: {
+      // `?user=` stands for the scope the server gives a signed-in reader; a "test-user" event changes
+      // it in place, as the page's refresh does after someone signs in or out without a full reload.
+      contents: `
+        import { useEffect, useState } from "react";
+        import { createRoot } from "react-dom/client";
+        import { ArticleTopics } from "./components/mdx/ArticleTopics";
+        import { LegacyInputsProvider } from "./components/mdx/LegacyInputsProvider";
+        import { ArticleReader } from "./components/mdx/ReaderShelf";
+        const pages = ["one", "two"].map(name => ({ id: "/s/demo/" + name, href: "/s/demo/" + name }));
+        const index = "/s/demo/articles";
+        function Page() {
+          const [scope, setScope] = useState(new URLSearchParams(location.search).get("user") ?? undefined);
+          useEffect(() => { window.addEventListener("test-user", e => setScope(e.detail ?? undefined)); }, []);
+          return location.pathname === index ? <LegacyInputsProvider scope={scope}><article>
+            <ArticleTopics language="en" />
+            <h2 id="all">All</h2>
+            {pages.map(({ href }) => <a key={href} data-site-article-row="" href={href} aria-label={href.slice(8)}
+              data-progress-id={href} data-steps={"Path=" + (href.endsWith("one") ? 1 : 2)}>Card</a>)}
+          </article></LegacyInputsProvider> :
+          <ArticleReader key={scope} scope={scope} page={location.pathname} index={index} guides={[{ title: "Path", pages }]} ru={false} />;
+        }
+        createRoot(document.body).render(<Page />);
+      `,
+      resolveDir: process.cwd(), loader: "tsx",
+    }, jsx: "automatic", write: false, bundle: true,
+  });
+  await page.route("https://catalog.test/**", route => route.fulfill({
+    contentType: "text/html", body: "<!doctype html><body></body>",
+  }));
+  const open = async (target: string) => {
+    await page.goto("https://catalog.test/s/demo/" + target);
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  };
+  const become = (user: string | null) =>
+    page.evaluate(detail => { window.dispatchEvent(new CustomEvent("test-user", { detail })); }, user);
+  const keys = () => page.evaluate(() => Object.keys(localStorage).sort());
+  const path = page.locator("button[aria-expanded]");
+  const recent = page.getByRole("checkbox", { name: /Remember six recent articles/ });
+  const bookmarks = page.getByRole("button", { name: /^Remove · / });
+  const button = page.getByRole("button", { name: /bookmark/i });
+
+  // Signed out: the keys that readers already have.
+  await open("articles");
+  await path.click();
+  await page.getByRole("checkbox", { name: "Completed · two" }).check();
+  await recent.check();
+  await open("two");
+  await button.click();
+  const signedOut = ["activepress:bookmark:v1:/s/demo/two", "activepress:read:v1:/s/demo/two", "activepress:recent:v1:/s/demo/articles"];
+  await expect.poll(keys).toEqual(signedOut);
+
+  // Anna starts with nothing, and what she does is hers.
+  await open("articles?user=anna");
+  await expect(path).toHaveText("Path 0 / 2");
+  await expect(recent).not.toBeChecked();
+  await expect(bookmarks).toHaveCount(0);
+  await recent.check();
+  await open("one?user=anna#guide=Path");
+  await expect(button).toHaveText("Bookmark");
+  await button.click();
+  await page.getByRole("checkbox", { name: "Completed" }).check();
+  const anna = ["activepress:bookmark:v1:u.anna:/s/demo/one", "activepress:read:v1:u.anna:/s/demo/one", "activepress:recent:v1:u.anna:/s/demo/articles"];
+  await expect.poll(keys).toEqual([...signedOut, ...anna].sort());
+
+  // Someone else signs in on the article, then on the list, without a reload.
+  await become("boris");
+  await expect(button).toHaveText("Bookmark");
+  await expect(page.getByRole("checkbox", { name: "Completed" })).not.toBeChecked();
+  await become("anna");
+  await expect(button).toHaveText("Remove bookmark");
+  await expect(page.getByRole("checkbox", { name: "Completed" })).toBeChecked();
+  await open("articles?user=anna");
+  await expect(path).toHaveText("Path 1 / 2");
+  await expect(bookmarks).toHaveAccessibleName("Remove · one");
+  await expect(page.getByText("Continue reading")).toBeVisible();
+  await become("boris");
+  await expect(path).toHaveText("Path 0 / 2");
+  await expect(bookmarks).toHaveCount(0);
+  await expect(page.getByText("Continue reading")).toHaveCount(0);
+  await expect(recent).not.toBeChecked();
+  // Boris's marks, and clearing them, leave the others' alone.
+  await path.click();
+  await page.getByRole("checkbox", { name: "Completed · two" }).check();
+  await expect.poll(keys).toContain("activepress:read:v1:u.boris:/s/demo/two");
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByText("Reset progress").click();
+  await expect.poll(keys).toEqual([...signedOut, ...anna].sort());
+
+  // Signed out again: the shared list is as it was, and only that.
+  await become(null);
+  await expect(path).toHaveText("Path 1 / 2");
+  await expect(bookmarks).toHaveAccessibleName("Remove · two");
+  await expect(recent).toBeChecked();
+});
