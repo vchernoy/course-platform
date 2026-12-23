@@ -2,6 +2,7 @@
  * POST /api/stripe/webhook, the steps after the record is written: a paid event of a course without
  * Zoom registration is done even when the account's paid mark can't be saved; with Zoom registration,
  * and for every refund, the failure asks Stripe to retry. The alert says what was already recorded.
+ * A card dispute of one of our payments only alerts the owner.
  */
 import Stripe from "stripe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +16,11 @@ const state = vi.hoisted(() => ({
   writeFails: false,
   written: [] as string[],
   marks: [] as string[],
+  /** The alert channels set up, and whether they accept an alert. */
+  channels: ["slack"],
+  delivered: true,
+  sessions: [] as { id: string; metadata: Record<string, string> }[],
+  priorities: [] as (string | undefined)[],
   alerts: [] as { title: string; details?: Record<string, string | undefined> }[],
 }));
 
@@ -52,16 +58,18 @@ vi.mock("@/lib/enrollment-writer", () => ({
 vi.mock("@/lib/kit", () => ({ kitSubscribe: async () => "skipped", kitTags: { student: (s: string) => s } }));
 vi.mock("@/lib/welcome-email", () => ({ loadWelcomeIntro: () => null, sendWelcomeEmail: async () => "sent" }));
 vi.mock("@/lib/alerts", () => ({
-  sendAlert: async (a: (typeof state.alerts)[number]) => {
+  alertChannels: () => state.channels,
+  sendAlert: async (a: (typeof state.alerts)[number], opts?: { priority?: string }) => {
     state.alerts.push(a);
-    return [];
+    state.priorities.push(opts?.priority);
+    return state.delivered ? state.channels : [];
   },
 }));
 vi.mock("@/lib/stripe", async (orig) => ({
   ...(await orig<typeof import("@/lib/stripe")>()),
   stripeClient: () => ({
     webhooks: new Stripe("sk_test_placeholder").webhooks,
-    checkout: { sessions: { list: async () => ({ data: [{ id: SESSION, metadata: METADATA }] }) } },
+    checkout: { sessions: { list: async () => ({ data: state.sessions }) } },
     refunds: { list: () => ({ autoPagingToArray: async () => [] }) },
   }),
 }));
@@ -78,7 +86,7 @@ const paid = () => deliver("checkout.session.completed", { id: SESSION, payment_
 const refunded = () => deliver("charge.refunded", { id: "ch_1", amount: 30000, amount_refunded: 30000, refunded: true, currency: "usd", payment_intent: "pi_1" });
 
 beforeEach(() => {
-  Object.assign(state, { zoomRegistration: false, accountDown: false, writeFails: false, written: [], marks: [], alerts: [] });
+  Object.assign(state, { zoomRegistration: false, accountDown: false, writeFails: false, written: [], marks: [], alerts: [], priorities: [], channels: ["slack"], delivered: true, sessions: [{ id: SESSION, metadata: METADATA }] });
   vi.stubEnv("STRIPE_SECRET_KEY", "rk_live_x");
   vi.stubEnv("STRIPE_WEBHOOK_SECRET", SECRET);
   for (const m of ["info", "error"] as const) vi.spyOn(console, m).mockImplementation(() => undefined);
@@ -125,4 +133,65 @@ it("after a refund is recorded, a failure is retried for every course", async ()
   expect(await refunded()).toBe(500);
   expect(state.written).toEqual(["refund"]);
   expect(state.alerts.map((a) => a.title)).toEqual(["Refund recorded, follow-up step failed"]);
+});
+
+describe("a card dispute", () => {
+  const dispute = (type: "created" | "closed", over: Record<string, unknown> = {}) =>
+    deliver(`charge.dispute.${type}`, {
+      id: "dp_1",
+      amount: 30000,
+      currency: "usd",
+      reason: "product_not_received",
+      status: "needs_response",
+      payment_intent: "pi_1",
+      evidence_details: { due_by: Date.parse("2027-03-20T23:59:00Z") / 1000 },
+      evidence: { customer_email_address: "buyer@example.com" },
+      ...over,
+    });
+
+  it("opened: the owner hears what, how much and by when, without the buyer's email; nothing is written", async () => {
+    expect(await dispute("created")).toBe(200);
+    expect(state.alerts).toHaveLength(1);
+    expect(state.alerts[0]).toMatchObject({
+      title: "Payment dispute opened",
+      details: { Offering: "course-a", Amount: "$300", Reason: "product not received", Status: "needs response", "Answer by": "2027-03-20 23:59 UTC", Dispute: "dp_1", Checkout: SESSION },
+    });
+    expect(state.priorities).toEqual(["essential"]);
+    expect(JSON.stringify(state.alerts)).not.toContain("@");
+    expect([state.written, state.marks]).toEqual([[], []]);
+  });
+
+  it("each kind has its own title; a decided one has no deadline", async () => {
+    for (const [type, status, title] of [
+      ["created", "warning_needs_response", "Payment inquiry opened"],
+      ["created", "lost", "Payment dispute lost"],
+      ["closed", "won", "Payment dispute won"],
+      ["closed", "lost", "Payment dispute lost"],
+      ["closed", "warning_closed", "Payment inquiry closed"],
+      ["closed", "prevented", "Payment dispute prevented"],
+    ] as const) {
+      state.alerts = [];
+      expect(await dispute(type, { status })).toBe(200);
+      expect(state.alerts.map((a) => a.title)).toEqual([title]);
+      expect(Boolean(state.alerts[0]!.details?.["Answer by"])).toBe(title === "Payment inquiry opened");
+    }
+    expect([state.written, state.marks]).toEqual([[], []]);
+  });
+
+  it("of a payment that isn't ours: ignored", async () => {
+    state.sessions = [];
+    expect(await dispute("created")).toBe(200);
+    state.sessions = [{ id: SESSION, metadata: { source: "other-app" } }];
+    expect(await dispute("created")).toBe(200);
+    expect(await dispute("created", { payment_intent: null })).toBe(200);
+    expect(state.alerts).toEqual([]);
+  });
+
+  it("an alert no channel accepted is retried; with no channel set up there is nothing to retry", async () => {
+    state.delivered = false;
+    expect(await dispute("created")).toBe(500);
+    expect(state.alerts.map((a) => a.title)).toEqual(["Payment dispute opened", "Payment dispute: details not sent"]);
+    state.channels = [];
+    expect(await dispute("created")).toBe(200);
+  });
 });

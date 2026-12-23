@@ -1,7 +1,8 @@
 import type Stripe from "stripe";
-import { sendAlert } from "@/lib/alerts";
+import { alertChannels, sendAlert } from "@/lib/alerts";
 import { handleStripeEvent } from "@/lib/checkout";
 import { customerOfOffering } from "@/lib/content-roots";
+import { disputeAlert } from "@/lib/dispute-alert";
 import { writeEnrollmentRecord, writeRefundRecord } from "@/lib/enrollment-writer";
 import { kitSubscribe, kitTags } from "@/lib/kit";
 import { loadOffering } from "@/lib/offerings";
@@ -19,7 +20,7 @@ const RECORDED_NOTE = {
 /**
  * Stripe webhook (#21). Verifies the signature, then records paid checkouts created by this platform
  * as enrollment files in the customer's users repository, and full refunds of them (`charge.refunded`)
- * as refund files next to them. Answers 500 when a paid checkout of ours
+ * as refund files next to them. A card dispute of one of them only alerts the owner. Answers 500 when a paid checkout of ours
  * could not be recorded, or a step after it that must not be lost failed, so Stripe retries (for up
  * to 3 days) and the failure shows in the dashboard, and alerts the owner (Slack / email, lib/alerts.ts) on each failed attempt.
  */
@@ -89,6 +90,11 @@ export async function POST(request: Request) {
         // Durable at once (the deployed records lag); the link is cancelled only if access ended (#68).
         await zoomAfterRefund(customer, refund.offering, loadOffering(refund.offering), buyer);
       },
+      // Essential: a dispute has a deadline. Not delivered on any channel that is set up: Stripe retries.
+      alertDispute: async (dispute, closed, payment) => {
+        const sent = await sendAlert(disputeAlert(dispute, closed, payment), { priority: "essential" });
+        if (!sent.length && alertChannels().length) throw new Error("the dispute alert was not delivered");
+      },
       findCheckoutSession: async (paymentIntent) => (await stripe.checkout.sessions.list({ payment_intent: paymentIntent, limit: 1 })).data[0] ?? null,
       listRefunds: (paymentIntent) => stripe.refunds.list({ payment_intent: paymentIntent, limit: 100 }).autoPagingToArray({ limit: 10_000 }),
     });
@@ -99,6 +105,21 @@ export async function POST(request: Request) {
     const reason = e instanceof Error ? e.message : String(e);
     console.error(`[stripe] ${event.id} ${event.type} failed: ${reason}`);
     const obj = event.data.object as { id?: string; metadata?: Record<string, string> | null };
+    if (event.type.startsWith("charge.dispute.")) {
+      await sendAlert(
+        {
+          title: "Payment dispute: details not sent",
+          details: {
+            "Stripe event": `${event.id} (${event.type})`,
+            Dispute: obj.id,
+            Error: reason,
+            "What happens": "Stripe retries for up to 3 days. Look at the dispute in the Stripe dashboard; the payment may not be from this platform.",
+          },
+        },
+        { priority: "essential" }
+      );
+      return new Response("Could not send the dispute alert", { status: 500 });
+    }
     await sendAlert({
       title: written.what ? `${written.what} recorded, follow-up step failed` : event.type === "charge.refunded" ? "Refund not recorded" : "Payment not recorded",
       details: {

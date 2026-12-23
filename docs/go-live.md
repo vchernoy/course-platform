@@ -29,7 +29,8 @@ Steps for the owner to take the site from test mode (Clerk development keys, Str
 3. **Webhook** (Developers → Webhooks → Add endpoint), live mode:
    - URL: `https://activepress.app/api/stripe/webhook`
    - Stripe does **not** follow redirects. An endpoint on the old `course-platform.vchernoy.xyz` stops receiving events once that address redirects, so add the new endpoint (and its secret) first, check a test payment, and only then turn on the redirect.
-   - Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `charge.refunded`
+   - Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`
+   - An endpoint made before the two `charge.dispute.…` events were listed here needs them added by hand: Stripe → Developers → Webhooks → the endpoint → edit its events. They only send you an alert when a buyer disputes a card payment, and when that is decided ([alerts.md](alerts.md)). Until they are added, only Stripe itself tells you about disputes.
 4. Vercel (Production):
    - `STRIPE_SECRET_KEY` = the live restricted key (`rk_live_…`)
    - `STRIPE_WEBHOOK_SECRET` = the live endpoint's signing secret (`whsec_…`)

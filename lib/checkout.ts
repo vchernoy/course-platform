@@ -166,13 +166,15 @@ export type WebhookDeps = {
   afterRecorded?(customer: string, record: EnrollmentRecord): Promise<void>;
   /** After a paid checkout is recorded (new or a retry): idempotent, access-critical; a failure makes Stripe retry. */
   afterPaid?(customer: string, record: EnrollmentRecord): Promise<void>;
+  /** Tells the owner about a card dispute of one of our payments; a failure makes Stripe retry. */
+  alertDispute?(dispute: Stripe.Dispute, closed: boolean, payment: { offering: string; session: string }): Promise<void>;
   /** After a full refund is recorded (new or a retry): idempotent revocations; a failure makes Stripe retry. */
   afterRefunded?(customer: string, refund: RefundRecord, buyer: { email: string; userId: string; stripeSession: string }): Promise<void>;
 };
 
 export type WebhookOutcome =
   | { result: "ignored"; reason: string }
-  | { result: "recorded" | "already-recorded" | "refunded" | "already-refunded"; customer: string; offering: string; session: string };
+  | { result: "recorded" | "already-recorded" | "refunded" | "already-refunded" | "dispute-alerted"; customer: string; offering: string; session: string };
 
 /**
  * Turns a verified Stripe event into an enrollment record. Throws when a paid checkout of ours can't
@@ -181,6 +183,7 @@ export type WebhookOutcome =
  */
 export async function handleStripeEvent(event: Stripe.Event, deps: WebhookDeps): Promise<WebhookOutcome> {
   if (event.type === "charge.refunded") return handleRefund(event, deps);
+  if (event.type === "charge.dispute.created" || event.type === "charge.dispute.closed") return handleDispute(event, deps);
   if (event.type !== "checkout.session.completed" && event.type !== "checkout.session.async_payment_succeeded") {
     return { result: "ignored", reason: `event ${event.type}` };
   }
@@ -287,6 +290,23 @@ async function handleRefund(event: Stripe.Event, deps: WebhookDeps): Promise<Web
   // fails the webhook so Stripe retries. Each step is idempotent.
   if (deps.afterRefunded) await deps.afterRefunded(meta.customer, refund, { email: meta.email, userId: meta.userId, stripeSession: session.id });
   return { result: written === "created" ? "refunded" : "already-refunded", customer: meta.customer, offering: meta.offering, session: session.id };
+}
+
+/**
+ * A card dispute of a payment made through one of our checkouts: the owner is told, nothing else
+ * happens (no record, no change of access). Other payments of the Stripe account are ignored.
+ */
+async function handleDispute(event: Stripe.ChargeDisputeCreatedEvent | Stripe.ChargeDisputeClosedEvent, deps: WebhookDeps): Promise<WebhookOutcome> {
+  const dispute = event.data.object;
+  const paymentIntent = typeof dispute.payment_intent === "string" ? dispute.payment_intent : dispute.payment_intent?.id;
+  if (!paymentIntent) return { result: "ignored", reason: "dispute without a payment intent" };
+  if (!deps.findCheckoutSession || !deps.alertDispute) throw new Error("disputes are not wired up");
+  const session = await deps.findCheckoutSession(paymentIntent);
+  if (!session) return { result: "ignored", reason: "no checkout session for this payment" };
+  const meta = platformCheckoutMetadata(session);
+  if (!meta) return { result: "ignored", reason: "not a course-platform checkout" };
+  await deps.alertDispute(dispute, event.type === "charge.dispute.closed", { offering: meta.offering, session: session.id });
+  return { result: "dispute-alerted", customer: meta.customer, offering: meta.offering, session: session.id };
 }
 
 /** How far back a payment by the same user for the same course blocks a new checkout (seconds). */
