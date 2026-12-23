@@ -78,6 +78,10 @@ are kept. The log line says how many fields were merged, never the email.
   cancellation still happens (fail closed). A payment for a course without Zoom registration and a
   credit enrollment aren't retried: access doesn't depend on this record. The owner gets an alert
   either way.
+- **The note of a cancelled Zoom registration** (`zoomPayments`, `cancelled`): the cancellation goes
+  ahead without it, no student sees an error, and the owner gets an alert. If that student gets access
+  back, the host may have to approve them in Zoom once
+  ([content-layout.md](content-layout.md#live-sessions)).
 
 Alerts ([alerts.md](alerts.md)) carry the error, never an email, at most once an hour per kind on
 a server.

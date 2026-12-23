@@ -56,7 +56,7 @@ export async function liveForViewer(
     const lastName = user?.lastName?.trim() || undefined;
     // Anyone with a refund or an owner's closure on record (access since restored) gets a fresh look
     // at Zoom: a cached link may have been cancelled on another server.
-    const cancelled = zoomCancelled(state, reg.meetingId);
+    const cancelled = zoomCancelled(state, reg.meetingId).sort((a, b) => a.at.localeCompare(b.at));
     const { url, approved } = await personalJoin(api, reg.meetingId, { email: viewer.email, firstName, lastName }, Date.now(), {
       fresh: payments.refunded.length > 0 || Boolean(payments.wasClosed || payments.closedAt) || cancelled.length > 0,
       cancelledByUs: cancelled.flatMap((c) => c.ids),
@@ -76,7 +76,7 @@ export async function liveForViewer(
     // They have a link again, so our earlier cancellation is over: a denial from here on is the
     // host's. Best effort: the next view tries again.
     for (const c of user ? cancelled : []) {
-      await patchState(user!, "zoomPayments", (stored) => cancelledOverPatch(stored, c.offering, reg.meetingId, c.at)).catch((e) =>
+      await patchState(user!, "zoomPayments", (stored) => cancelledOverPatch(stored, c.offering, reg.meetingId, c.at), { alert: "zoom mark" }).catch((e) =>
         console.error(`[zoom] ${offeringSlug}: cancellation mark not cleared: ${e instanceof Error ? e.message : String(e)}`)
       );
     }
@@ -118,10 +118,11 @@ export function registrationMeetings(offering: WithLive): string[] {
  * Cancels this person's registration and remembers its ids in their live state first, so that when
  * access comes back it isn't taken for a denial by the host. The cancellation matters more: when the
  * mark can't be saved it goes ahead (at worst the host then approves the returning student in Zoom).
+ * Only accounts this email gives access to get the mark: the ids may be approved again for its holder.
  */
 async function cancelAndRemember(api: ZoomClient, offeringSlug: string, meetingId: string, email: string): Promise<void> {
   await cancelRegistration(api, meetingId, email, (ids) =>
-    patchStateByEmail(email, (stored) => cancelledPatch(stored, offeringSlug, meetingId, ids, new Date().toISOString())).catch((e) =>
+    patchStateByEmail(email, (stored) => cancelledPatch(stored, offeringSlug, meetingId, ids, new Date().toISOString()), { alert: "zoom mark", verifiedOnly: true }).catch((e) =>
       console.error(`[zoom] ${offeringSlug}: cancellation mark not saved: ${e instanceof Error ? e.message : String(e)}`)
     )
   );
@@ -196,10 +197,10 @@ export function closurePatch(stored: unknown, offeringSlug: string, closed: bool
 
 const MAX_CANCELLED = 10;
 
-/** The patch that remembers registrations about to be cancelled, with any remembered before. */
+/** The patch that remembers registrations about to be cancelled, after any remembered before (newest last). */
 export function cancelledPatch(stored: unknown, offeringSlug: string, meetingId: string, ids: readonly string[], atIso: string): Record<string, unknown> {
   const before = zoomPayments({ zoomPayments: stored }, offeringSlug).cancelled?.[meetingId]?.ids ?? [];
-  return { [offeringSlug]: { cancelled: { [meetingId]: { ids: [...new Set([...before, ...ids])].slice(-MAX_CANCELLED), at: atIso } } } };
+  return { [offeringSlug]: { cancelled: { [meetingId]: { ids: [...before.filter((id) => !ids.includes(id)), ...ids].slice(-MAX_CANCELLED), at: atIso } } } };
 }
 
 /** The patch that forgets a cancellation once it's over, or null when a newer one (or none) is there. */
@@ -221,18 +222,23 @@ export async function recordZoomClosure(email: string, offeringSlug: string, clo
 /**
  * Patches the live state of every account with this email. No account yet: nothing to patch (they
  * can't have a registration), unless Redis already holds state for the email (an account in another
- * Clerk application).
+ * Clerk application). `verifiedOnly` skips accounts whose access goes by another address.
  */
-async function patchStateByEmail(email: string, makePatch: (stored: unknown) => Record<string, unknown> | null): Promise<void> {
+async function patchStateByEmail(
+  email: string,
+  makePatch: (stored: unknown) => Record<string, unknown> | null,
+  opts: { alert?: "write" | "zoom mark"; verifiedOnly?: boolean } = {}
+): Promise<void> {
   const clerk = await clerkClient();
-  const { data } = await clerk.users.getUserList({ emailAddress: [email], limit: 10 });
+  const found = (await clerk.users.getUserList({ emailAddress: [email], limit: 10 })).data;
+  const data = opts.verifiedOnly ? found.filter((u) => personOf(u)?.email === normalizeEmail(email)) : found;
   const store = userStateStore();
   if (store) {
     const people = data.filter((u) => personOf(u)?.email === normalizeEmail(email));
     // Each account's Clerk metadata is migrated first (a read does that); then one write for the email.
     for (const u of people) await readState(u, ["zoomPayments"], { strict: true });
     const owner = people[0] ?? ((await store.hmget(personKey(email), ["email"]))[0] ? { email: normalizeEmail(email), clerkId: "" } : null);
-    if (owner) await patchState(owner, "zoomPayments", makePatch);
+    if (owner) await patchState(owner, "zoomPayments", makePatch, { alert: opts.alert });
     // Accounts whose verified email differs (an unverified address matched): their Clerk metadata, as before.
     for (const u of data.filter((x) => !people.includes(x))) {
       const patch = makePatch(metaField(u.privateMetadata, "zoomPayments"));

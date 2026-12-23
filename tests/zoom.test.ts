@@ -69,6 +69,21 @@ describe("zoom registration (#68)", () => {
     assert.equal((await personalJoin(other.api, "83212345678", pat, 0, { cancelledByUs: ["r7"] })).url, null);
   });
 
+  it("refused after a cancellation and in no list: only the newest registration the platform cancelled is approved", async () => {
+    const reg = (id: string, status: "cancelled" | "denied" = "cancelled") => ({ id, email: "pat@mail.net", join_url: `https://zoom.us/w/1?tk=${id}`, status });
+    const opts = { cancelledCantRegister: true };
+    const z = fakeZoom([reg("r7"), reg("r8")], opts);
+    assert.deepEqual(await personalJoin(z.api, "83212345678", pat, 0, { cancelledByUs: ["r7", "r8"] }), { url: "https://zoom.us/w/1?tk=r8", approved: true });
+    assert.deepEqual(z.regs.map((r) => r.status), ["cancelled", "approved"]);
+    // Nothing remembered: nobody is approved.
+    const none = fakeZoom([reg("r7")], { ...opts, customer: "none" });
+    await assert.rejects(personalJoin(none.api, "83212345678", pat, 0), /HTTP 400/);
+    // Denied by the host as well: the denial stands.
+    const denied = fakeZoom([reg("r7"), reg("r8", "denied")], { ...opts, customer: "denied" });
+    assert.equal((await personalJoin(denied.api, "83212345678", pat, 0, { cancelledByUs: ["r7"] })).url, null);
+    for (const w of [none, denied]) assert.ok(!w.calls.some((c) => c.startsWith("PUT")));
+  });
+
   it("finds a denial on a later page of Zoom's list", async () => {
     const many = Array.from({ length: 5 }, (_, i) => ({ id: `x${i}`, email: `x${i}@mail.net`, join_url: "https://zoom.us/w/1?tk=x", status: "denied" as const }));
     const z = fakeZoom([...many, { id: "r7", email: "pat@mail.net", join_url: "https://zoom.us/w/1?tk=7", status: "denied" }], { pageSize: 2 });

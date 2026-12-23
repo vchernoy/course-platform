@@ -14,11 +14,13 @@ const state = vi.hoisted(() => ({
   meta: {} as Record<string, unknown>,
   records: [] as { offering: string; email: string; stripeSession: string }[],
   metaWritesFail: false,
+  /** The account's one verified address. */
+  verified: "pat@mail.net",
   zoom: null as unknown as { fetch: typeof fetch },
 }));
 
 vi.mock("@clerk/nextjs/server", () => {
-  const user = () => ({ id: "user_1", firstName: "Pat", lastName: null, privateMetadata: state.meta, primaryEmailAddress: null, emailAddresses: [] });
+  const user = () => ({ id: "user_1", firstName: "Pat", lastName: null, privateMetadata: state.meta, primaryEmailAddress: null, emailAddresses: [{ emailAddress: state.verified, verification: { status: "verified" } }] });
   return {
     currentUser: async () => user(),
     clerkClient: async () => ({
@@ -59,7 +61,7 @@ const asked = (z: { calls: string[] }) => z.calls.filter((c) => /^(POST|PUT) \/v
 
 beforeEach(() => {
   clearZoomCache();
-  Object.assign(state, { meta: {}, records: [], metaWritesFail: false });
+  Object.assign(state, { meta: {}, records: [], metaWritesFail: false, verified: EMAIL });
   for (const k of ["ACCOUNT_ID", "CLIENT_ID", "CLIENT_SECRET"]) vi.stubEnv(`ZOOM_${k}_ACME`, "x");
   // The client keeps the fetch it was made with, so this one looks the fake up on each call.
   vi.stubGlobal("fetch", (...a: Parameters<typeof fetch>) => state.zoom.fetch(...a));
@@ -112,6 +114,49 @@ describe("a student's personal Zoom link", () => {
       expect(z.regs.at(-1)!.status).toBe("denied");
     });
   }
+
+  describe("when Zoom refuses to register a cancelled person again and shows them in no list", () => {
+    const opts = { cancelledCantRegister: true };
+
+    it("refunded, then bought again: gets in on the same registration; a later denial stands", async () => {
+      const z = zoomWith([], opts);
+      await paid("cs_1");
+      await open();
+      await refund("cs_1");
+      expect(z.regs[0]!.status).toBe("cancelled");
+      await paid("cs_2");
+      expect((await open()).live.zoom?.url).toBe(z.regs[0]!.join_url);
+      expect(z.regs.map((r) => r.status)).toEqual(["approved"]);
+      z.regs[0]!.status = "denied";
+      clearZoomCache();
+      expect((await open()).joinNote).toBe("denied");
+    });
+
+    it("without a record of cancelling them, nobody is approved", async () => {
+      const z = zoomWith([reg("cancelled")], opts);
+      expect((await open()).joinNote).toBe("unavailable");
+      expect(z.regs[0]!.status).toBe("cancelled");
+    });
+
+    it("the host denied them after the refund: stays out", async () => {
+      const z = zoomWith([], opts);
+      await paid("cs_1");
+      await open();
+      await refund("cs_1");
+      z.regs.push({ ...reg("denied"), id: "r8" });
+      await paid("cs_2");
+      expect((await open()).joinNote).toBe("denied");
+      expect(z.regs.map((r) => r.status)).toEqual(["cancelled", "denied"]);
+    });
+
+    it("an account whose own verified address is another one doesn't get the record", async () => {
+      const z = zoomWith([reg("approved")], opts);
+      state.verified = "someone@else.net";
+      await cancelZoomForRefund("acme", "course-a", offering, EMAIL);
+      expect(z.regs[0]!.status).toBe("cancelled");
+      expect(state.meta).toEqual({});
+    });
+  });
 
   it("denied by the host, then refunded and bought again: the denial still stands", async () => {
     const z = zoomWith([reg("denied")], { cancelledAreDenied: true });

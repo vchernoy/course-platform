@@ -10,6 +10,8 @@ type FakeOptions = {
   pageSize?: number;
   /** Zoom lists a cancelled registration as denied, under the same id. */
   cancelledAreDenied?: boolean;
+  /** Zoom refuses to register someone whose registration was cancelled, and shows them in no list. */
+  cancelledCantRegister?: boolean;
   /** The HTTP status a call fails with (by the text it is recorded as), or null. */
   fail?: (call: string) => number | null;
 };
@@ -46,6 +48,9 @@ export function fakeZoom(initial: Reg[] = [], opts: FakeOptions = {}) {
     }
     const dup = regs.find((r) => r.email.toLowerCase() === body.email.toLowerCase() && r.status !== "cancelled");
     if (dup && opts.duplicateIs400) return json({ code: 3027, message: "already registered" }, 400);
+    if (!dup && opts.cancelledCantRegister && regs.some((r) => r.email.toLowerCase() === body.email.toLowerCase())) {
+      return json({ code: 3072, message: "registration refused" }, 400);
+    }
     const r: Reg = dup ?? { id: `r${++n}`, email: body.email, join_url: `https://zoom.us/w/1?tk=${n}`, status: "pending" };
     if (!dup) regs.push(r);
     return json({ registrant_id: r.id, join_url: r.join_url }, 201);

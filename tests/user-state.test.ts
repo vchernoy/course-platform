@@ -546,4 +546,16 @@ describe("user state alerts", () => {
     assert.match(alert, /Any other payment and a credit enrollment are not retried/);
     resetUserStateAlerts();
   });
+
+  it("a failed note of a cancelled Zoom registration isn't reported as a student's failed save", async (t) => {
+    const logged: string[] = [];
+    t.mock.method(console, "error", (...args: unknown[]) => void logged.push(args.join(" ")));
+    resetUserStateAlerts();
+    const store = { hmget: async () => Promise.reject(new Error("redis down")) } as unknown as UserStateRedis;
+    await assert.rejects(patchState({ email: EMAIL, clerkId: "" }, "zoomPayments", () => ({}), { store, alert: "zoom mark" }), /redis down/);
+    const alert = logged.find((l) => l.startsWith("[alert]"))!;
+    assert.match(alert, /No student saw an error/);
+    assert.doesNotMatch(alert, /A student's save/);
+    resetUserStateAlerts();
+  });
 });

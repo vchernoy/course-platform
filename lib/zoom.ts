@@ -144,7 +144,10 @@ async function approvedLinks(api: ZoomClient, meetingId: string, nowMs: number, 
 type JoinOptions = {
   /** Skip this server's cache (after a refund another server may have cancelled the cached link). */
   fresh?: boolean;
-  /** Registrations the platform itself cancelled (zoomCancelled): one listed as denied is still ours to approve. */
+  /**
+   * Registrations the platform itself cancelled for this person (zoomCancelled), newest last: one
+   * listed as denied, or in no list at all, is still ours to approve.
+   */
   cancelledByUs?: readonly string[];
 };
 
@@ -192,8 +195,14 @@ export async function personalJoin(
     mine = await api.register(meetingId, person);
   } catch (e) {
     // Already registered (pending, e.g. registered themselves; or cancelled by us): find that registration.
+    // Zoom may refuse to register someone again after a cancellation and yet show them in no list; then
+    // it's the newest one we remember cancelling (a denial by the host was ruled out above).
     if (!(e instanceof ZoomError) || e.status >= 500) throw e;
-    mine = (await api.registrants(meetingId, "pending")).find((r) => sameEmail(r.email, person.email)) ?? denied[0];
+    const ours = opts.cancelledByUs?.at(-1);
+    mine =
+      (await api.registrants(meetingId, "pending")).find((r) => sameEmail(r.email, person.email)) ??
+      denied[0] ??
+      (ours ? { id: ours, email: person.email } : undefined);
     if (!mine) throw e;
   }
   await api.setStatus(meetingId, "approve", [{ id: mine.id, email: person.email }]);
