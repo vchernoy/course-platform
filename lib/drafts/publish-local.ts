@@ -5,11 +5,14 @@ import type { DraftMutationResult } from "@/lib/draft-action-result";
 import { CONFLICT_MSG } from "@/lib/drafts/publish-messages";
 import type { DraftStored } from "@/lib/drafts/types";
 import { hashPublishedMdxSource } from "@/lib/drafts/source-hash";
+import type { PublishCheckResult } from "@/lib/drafts/publish-check";
 import { publishToGitHub, type GitPublishTarget } from "@/lib/drafts/git-publish";
 
 export const GIT_PUBLISHED_MSG = "Published to the course repository. It goes live with the next deploy, in about 15 minutes.";
 export const GIT_CHANGED_MSG =
   "The file changed in the repository since this version of the site was built (another publish or a commit). Nothing was published. Reload after the next deploy (about 15 minutes) and publish again.";
+
+export const CHECK_FAILED_MSG = "The content check could not run, so the page was published without it. Open the page once it is live to see that everything shows.";
 
 /** Ensures resolved path is under `content/offerings` or `content/sites` of a content root. */
 export function assertWritablePublishedMdxPath(filePath: string): void {
@@ -36,8 +39,10 @@ export async function tryPublishLocalDraft(params: {
   onDeleteDraft: () => void | Promise<void>;
   /** Publish as a commit to the content source's GitHub repository (lib/drafts/git-publish.ts). */
   git?: { target: GitPublishTarget; message: string };
+  /** The content check of the draft (lib/drafts/publish-check.ts), run just before anything is written. */
+  check?: (source: string) => Promise<PublishCheckResult>;
 }): Promise<DraftMutationResult> {
-  const { draft, publishedSource, publishedFilePath, onDeleteDraft, git } = params;
+  const { draft, publishedSource, publishedFilePath, onDeleteDraft, git, check } = params;
 
   if (!draft) {
     return { ok: false, error: "No draft to publish." };
@@ -56,6 +61,19 @@ export async function tryPublishLocalDraft(params: {
     return { ok: false, error: CONFLICT_MSG };
   }
 
+  let warnings: { warnings?: string } = {};
+  if (check) {
+    try {
+      const checked = await check(draft.source);
+      if (checked.error) return { ok: false, error: checked.error };
+      if (checked.warnings) warnings = { warnings: checked.warnings };
+    } catch (e) {
+      // A check that breaks says nothing about the page: publish, and tell the author.
+      console.error(`[publish] content check: ${e instanceof Error ? e.message : String(e)}`);
+      warnings = { warnings: CHECK_FAILED_MSG };
+    }
+  }
+
   if (git) {
     try {
       assertWritablePublishedMdxPath(publishedFilePath);
@@ -71,7 +89,7 @@ export async function tryPublishLocalDraft(params: {
     } catch {
       // Published; a leftover draft is harmless (it shows as published content once deployed).
     }
-    return { ok: true, message: GIT_PUBLISHED_MSG };
+    return { ok: true, message: GIT_PUBLISHED_MSG, ...warnings };
   }
 
   try {
@@ -83,5 +101,5 @@ export async function tryPublishLocalDraft(params: {
     return { ok: false, error: msg };
   }
 
-  return { ok: true };
+  return { ok: true, ...warnings };
 }

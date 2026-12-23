@@ -168,6 +168,39 @@ export function mergeProfileEntry(prev: ProfileEntry | undefined, add: ProfileEn
   };
 }
 
+/** Courses kept in a profile. Without Redis they share Clerk's 8 KB of metadata with the rest. */
+export const MAX_PROFILE_COURSES = 40;
+
+/**
+ * What a browser's clicks (`adds`) change in the stored ones (`have`), as a patch: null removes a
+ * course. The browser's courses always get in. When that makes more than MAX_PROFILE_COURSES, the
+ * others make room: first those no purchase can count any more (older than any window, or not a
+ * course that takes clicks), then the ones clicked longest ago. Empty when nothing changes, so
+ * stored clicks are only ever trimmed by a new one.
+ */
+export function profilePatch(
+  have: Record<string, ProfileEntry>,
+  adds: Record<string, ProfileEntry>,
+  takesClicks: (offering: string) => boolean,
+  nowMs: number = Date.now()
+): Record<string, ProfileEntry | null> {
+  const patch: Record<string, ProfileEntry | null> = {};
+  for (const [offering, add] of Object.entries(adds)) {
+    const prev = Object.hasOwn(have, offering) ? have[offering] : undefined;
+    const want = mergeProfileEntry(prev, add);
+    if (JSON.stringify(want) !== JSON.stringify(prev)) patch[offering] = want;
+  }
+  const others = Object.entries(have).filter(([offering]) => !Object.hasOwn(adds, offering));
+  const room = Math.max(0, MAX_PROFILE_COURSES - Object.keys(adds).length);
+  if (!Object.keys(patch).length || others.length <= room) return patch;
+  others
+    .map(([offering, e]) => ({ offering, at: e.last.at, live: nowMs - e.last.at * 1000 <= REF_COOKIE_MAX_AGE * 1000 && takesClicks(offering) }))
+    .sort((a, b) => Number(b.live) - Number(a.live) || b.at - a.at)
+    .slice(room)
+    .forEach(({ offering }) => (patch[offering] = null));
+  return patch;
+}
+
 export type Attribution = "first" | "last";
 
 /** The click that counts for a purchase now, or null when none is inside the window. */

@@ -13,7 +13,7 @@ function clientFor(customer: string): ZoomClient | null {
   const creds = zoomCredentials(customer);
   if (!creds) return null;
   let c = clients.get(customer);
-  if (!c) clients.set(customer, (c = new ZoomClient(creds)));
+  if (!c) clients.set(customer, (c = new ZoomClient(customer, creds)));
   return c;
 }
 

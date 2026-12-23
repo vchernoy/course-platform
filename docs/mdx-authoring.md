@@ -347,7 +347,7 @@ Call-to-action links that look like buttons, in a row (stacked on phones):
 
 For a lesson check with several questions, use a ```` ```selftest ```` fenced block written in YAML. Learners answer, press **Check answers**, and see a score, which answers were right, the correct answer and an optional explanation. **Try again** clears it.
 
-**Saved scores:** when a signed-in student presses **Check answers**, their score is saved (the last one per self-test, not the answers), and the self-test shows "Last time: 4 of 5 (Mar 3)". Owners and editors see per-self-test results (how many students, the average, how many got everything right) under **Self-test results** on the offering's admin page. Editing a self-test's questions starts it afresh: old scores belong to the old questions.
+**Saved scores:** when a signed-in student presses **Check answers**, their score is saved (the last one per self-test, not the answers), and the self-test shows "Last time: 4 of 5 (Mar 3)". Owners and editors see per-self-test results (how many students, the average, how many got everything right) under **Self-test results** on the offering's admin page. Editing a self-test's questions starts it afresh: old scores belong to the old questions. The course page lists the self-tests a student has no saved score for.
 
 ````mdx
 ```selftest
@@ -689,6 +689,13 @@ fences, asset-backed documents or surrounding MDX. Inside it, write ActiveMD
 Markdown, controls and math; platform JSX components such as `VideoPlayer` stay
 outside the fence. The same 128 KiB source limit, sanitized renderer and client
 lifecycle apply. Diagnostics use line/column positions within the embedded block.
+
+**No ActiveMD quizzes.** ActiveMD's own quiz directives (`:::question`, `:answer`, `::choice`,
+`::quiz-submit`), for example in a document pasted from TypeBridge, don't work in a fence or an asset
+document here: readers would see their source text, right answers included. The content check reports
+them as an error with the page and line. In a lesson, write the questions as a
+[```` ```selftest ```` block](#self-tests-several-questions-with-a-score) next to the calculator; site
+pages have no self-tests. Showing the directives as an example, inside a code fence, is fine.
 
 This form works with MDX `blockJS` enabled: code content is passed as a literal
 string, not as a JSX JavaScript expression. Ordinary `calc` code examples remain

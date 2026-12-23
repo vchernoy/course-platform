@@ -1,6 +1,6 @@
 # Course platform
 
-Git-backed LMS: each **offering** is `content/offerings/<slug>/` with `offering.yaml` and lesson MDX. Student UI uses Next.js App Router and Clerk. Students, admins and paid enrollments are YAML files in Git; drafts are in Vercel Blob; per-student state (progress, self-test scores, Telegram link, live payment state, referral clicks) and checkout credit holds are in Upstash Redis, keyed by verified email and backed up daily to the customer's private users repository ([student state](docs/user-state.md)). Clerk is only the login.
+Git-backed LMS: each **offering** is `content/offerings/<slug>/` with `offering.yaml` and lesson MDX. Student UI uses Next.js App Router and Clerk. Students, admins and paid enrollments are YAML files in Git; drafts are in Vercel Blob; per-student state (progress, self-test scores, last opened pages, Telegram link, live payment state, referral clicks) and checkout credit holds are in Upstash Redis, keyed by verified email and backed up daily to the customer's private users repository ([student state](docs/user-state.md)). Clerk is only the login.
 
 ## Architecture (summary)
 

@@ -190,7 +190,7 @@ rewards:                  # see "Rewards" below; without it nobody gets anything
 
 ### How a click is attributed
 
-- **Recording:** a click is kept per course, with both the first and the last link opened (a click on the course's sales page is kept under that page and course, and counts for the course merged with its `/p` clicks). Until the visitor signs in, it lives in a cookie, signed together with its time, so it can't be backdated. On sign-in (dashboard, the course page, or checkout), the clicks move into their stored state (`referrals`, [user-state.md](user-state.md): Upstash Redis keyed by their email, or Clerk metadata without Redis) with the referrer's verified user id, so they survive a new device. Self-clicks and bad codes are dropped.
+- **Recording:** a click is kept per course, with both the first and the last link opened (a click on the course's sales page is kept under that page and course, and counts for the course merged with its `/p` clicks). Until the visitor signs in, it lives in a cookie, signed together with its time, so it can't be backdated. On sign-in (dashboard, the course page, or checkout), the clicks move into their stored state (`referrals`, [user-state.md](user-state.md): Upstash Redis keyed by their email, or Clerk metadata without Redis) with the referrer's verified user id, so they survive a new device. Self-clicks and bad codes are dropped, and so is a click for a slug that isn't an offering with a landing page (public or unlisted; a draft's clicks are kept). The stored state holds up to 40 courses; a new one over that takes the place of clicks no purchase can count any more, then of the course clicked longest ago.
 - **At checkout:** the counting click is the first or the last, per `attribution`, inside `windowDays`. If the first click is too old, the last one can still count. The purchase is credited only if all of these hold:
   - the referrer's link still counts (`share`, `promoters`, `shareGroups`, not `disabled`);
   - the buyer isn't the referrer (same account or email). Every address of the referrer's (primary and verified ones) is compared with the checkout email and the buyer's verified addresses; for this check `name+tag@…` counts as `name@…`, and Gmail addresses ignore dots, googlemail.com being gmail.com;
@@ -207,7 +207,12 @@ These need Upstash Redis from the Vercel Marketplace (`KV_REST_API_URL` / `KV_RE
   - people: an estimate of different browsers, from an anonymous random cookie;
   - sign-ups: accounts created after the click;
   - the referring sites' host names.
-- No IP addresses, names or emails are stored. Clicks from link previews (Telegram, WhatsApp, Facebook…) and bots aren't counted.
+- Not counted:
+  - clicks from link previews (Telegram, WhatsApp, Facebook…) and bots;
+  - clicks on the link of someone who may not share that course (`share`, `promoters`, `shareGroups`, `disabled`). A change shows in the counts within about 10 minutes;
+  - clicks past a daily limit (UTC): 60 per IP address (IPv6 by its /64) over all links, 1000 per link ([`lib/referral-click-throttle.ts`](../lib/referral-click-throttle.ts)).
+- Counting runs after the page is sent and only feeds the reports. A click that isn't counted, or a count that fails, changes neither the page nor who gets the credit for a purchase ([above](#how-a-click-is-attributed)).
+- No IP addresses, names or emails are stored. The daily limit keeps a keyed hash (HMAC) of the address for two days.
 
 ### Reports
 

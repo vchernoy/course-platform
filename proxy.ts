@@ -22,7 +22,8 @@ import { isSignedOutSitePath, signedOutSitePath } from "@/lib/site-cache-route";
 // A link to a course's sales page on a site, /s/<site>[/<page>]?ref=<code>&c=<course>, is kept
 // under `<site>/<page>:<course>` (signed); it counts only while that page is still that course's
 // sales page (lib/referral-sales-page.ts). A site page link without `c` records nothing.
-// The code's own signature is checked when the clicks move into the profile. An anonymous browser id (for unique-visitor counts) goes to the
+// The code's own signature, and that the course exists and has a landing page, are checked when the
+// clicks are read (lib/referral-profile.ts), not here. An anonymous browser id (for unique-visitor counts) goes to the
 // page in a request header.
 
 const isProtectedRoute = createRouteMatcher([

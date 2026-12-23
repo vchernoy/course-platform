@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { CONFLICT_MSG } from "../lib/drafts/publish-messages";
-import { assertWritablePublishedMdxPath, tryPublishLocalDraft } from "../lib/drafts/publish-local";
+import { assertWritablePublishedMdxPath, CHECK_FAILED_MSG, tryPublishLocalDraft } from "../lib/drafts/publish-local";
 import { hashPublishedMdxSource } from "../lib/drafts/source-hash";
 
 describe("hashPublishedMdxSource", () => {
@@ -118,5 +118,59 @@ describe("tryPublishLocalDraft", () => {
       assert.equal(fs.readFileSync(p, "utf8"), "# Published from draft\n");
       assert.equal(deleted, true);
     });
+  });
+
+  /** A draft over content/sites/s/pages/about.mdx, published with this content check. */
+  async function publishWithCheck(check: Parameters<typeof tryPublishLocalDraft>[0]["check"], published = "# Original\n", draftOf = published) {
+    let out: { result: Awaited<ReturnType<typeof tryPublishLocalDraft>>; file: string; deleted: boolean } | undefined;
+    await withTempProject(async () => {
+      fs.mkdirSync(path.join("content", "sites", "s", "pages"), { recursive: true });
+      const p = path.join(process.cwd(), "content", "sites", "s", "pages", "about.mdx");
+      fs.writeFileSync(p, published, "utf8");
+      let deleted = false;
+      const result = await tryPublishLocalDraft({
+        draft: { source: "# Draft\n", updatedAt: "t", updatedBy: "u", baseHash: hashPublishedMdxSource(draftOf) },
+        publishedSource: published,
+        publishedFilePath: p,
+        onDeleteDraft: () => {
+          deleted = true;
+        },
+        check,
+      });
+      out = { result, file: fs.readFileSync(p, "utf8"), deleted };
+    });
+    return out!;
+  }
+
+  it("content check errors stop the publish: nothing is written and the draft stays", async () => {
+    let checked = "";
+    const got = await publishWithCheck(async (source) => {
+      checked = source;
+      return { error: "Line 3: broken", warnings: null };
+    });
+    assert.equal(checked, "# Draft\n");
+    assert.deepEqual(got, { result: { ok: false, error: "Line 3: broken" }, file: "# Original\n", deleted: false });
+  });
+
+  it("content check warnings don't stop it, and reach the author", async () => {
+    assert.deepEqual(await publishWithCheck(async () => ({ error: null, warnings: "a term is missing" })), {
+      result: { ok: true, warnings: "a term is missing" },
+      file: "# Draft\n",
+      deleted: true,
+    });
+    assert.deepEqual((await publishWithCheck(async () => ({ error: null, warnings: null }))).result, { ok: true });
+  });
+
+  it("a content check that breaks doesn't stop it either, but says the page wasn't checked", async (t) => {
+    t.mock.method(console, "error", () => {});
+    const got = await publishWithCheck(async () => {
+      throw new Error("no parser here");
+    });
+    assert.deepEqual(got, { result: { ok: true, warnings: CHECK_FAILED_MSG }, file: "# Draft\n", deleted: true });
+  });
+
+  it("a stale draft is refused before it is checked", async () => {
+    const got = await publishWithCheck(async () => assert.fail("checked"), "# Newer\n", "# Original\n");
+    assert.deepEqual(got.result, { ok: false, error: CONFLICT_MSG });
   });
 });

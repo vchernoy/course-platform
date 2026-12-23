@@ -13,7 +13,10 @@ import { siteRedirectsFor } from "@/lib/site-redirects";
  * - every lesson (and live note) and every site page, compiled with the pages' own pipeline
  *   (lib/mdx-lesson-compile.tsx, lib/mdx-site-compile.tsx) and rendered to HTML;
  * - each ```active-md block and <ActiveDocument> file with the renderer the page uses
- *   (lib/active-render.ts), and each ```selftest block with the self-test parser (lib/self-test.ts).
+ *   (lib/active-render.ts), and each ```selftest block with the self-test parser (lib/self-test.ts);
+ *   ActiveMD's own quiz directives, which pages don't support, are errors.
+ *
+ * The checks of one page are in lib/page-check.ts, shared with publishing from the admin.
  *
  * Drafts and scheduled pages are checked too (an editor publishes them later), and labelled; their
  * problems are warnings, so work in progress doesn't block a content pull request.
@@ -25,32 +28,25 @@ import { siteRedirectsFor } from "@/lib/site-redirects";
  */
 import fs from "node:fs";
 import path from "node:path";
-import { createProcessor } from "@mdx-js/mdx";
-import type { Root } from "mdast";
 import type { ReactElement } from "react";
 import type { PluggableList } from "unified";
-import { visit } from "unist-util-visit";
 import { readActiveDocument, readSiteActiveDocument } from "@/lib/active-document";
-import { renderActiveSource, type ActiveRenderResult } from "@/lib/active-render";
-import { type ActiveSelection, activeFence, activeJsxSelection } from "@/lib/mdx-active-blocks";
-import { renderPublicBundle, renderSiteDataset, type DocumentOwner } from "@/lib/site-dataset";
 import { loadOfferingAnnouncements } from "@/lib/announcements";
-import { maskEmails } from "@/lib/alerts"; // "[email]": content output carries no addresses
 import { contentRoots, listCollectionSlugs, siteDir, type ContentCollection } from "@/lib/content-roots";
 import { loadOfferingGlossary } from "@/lib/glossary";
 import { compileAnnouncementMarkdown, compileLessonMdxContent, lessonRemarkPlugins, prepareLessonMdxSource } from "@/lib/mdx-lesson-compile";
-import { stripDuplicateTitleHeading } from "@/lib/mdx-lesson-title";
 import { compileSitePageMdx, prepareSiteMdxSource, siteRemarkPlugins } from "@/lib/mdx-site-compile";
 import { parseOpensAt, releaseState, type ReleaseFields } from "@/lib/offering-release";
 import { loadOfferingResources, type OfferingResourceMap } from "@/lib/offering-resources";
 import { loadOfferingVideos, type OfferingVideoMap } from "@/lib/offering-videos";
 import { getLessonFilePath, loadLessonSource, loadOffering, type OfferingMeta } from "@/lib/offerings";
-import { parseSelfTest } from "@/lib/self-test";
+import { checkPage, cleanMessage, inspectPage, withoutTitleHeading, type PageRenderer, type PageStats, type ProblemLevel } from "@/lib/page-check";
 import { listSitePageSlugs, loadSite, loadSitePageSource, sitePageFilePath, sitePageLanguage, type SiteMeta } from "@/lib/sites";
 import { isSafeSlug } from "@/lib/slug";
 import { loadSourcesConfig, sourceRootDir } from "@/lib/sources";
 
-export type ProblemLevel = "error" | "warning";
+export { withoutTitleHeading };
+export type { ProblemLevel };
 
 /** Not open to students yet: still checked, since an editor will publish it. */
 export type ReleaseLabel = "draft" | "scheduled";
@@ -100,115 +96,6 @@ export function formatProblem(p: ContentProblem): string {
   return `${p.customer}/${p.item}/${p.file}${p.release ? ` [${p.release}]` : ""}: ${p.message}`;
 }
 
-/** One line, no absolute paths, email addresses replaced by [email]. */
-function cleanMessage(raw: unknown): string {
-  let msg = raw instanceof Error ? raw.message : String(raw);
-  msg = msg.split(`${process.cwd()}${path.sep}`).join("");
-  // Compiler errors carry code frames and stack-like detail on later lines; the first lines say it.
-  const lines = msg.split("\n").map((l) => l.trim()).filter(Boolean);
-  msg = lines.slice(0, 2).join(" ").replace(/\s+/g, " ");
-  if (msg.length > 400) msg = `${msg.slice(0, 397)}...`;
-  return maskEmails(msg);
-}
-
-type PageFinding = { level: ProblemLevel; message: string };
-
-type PageStats = { calculators: number; selfTests: number };
-
-function activeFindings(r: ActiveRenderResult, at: string, findings: PageFinding[], startLine?: number): void {
-  if (!r.ok && r.messages.every((m) => m.severity !== "error")) {
-    findings.push({ level: "error", message: `${at}: ${r.error}` });
-  }
-  for (const m of r.messages) {
-    // Lines inside a fenced block count from the fence; inside an asset file, from its top.
-    const line = m.line === undefined ? "" : startLine !== undefined ? ` (page line ${startLine + m.line})` : ` (file line ${m.line})`;
-    findings.push({ level: m.severity === "error" ? "error" : "warning", message: `${at}: ${m.message}${line}` });
-  }
-}
-
-function jsxAttribute(node: { attributes?: unknown[] }, name: string): string | undefined {
-  for (const a of node.attributes ?? []) {
-    const attr = a as { type?: string; name?: string; value?: unknown };
-    if (attr.type === "mdxJsxAttribute" && attr.name === name && typeof attr.value === "string") return attr.value;
-  }
-  return undefined;
-}
-
-/**
- * Calculators and self-tests of one page, found with the page's own MDX parser and remark plugins
- * (as lib/mdx-self-test-blocks.ts finds self-tests), and checked with the renderers the page uses.
- * The page shows these mistakes as a message box instead of failing, so rendering alone wouldn't
- * tell; here they get line numbers in the page file.
- */
-function inspectPage(
-  prepared: string,
-  remarkPlugins: PluggableList,
-  readDocument: (source: string) => string,
-  owner: DocumentOwner,
-  findings: PageFinding[],
-  stats: PageStats
-): void {
-  let tree: Root;
-  try {
-    tree = createProcessor({ format: "mdx", remarkPlugins }).parse(prepared) as Root;
-  } catch {
-    return; // the compile step reports the syntax error
-  }
-  function checkDocument(source: string, data: ActiveSelection | null | undefined, at: string, startLine?: number) {
-    if (data === undefined) {
-      activeFindings(renderActiveSource(source), at, findings, startLine);
-    } else if (!data) {
-      findings.push({ level: "error", message: `${at}: expected a single data="name" or shared="name" on a calculator` });
-    } else if (data.kind === "shared") {
-      activeFindings(renderPublicBundle(owner, source, data.name), `${at} (shared ${data.name})`, findings, startLine);
-    } else if (owner.collection === "sites") {
-      activeFindings(renderSiteDataset(owner.slug, source, data.name), `${at} (dataset ${data.name})`, findings, startLine);
-    } else {
-      findings.push({ level: "error", message: `${at}: local datasets are only available on site pages` });
-    }
-  }
-  const scenarios = new Set<string>();
-  visit(tree, (node) => {
-    const line = node.position?.start.line;
-    if (node.type === "code") {
-      if (node.lang === "active-md") {
-        stats.calculators++;
-        const fence = activeFence(node.meta);
-        if (fence?.scenario) {
-          if (owner.collection !== "sites" || scenarios.has(fence.scenario)) {
-            findings.push({ level: "error", message: `active-md block at line ${line ?? "?"}: scenario must be unique on a site page` });
-          }
-          scenarios.add(fence.scenario);
-        }
-        checkDocument(node.value, fence && fence.selection, `active-md block at line ${line ?? "?"}`, line);
-      } else if (node.lang === "selftest" && owner.collection === "offerings") {
-        stats.selfTests++;
-        try {
-          parseSelfTest(node.value);
-        } catch (e) {
-          findings.push({ level: "error", message: `selftest block at line ${line ?? "?"}: ${cleanMessage(e)}` });
-        }
-      }
-    } else if (node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") {
-      if (node.name === "ActiveDocumentInline" && activeJsxSelection(node) !== undefined) {
-        findings.push({ level: "error", message: `ActiveDocumentInline at line ${line ?? "?"}: use a fenced active-md block for datasets` });
-      }
-      if (node.name !== "ActiveDocument") return;
-      stats.calculators++;
-      const src = jsxAttribute(node, "source");
-      const at = `<ActiveDocument source="${src ?? ""}"> at line ${line ?? "?"}`;
-      let text: string;
-      try {
-        text = readDocument(src ?? "");
-      } catch (e) {
-        findings.push({ level: "error", message: `${at}: could not load the file (${cleanMessage(e)})` });
-        return;
-      }
-      checkDocument(text, activeJsxSelection(node), at);
-    }
-  });
-}
-
 /**
  * Render the way the server renders a page: async server components (e.g. <NotifyMe>) and Suspense
  * resolve before the HTML is complete. Errors thrown while rendering are collected in `errors`.
@@ -233,74 +120,13 @@ export function needsRequest(e: unknown): boolean {
   return /outside a request scope|request scope|clerkMiddleware|auth\(\) was called|headers\(\) was called|cookies\(\) was called|was called outside|dynamic server usage|useRouter|app router to be mounted|should only be used from a Server Component|server-only/i.test(msg);
 }
 
-/**
- * MDX components mark the box they show instead of themselves on an authoring mistake (unknown video
- * or resource, bad quiz, unloadable calculator...) with `data-content-error="<Component>"`; students
- * see the same box. The content is plain text and inline markup, so the first closing tag of the
- * same name ends it.
- */
-const CONTENT_ERROR_RE = /<(\w+)\b[^>]*\bdata-content-error="([^"]*)"[^>]*>([\s\S]*?)<\/\1>/g;
-/** <Term> for a term glossary.yaml doesn't have: shown as plain text. */
-const TERM_MISSING_RE = /<span data-term-missing="">([\s\S]*?)<\/span>/g;
-/** Boxes the page inspection already reports with line numbers (see inspectPage). */
-const INSPECTED = new Set(["ActiveDocument", "SelfTest"]);
-
-function htmlText(html: string): string {
-  return html
-    .replace(/<[^>]+>/g, "")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#x27;|&#39;/g, "'")
-    .replace(/&amp;/g, "&");
-}
-
-/** Compile and render one page with the pipeline its route uses, then inspect it. */
-async function checkPage(
-  compile: () => Promise<ReactElement>,
-  inspect: (findings: PageFinding[], stats: PageStats) => void,
-  stats: PageStats
-): Promise<PageFinding[]> {
-  const findings: PageFinding[] = [];
-  inspect(findings, stats);
-  let element: ReactElement;
-  try {
-    element = await compile();
-  } catch (e) {
-    findings.push({ level: "error", message: `MDX does not compile: ${cleanMessage(e)}` });
-    return findings;
-  }
-  let html: string;
-  const renderErrors: unknown[] = [];
-  try {
-    html = await renderToHtml(element, renderErrors);
-  } catch (e) {
-    renderErrors.push(e);
-    html = "";
-  }
-  if (renderErrors.length) {
-    for (const e of renderErrors.filter((e, i) => renderErrors.findIndex((x) => cleanMessage(x) === cleanMessage(e)) === i)) {
-      findings.push(
-        needsRequest(e)
-          ? { level: "warning", message: `part of the page needs a live request (sign-in, cookies) and was not checked: ${cleanMessage(e)}` }
-          : { level: "error", message: `page fails to render: ${cleanMessage(e)}` }
-      );
-    }
-    return findings;
-  }
-  // Every error box a component shows instead of itself. Calculator and self-test boxes are already
-  // reported above with their lines, unless the inspection found none (e.g. <SelfTest> written by hand).
-  const inspectedErrors = findings.some((f) => f.level === "error");
-  for (const m of html.matchAll(CONTENT_ERROR_RE)) {
-    const component = m[2]!;
-    if (INSPECTED.has(component) && inspectedErrors) continue;
-    findings.push({ level: "error", message: `${component || "component"} shows an error box: ${cleanMessage(htmlText(m[3]!))}` });
-  }
-  for (const m of html.matchAll(TERM_MISSING_RE)) {
-    findings.push({ level: "warning", message: `<Term>${cleanMessage(htmlText(m[1]!))}</Term> is not in glossary.yaml (shown as plain text)` });
-  }
-  return findings;
-}
+const offlineRenderer: PageRenderer = {
+  render: renderToHtml,
+  renderProblem: (e) =>
+    needsRequest(e)
+      ? { level: "warning", message: `part of the page needs a live request (sign-in, cookies) and was not checked: ${cleanMessage(e)}` }
+      : { level: "error", message: `page fails to render: ${cleanMessage(e)}` },
+};
 
 /** Run `fn` with console.error/warn captured (the glossary and React log there); returns the lines. */
 async function quietly<T>(fn: () => Promise<T>): Promise<{ value: T; logged: string[] }> {
@@ -317,20 +143,6 @@ async function quietly<T>(fn: () => Promise<T>): Promise<{ value: T; logged: str
     console.error = error;
     console.warn = warn;
   }
-}
-
-/**
- * What the lesson page compiles: the file without a leading "# <title>" (stripDuplicateTitleHeading),
- * with the removed lines left blank so line numbers in messages still match the file.
- */
-export function withoutTitleHeading(source: string, title: string): string {
-  const stripped = stripDuplicateTitleHeading(source, title);
-  if (stripped === source) return source;
-  const before = source.split("\n");
-  const after = stripped.split("\n");
-  let i = 0;
-  while (i < after.length && before[i] === after[i]) i++;
-  return [...after.slice(0, i), ...Array<string>(before.length - after.length).fill(""), ...after.slice(i)].join("\n");
 }
 
 function releaseOf(...states: (ReleaseLabel | undefined)[]): ReleaseLabel | undefined {
@@ -413,7 +225,7 @@ async function checkOffering(customer: string, slug: string, nowMs: number, out:
     for (const a of loadOfferingAnnouncements(slug)) {
       if (!a.body) continue;
       const { value: findings } = await quietly(() =>
-        checkPage(() => compileAnnouncementMarkdown({ offeringSlug: slug, source: a.body!, videos, resources }), () => {}, { calculators: 0, selfTests: 0 })
+        checkPage(() => compileAnnouncementMarkdown({ offeringSlug: slug, source: a.body!, videos, resources }), () => {}, { calculators: 0, selfTests: 0 }, offlineRenderer)
       );
       for (const f of findings) out.add(f.level, customer, slug, "announcements.yaml", `announcement ${a.id}: ${f.message}`, offeringRelease);
     }
@@ -430,7 +242,8 @@ async function checkOffering(customer: string, slug: string, nowMs: number, out:
       checkPage(
         () => compileLessonMdxContent({ offeringSlug: slug, source, videos, resources }),
         (f, s) => inspectPage(prepareLessonMdxSource(source, slug), lessonPlugins, (src) => readActiveDocument(slug, src), { collection: "offerings", slug }, f, s),
-        stats
+        stats,
+        offlineRenderer
       )
     );
     out.counts.calculators += stats.calculators;
@@ -510,7 +323,8 @@ async function checkSite(customer: string, slug: string, nowMs: number, out: Col
       checkPage(
         () => compileSitePageMdx({ siteSlug: slug, source, pageSlug: page, language: sitePageLanguage(site, page) }),
         (f, s) => inspectPage(prepareSiteMdxSource(source, slug), plugins, (src) => readSiteActiveDocument(slug, src), { collection: "sites", slug }, f, s),
-        stats
+        stats,
+        offlineRenderer
       )
     );
     out.counts.calculators += stats.calculators;

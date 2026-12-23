@@ -124,8 +124,11 @@ lessons:
 ### Student progress
 
 Every lesson page ends with **Mark as done**. Done pages get a ✓ in the course menu; the course page
-shows "5 of 44 pages done" and a **Continue** button to the first page not done yet; the dashboard card
-shows the same count. Nothing to configure: progress is kept per person (server-side, never sent to
+shows "5 of 44 pages done" and a **Continue** button to the last page the student opened, with a link to
+the first page not done yet when that is another one (nothing opened yet: the button leads to the first
+page not done). Below it are the self-tests without a saved score. Only pages open to the student count:
+drafts, scheduled and removed pages are never offered. Opening pages while **viewing as a student** or
+visitor isn't remembered. The dashboard card shows the same count. Nothing to configure: progress is kept per person (server-side, never sent to
 the browser as a whole) in Upstash Redis keyed by their email, or in their Clerk account without Redis
 ([student state](user-state.md)); the daily backup copies it to the customer's users repository.
 Renaming a page's slug drops its ✓.

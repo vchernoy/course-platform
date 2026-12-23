@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { HouseholdSection } from "@/components/course/HouseholdSection";
+import { TelegramJoin } from "@/components/course/TelegramJoin";
 import { FocusPanel } from "@/components/FocusPanel";
 import { isStudentReplyState, QuestionThread } from "@/components/help/QuestionThread";
 import { MessengerLink } from "@/components/MessengerLink";
@@ -13,12 +15,13 @@ import { DAILY_LIMIT, isQuestionId, MAX_MESSAGE, QUESTION_TOPICS, TOPIC_LABEL } 
 import { studentReplyAction } from "@/lib/reply-actions";
 import { questionRepliesNow, questionsNow } from "@/lib/threads";
 import { isSafeSlug } from "@/lib/slug";
+import { hasTelegramGroup, payerHousehold } from "@/lib/student-blocks";
 import { HONEYPOT_FIELD } from "@/lib/subscribe";
 import { normalizeEmail } from "@/lib/students";
 
 type Props = {
   params: Promise<{ offeringSlug: string }>;
-  searchParams: Promise<{ asked?: string | string[]; page?: string | string[]; replied?: string | string[]; q?: string | string[] }>;
+  searchParams: Promise<{ asked?: string | string[]; page?: string | string[]; replied?: string | string[]; q?: string | string[]; household?: string | string[] }>;
 };
 
 export const metadata: Metadata = { title: "Help", robots: { index: false, follow: false } };
@@ -35,7 +38,10 @@ const STATE_TEXT: Record<AskState, { text: string; ok?: boolean }> = {
   error: { text: "Something went wrong and your question wasn't sent. Please try again in a minute." },
 };
 
-/** Help for a course (#98): ask the team a question; see your earlier questions. */
+/**
+ * Help for a course (#98): ask the team a question, see your earlier questions, join the Telegram
+ * group and add a household member (the last two as on the course page, lib/student-blocks.ts).
+ */
 export default async function OfferingHelpPage({ params, searchParams }: Props) {
   const { offeringSlug } = await params;
   if (!isSafeSlug(offeringSlug)) notFound();
@@ -61,6 +67,8 @@ export default async function OfferingHelpPage({ params, searchParams }: Props) 
   const replied = one(sp.replied);
   const repliedTo = one(sp.q);
   const replyResult = isStudentReplyState(replied) && isQuestionId(repliedTo) ? { id: repliedTo, state: replied } : undefined;
+  const household = await payerHousehold(offeringSlug);
+  const telegramGroup = hasTelegramGroup(offeringSlug);
   const titleOf = new Map(lessons.map((l) => [l.lessonSlug, l.title]));
   const field =
     "mt-1 block w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 shadow-sm focus:border-zinc-500 focus:outline-none focus:ring-2 focus:ring-zinc-400/30";
@@ -73,6 +81,24 @@ export default async function OfferingHelpPage({ params, searchParams }: Props) 
         Ask the course team about the material, signing in, payment or anything else. Their replies show here, under <strong>Your questions</strong>, and you get an email at{" "}
         <span className="font-medium text-zinc-800">{email}</span> when they reply.
       </p>
+      {telegramGroup || household ? (
+        <ul className="mt-3 flex flex-wrap gap-x-5 text-sm" data-help-more>
+          {telegramGroup ? (
+            <li>
+              <a href="#telegram" className="inline-block py-1.5 font-medium text-zinc-900 underline underline-offset-2">
+                Telegram group
+              </a>
+            </li>
+          ) : null}
+          {household ? (
+            <li>
+              <a href="#household" className="inline-block py-1.5 font-medium text-zinc-900 underline underline-offset-2">
+                Household members
+              </a>
+            </li>
+          ) : null}
+        </ul>
+      ) : null}
 
       <section id="ask" className="mt-8 rounded-xl border border-zinc-200 bg-white p-5 shadow-sm" aria-labelledby="ask-title">
         <h2 id="ask-title" className="text-lg font-semibold text-zinc-900">
@@ -161,6 +187,20 @@ export default async function OfferingHelpPage({ params, searchParams }: Props) 
             ))}
           </ul>
         </section>
+      ) : null}
+
+      {telegramGroup ? (
+        <section id="telegram" className="mt-10 rounded-xl border border-zinc-200 bg-white p-5 shadow-sm" aria-labelledby="telegram-title">
+          <h2 id="telegram-title" className="text-lg font-semibold text-zinc-900">
+            Telegram group
+          </h2>
+          <TelegramJoin offering={offeringSlug} />
+        </section>
+      ) : null}
+      {household ? (
+        <div className="mt-10">
+          <HouseholdSection offering={offeringSlug} seats={household.seats} household={household.household} result={one(sp.household) || undefined} onHelpPage />
+        </div>
       ) : null}
     </main>
   );

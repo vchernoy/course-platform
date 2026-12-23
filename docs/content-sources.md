@@ -104,6 +104,7 @@ Lesson and site pages are compiled when someone opens them, not by `next build`,
 - loads `offering.yaml`, `videos.yaml`, `resources.yaml`, `glossary.yaml`, `announcements.yaml` and `site.yaml` with the site's own loaders;
 - compiles and renders every lesson (and `live.mdx` note) and every site page with the pages' own MDX pipeline;
 - renders each ` ```active-md ` block and `<ActiveDocument>` file with the calculator renderer the page uses, and parses each ` ```selftest ` block;
+- reports ActiveMD's own quiz directives in those blocks and files (`:::question`, `::quiz-submit`, ...) as errors: pages show them as source text, so use a ` ```selftest ` block ([mdx-authoring.md](./mdx-authoring.md));
 - reports every box a component shows instead of itself on an authoring mistake (an unknown `<VideoPlayer assetId>` or `<ResourceLink>`, a bad video id, an invalid `<Quiz>`, ...). Components mark these boxes with `data-content-error="<Component>"`; a new component with such a fallback should do the same. A `<Term>` missing from `glossary.yaml` is a warning.
 
 Drafts and scheduled pages are checked too, and labelled `[draft]` or `[scheduled]`; their problems are warnings, so work in progress doesn't block a pull request (fix them before publishing). A part of a page that only works with a live request, such as the signed-in state of `<NotifyMe />`, is skipped with a warning. Each problem names the customer, the offering or site, and the file:
@@ -140,7 +141,7 @@ jobs:
     #   path: classes/2027   # only if sources.yaml gives this repository a `path:`
 ```
 
-It checks out this platform's `main` (public) and the pull request's code, writes a one-source `config/sources.yaml` (a `dir:` source pointing at that checkout), installs the platform and runs `npm run check:content`. Errors fail the pull request; warnings (including every problem in a draft or scheduled page) only show in the log. A check with nothing to check fails too: a wrong `path` (the folder isn't there), or no offering or site at all. Then, optionally, make the check required in the repository's branch protection.
+It checks out this platform's `main` (public) and the pull request's code, writes a one-source `config/sources.yaml` (a `dir:` source pointing at that checkout), installs the platform and runs `npm run check:content`. Errors fail the pull request; warnings (including every problem in a draft or scheduled page) only show in the log. A check with nothing to check fails too: a wrong `path` (the folder isn't there), or no offering or site at all. Then, optionally, make the check required in the repository's branch protection. Publishing from the admin commits without a pull request, so it runs the same checks on the page first ([admin-authoring.md](./admin-authoring.md#publish-check)).
 
 - **No secrets.** The repository's own checkout gives its files (also for a private repository), and the platform is public.
 - **No users repository needed.** Only `content/` is checked; students, admins and groups are not read.

@@ -10,7 +10,7 @@
  * page, or without `c`, counts for nothing.
  */
 import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
-import { listOfferingSlugs, loadOffering, type OfferingMeta } from "@/lib/offerings";
+import { hasOfferingLanding, listOfferingSlugs, loadOffering, type OfferingMeta } from "@/lib/offerings";
 import { sitePageHref } from "@/lib/no-access";
 import { parseSalesPageKey } from "@/lib/referral-attribution";
 import { sitePageView } from "@/lib/site-access";
@@ -43,12 +43,26 @@ export function salesPageClickCounts(site: string, page: string, offering: strin
 }
 
 /**
- * The course a click key (lib/referral-attribution.ts) counts for: a course slug as is; a sales
- * page key's own course while salesPageClickCounts, else null (the click is dropped).
+ * Whether clicks on `/p/<course>` are kept for this slug: an offering that exists and has a landing
+ * page (public or unlisted). Also while it is a draft or before its `opensAt`: a click made while the
+ * page was open must not be lost because the course is closed when the visitor signs in.
+ */
+export function offeringTakesClicks(slug: string): boolean {
+  try {
+    return hasOfferingLanding(loadOffering(slug));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The course a click key (lib/referral-attribution.ts) counts for: a course slug while
+ * offeringTakesClicks; a sales page key's own course while salesPageClickCounts; else null (the
+ * click is ignored).
  */
 export function offeringForClickKey(key: string, nowMs: number = Date.now()): string | null {
   const sp = parseSalesPageKey(key);
-  if (!sp) return key;
+  if (!sp) return offeringTakesClicks(key) ? key : null;
   return salesPageClickCounts(sp.site, sp.page, sp.offering, nowMs) ? sp.offering : null;
 }
 

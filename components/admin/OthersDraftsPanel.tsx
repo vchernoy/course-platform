@@ -33,8 +33,14 @@ export function OthersDraftsPanel(
           ? publishLessonDraftLocally(props.offeringSlug, props.lessonSlug, author, sourceHash)
           : publishSitePageDraftLocally(props.siteSlug, props.pageSlug, author, sourceHash);
       void p.then((r) => {
-        setNotice(r.ok ? { ok: true, text: `Published ${author}'s draft.${r.message ? ` ${r.message}` : ""}` } : { ok: false, text: r.error });
-        if (r.ok) router.refresh();
+        if (!r.ok) {
+          setNotice({ ok: false, text: r.error });
+          return;
+        }
+        const done = `Published ${author}'s draft.${r.message ? ` ${r.message}` : ""}`;
+        // After a refresh the published draft, and with the last one this panel, is gone: keep warnings on screen.
+        setNotice({ ok: true, text: r.warnings ? `${done}\n\n${r.warnings}\n\nReload the page to update this list.` : done });
+        if (!r.warnings) router.refresh();
       });
     });
   }
@@ -69,7 +75,7 @@ export function OthersDraftsPanel(
       </ul>
       {props.publishDisabledReason ? <p className="mt-2 text-xs text-zinc-600">{props.publishDisabledReason}</p> : null}
       {notice ? (
-        <p role="status" className={`mt-2 text-xs ${notice.ok ? "text-emerald-800" : "text-red-700"}`}>
+        <p role="status" className={`mt-2 whitespace-pre-line text-xs ${notice.ok ? "text-emerald-800" : "text-red-700"}`}>
           {notice.text}
         </p>
       ) : null}
