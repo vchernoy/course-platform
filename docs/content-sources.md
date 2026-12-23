@@ -93,7 +93,7 @@ After fetching, the same script loads each customer's `admins.yaml`, `students.y
 
 The next commit to the customer's repository (the fix) triggers a new deploy through the scheduled redeploy check.
 
-A `salesPage` whose site is broken or deleted, or whose page is missing, is no such mistake: it freezes nobody and stops nothing, because the same build makes paid enrollments go live. It is logged (`npm run check:content` reports it too), and until it's fixed the course's 403 page and its referral links lead to `/p/<slug>`, if that is open to everyone ([`salesPage`](./content-layout.md#offeringyaml)):
+A `salesPage` whose site is broken or deleted, or whose page is missing, is no such mistake: it freezes nobody and stops nothing, because the same build makes paid enrollments go live. It is logged, the owner gets an alert ([alerts.md](./alerts.md)), and `npm run check:content` reports it. Until it's fixed the course's 403 page and its referral links lead to `/p/<slug>`, if that is open to everyone ([`salesPage`](./content-layout.md#offeringyaml)):
 
 ```text
 [content-sources] ERROR vchernoy offering.yaml: investing-basics-2026-05: salesPage: site shop has no page buy; the build continues

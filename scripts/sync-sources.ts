@@ -162,9 +162,12 @@ for (const customer of config.customers) {
 // the build stops and the last good deploy stays live, as before.
 const fatal: string[] = strict ? [...localProblems] : [];
 const frozen: string[] = [];
-/** A sales page that is gone costs its course a link, so it is only logged: enrollments must go live. */
+const salesPagesGone: string[] = [];
+/** A sales page that is gone costs its course a link, so nothing is frozen for it: enrollments must go live. */
 const logMissingSalesPages = (customer: string) => {
-  for (const p of missingSalesPages(customer)) console.error(`[content-sources] ERROR ${p}; the build continues`);
+  const gone = missingSalesPages(customer);
+  for (const p of gone) console.error(`[content-sources] ERROR ${p}; the build continues`);
+  if (gone.length) salesPagesGone.push(customer);
 };
 for (const c of config.customers) {
   const fetchProblems = strict ? (problems.get(c.id) ?? []) : [];
@@ -221,5 +224,12 @@ if (frozen.length && strict) {
   void sendAlert({
     title: "A customer's sources are frozen at the last good build",
     details: { customers: frozen.join(", "), why: "a source couldn't be fetched or a config file has a mistake; see the build log" },
+  });
+}
+// The page itself answers "not found" now, and only the build log would say so.
+if (salesPagesGone.length && strict) {
+  void sendAlert({
+    title: "A course's sales page is missing",
+    details: { customers: salesPagesGone.join(", "), why: "salesPage in offering.yaml names a page or site that is missing or broken; the course's own page is used meanwhile; see the build log" },
   });
 }
