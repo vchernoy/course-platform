@@ -320,3 +320,43 @@ test("a failed migration keeps the source and retries untouched values on the ne
   await expect(a.getByRole("spinbutton", { name: "Years" })).toHaveValue("12");
   expect(await page.evaluate(() => localStorage.getItem("active-inputs:v1:/persist:0"))).toBeNull();
 });
+
+
+test("a single calculator group owns Reset through reload and cross-tab remount", async ({ context }) => {
+  const one = await context.newPage(), two = await context.newPage();
+  await one.goto("/persist-single-group");
+  await two.goto("/persist-single-group");
+  const a = one.getByTestId("a"), b = two.getByTestId("a");
+  const group = b.getByRole("group", { name: "Calculator" });
+  const reset = group.locator("button[data-active-reset]");
+  const field = (block: typeof a) => block.getByRole("spinbutton", { name: "Principal" });
+  await expect(reset).toHaveCount(1);
+  await expect(reset).toBeHidden();
+  await field(a).fill("20000");
+  await field(a).blur();
+  await expect(field(b)).toHaveValue("20000");
+  await expect(reset).toBeVisible();
+  await two.reload();
+  await expect(reset).toBeVisible();
+  await expect(field(b)).toHaveValue("20000");
+  await reset.click();
+  await expect(field(a)).toHaveValue("10000");
+  await expect(field(b)).toHaveValue("10000");
+  await expect(reset).toBeHidden();
+  expect(await two.evaluate(() => localStorage.getItem("active-inputs:v1:/persist-single-group:0"))).toBeNull();
+});
+
+for (const path of ["/persist-multiple-groups", "/persist-outside-group"]) {
+  test(path + " keeps the whole-document Reset outside its groups", async ({ page }) => {
+    await page.goto(path);
+    const block = page.getByTestId("a");
+    await block.getByRole("spinbutton", { name: "Principal" }).fill("21000");
+    await block.getByRole("spinbutton", { name: "Years" }).fill("20");
+    const reset = block.getByRole("button", { name: "Reset values" });
+    await expect(reset).toBeVisible();
+    await expect(block.locator("fieldset .active-inputs-reset")).toHaveCount(0);
+    await reset.click();
+    await expect(block.getByRole("spinbutton", { name: "Principal" })).toHaveValue("10000");
+    await expect(block.getByRole("spinbutton", { name: "Years" })).toHaveValue("10");
+  });
+}
