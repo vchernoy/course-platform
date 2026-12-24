@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   email: undefined as string | undefined,
   calls: [] as string[],
+  looked: [] as string[],
   messages: [] as string[],
   drafts: [] as string[][],
   mistakes: [] as string[],
@@ -17,6 +18,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({
+  // A 403 page would replace the admin page, and with it changes that aren't saved.
   forbidden: () => {
     throw new Error("FORBIDDEN");
   },
@@ -55,7 +57,10 @@ vi.mock("@/lib/admin-site-page-crud", () => {
 });
 vi.mock("@/lib/drafts/content-changes", () => ({
   NEXT_DEPLOY_NOTE: "Later.",
-  contentChangesBlockedReason: () => state.blocked,
+  contentChangesBlockedReason: (_collection: string, slug: string) => {
+    state.looked.push(slug);
+    return state.blocked;
+  },
   applyContentChanges: async (collection: string, slug: string, changes: { path: string }[], message: string) => {
     state.calls.push(changes[0]!.path);
     state.messages.push(`${collection}/${slug}: ${message}`);
@@ -79,13 +84,16 @@ vi.mock("@/lib/telegram", () => ({
 }));
 
 import { createSitePageAction, deleteSitePageAction, hideSitePageAction } from "@/lib/admin-site-page-actions";
+import { notAllowedMessage } from "@/lib/drafts/publish-messages";
 import { connectTelegramWebhookAction } from "@/lib/telegram-actions";
 
 beforeEach(() => {
   state.email = undefined;
-  Object.assign(state, { calls: [], messages: [], drafts: [], mistakes: [], blocked: null, applied: { ok: true, live: "now" } });
+  Object.assign(state, { calls: [], looked: [], messages: [], drafts: [], mistakes: [], blocked: null, applied: { ok: true, live: "now" } });
 });
 
+/** The refusal is an answer, not a 403 page. */
+const refused = { ok: false, error: notAllowedMessage("sitePages") };
 const create = () => createSitePageAction("site-s", { title: "New", slug: "new", addToNavigation: false });
 const remove = () => deleteSitePageAction("site-s", "old");
 const hide = (hidden: boolean) => hideSitePageAction("site-s", "old", hidden);
@@ -94,15 +102,19 @@ describe("create, hide, open and delete site pages: site owners only", () => {
   it("a site editor, a course owner and a visitor are refused, and nothing is written", async () => {
     for (const email of ["site-editor@example.com", "course-owner@example.com", "legacy-owner@example.com", "stranger@example.com", undefined]) {
       state.email = email;
-      for (const act of [create, remove, () => hide(true), () => hide(false)]) await expect(act()).rejects.toThrow("FORBIDDEN");
+      for (const act of [create, remove, () => hide(true), () => hide(false)]) expect(await act(), String(email)).toEqual(refused);
     }
     expect(state.calls).toEqual([]);
+    expect(state.drafts).toEqual([]);
   });
 
   it("a site owner may only touch their own site", async () => {
     state.email = "site-owner@example.com";
-    await expect(createSitePageAction("site-t", { title: "New", slug: "new", addToNavigation: false })).rejects.toThrow("FORBIDDEN");
-    await expect(deleteSitePageAction("../site-s", "old")).rejects.toThrow("FORBIDDEN");
+    expect(await createSitePageAction("site-t", { title: "New", slug: "new", addToNavigation: false })).toEqual(refused);
+    for (const slug of ["site-t", "../site-s", ["site-s"] as unknown as string]) {
+      expect(await deleteSitePageAction(slug, "old")).toEqual(refused);
+      expect(await hideSitePageAction(slug, "old", false)).toEqual(refused);
+    }
     expect(state.calls).toEqual([]);
   });
 
@@ -132,6 +144,16 @@ describe("create, hide, open and delete site pages: site owners only", () => {
     expect((await hideSitePageAction("site-s", "old", "yes" as unknown as boolean)).ok).toBe(false);
     expect(state.calls).toEqual([]);
     expect(state.drafts).toEqual([]);
+  });
+
+  it("a refusal comes before anything is read, and says nothing about the site", async () => {
+    state.email = "site-editor@example.com";
+    state.blocked = "Not here.";
+    for (const act of [create, remove, () => hide(true), () => hideSitePageAction("site-s", null as unknown as string, false)]) expect(await act()).toEqual(refused);
+    expect(state.looked).toEqual([]);
+    state.email = "site-owner@example.com";
+    expect(await remove()).toEqual({ ok: false, error: "Not here." });
+    expect(state.looked).toEqual(["site-s"]);
   });
 
   it("says when the change shows, and removes drafts only of a page that was deleted", async () => {

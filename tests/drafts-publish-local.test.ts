@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { CONFLICT_MSG } from "../lib/drafts/publish-messages";
-import { assertWritablePublishedMdxPath, CHECK_FAILED_MSG, GIT_PUBLISHED_MSG, NEWER_DRAFT_KEPT_MSG, tryPublishLocalDraft } from "../lib/drafts/publish-local";
+import { assertWritablePublishedMdxPath, CHECK_FAILED_MSG, GIT_FAILED_MSG, GIT_PUBLISHED_MSG, GIT_SETTINGS_HINT, NEWER_DRAFT_KEPT_MSG, tryPublishLocalDraft } from "../lib/drafts/publish-local";
 import { LocalFileDraftRepository } from "../lib/drafts/local-file-draft-repository";
 import { hashPublishedMdxSource } from "../lib/drafts/source-hash";
 
@@ -173,6 +173,40 @@ describe("tryPublishLocalDraft", () => {
         assert.deepEqual(await publish(async () => "kept-newer" as const), { ok: true, message: `${GIT_PUBLISHED_MSG}\n\n${NEWER_DRAFT_KEPT_MSG}` });
         assert.deepEqual(await publish(async () => "deleted" as const), { ok: true, message: GIT_PUBLISHED_MSG });
         assert.deepEqual(await publish(async () => Promise.reject(new Error("down"))), { ok: true, message: GIT_PUBLISHED_MSG });
+      } finally {
+        delete process.env.TEST_PUBLISH_TOKEN;
+      }
+    });
+  });
+
+  it("a commit GitHub refuses keeps the draft; after a 422 the repository's settings are named too", async (t) => {
+    await withTempProject(async () => {
+      const p = path.join(process.cwd(), "content", "sites", "s", "pages", "about.mdx");
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, "# Original\n", "utf8");
+      const logged = t.mock.method(console, "error", () => {});
+      let answer: { read: number; write: number };
+      t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) =>
+        init?.method === "PUT"
+          ? new Response("details", { status: answer.write })
+          : Response.json({ sha: "s", encoding: "base64", content: Buffer.from("# Original\n").toString("base64") }, { status: answer.read })
+      );
+      process.env.TEST_PUBLISH_TOKEN = "t";
+      const publish = (read: number, write: number) => {
+        answer = { read, write };
+        return tryPublishLocalDraft({
+          draft: { source: "# Draft\n", updatedAt: "t", updatedBy: "u", baseHash: hashPublishedMdxSource("# Original\n") },
+          publishedSource: "# Original\n",
+          publishedFilePath: p,
+          onDeleteDraft: () => assert.fail("the draft was deleted"),
+          git: { target: { repo: "o/r", repoPath: "about.mdx", tokenEnv: "TEST_PUBLISH_TOKEN" }, message: "m" },
+        });
+      };
+      try {
+        assert.deepEqual(await publish(200, 422), { ok: false, error: `${GIT_FAILED_MSG} ${GIT_SETTINGS_HINT}` });
+        assert.match(GIT_SETTINGS_HINT, /keeps failing.*repository's settings/);
+        assert.equal(logged.mock.calls.at(-1)?.arguments[0], "[publish] o/r: GitHub refused the publish (HTTP 422)");
+        for (const [read, write] of [[200, 403], [200, 500], [422, 200], [500, 200]] as const) assert.deepEqual(await publish(read, write), { ok: false, error: GIT_FAILED_MSG });
       } finally {
         delete process.env.TEST_PUBLISH_TOKEN;
       }

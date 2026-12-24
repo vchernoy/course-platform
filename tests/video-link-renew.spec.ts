@@ -120,6 +120,7 @@ vi.mock("@/lib/students", async (orig) => {
 import { NextRequest } from "next/server";
 import { POST } from "@/app/api/video-link/route";
 import { renewVideoLink } from "@/lib/video-link-renew";
+import { SLUG_MAX_LENGTH } from "@/lib/slug";
 import { localExpiryMs, renewalPlan, VIDEO_LINK_MESSAGES, withStartTime } from "@/lib/video-link";
 import { videoAssetIdsInSource } from "@/lib/mdx-video-assets";
 import { lessonRehypePlugins, lessonRemarkPlugins } from "@/lib/mdx-lesson-compile";
@@ -288,6 +289,19 @@ describe("POST /api/video-link", () => {
     expect((await post(json, { "content-type": "text/plain" })).status).toBe(415);
     expect((await post("offering=course-a", { "content-type": "application/x-www-form-urlencoded" })).status).toBe(415);
     expect((await post("{not json")).status).toBe(400);
+  });
+
+  it("room for the longest names, and no more, whatever size the request names", async () => {
+    const name = "a".repeat(SLUG_MAX_LENGTH);
+    const longest = JSON.stringify({ offering: name, lesson: name, assetId: name });
+    expect((await post(longest)).status).toBe(403); // read, and refused as an offering they don't have
+    const over = JSON.stringify({ offering: "course-a", lesson: "lesson-2", assetId: "rec-1", more: "x".repeat(4 * 1024) });
+    expect((await post(over)).status).toBe(413);
+    expect((await post(over, { "content-length": "10" })).status).toBe(413);
+    expect((await post(json, { "content-length": String(1024 * 1024) })).status).toBe(413);
+    // The same for someone who is signed out.
+    state.userId = null;
+    expect((await post(over)).status).toBe(413);
   });
 });
 

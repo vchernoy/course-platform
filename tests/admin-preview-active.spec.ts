@@ -212,6 +212,11 @@ describe("the request for it", () => {
     expect((await send(block, { "sec-fetch-site": "cross-site" })).status).toBe(403);
     expect((await send(block, { "content-type": "text/plain" })).status).toBe(415);
     expect((await send(block, { "content-length": String(2 * 1024 * 1024) })).status).toBe(413);
+    // Whatever size it names, and before anyone is asked who they are.
+    const long = { ...block, source: "x".repeat(1024 * 1024) };
+    expect((await send(long, { "content-length": "10" })).status).toBe(413);
+    state.email = undefined;
+    expect((await send(long)).status).toBe(413);
   });
 
   it("anything else in it is refused, whatever its shape", async () => {

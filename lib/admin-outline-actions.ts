@@ -1,6 +1,5 @@
 "use server";
 
-import { forbidden } from "next/navigation";
 import { canAdminPublishOffering } from "@/lib/admin-auth";
 import { planOutline } from "@/lib/admin-outline";
 import { invalidateAssetIndex } from "@/lib/asset-index";
@@ -10,6 +9,7 @@ import type { DraftMutationResult } from "@/lib/draft-action-result";
 import { applyContentChanges, contentChangesBlockedReason, NEXT_DEPLOY_NOTE } from "@/lib/drafts/content-changes";
 import { usableGitPublishTarget } from "@/lib/drafts/git-publish";
 import { CHECK_FAILED_MSG } from "@/lib/drafts/publish-local";
+import { notAllowedMessage } from "@/lib/drafts/publish-messages";
 import { loadLessonSource } from "@/lib/offerings";
 import { parseOutline } from "@/lib/outline";
 import { isSafeSlug } from "@/lib/slug";
@@ -22,7 +22,7 @@ import { isSafeSlug } from "@/lib/slug";
 export async function saveOutlineAction(offeringSlug: string, outline: unknown, hash: string): Promise<DraftMutationResult> {
   const email = await getCurrentUserEmail();
   if (!email || !canAdminPublishOffering(email, offeringSlug)) {
-    forbidden();
+    return { ok: false, error: notAllowedMessage("outline") };
   }
   // The arguments come from a browser, so they may be anything, whatever their types say.
   if (typeof offeringSlug !== "string" || !isSafeSlug(offeringSlug)) return { ok: false, error: "Invalid course slug." };

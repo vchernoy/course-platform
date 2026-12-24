@@ -33,6 +33,7 @@ vi.mock("@/lib/admins", async (orig) => {
 import { saveOutlineAction } from "@/lib/admin-outline-actions";
 import { loadOutline } from "@/lib/admin-outline";
 import { createSitePageAction, hideSitePageAction } from "@/lib/admin-site-page-actions";
+import { notAllowedMessage } from "@/lib/drafts/publish-messages";
 import type { OutlineLesson } from "@/lib/outline";
 
 const cwd = process.cwd();
@@ -73,12 +74,16 @@ afterEach(() => {
 
 describe("saving a course's outline", () => {
   it("is for the owners of that course; everyone else is refused and nothing is written", async () => {
+    // An answer, not a 403 page: that would replace the editor, and with it changes that aren't saved.
+    const refused = { ok: false, error: notAllowedMessage("outline") };
     for (const email of ["editor@example.com", "viewer@example.com", "other-owner@example.com", "site-owner@example.com", "stranger@example.com", undefined]) {
       state.email = email;
-      await expect(save(rename), String(email)).rejects.toThrow("FORBIDDEN");
+      expect(await save(rename), String(email)).toEqual(refused);
+      // Before anything else is looked at.
+      expect(await saveOutlineAction("c", "not an outline", "old"), String(email)).toEqual(refused);
     }
     state.email = "owner@example.com";
-    for (const slug of ["d", "../c", "c/../d", "nowhere"]) await expect(save(rename, slug), slug).rejects.toThrow("FORBIDDEN");
+    for (const slug of ["d", "../c", "c/../d", "nowhere"]) expect(await save(rename, slug), slug).toEqual(refused);
     expect(read(YAML)).toBe(COURSE);
     expect(await save(rename)).toEqual({ ok: true, message: "The outline was saved." });
     expect(read(YAML)).toBe(COURSE.replace("title: A }", "title: Renamed }"));
