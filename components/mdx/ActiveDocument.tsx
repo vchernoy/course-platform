@@ -16,7 +16,7 @@ function renderDocument(source: string, preview: boolean, { data, shared, scenar
     : data !== undefined ? renderSiteDataset(owner.slug, source, data)
     : renderActiveSource(source);
   if (!rendered.ok) return <aside role="alert" data-content-error="ActiveDocument">{rendered.error}</aside>;
-  if (preview) return <section aria-label="Interactive document preview">
+  if (preview) return <section aria-label="Interactive document preview" data-active-document-block="">
     <div className="active-document" dangerouslySetInnerHTML={{ __html: rendered.html }} />
   </section>;
   // The HTML includes the authored calculator, defaults, controls and any imported modules.
@@ -24,7 +24,7 @@ function renderDocument(source: string, preview: boolean, { data, shared, scenar
   // Lessons get none: without it a block has no links or named copies, whatever its scenario.
   const revision = owner.collection === "sites" ? createHash("sha256")
     .update(dependencies["@vchernoy/active-runtime"]).update(rendered.html).digest("hex").slice(0, 32) : undefined;
-  return <section aria-label="Interactive document"><ActiveDocumentClient html={rendered.html} revision={revision} scenario={scenario}
+  return <section aria-label="Interactive document" data-active-document-block=""><ActiveDocumentClient html={rendered.html} revision={revision} scenario={scenario}
     carryOver={owner.collection === "offerings"} persist /></section>;
 }
 

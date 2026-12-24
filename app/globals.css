@@ -249,6 +249,27 @@
   .lesson-mdx:has(> [data-site-article-topics]) > :not([data-site-article-row]) { grid-column: 1 / -1; min-width: 0; }
 }
 
+/* Opt-in calculator catalog: ordinary prose and topic headings span the entire row.
+   Individual ActiveDocuments stay independent and retain their existing input persistence.
+   On tablets/phones keep the normal article width; at desktop widths two complete cards fit. */
+.lesson-mdx:has(> [data-calculator-catalog]) > [data-active-document-block] { min-width: 0; }
+.lesson-mdx:has(> [data-calculator-catalog]) > [data-active-document-block] .active-controls { margin-block: 0.5rem; }
+@media (min-width: 64rem) {
+  .site-frame:has(.lesson-mdx > [data-calculator-catalog]) { --site-width: 76rem; }
+}
+.lesson-mdx:has(> [data-calculator-catalog]) {
+  max-width: 76rem;
+  display: grid;
+  /* Size against the actual content area, including a narrow editor preview on a wide screen.
+     28rem per card and a 76rem maximum also guarantee no more than two columns. */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 28rem), 1fr));
+  align-items: start;
+  column-gap: 1.25rem;
+  row-gap: 0.5rem;
+}
+.lesson-mdx:has(> [data-calculator-catalog]) > :not([data-active-document-block]) { grid-column: 1 / -1; min-width: 0; }
+.lesson-mdx:has(> [data-calculator-catalog]) > :is(h1, p) { max-width: 48rem; }
+
 /* Admin preview: a <Term> that isn't in glossary.yaml (readers see plain text). */
 .ru-preview [data-term-missing] { text-decoration: underline wavy #dc2626; text-underline-offset: 0.2em; }
 
