@@ -60,6 +60,13 @@ export function usableGitPublishTarget(
 
 const normalize = (s: string) => s.replace(/\r\n/g, "\n");
 
+/** GitHub answered the commit itself with a status that says neither done nor changed. */
+export class GitPublishRefused extends Error {
+  constructor(readonly status: number) {
+    super(`GitHub refused the publish (HTTP ${status})`);
+  }
+}
+
 /**
  * Replaces the file in the repository with `body`, but only while it still holds `expected` (what
  * this build serves). "changed": it doesn't (or changed during the write); nothing was written.
@@ -105,7 +112,7 @@ export async function publishToGitHub(
   // The file moved on between the read and the write. A 422 isn't that: GitHub didn't accept the
   // request itself (a branch that is gone, a rule of the repository), and waiting for a deploy won't help.
   if (res.status === 409) return "changed";
-  throw new Error(`GitHub refused the publish (HTTP ${res.status})`);
+  throw new GitPublishRefused(res.status);
 }
 
 /**

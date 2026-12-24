@@ -6,7 +6,7 @@ import { CONFLICT_MSG, DRAFT_CHANGED_MSG, PUBLISHED_CHANGED_MSG } from "@/lib/dr
 import type { DraftDeletion, DraftStored } from "@/lib/drafts/types";
 import { hashPublishedMdxSource } from "@/lib/drafts/source-hash";
 import type { PublishCheckResult } from "@/lib/drafts/publish-check";
-import { publishToGitHub, type GitPublishTarget } from "@/lib/drafts/git-publish";
+import { GitPublishRefused, publishToGitHub, type GitPublishTarget } from "@/lib/drafts/git-publish";
 
 export const GIT_PUBLISHED_MSG = "Published to the course repository. It goes live with the next deploy, in about 15 minutes.";
 /**
@@ -18,6 +18,9 @@ export const NEWER_DRAFT_KEPT_MSG =
   "A newer version of this draft was saved meanwhile. It was kept and isn't published. Once the published version is live, the kept draft shows as out of date: its author can then copy its text, discard the draft, paste the text back and save it, and it can be published.";
 export const GIT_CHANGED_MSG =
   "The file changed in the repository since this version of the site was built (another publish or a commit). Nothing was published. Reload after the next deploy (about 15 minutes) and publish again.";
+export const GIT_FAILED_MSG = "Publishing to the course repository failed; nothing was changed. Try again in a minute.";
+/** Added after a 422: often a branch that is gone or a rule of the repository, which trying again doesn't change. */
+export const GIT_SETTINGS_HINT = "If it keeps failing, check the repository's settings on GitHub: the branch it publishes to, and the rules for that branch.";
 
 export const CHECK_FAILED_MSG = "The content check could not run, so the page was published without it. Open the page once it is live to see that everything shows.";
 
@@ -95,7 +98,8 @@ export async function tryPublishLocalDraft(params: {
     } catch (e) {
       // No token or response details: status codes only.
       console.error(`[publish] ${git.target.repo}: ${e instanceof Error ? e.message : String(e)}`);
-      return { ok: false, error: "Publishing to the course repository failed; nothing was changed. Try again in a minute." };
+      const refused = e instanceof GitPublishRefused && e.status === 422;
+      return { ok: false, error: refused ? `${GIT_FAILED_MSG} ${GIT_SETTINGS_HINT}` : GIT_FAILED_MSG };
     }
     let kept = false;
     try {

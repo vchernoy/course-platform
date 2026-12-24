@@ -2,7 +2,6 @@
 
 import { invalidateAssetIndex } from "@/lib/asset-index";
 import { findCollectionItem } from "@/lib/content-roots";
-import { forbidden } from "next/navigation";
 import { canAdminPublishSite, siteDraftAuthors } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import type { DraftMutationResult } from "@/lib/draft-action-result";
@@ -16,13 +15,15 @@ import { usableGitPublishTarget } from "@/lib/drafts/git-publish";
 import { deleteOrphanDrafts } from "@/lib/drafts/orphan-drafts";
 import { applyContentChanges, contentChangesBlockedReason, NEXT_DEPLOY_NOTE, type ContentPlan } from "@/lib/drafts/content-changes";
 import { CHECK_FAILED_MSG } from "@/lib/drafts/publish-local";
+import { notAllowedMessage } from "@/lib/drafts/publish-messages";
 import type { PublishCheckResult } from "@/lib/drafts/publish-check";
 import { loadSite, loadSitePageSource } from "@/lib/sites";
 import { isSafeSlug } from "@/lib/slug";
 
 /*
  * Creating, hiding and deleting pages changes published files directly (no draft step), so it needs
- * the publish right: site owners only (#118). Editors work through drafts.
+ * the publish right: site owners only (#118). Editors work through drafts. Anyone else gets a
+ * refusal as an answer, before anything is read or written.
  */
 
 type Prepared = { ok: true; root: string; commits: boolean } | { ok: false; error: string };
@@ -68,7 +69,7 @@ async function check(siteSlug: string, pageSlug: string, source: string, content
 export async function createSitePageAction(siteSlug: string, input: CreateSitePageInput): Promise<DraftMutationResult> {
   const email = await getCurrentUserEmail();
   if (!email || !canAdminPublishSite(email, siteSlug)) {
-    forbidden();
+    return { ok: false, error: notAllowedMessage("sitePages") };
   }
   const site = prepare(siteSlug, input?.slug);
   if (!site.ok) return site;
@@ -88,7 +89,7 @@ export async function createSitePageAction(siteSlug: string, input: CreateSitePa
 export async function hideSitePageAction(siteSlug: string, pageSlug: string, hidden: boolean): Promise<DraftMutationResult> {
   const email = await getCurrentUserEmail();
   if (!email || !canAdminPublishSite(email, siteSlug)) {
-    forbidden();
+    return { ok: false, error: notAllowedMessage("sitePages") };
   }
   const site = prepare(siteSlug, pageSlug);
   if (!site.ok) return site;
@@ -108,7 +109,7 @@ export async function hideSitePageAction(siteSlug: string, pageSlug: string, hid
 export async function deleteSitePageAction(siteSlug: string, pageSlug: string): Promise<DraftMutationResult> {
   const email = await getCurrentUserEmail();
   if (!email || !canAdminPublishSite(email, siteSlug)) {
-    forbidden();
+    return { ok: false, error: notAllowedMessage("sitePages") };
   }
   const site = prepare(siteSlug, pageSlug);
   if (!site.ok) return site;

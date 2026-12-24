@@ -14,9 +14,15 @@ export const PUBLISHED_ELSEWHERE_MSG = "The published text of this page changed 
  * A server action refused to someone who may not do this (any more), or who was signed out. It is an
  * answer, never forbidden(): that would replace the page, and with it text that isn't saved.
  */
-export function notAllowedMessage(what: "preview" | "edit" | "publish"): string {
-  const done = { preview: "", edit: " Nothing was changed on the server, and your text is still in the editor.", publish: " Nothing was published." }[what];
-  return `Your account can’t ${what} this page now. Check in another tab that you’re signed in with the right account.${done}`;
+export function notAllowedMessage(what: "preview" | "edit" | "publish" | "outline" | "sitePages"): string {
+  const [act, done] = {
+    preview: ["preview this page", ""],
+    edit: ["edit this page", " Nothing was changed on the server, and your text is still in the editor."],
+    publish: ["publish this page", " Nothing was published."],
+    outline: ["change this course’s outline", " Nothing was saved, and your changes are still here."],
+    sitePages: ["change this site’s pages", " Nothing was changed."],
+  }[what];
+  return `Your account can’t ${act} now. Check in another tab that you’re signed in with the right account.${done}`;
 }
 
 /** A server action that threw or never answered (timeout, network, deploy) instead of returning an error. */

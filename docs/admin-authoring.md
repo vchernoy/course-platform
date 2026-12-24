@@ -130,7 +130,7 @@ Frontmatter includes **`updatedAt`**, **`updatedBy`**, **`baseHash`** (hex SHA-2
 - **After a publish**, text typed since then can be saved as a new draft. When publishing makes a commit, a draft saved before the next deploy counts as stale after it, like a draft kept by a [publish](#publish-and-conflict-detection). Saved after the deploy, it doesn't.
 - **Discard draft** drops unsaved text too, after a question.
 - **Closing the tab** or reloading asks first while there is unsaved text.
-- **If you lose your rights here** while the page is open, **Preview**, **Save draft**, **Publish** and **Discard draft** say so and change nothing. The refusal is an answer (`notAllowedMessage` in [`lib/drafts/publish-messages.ts`](../lib/drafts/publish-messages.ts)), not `forbidden()`, which would replace the page and lose unsaved text. The pages themselves still answer 403.
+- **If you lose your rights here** while the page is open, **Preview**, **Save draft**, **Publish** and **Discard draft** say so and change nothing. So do saving the [outline](#course-outline) and creating, hiding, opening and deleting [site pages](#phase-4a-create--delete-published-site-pages). The refusal is an answer (`notAllowedMessage` in [`lib/drafts/publish-messages.ts`](../lib/drafts/publish-messages.ts)), not `forbidden()`, which would replace the page and lose unsaved changes. The pages themselves still answer 403.
 
 **Insert starter** (above the text) puts a ready-made piece into the draft: a page with a calculator, a page with a self-test (lessons only) or bilingual text. It goes to the cursor's line when that is empty, otherwise after the line, or to the end of the text when the cursor was never in it. Existing text is never replaced, and the browser's undo takes the piece out again. The pieces are in [`lib/drafts/starters.ts`](../lib/drafts/starters.ts), written in the syntax of [mdx-authoring.md](./mdx-authoring.md); `tests/draft-starters.spec.ts` runs each through the content check.
 
@@ -209,7 +209,8 @@ Vercel. The site serves the build's clone, so the change goes live with the next
   exactly what this build serves. If it changed there (another publish, a commit by hand), nothing is written and the
   draft stays: reload after the next deploy and publish again. GitHub's **`sha`** check covers a change between the read
   and the write. When GitHub refuses the commit for another reason (a missing branch, a rule of the repository), the message says
-  that publishing failed, and the log has the HTTP status.
+  that publishing failed, and the log has the HTTP status. After a 422 it also suggests checking the repository's settings, in
+  case it keeps failing.
 - Commit message: `Publish lesson <course>/<lesson> from the admin` (or `page <site>/<page>`), no email. The commit's
   author is the token's owner.
 - **Setup:** a fine-grained GitHub token with **Contents: Read and write** on that one repository, in Vercel as
