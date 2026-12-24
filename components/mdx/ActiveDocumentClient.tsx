@@ -48,6 +48,18 @@ function write(key: string, values: InputMap | null, defaults: InputMap, legacyK
   }
 }
 
+/** The Reset command resets the whole ActiveMD session, not one of its groups.
+ * Put it inside only when the entire rendered document is a single controls fieldset.
+ * Keep the same button (and listener) when a remembered document is rebuilt. */
+function placeReset(doc: HTMLElement, reset: HTMLButtonElement): void {
+  const group = doc.firstElementChild;
+  if (doc.children.length === 1 && group?.matches("fieldset.active-controls")) {
+    group.append(reset);
+  } else {
+    doc.after(reset);
+  }
+}
+
 /** Authored defaults, read from a detached copy so the visible block is mounted only once. */
 function authoredDefaults(doc: HTMLElement) {
   const copy = doc.cloneNode(true) as HTMLElement;
@@ -83,7 +95,8 @@ function remember(doc: HTMLElement, key: string, legacyKey?: string, share?: Sha
   reset.setAttribute("data-active-reset", "");
   const notice = document.createElement("small");
   notice.setAttribute("role", "status");
-  doc.after(reset, notice);
+  doc.after(notice);
+  placeReset(doc, reset);
   const save = (values: InputMap | null) => {
     const ok = write(key, values, defaults, legacyKey);
     notice.textContent = ok ? "" : "Could not save this block. Changes may be lost on reload.";
@@ -115,7 +128,8 @@ function remember(doc: HTMLElement, key: string, legacyKey?: string, share?: Sha
       for (const el of [reset, notice, controls.panel, shelf]) el.remove();
       closePreview = () => {
         cleanup();
-        host.replaceWith(doc, reset, notice, controls.panel, shelf);
+        host.replaceWith(doc, notice, controls.panel, shelf);
+        placeReset(doc, reset);
         closePreview = undefined;
       };
       return true;
@@ -182,7 +196,7 @@ function remember(doc: HTMLElement, key: string, legacyKey?: string, share?: Sha
   const onStorage = (e: StorageEvent) => {
     if (e.key !== key && e.key !== null) return;
     // Don't rewrite a block the reader is typing in.
-    if (doc.contains(document.activeElement)) return;
+    if (document.activeElement !== reset && doc.contains(document.activeElement)) return;
     let next: InputMap | null = e.key === null ? null : parseSnapshot(e.newValue);
     if (e.key !== null && e.newValue !== null && !next) return;
     if (next && dirty.size) {
@@ -199,6 +213,7 @@ function remember(doc: HTMLElement, key: string, legacyKey?: string, share?: Sha
       live.destroy();
       doc.replaceChildren(...Array.from(original.cloneNode(true).childNodes));
       live = start(next);
+      placeReset(doc, reset);
     } else {
       live.resetInputs();
     }
@@ -278,7 +293,8 @@ function temporary(doc: HTMLElement, incoming: Scenario, share: ShareBlock, key:
   const reset = scenarioButton(ru ? "Сбросить значения" : "Reset values");
   reset.onclick = () => live.resetInputs();
   doc.before(banner);
-  doc.after(reset, controls.panel);
+  doc.after(controls.panel);
+  placeReset(doc, reset);
   const refresh = () => {
     reset.hidden = sameInputs(current(), defaults);
     controls.refresh();

@@ -189,6 +189,16 @@ const checkboxFixture = (extra?: "qty" | "wrap") => renderActive([
   ":::checkbox[Extras]{input=extras}", "::option[Delivery]{value=10}", "::option[Insurance]{value=20}", ":::",
   ...(extra === "qty" ? ["", ":edit[Quantity]{input=qty}"] : []),
 ].join("\n"), { locale: "en-US" }).html;
+// Only a whole document made of a single fieldset can have its session-wide Reset inside.
+const groupedInputs = (extra: "none" | "group" | "outside") => renderActive([
+  "```calc", "input principal = 10000 in 0..100000", "input rate = 8 in 0..100",
+  "input years = 10 in 1..100", "final = principal * (1 + rate / 100) ^ years", "```", "",
+  ":::controls[Calculator]", "::edit[Principal]{input=principal}", "::edit[Rate]{input=rate}",
+  ...(extra === "none" ? ["::edit[Years]{input=years}"] : []), "",
+  "Total: :value[final]{format=int}", ":::", "",
+  ...(extra === "group" ? [":::controls[Other]", "::edit[Years]{input=years}", ":::"] :
+    extra === "outside" ? [":edit[Years]{input=years}"] : []),
+].join("\n"), { locale: "en-US" }).html;
 const persistBundle = await build({ entryPoints: ["tests/browser/persist-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
 // The admin editor with its server actions throwing; esbuild swaps the action modules for stubs.
 const stub = { name: "editor-failure-stubs", setup(b: import("esbuild").PluginBuild) {
@@ -265,6 +275,9 @@ createServer((req, res) => {
   if (req.url?.startsWith("/persist")) {
     const payload = req.url.startsWith("/persist-lesson") ? { savings: html, gift: numericChecks }
       : req.url.startsWith("/persist-share?updated") ? updated
+      : req.url === "/persist-single-group" || req.url?.startsWith("/persist-share?grouped") ? groupedInputs("none")
+      : req.url === "/persist-multiple-groups" ? groupedInputs("group")
+      : req.url === "/persist-outside-group" ? groupedInputs("outside")
       : req.url === "/persist-numeric-checks" ? numericChecks
       : req.url === "/persist-text" ? textFixture
       : req.url === "/persist-record" ? recordFixture

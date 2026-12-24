@@ -127,3 +127,22 @@ test("review includes labels, native sharing sends values and the article button
   await b.getByText("Copy article link without values").click();
   await expect(page.locator("body")).toHaveAttribute("data-copied", "http://127.0.0.1:4317/persist-share");
 });
+
+
+test("one group's temporary scenario Reset stays inside without changing saved values", async ({ page }) => {
+  await page.goto("/persist-share?grouped");
+  const b = page.getByTestId("b");
+  const principal = b.getByRole("spinbutton", { name: "Principal" });
+  const key = "active-inputs:v1:/persist-share:scenario:retire";
+  await principal.fill("30000");
+  await expect.poll(() => page.evaluate(k => localStorage.getItem(k), key)).toContain("30000");
+  await page.goto("/persist-share?grouped" + fragment());
+  const group = b.getByRole("group", { name: "Calculator" });
+  await expect(principal).toHaveValue("20000");
+  await group.getByRole("button", { name: "Reset values" }).click();
+  await expect(principal).toHaveValue("10000");
+  await b.getByText("Return to my values").click();
+  await expect(principal).toHaveValue("30000");
+  await expect(group.getByRole("button", { name: "Reset values" })).toBeVisible();
+  expect(await page.evaluate(k => localStorage.getItem(k), key)).toContain("30000");
+});
