@@ -214,6 +214,29 @@ const paritySamples = JSON.stringify(Object.entries(ACTIVE_SAMPLES as Record<str
 // The site's real stylesheet, in the order app/layout.tsx imports it, for the editor's own layout.
 const siteCss = (await postcss([tailwind()]).process(readFileSync("app/globals.css", "utf8"), { from: "app/globals.css" })).css
   + "\n" + readFileSync("node_modules/@vchernoy/active-runtime/style.css", "utf8") + "\n" + readFileSync("app/styles.css", "utf8");
+// Test the calculator grid with the real ESM renderer and compiled site CSS.
+function catalogCard(title: string, label: string) {
+  const source = [
+    "```calc", "input amount = 400000 in 0..1000000", "input rate = 6 in 0..20",
+    "total = amount * 1.1", "growth = total - amount", "```", "",
+    "::::controls[" + title + "]", '::edit[' + label + ']{input=amount prefix="$" format=int}',
+    "::slider[Annual interest rate (%)]{input=rate step=0.1}", "",
+    "Total: :value[total]{format=int}", "",
+    ":::pie[Contributions and growth]{labels=both share=percent:0 format=int}",
+    "::slice[Contributions]{value=amount}", "::slice[Investment growth]{value=growth}", ":::", "",
+    "Assumes a fixed return.", "", "[Full calculation](/s/demo/article)", "::::",
+  ].join("\n");
+  const rendered = renderActive(source, { locale: "en-US" });
+  if (rendered.messages.length) throw new Error(JSON.stringify(rendered.messages));
+  return '<section data-active-document-block="" aria-label="Interactive document"><div class="active-document">' + rendered.html + "</div></section>";
+}
+
+const catalogCards = ["Compound interest", "Ежемесячный платёж по ипотеке", "Fund fees", "RMD"].map((title, i) =>
+    catalogCard(title, i === 1 ? "Остаток на 31 декабря прошлого года" : "Starting amount"));
+const catalogArticle = '<article class="lesson-mdx"><h1>Financial calculators</h1><p>Try these compact calculators.</p>'
+    + '<div data-calculator-catalog="" hidden></div><h2>Finance</h2>' + catalogCards.slice(0, 3).join("")
+    + "<h2>Retirement</h2>" + catalogCards[3] + "<p>Educational estimates only.</p></article>";
+
 const generatedBundle = await build({ entryPoints: ["tests/browser/generated-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
 const selfTestBundle = await build({ entryPoints: ["tests/browser/self-test-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' } });
 // The admin's Students table (#167) with sample rows.
@@ -329,6 +352,12 @@ createServer((req, res) => {
   if (req.url === "/live-parity") {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.end('<!doctype html><meta charset="utf-8"><pre id="result">Loading</pre><script type="application/json" id="payload">' + paritySamples.replace(/</g, "\\u003c") + '</script><script type="module" src="/live-parity.js"></script>');
+    return;
+  }
+  if (req.url === "/calculator-catalog") {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.end('<!doctype html><meta name="viewport" content="width=device-width"><style>' + siteCss + '</style>'
+      + '<div class="site-frame"><div class="mx-auto max-w-(--site-width) px-4 sm:px-6">' + catalogArticle + "</div></div>");
     return;
   }
   if (req.url === "/editor?styled") {

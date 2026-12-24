@@ -223,6 +223,22 @@ pages:
   [Sharing Debugger](https://developers.facebook.com/tools/debug/), paste the page URL and press
   **Scrape Again**.
 
+## Compact calculator catalog (site pages)
+
+Place `<CalculatorCatalog />` on a line by itself after the introduction, followed by normal H2
+topic headings and independent, top-level fenced `active-md` documents. Each document should
+contain one `:::controls[Title]` calculator group with its reduced inputs, useful result(s), optional
+chart, brief assumptions and a link to the full article. At desktop widths the page expands to two
+columns; on narrower screens it stays a single column. The layout also applies in the site-page
+editor preview. Topic headings and prose occupy a full row.
+
+Give every calculator a unique stable `scenario="catalog-name"` ID on its fence, even when sharing is
+not enabled, so its local inputs stay with the correct calculator after reordering.
+
+When one labelled controls fieldset contains the entire ActiveMD document, ActivePress places its
+existing Reset values button inside the fieldset (visible only when values differ from defaults).
+For longer documents or multiple groups, reset stays outside because it resets the whole document.
+
 ## Article covers and compact index rows
 
 Use the same `pages.<slug>.image` in `site.yaml` for the share card, the body cover and the

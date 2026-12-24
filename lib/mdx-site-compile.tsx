@@ -101,6 +101,8 @@ function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageCon
       ) : (
         <ArticleTopics language={page.language ?? "en"} />
       ),
+    // A standalone site-page marker opts into the wide two-column calculator index.
+    CalculatorCatalog: () => <div data-calculator-catalog="" hidden />,
     // ActiveMD calculators for promo/blog pages: site-local ../assets/*.md or fenced active-md blocks.
     ActiveDocument: createSiteActiveDocument(siteSlug, preview),
     ActiveDocumentInline: createInlineActiveDocument({ collection: "sites", slug: siteSlug }, preview),
