@@ -1,40 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { readFileSync } from "node:fs";
-import postcss from "postcss";
-import tailwind from "@tailwindcss/postcss";
-import { renderActive } from "@vchernoy/remark-active";
-
-let css: string;
-test.beforeAll(async () => {
-  css = (await postcss([tailwind()]).process(readFileSync("app/globals.css", "utf8"), { from: "app/globals.css" })).css
-    + "\n" + readFileSync("node_modules/@vchernoy/active-runtime/style.css", "utf8")
-    + "\n" + readFileSync("app/styles.css", "utf8");
-});
-
-function card(title: string, label: string) {
-  const source = [
-    "```calc", "input amount = 400000 in 0..1000000", "input rate = 6 in 0..20",
-    "total = amount * 1.1", "growth = total - amount", "```", "",
-    "::::controls[" + title + "]", '::edit[' + label + ']{input=amount prefix="$" format=int}',
-    "::slider[Annual interest rate (%)]{input=rate step=0.1}", "",
-    "Total: :value[total]{format=int}", "",
-    ":::pie[Contributions and growth]{labels=both share=percent:0 format=int}",
-    "::slice[Contributions]{value=amount}", "::slice[Investment growth]{value=growth}", ":::", "",
-    "Assumes a fixed return.", "", "[Full calculation](/s/demo/article)", "::::",
-  ].join("\n");
-  const rendered = renderActive(source, { locale: "en-US" });
-  expect(rendered.messages).toEqual([]);
-  return '<section data-active-document-block="" aria-label="Interactive document"><div class="active-document">' + rendered.html + "</div></section>";
-}
 
 test("catalog topics span both columns; calculators fit at desktop and phone widths", async ({ page }) => {
-  const cards = ["Compound interest", "Ежемесячный платёж по ипотеке", "Fund fees", "RMD"].map((title, i) =>
-    card(title, i === 1 ? "Остаток на 31 декабря прошлого года" : "Starting amount"));
-  const article = '<article class="lesson-mdx"><h1>Financial calculators</h1><p>Try these compact calculators.</p>'
-    + '<div data-calculator-catalog="" hidden></div><h2>Finance</h2>' + cards.slice(0, 3).join("")
-    + "<h2>Retirement</h2>" + cards[3] + "<p>Educational estimates only.</p></article>";
-  await page.setContent('<!doctype html><meta name="viewport" content="width=device-width"><style>' + css + '</style>'
-    + '<div class="site-frame"><div class="mx-auto max-w-(--site-width) px-4 sm:px-6">' + article + "</div></div>");
+  await page.goto("/calculator-catalog");
   for (const width of [320, 390, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 850 });
     const geometry = await page.evaluate(() => {
