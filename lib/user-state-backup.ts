@@ -1,7 +1,7 @@
 /**
  * Daily backup of per-person state (lib/user-state.ts) into each customer's private users
- * repository (or folder): one file, `user-state/backup.json`, rewritten only when its content
- * changed. Each customer's file holds only what belongs to that customer:
+ * repository (or folder): one dated file a day on the branch `student-log`, which no deploy is built
+ * from (lib/log-branch.ts). Each customer's file holds only what belongs to that customer:
  *
  * - `progress`, `selftests`, `lastPages`, `zoomPayments`, `referrals`: only the keys of that customer's offerings;
  * - `telegram`: the link (Telegram id, username, linkedAt) only for a person who joined a group of
@@ -9,16 +9,17 @@
  * - a person with nothing left for the customer is left out.
  *
  * People are keyed by their verified email (the users repository already holds students' emails).
- * Nothing time-dependent is written, so an unchanged state makes no commit. Restore: see
- * restoreUserState and docs/user-state.md. Logs and results carry counts only.
+ * Restore: see restoreUserState and docs/user-state.md. Logs and results carry counts only.
  */
 import { listCollectionSlugs } from "@/lib/content-roots";
-import { putEnrollmentsFile, type WriteDeps } from "@/lib/enrollment-writer";
+import type { WriteDeps } from "@/lib/enrollment-writer";
+import { writeDailyCopies, type CopyKind } from "@/lib/log-branch";
 import { loadSourcesConfig } from "@/lib/sources";
 import { normalizeEmail } from "@/lib/students";
 import { parseTelegramLink } from "@/lib/telegram";
 import { listPeople, markMigrated, mergeStateField, patchPersonState, STATE_FIELDS, type StateField, type StateValues, type UserStateRedis } from "@/lib/user-state";
 
+/** The one file earlier versions kept on the source's own branch. No longer written; a restore still reads it. */
 export const BACKUP_PATH = "user-state/backup.json";
 export const BACKUP_VERSION = 1;
 
@@ -67,12 +68,14 @@ export function serializeBackup(b: UserStateBackup): string {
   return `${JSON.stringify(b, null, 2)}\n`;
 }
 
-export type CustomerBackupResult = { customer: string; people: number; result?: "created" | "updated" | "unchanged"; skipped?: string; error?: string };
+export type CustomerBackupResult = { customer: string; people: number; result?: "created" | "replaced"; shrunk?: CopyKind[]; skipped?: string; error?: string };
 
 export type BackupDeps = WriteDeps & {
   /** Customers and their offering slugs (default: sources.yaml and the content on disk). */
   customers?: () => { id: string; offerings: string[] }[];
-  put?: typeof putEnrollmentsFile;
+  write?: typeof writeDailyCopies;
+  /** The day the copies are named after (default: today, UTC). */
+  day?: string;
 };
 
 function defaultCustomers(projectRoot: string): { id: string; offerings: string[] }[] {
@@ -83,13 +86,14 @@ function defaultCustomers(projectRoot: string): { id: string; offerings: string[
 export async function backupUserState(store: UserStateRedis, deps: BackupDeps = {}): Promise<CustomerBackupResult[]> {
   const people = await listPeople(store, STATE_FIELDS);
   const customers = (deps.customers ?? (() => defaultCustomers(deps.projectRoot ?? process.cwd())))();
-  const put = deps.put ?? putEnrollmentsFile;
+  const write = deps.write ?? writeDailyCopies;
+  const day = deps.day ?? new Date().toISOString().slice(0, 10);
   const out: CustomerBackupResult[] = [];
   for (const c of customers) {
     const backup = backupForCustomer(c.id, new Set(c.offerings), people);
     try {
-      const result = await put(c.id, BACKUP_PATH, serializeBackup(backup), `User state backup (${backup.people.length} people)`, deps);
-      out.push({ customer: c.id, people: backup.people.length, result });
+      const { result, shrunk } = await write(c.id, day, [{ kind: "user-state", body: serializeBackup(backup) }], deps);
+      out.push({ customer: c.id, people: backup.people.length, result, ...(shrunk.length ? { shrunk } : {}) });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       if (/has no source with "enrollments:"/.test(message)) out.push({ customer: c.id, people: backup.people.length, skipped: "no users repository (enrollments source)" });
