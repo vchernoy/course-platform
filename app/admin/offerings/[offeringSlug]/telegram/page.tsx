@@ -93,7 +93,6 @@ export default async function AdminTelegramPage({ params, searchParams }: Props)
 
   const today = todayUtc();
   const students = loadStudentsForCustomer(customer);
-  const names = loadPersonNames(customer);
   const withAccess = [...new Set(students.students.filter((s) => studentAllowsOffering(students, s.email, offeringSlug, today)).map((s) => normalizeEmail(s.email)))].sort();
   let linked: Awaited<ReturnType<typeof linkedUsers>> = [];
   let listError = false;
@@ -105,6 +104,8 @@ export default async function AdminTelegramPage({ params, searchParams }: Props)
     }
   }
   const inGroup = chatId ? linked.filter((u) => u.telegram?.chats?.[chatId] === offeringSlug) : [];
+  // Names from the accounts of this group's people only: the list spans every customer.
+  const names = loadPersonNames(customer, inGroup.flatMap((u) => (u.email && u.name ? [{ email: u.email, name: u.name }] : [])));
   const joined = new Set(inGroup.map((u) => u.email).filter(Boolean));
   const linkedEmails = new Set(linked.map((u) => u.email).filter(Boolean));
   const notJoined = withAccess.filter((e) => !joined.has(e));

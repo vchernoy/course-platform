@@ -82,6 +82,11 @@ describe("site contact messages (lib/contact.ts)", () => {
     assert.deepEqual(cleanContactName("  Pat \n  Lee "), { name: "Pat Lee" });
     assert.deepEqual(cleanContactName(""), {});
     assert.deepEqual(cleanContactName("x".repeat(101)), { error: "long" });
+    assert.deepEqual(cleanContactName("Pat\u202e Lee"), { name: "Pat Lee" });
+    for (const none of ["\u3164", "\u202e\u200b", "pat@example.com"]) assert.deepEqual(cleanContactName(none), {});
+    // Stored before: cleaned when read; an unusable name never costs the message.
+    assert.equal(validateContactMessage({ ...MSG, name: "Pat\u202e Lee" }).name, "Pat Lee");
+    assert.equal("name" in validateContactMessage({ ...MSG, name: "\u3164" }), false);
     assert.equal(cleanContactEmail(" a@example.com "), "a@example.com");
     assert.equal(cleanContactEmail("a@example.com, b@example.com"), null);
     assert.equal(cleanContactEmail("a@example.com\nBcc: b@example.com"), null);
@@ -156,6 +161,11 @@ describe("site contact messages (lib/contact.ts)", () => {
     assert.ok(mail.text.includes(`https://site.test/admin/offerings/course/questions?show=all#c-${MSG.id}`));
     assert.doesNotMatch(mail.text, /admin\/sites/);
     assert.doesNotMatch(mail.html, /<script>/);
+    // A name's characters can't reorder the lines around it or hide the note.
+    const garbled = composeContactEmail({ ...MSG, name: "Pat\u202e\u2066 Lee" }, { siteTitle: "Promo", siteOrigin: "https://site.test" });
+    for (const part of [garbled.text, garbled.html]) assert.doesNotMatch(part, /[\u202a-\u202e\u2066-\u2069]/);
+    assert.ok(garbled.text.startsWith(`From: Pat Lee <${MSG.email}>\n`));
+    assert.ok(composeContactEmail({ ...MSG, name: "\u3164" }, { siteTitle: "Promo", siteOrigin: "https://site.test" }).text.startsWith(`From: ${MSG.email}\n`));
     const signedIn = composeContactEmail({ ...MSG, verified: true, name: undefined }, { siteTitle: "Promo", siteOrigin: "https://site.test" });
     assert.match(signedIn.text, /Email: verified \(signed in\)/);
     assert.match(signedIn.subject, /^\[Promo\]/);

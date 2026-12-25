@@ -7,6 +7,7 @@ import { canAdminMutateSite } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfSite } from "@/lib/content-roots";
 import { liveStore } from "@/lib/live-store";
+import { loadPersonNames } from "@/lib/person-names";
 import { isQuestionId } from "@/lib/questions";
 import { loadSite } from "@/lib/sites";
 import { isSafeSlug } from "@/lib/slug";
@@ -76,7 +77,7 @@ export default async function AdminSiteMessagesPage({ params, searchParams }: Pr
       {shown.length === 0 ? (
         <p className="mt-6 text-sm text-zinc-600">{show === "all" ? "No messages yet." : `No ${show} messages.`}</p>
       ) : (
-        <ContactMessageList messages={shown} replies={replies} result={to && replyState ? { to, state: replyState } : undefined} />
+        <ContactMessageList messages={shown} replies={replies} names={loadPersonNames(customer)} result={to && replyState ? { to, state: replyState } : undefined} />
       )}
     </main>
   );

@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { canAdminMutateOffering } from "@/lib/admin-auth";
 import { loadAdminsForCustomer } from "@/lib/admins";
 import { sendAlert } from "@/lib/alerts";
-import { canViewOffering, getCurrentUserEmail, loadOfferingForViewer } from "@/lib/authz";
+import { canViewOffering, getCurrentPerson, getCurrentUserEmail, loadOfferingForViewer } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
 import { enrollmentsWritable, writeQuestion, writeQuestionStatus } from "@/lib/enrollment-writer";
 import { threadReplyTo } from "@/lib/inbound-email";
@@ -29,7 +29,7 @@ function back(slug: string, state: AskState, page?: string): never {
 export async function askQuestionAction(formData: FormData): Promise<void> {
   const slug = String(formData.get("offering") ?? "");
   if (!isSafeSlug(slug)) redirect("/");
-  const email = await getCurrentUserEmail();
+  const { email, name } = await getCurrentPerson();
   if (!email || !(await canViewOffering(email, slug))) redirect(`/offerings/${slug}`);
   let offering;
   try {
@@ -56,7 +56,7 @@ export async function askQuestionAction(formData: FormData): Promise<void> {
 
   let written;
   try {
-    written = await writeQuestion(customer, { offering: slug, topic, ...(page ? { page } : {}), email, message: cleaned.message, at });
+    written = await writeQuestion(customer, { offering: slug, topic, ...(page ? { page } : {}), email, ...(name ? { name } : {}), message: cleaned.message, at });
   } catch (e) {
     console.error(`[help] ${slug}: could not record a question: ${e instanceof Error ? e.message : "error"}`);
     // Not recorded: the try doesn't count against today's limit.
@@ -76,7 +76,7 @@ export async function askQuestionAction(formData: FormData): Promise<void> {
     offeringTitle: offering.title,
     pageTitle: page ? findLessonMeta(offering, page)?.title : undefined,
     siteOrigin: await requestOrigin(),
-    asker: email,
+    asker: name ? `${name} <${email}>` : email,
   });
   // Reply-to the conversation when replies by email are set up (lib/inbound-email.ts), else the student.
   const replyTo = threadReplyTo({ customer, kind: "question", scope: slug, id: q.id, audience: "team" }, email);

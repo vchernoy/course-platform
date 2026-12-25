@@ -12,6 +12,8 @@ const state = vi.hoisted(() => ({
   email: undefined as string | undefined,
   /** Every verified address of the signed-in account (getCurrentUserEmails). */
   emails: [] as string[],
+  /** The name on the signed-in account. */
+  name: undefined as string | undefined,
   canView: true,
   writable: true,
   writeThrows: false,
@@ -35,7 +37,7 @@ vi.mock("next/navigation", () => ({
     throw new Error(`REDIRECT ${to}`);
   },
 }));
-vi.mock("@/lib/authz", () => ({ getCurrentUserEmail: async () => state.email, getCurrentUserEmails: async () => state.emails, canViewOffering: async () => state.canView }));
+vi.mock("@/lib/authz", () => ({ getCurrentUserEmail: async () => state.email, getCurrentPerson: async () => ({ email: state.email, emails: state.emails, name: state.name }), canViewOffering: async () => state.canView }));
 vi.mock("@/lib/admin-auth", () => ({
   canAdminMutateOffering: (e: string | undefined, slug: string) => (e === "course-owner@example.com" && slug === "course") || (e === "other-owner@example.com" && slug === "other"),
   canAdminMutateSite: (e: string | undefined, site: string) => e === "site-editor@example.com" && site === "promo",
@@ -92,6 +94,7 @@ beforeEach(() => {
   Object.assign(state, {
     email: undefined,
     emails: [],
+    name: undefined,
     contactReplies: new Map(),
     canView: true,
     writable: true,
@@ -212,6 +215,14 @@ describe("a student's reply on the Help page", () => {
     expect(state.log).toEqual([]);
   });
 
+  it("keeps the name on the account with the reply; the team's email names the asker", async () => {
+    Object.assign(state, { email: "pat@example.com", name: "Pat Lee", questions: [{ ...state.questions[0], name: "Pat <Lee>" }] });
+    expect(await reply()).toBe(back("ok"));
+    expect(state.replies[0]).toMatchObject({ from: "student", name: "Pat Lee" });
+    expect(state.mails[0]!.text).toContain("From: Pat <Lee> <Pat@Example.com>");
+    expect(state.mails[0]!.html).toContain("Pat &lt;Lee&gt; &lt;Pat@Example.com&gt;");
+  });
+
   it("records it, reopens the question and emails the team with reply-to the student", async () => {
     state.email = "pat@example.com";
     state.questions = [{ ...state.questions[0], status: "answered" }];
@@ -330,6 +341,13 @@ describe("the owner of the address replies on Your messages (#266)", () => {
   it("sends a signed-out person to sign in, and writes nothing", async () => {
     expect(await reply()).toBe("REDIRECT /sign-in?redirect_url=/dashboard/messages");
     expect(state.log).toEqual([]);
+  });
+
+  it("keeps the name on the account with the reply", async () => {
+    Object.assign(state, { emails: ["visitor@example.com"], name: "Sam Ray" });
+    answered();
+    expect(await reply()).toBe(back("ok"));
+    expect(state.replies[0]).toMatchObject({ from: "student", name: "Sam Ray" });
   });
 
   it("records it like a reply by email: reopens the conversation and emails the team, reply-to the visitor", async () => {

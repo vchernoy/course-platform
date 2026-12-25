@@ -10,6 +10,7 @@
  * per credit, so a credit is never used twice). A credit used towards a paid checkout is recorded
  * in that enrollment's `discounts`, like any discount.
  */
+import { cleanName } from "@/lib/account-name";
 import { isIsoCalendarDate } from "@/lib/dates";
 import { isSafeSlug } from "@/lib/slug";
 
@@ -25,6 +26,8 @@ const USER_ID = /^user_[A-Za-z0-9]{10,64}$/;
 export type Credit = {
   id: string;
   email: string;
+  /** The name on their account, when the platform gave the credit from it (a referral reward). */
+  name?: string;
   /** Minor units off, in `currency`; or `percent` of the price (100: a free seat). One of the two. */
   amount?: number;
   currency?: string;
@@ -43,6 +46,8 @@ export type Credit = {
 export type CreditEnrollment = {
   creditId: string;
   email: string;
+  /** The name on the student's account when they enrolled, if it had one. */
+  name?: string;
   userId?: string;
   offering: string;
   enrolledAt: string;
@@ -87,6 +92,8 @@ export function validateCredit(raw: unknown): Credit {
   if (!EMAIL_RE.test(out.email)) throw new Error("email is not an email address");
   if (Number.isNaN(Date.parse(out.createdAt))) throw new Error("createdAt must be a timestamp");
   if (r.source !== "platform") throw new Error('source must be "platform"');
+  const name = cleanName(r.name);
+  if (name) out.name = name;
   if ((r.amount === undefined) === (r.percent === undefined)) throw new Error("set amount or percent (one of them)");
   if (r.amount !== undefined) {
     if (!Number.isInteger(r.amount) || (r.amount as number) <= 0) throw new Error("amount must be a positive whole number of minor units");
@@ -123,6 +130,9 @@ export function validateCreditEnrollment(raw: unknown): CreditEnrollment {
   if (!isSafeSlug(out.offering)) throw new Error("offering must be a course slug");
   if (Number.isNaN(Date.parse(out.enrolledAt))) throw new Error("enrolledAt must be a timestamp");
   if (r.source !== "credit") throw new Error('source must be "credit"');
+  // An unusable name is left out; the enrollment stays.
+  const name = cleanName(r.name);
+  if (name) out.name = name;
   if (r.userId !== undefined) {
     if (typeof r.userId !== "string" || !USER_ID.test(r.userId)) throw new Error("userId must be a user id");
     out.userId = r.userId;
@@ -149,6 +159,7 @@ export function serializeCredit(c: Credit): string {
     "# Written by the course platform: a credit towards a later class. Delete it to take the credit back (if unused).",
     `id: ${c.id}`,
     `email: ${q(c.email)}`,
+    ...(c.name ? [`name: ${q(c.name)}`] : []),
     ...(c.amount !== undefined ? [`amount: ${c.amount}`, `currency: ${c.currency}`] : [`percent: ${c.percent}`]),
     c.offerings === "all" ? "offerings: all" : `offerings: [${c.offerings.map(q).join(", ")}]`,
     ...(c.until ? [`until: "${c.until}"`] : []),
@@ -164,6 +175,7 @@ export function serializeCreditEnrollment(e: CreditEnrollment): string {
     "# Written by the course platform: an enrollment paid with a credit. Delete it to revoke access.",
     `creditId: ${e.creditId}`,
     `email: ${q(e.email)}`,
+    ...(e.name ? [`name: ${q(e.name)}`] : []),
     ...(e.userId ? [`userId: ${e.userId}`] : []),
     `offering: ${q(e.offering)}`,
     `enrolledAt: "${e.enrolledAt}"`,

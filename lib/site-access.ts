@@ -25,6 +25,8 @@ export function siteNowMs(): number {
 export type SiteViewer = {
   /** Normalized email of the signed-in user, if any. */
   email?: string;
+  /** The name on the signed-in user's account, if any: kept with a message they send (lib/contact-submit.ts). */
+  name?: string;
   /** Owner, editor or viewer of this site in admins.yaml. */
   isTeam: boolean;
   /** User groups of the site's customer this viewer is in (#47); loaded only for pages that need them. */

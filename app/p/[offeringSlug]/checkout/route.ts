@@ -1,6 +1,6 @@
 import { auth, clerkClient } from "@clerk/nextjs/server";
 import { NextResponse, type NextRequest } from "next/server";
-import { canAccessOfferingNow, getCurrentUserEmail, viewAsFor } from "@/lib/authz";
+import { canAccessOfferingNow, getCurrentPerson, viewAsFor } from "@/lib/authz";
 import { buildCheckoutSessionParams, recentPaymentFor } from "@/lib/checkout";
 import { parseCodesInput } from "@/lib/discounts";
 import { liveUses, markUse } from "@/lib/discount-live-uses";
@@ -58,7 +58,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const stripe = stripeClient();
   if (!customer || !stripe || !stripeCheckoutConfigured() || !enrollmentsWritable(customer)) return back("unavailable");
 
-  const email = await getCurrentUserEmail();
+  const { email, name } = await getCurrentPerson();
   if (!email) return back("no-email");
   // An editor previewing as a student or visitor sees the real button but can't pay by accident.
   if (await viewAsFor(email, offeringSlug)) return back("preview");
@@ -135,7 +135,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   // An automatic discount or a credit the page showed is gone: say so first, whatever the reason.
   if (quote && shown !== null && quote.totalMinor > shown) return failed("price-changed", backWithCodes("price-changed", codes));
   // A credit covers the whole price: no payment, the credit's redemption is the enrollment.
-  if (quote && quote.totalMinor === 0) return enrollWithCredit(request, { customer, offeringSlug, offering, userId, email, quote, newsOptIn });
+  if (quote && quote.totalMinor === 0) return enrollWithCredit(request, { customer, offeringSlug, offering, userId, email, name, quote, newsOptIn });
 
   // At most a few Checkout Sessions per user in a short while (lib/checkout-throttle.ts); a try that
   // doesn't end in a session gives its slot back, so pressing "Pay" again after a failure works.
@@ -181,9 +181,9 @@ async function referrerFor(
  */
 async function enrollWithCredit(
   request: NextRequest,
-  input: { customer: string; offeringSlug: string; offering: OfferingMeta; userId: string; email: string; quote: Quote; newsOptIn: boolean }
+  input: { customer: string; offeringSlug: string; offering: OfferingMeta; userId: string; email: string; name?: string; quote: Quote; newsOptIn: boolean }
 ): Promise<Response> {
-  const { customer, offeringSlug, offering, userId, email, quote, newsOptIn } = input;
+  const { customer, offeringSlug, offering, userId, email, name, quote, newsOptIn } = input;
   const origin = request.nextUrl.origin;
   const back = (reason: string) => NextResponse.redirect(new URL(`/p/${offeringSlug}?checkout=${reason}`, origin), 303);
   const creditId = quote.applied.map((a) => a.id).find(isCreditId);
@@ -197,6 +197,7 @@ async function enrollWithCredit(
     written = await writeCreditEnrollment(customer, {
       creditId,
       email: normalizeEmail(email),
+      ...(name ? { name } : {}),
       userId,
       offering: offeringSlug,
       enrolledAt: now.toISOString(),
@@ -223,6 +224,7 @@ async function enrollWithCredit(
   await welcomeCreditEnrollment({
     customer,
     email: normalizeEmail(email),
+    ...(name ? { name } : {}),
     offering: offeringSlug,
     ...(until ? { until } : {}),
     newsOptIn,
