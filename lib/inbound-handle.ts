@@ -454,7 +454,8 @@ async function processEmail(id: string, deps: HandleDeps, env: Env, mark: (h: Ha
   const attachments = (email.attachments ?? []).filter((a) => a?.content_disposition !== "inline").length;
   const raw = attachments && reply ? `${reply}\n\n${ATTACHMENTS_NOTE}` : reply;
   // The name in the From line, kept with a student's or visitor's reply as they wrote it.
-  const name = displayNameOf(parseAddress(email.from) ? email.from : headers.from?.[0]);
+  const fromHeader = headers.from?.[0];
+  const name = displayNameOf(email.from) ?? (parseAddress(fromHeader) === from ? displayNameOf(fromHeader) : undefined);
   const after: AfterWrite = { ...(name ? { name } : {}), onRecorded: (r) => mark({ what: "recorded", reply: r }), ...(existing ? { existing } : {}) };
   const result = ref.kind === "question" ? await onQuestion(ref, from, raw, deps, after) : await onContact(ref, from, raw, deps, env, after, { emailId: id });
   if (result === "added") return { status: 200, result: existing ? "added (finished after a retry)" : "added" };

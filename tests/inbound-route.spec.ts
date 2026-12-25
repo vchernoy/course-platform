@@ -340,7 +340,7 @@ describe("the webhook itself", () => {
 
 describe("the name in the From line (#400)", () => {
   it("is kept with the reply as a label; who may answer goes by the address alone", async () => {
-    expect((await post(webhook(email({ from: '"Pat <b>Lee" <pat@example.com>' })))).result).toBe("added");
+    expect((await post(webhook(email({ from: '"Pat <b>Lee" <pat@example.com>', headers: {} })))).result).toBe("added");
     expect(state.replies[0]).not.toHaveProperty("name"); // not a plain From line: no name rather than a wrong one
     expect((await post(webhook(email({ from: '"Lee, Pat" <Pat@Example.com>' })))).result).toBe("added");
     expect(state.replies[1]).toMatchObject({ from: "student", name: "Lee, Pat" });
@@ -348,6 +348,10 @@ describe("the name in the From line (#400)", () => {
     expect((await post(webhook(email({ from: "Pat Lee <stranger@example.com>" })))).result).toMatch(/^forwarded: sender/);
     expect((await post(webhook(email({ from: `${"x".repeat(300)} <pat@example.com>` })))).result).toBe("added");
     expect(state.replies[2]!.name).toBe("x".repeat(100));
+    // Only the address in the API's field: the name is read from the header, when it is the same address.
+    expect((await post(webhook(email({ headers: { from: "Pat <pat@example.com>" } })))).result).toBe("added");
+    expect((await post(webhook(email({ headers: { from: "Mallory <other@example.com>" } })))).result).toBe("added");
+    expect(state.replies.slice(3).map((r) => r.name)).toEqual(["Pat", undefined]);
   });
 });
 
