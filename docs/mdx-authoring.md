@@ -230,7 +230,9 @@ topic headings and independent, top-level fenced `active-md` documents. Each doc
 contain one `:::controls[Title]` calculator group with its reduced inputs, useful result(s), optional
 chart, brief assumptions and a link to the full article. At desktop widths the page expands to two
 columns; on narrower screens it stays a single column. The layout also applies in the site-page
-editor preview. Topic headings and prose occupy a full row.
+editor preview. Topic headings and prose occupy a full row. On public pages, the marker also
+enables localized client-side search and topic filters. Search matches the authored controls text
+and article links. Filtering only hides existing cards, so their edited inputs remain intact.
 
 Give every calculator a unique stable `scenario="catalog-name"` ID on its fence, even when sharing is
 not enabled, so its local inputs stay with the correct calculator after reordering.

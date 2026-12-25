@@ -42,3 +42,70 @@ test("catalog topics span both columns; calculators fit at desktop and phone wid
   await page.locator("[data-calculator-catalog]").evaluate(el => el.remove());
   expect(await page.locator("article").evaluate(el => getComputedStyle(el).display)).toBe("block");
 });
+
+test("calculator search and topic filters keep edited inputs, charts, and reset controls mounted", async ({ page }) => {
+  await page.goto("/calculator-catalog-search");
+  const search = page.getByRole("searchbox", { name: "Search calculators" });
+  const topics = page.getByRole("group", { name: "Topic" }).getByRole("button");
+  await expect(topics).toHaveText(["All 4", "Finance 3", "Retirement 1"]);
+  const allCards = page.locator("[data-active-document-block]");
+  const cards = page.locator("[data-active-document-block]:visible");
+  const first = allCards.first();
+  const amount = first.locator('[data-active-input="amount"]');
+  const total = first.locator('[data-active-value="total"]');
+  const reset = first.getByRole("button", { name: "Reset values" });
+  await expect(total).toHaveText("440,000");
+  await amount.fill("500000");
+  await amount.blur();
+  await expect(total).toHaveText("550,000");
+  await expect(reset).toBeVisible();
+  const chart = first.locator("svg").first();
+  await expect(chart).toBeVisible();
+  const originalInput = await amount.elementHandle();
+
+  await search.fill("FUND FEES");
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first().locator("legend")).toHaveText("Fund fees");
+  await expect(page.locator("#retirement")).toBeHidden();
+  await topics.last().click();
+  await expect(cards).toHaveCount(0);
+  await expect(page.locator("[data-calculator-catalog] output")).toHaveText("No calculators found");
+  await expect(page.locator("#finance")).toBeHidden();
+  await expect(page.locator("#retirement")).toBeHidden();
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(cards).toHaveCount(4);
+  await expect(allCards).toHaveCount(4);
+  expect(await amount.evaluate((element, original) => element === original, originalInput)).toBe(true);
+  await expect(total).toHaveText("550,000");
+  await expect(chart).toBeVisible();
+  await expect(reset).toBeVisible();
+  await reset.click();
+  await expect(total).toHaveText("440,000");
+  await expect(reset).toBeHidden();
+
+  await topics.last().click();
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first().locator("legend")).toHaveText("RMD");
+  await expect(page.locator("#finance")).toBeHidden();
+  await expect(page.locator("#retirement")).toBeVisible();
+  await page.evaluate(() => { location.hash = "#finance"; });
+  await expect(cards).toHaveCount(4);
+  await expect(topics.first()).toHaveAttribute("aria-pressed", "true");
+});
+
+test("Russian catalog search normalizes ё and works on narrow screens", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto("/calculator-catalog-search?ru");
+  const search = page.getByRole("searchbox", { name: "Поиск по калькуляторам" });
+  await expect(page.getByRole("group", { name: "Тема" }).getByRole("button")).toHaveText(["Все 4", "Финансы 3", "Пенсия 1"]);
+  await search.fill("ПЛАТЕЖ ипотеке");
+  const cards = page.locator("[data-active-document-block]:visible");
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first().locator("legend")).toHaveText("Ежемесячный платёж по ипотеке");
+  await expect(page.locator("[data-calculator-catalog] output")).toHaveText("Калькуляторов найдено: 1");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await search.fill("no-such-calculator");
+  await expect(page.getByText("Ничего не найдено")).toBeVisible();
+  await page.getByRole("button", { name: "Сбросить фильтры" }).click();
+  await expect(cards).toHaveCount(4);
+});
