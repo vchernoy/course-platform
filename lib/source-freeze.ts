@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { sourceKey } from "./source-fingerprint";
 import { EXTERNAL_CONTENT_DIR } from "./sources"; // relative: also loaded by scripts
 
 /**
@@ -13,9 +14,13 @@ import { EXTERNAL_CONTENT_DIR } from "./sources"; // relative: also loaded by sc
  * usual. Without a good copy (first build, cache cleared) the build stops, as before.
  *
  * Only GitHub sources are copied: `self` and `dir:` sources are part of the platform's own commit.
+ * For those, only the course and site names they had are kept (`.local-names.json` next to the
+ * copies), to tell who had a name first.
  */
 export const GOOD_SOURCES_DIR = path.join(".next", "cache", "content-sources-good");
 const META = ".snapshot.json";
+// Customer ids are slugs, so no customer folder can have this name.
+const LOCAL_NAMES = ".local-names.json";
 
 export type SnapshotMeta = { savedAt: string; commits: string[] };
 
@@ -47,6 +52,46 @@ export function goodSnapshotHas(projectRoot: string, customer: string, file: str
 export function neverHadGoodSnapshot(projectRoot: string, customer: string): boolean {
   const dir = goodDir(projectRoot, customer);
   return !fs.existsSync(dir) && !fs.existsSync(`${dir}.tmp`);
+}
+
+/** The names ("sites/shop") of each customer's `self` and `dir:` sources, in the last build that went on. */
+export function readLocalNames(projectRoot: string): Map<string, string[]> {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(projectRoot, GOOD_SOURCES_DIR, LOCAL_NAMES), "utf8")) as Record<string, unknown>;
+    return new Map(Object.entries(raw).flatMap(([id, names]) => (Array.isArray(names) ? [[id, names.map(String)] as const] : [])));
+  } catch {
+    return new Map();
+  }
+}
+
+/** Keeps them; list every customer with such a source, also one that has no course or site there. */
+export function saveLocalNames(projectRoot: string, names: Map<string, string[]>): void {
+  const file = path.join(projectRoot, GOOD_SOURCES_DIR, LOCAL_NAMES);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(Object.fromEntries(names)) + "\n");
+}
+
+/**
+ * Whether this repository and `path:` were last built under an `id` that sources.yaml no longer
+ * lists (`listed`): a customer whose `id` was renamed, not a new one. While a listed customer's copy
+ * has them too, they are shared (or the rename has been built since), so whoever else names them is new.
+ */
+export function goodSnapshotHasRenamedRepo(projectRoot: string, listed: string[], repo: string, sourcePath = ""): boolean {
+  let ids: string[];
+  try {
+    ids = fs.readdirSync(path.join(projectRoot, GOOD_SOURCES_DIR));
+  } catch {
+    return false;
+  }
+  const name = sourceKey(repo).split("@")[0]; // any branch
+  const holders = ids.filter((id) =>
+    readGoodSnapshot(projectRoot, id)?.commits.some((line) => {
+      // "<source id>:<owner/repo>@<ref>=<sha>:<path>"
+      const [, key = "", ...rest] = line.split(":");
+      return key.startsWith(`${name}@`) && rest.join(":") === sourcePath;
+    })
+  );
+  return holders.length > 0 && !holders.some((id) => listed.includes(id));
 }
 
 /**
