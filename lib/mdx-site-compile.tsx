@@ -12,6 +12,7 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { Anchor } from "@/components/mdx/Anchor";
 import { ArticleTopics } from "@/components/mdx/ArticleTopics";
+import { CalculatorCatalog } from "@/components/mdx/CalculatorCatalog";
 import { createInlineActiveDocument, createSiteActiveDocument } from "@/components/mdx/ActiveDocument";
 import { AnchorBlock } from "@/components/mdx/AnchorBlock";
 import { Button, Buttons } from "@/components/mdx/ButtonLink";
@@ -102,7 +103,7 @@ function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageCon
         <ArticleTopics language={page.language ?? "en"} />
       ),
     // A standalone site-page marker opts into the wide two-column calculator index.
-    CalculatorCatalog: () => <div data-calculator-catalog="" hidden />,
+    CalculatorCatalog: () => preview ? <div data-calculator-catalog="" hidden /> : <CalculatorCatalog language={page.language ?? "en"} />,
     // ActiveMD calculators for promo/blog pages: site-local ../assets/*.md or fenced active-md blocks.
     ActiveDocument: createSiteActiveDocument(siteSlug, preview),
     ActiveDocumentInline: createInlineActiveDocument({ collection: "sites", slug: siteSlug }, preview),

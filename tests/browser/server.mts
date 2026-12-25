@@ -228,11 +228,13 @@ function catalogCard(title: string, label: string) {
   ].join("\n");
   const rendered = renderActive(source, { locale: "en-US" });
   if (rendered.messages.length) throw new Error(JSON.stringify(rendered.messages));
-  return '<section data-active-document-block="" aria-label="Interactive document"><div class="active-document">' + rendered.html + "</div></section>";
+  return rendered.html;
 }
 
-const catalogCards = ["Compound interest", "Ежемесячный платёж по ипотеке", "Fund fees", "RMD"].map((title, i) =>
+const catalogPayload = ["Compound interest", "Ежемесячный платёж по ипотеке", "Fund fees", "RMD"].map((title, i) =>
     catalogCard(title, i === 1 ? "Остаток на 31 декабря прошлого года" : "Starting amount"));
+const catalogCards = catalogPayload.map(html => '<section data-active-document-block="" aria-label="Interactive document"><div class="active-document">' + html + "</div></section>");
+const catalogBundle = await build({ entryPoints: ["tests/browser/catalog-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic" });
 const catalogArticle = '<article class="lesson-mdx"><h1>Financial calculators</h1><p>Try these compact calculators.</p>'
     + '<div data-calculator-catalog="" hidden></div><h2>Finance</h2>' + catalogCards.slice(0, 3).join("")
     + "<h2>Retirement</h2>" + catalogCards[3] + "<p>Educational estimates only.</p></article>";
@@ -352,6 +354,12 @@ createServer((req, res) => {
   if (req.url === "/live-parity") {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.end('<!doctype html><meta charset="utf-8"><pre id="result">Loading</pre><script type="application/json" id="payload">' + paritySamples.replace(/</g, "\\u003c") + '</script><script type="module" src="/live-parity.js"></script>');
+    return;
+  }
+  if (req.url === "/catalog-search.js") { res.setHeader("Content-Type", "text/javascript"); res.end(catalogBundle.outputFiles[0].text); return; }
+  if (req.url === "/calculator-catalog-search" || req.url === "/calculator-catalog-search?ru") {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>' + siteCss + '</style><div id="root"></div><script type="application/json" id="payload">' + JSON.stringify(catalogPayload).replace(/</g, "\\u003c") + '</script><script type="module" src="/catalog-search.js"></script>');
     return;
   }
   if (req.url === "/calculator-catalog") {

@@ -269,6 +269,7 @@
 }
 .lesson-mdx:has(> [data-calculator-catalog]) > :not([data-active-document-block]) { grid-column: 1 / -1; min-width: 0; }
 .lesson-mdx:has(> [data-calculator-catalog]) > :is(h1, p) { max-width: 48rem; }
+.lesson-mdx:has(> [data-calculator-catalog]) > :is(h2, [data-active-document-block], [data-calculator-catalog])[hidden] { display: none; }
 
 /* Admin preview: a <Term> that isn't in glossary.yaml (readers see plain text). */
 .ru-preview [data-term-missing] { text-decoration: underline wavy #dc2626; text-underline-offset: 0.2em; }
