@@ -30,6 +30,8 @@ export type EnrollmentViewer = {
   price?: ViewerPrice;
   /** The customer has a mailing list: offer the (unticked) "email me about future classes" box. */
   newsletter?: boolean;
+  /** They ticked that box just now, and checkout sent them back to this page: it stays ticked. */
+  newsTicked?: boolean;
   /** Signed out, from a link with ?code=…: the codes to keep through sign-in. */
   codes?: string[];
   /** Their access is paused by a payment dispute (lib/paused-access.ts): who to write to, instead of a second "Pay". */
@@ -141,9 +143,9 @@ export function EnrollmentSection({
             {price?.free ? "Enroll with your credit" : price ? `Pay & enroll · ${price.total}` : label}
           </button>
           {viewer.newsletter ? (
-            // Unticked by default: buying a class is not consent to a mailing list.
+            // Unticked unless this buyer ticked it: buying a class is not consent to a mailing list.
             <label className="mt-3 flex items-start gap-2 text-sm text-zinc-700">
-              <input type="checkbox" name="news" value="1" className="mt-0.5" />
+              <input type="checkbox" name="news" value="1" defaultChecked={viewer.newsTicked} className="mt-0.5" />
               <span>Also email me about future classes and new courses. You get this class&apos;s emails either way; unsubscribe from the news at any time.</span>
             </label>
           ) : null}

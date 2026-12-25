@@ -23,13 +23,11 @@
 import { Redis } from "@upstash/redis";
 import { normalizeCode, type DiscountRule } from "@/lib/discounts";
 import { buyerHash, loadDiscountsForCustomer, NO_LIVE_USES, type LiveUses } from "@/lib/discounts-load";
-import { redisCredentials } from "@/lib/redis-env";
+import { QUICK_REDIS, QUICK_REDIS_MS, redisCredentials } from "@/lib/redis-env";
 import { stripeKeyMode } from "@/lib/stripe";
 
 export const MARK_DAYS = 3;
 const MARK_SECONDS = MARK_DAYS * 24 * 3600;
-/** The most one mark or one look-up may take, retry included. */
-const TIME_LIMIT_MS = 1500;
 
 type Env = Record<string, string | undefined>;
 /** The minimum of the Redis API used here (a fake in tests). */
@@ -40,14 +38,14 @@ export type LiveUseStore = {
 
 let cached: { key: string; store: LiveUseStore } | null = null;
 
-/** A client of its own, with one quick retry and a time limit (the default retries for about 4 s). */
+/** A client of its own, with one quick retry and a time limit. */
 export function liveUseStore(env: Env = process.env): LiveUseStore | null {
   try {
     const creds = redisCredentials(env);
     if (!creds) return null;
     const { url, token } = creds;
     if (cached?.key !== url) {
-      cached = { key: url, store: new Redis({ url, token, retry: { retries: 1, backoff: () => 100 }, signal: () => AbortSignal.timeout(TIME_LIMIT_MS) }) };
+      cached = { key: url, store: new Redis({ url, token, ...QUICK_REDIS }) };
     }
     return cached.store;
   } catch (e) {
@@ -60,7 +58,7 @@ async function inTime<T>(call: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error("no answer in time")), TIME_LIMIT_MS);
+      timer = setTimeout(() => reject(new Error("no answer in time")), QUICK_REDIS_MS);
     });
     return await Promise.race([call, late]);
   } finally {

@@ -33,16 +33,20 @@ import { trackReferralVisit } from "@/lib/referral-visit";
 import { accountEmails } from "@/lib/verified-email";
 import { trackCodeLinkVisit } from "@/lib/code-link-visit";
 import { codesWorked, mayTryCodes, noteWrongCodes } from "@/lib/code-throttle";
+import { isCheckoutReturn, NEWS_COOKIE } from "@/lib/checkout-return";
 
 /**
  * The referral discount this signed-in buyer would get now (#24): the same check as checkout, with
  * the browser's clicks counted even before they reach the profile. Null when not referred.
+ *
+ * `profileOnly`: back from checkout, which has just tried to move those clicks into the profile. Only
+ * what got there counts for it, so a click that couldn't be saved must not lower the price here again.
  */
-async function referralDiscountFor(customer: string, offeringSlug: string, email: string) {
+async function referralDiscountFor(customer: string, offeringSlug: string, email: string, profileOnly: boolean) {
   try {
     const user = await currentUser();
     if (!user) return null;
-    const referrals = await referralsWithCookie(user, (await cookies()).get(REF_COOKIE)?.value);
+    const referrals = await referralsWithCookie(user, profileOnly ? undefined : (await cookies()).get(REF_COOKIE)?.value);
     if (!Object.hasOwn(referrals, offeringSlug)) return null;
     const settings = loadReferralSettings(customer);
     const rule = referralDiscountRule(settings, offeringSlug);
@@ -55,7 +59,7 @@ async function referralDiscountFor(customer: string, offeringSlug: string, email
 }
 
 /** Who is looking at the page, for the enrollment button (only computed for platform checkout). */
-async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, enrollment: OfferingEnrollment | undefined, codeInput: unknown) {
+async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, enrollment: OfferingEnrollment | undefined, codeInput: unknown, returned: boolean) {
   if (enrollment?.status !== "open" || enrollment.amount === undefined) return undefined;
   const customer = customerOfOffering(offeringSlug);
   const paymentsReady = platformPaymentsReady(offeringSlug);
@@ -76,7 +80,7 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
   // groups and other codes stay on the server.
   let price;
   try {
-    const referral = customer && email ? await referralDiscountFor(customer, offeringSlug, email) : null;
+    const referral = customer && email ? await referralDiscountFor(customer, offeringSlug, email, returned) : null;
     const now = Date.now();
     // Too many codes that didn't work in the last hour: codes aren't checked (lib/code-throttle.ts).
     // An editor previewing as a visitor is limited like any visitor.
@@ -113,7 +117,10 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
     console.error(`[discounts] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
   }
   // The "email me about future classes" box, only when this customer has a mailing list (Kit).
-  return { signedIn: true, enrolled, paymentsReady, price, ...(customer && kitApiKey(customer) ? { newsletter: true } : {}) };
+  const newsletter = Boolean(customer && kitApiKey(customer));
+  // Ticked only for the buyer who ticked it a moment ago and was sent back by checkout.
+  const newsTicked = newsletter && returned && (await cookies()).get(NEWS_COOKIE)?.value === userId;
+  return { signedIn: true, enrolled, paymentsReady, price, ...(newsletter ? { newsletter } : {}), ...(newsTicked ? { newsTicked } : {}) };
 }
 
 type Props = {
@@ -252,7 +259,7 @@ export default async function PublicOfferingLandingPage({ params, searchParams }
       <EnrollmentSection
         offeringSlug={offeringSlug}
         enrollment={offering.enrollment}
-        viewer={await enrollmentViewer(offeringSlug, offering, offering.enrollment, (await searchParams).code)}
+        viewer={await enrollmentViewer(offeringSlug, offering, offering.enrollment, (await searchParams).code, isCheckoutReturn(checkoutParam))}
         checkoutProblem={typeof checkoutParam === "string" ? checkoutParam : viewAs === "visitor" ? "preview" : undefined}
         previewing={viewAs !== null || teamPreview}
         signedIn={Boolean((await auth()).userId)}

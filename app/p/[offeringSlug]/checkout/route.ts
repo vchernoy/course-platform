@@ -24,6 +24,7 @@ import { recordZoomPayment } from "@/lib/zoom-join";
 import { loadReferralSettings, referralDiscountRule, referrerForPurchase, syncReferralProfile } from "@/lib/referral-profile";
 import { codesWorked, mayTryCodes, noteWrongCodes } from "@/lib/code-throttle";
 import { checkoutThrottle, releaseCheckoutSlot } from "@/lib/checkout-throttle";
+import { NEWS_COOKIE, NEWS_COOKIE_SECONDS, type CheckoutReturn } from "@/lib/checkout-return";
 
 /**
  * "Pay & enroll" (a form POST from /p/<slug>): creates a Stripe Checkout Session for the signed-in
@@ -87,13 +88,22 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const codes = parseCodesInput(form?.getAll("codes") ?? []);
   const shownField = form?.get("shown");
   const shown = typeof shownField === "string" && /^\d{1,12}$/.test(shownField) ? Number(shownField) : null;
-  // Back to the page with the codes that still work applied, so it shows the price as it is now.
-  const backWithCodes = (reason: string, working: readonly string[]) => {
-    const query = new URLSearchParams([["checkout", reason], ...working.map((c) => ["code", c]), ...(working.length ? [["via", "apply"]] : [])]);
-    return NextResponse.redirect(new URL(`/p/${offeringSlug}?${query}`, origin), 303);
-  };
   // The buyer's own unticked-by-default box: consent to the mailing list. Nothing else adds them to it.
   const newsOptIn = form?.get("news") === "1";
+  // Back to the page with the codes that still work applied, so it shows the price as it is now, and
+  // the box as the buyer left it.
+  const backWithCodes = (reason: CheckoutReturn, working: readonly string[]) => {
+    const query = new URLSearchParams([["checkout", reason], ...working.map((c) => ["code", c]), ...(working.length ? [["via", "apply"]] : [])]);
+    const response = NextResponse.redirect(new URL(`/p/${offeringSlug}?${query}`, origin), 303);
+    response.cookies.set(NEWS_COOKIE, newsOptIn ? userId : "", {
+      httpOnly: true,
+      secure: origin.startsWith("https:"),
+      sameSite: "lax",
+      path: `/p/${offeringSlug}`,
+      maxAge: newsOptIn ? NEWS_COOKIE_SECONDS : 0,
+    });
+    return response;
+  };
   // The referrer first: a referred buyer gets the referral discount (rewards.referred), under the
   // same limits as the other discounts.
   const referredBy = await referrerFor(request, { customer, offeringSlug, userId, email });
@@ -125,7 +135,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     console.error(`[checkout] ${offeringSlug}: discounts: ${e instanceof Error ? e.message : String(e)}`);
     return back("unavailable");
   }
-  // No checkout came of it: the credit's hold ends, so another checkout of theirs can use it.
+  // No checkout came of it: the credit's hold ends, so another checkout of theirs can use it. Not when
+  // an earlier try made the hold: its Stripe page may still be open (lib/credit-reserve.ts).
   const heldCredit = quote?.applied.map((a) => a.id).find(isCreditId);
   const failed = async (reason: string, response = back(reason)) => {
     if (heldCredit) await releaseCredit(heldCredit, `${userId}|${offeringSlug}`);
