@@ -121,6 +121,7 @@ describe("scripts/sync-sources.ts", () => {
     fs.mkdirSync(dir, { recursive: true });
     git("init", "--quiet");
     return {
+      branch: (name: string) => git("checkout", "-b", name),
       /** Commits these files; null deletes a file or folder. */
       commit(files: Record<string, string | null>) {
         for (const [rel, body] of Object.entries(files)) {
@@ -412,6 +413,35 @@ describe("scripts/sync-sources.ts", () => {
     assert.doesNotMatch(r.stdout, /Left out/);
     assert.match(r.stderr, /renamed: not a new customer/);
     assert.doesNotMatch(r.stderr, /It isn't clear/);
+  });
+
+  it("strict: renaming a customer on another branch of the same repository stops a name clash instead of leaving them out", () => {
+    const repo = localRepo("shared/content");
+    repo.branch("owner");
+    repo.commit(site("shop", "Owner"));
+    repo.branch("old");
+    repo.commit({ "content/sites/shop": null, ...site("blog", "Old") });
+    const sources = (id: string, ref: string) => fs.writeFileSync(
+      path.join(project, "config/sources.yaml"),
+      `customers:\n  - id: owner\n    sources:\n      - repo: shared/content\n        ref: owner\n  - id: ${id}\n    sources:\n      - repo: shared/content\n        ref: ${ref}\n`
+    );
+    sources("old", "old");
+    passes();
+
+    // The second customer is renamed and takes the owner's site slug. The old snapshot
+    // belongs to the unlisted old customer on this branch, not the listed owner.
+    sources("renamed", "old");
+    repo.commit({ "content/sites/blog": null, ...site("shop", "Old") });
+    const r = stops(/no good copy/);
+    assert.doesNotMatch(r.stdout, /Left out/);
+    assert.match(r.stderr, /renamed: not a new customer/);
+
+    // A separate branch with no prior snapshot really is a new customer.
+    repo.branch("late");
+    sources("late", "late");
+    assert.match(passes().stdout, /Left out: late\./);
+    assert.equal(fs.readFileSync(path.join(project, "external-content/owner/shared-content/content/sites/shop/pages/index.mdx"), "utf8"), "# Owner\n");
+    assert.ok(!fs.existsSync(path.join(project, "external-content/late")));
   });
 
   it("strict: a customer who moved from a folder to GitHub isn't left out as a new one", () => {
