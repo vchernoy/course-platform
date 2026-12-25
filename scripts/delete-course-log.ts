@@ -1,7 +1,8 @@
 /**
  * Deletes one person's course log (lib/course-log.ts) from Upstash Redis, for a request to delete
  * their data: of every course, or of one. The daily copies drop it by themselves: today's next copy
- * has it no more, and the last dated file that does goes after 7 days (lib/log-branch.ts).
+ * has it no more, and the last dated file that does goes after 7 days,
+ * or at most 30 if it is held as the last good one (lib/log-branch.ts).
  *
  *   KV_REST_API_URL=… KV_REST_API_TOKEN=… npx tsx scripts/delete-course-log.ts <email> [--course <slug>] [--dry-run]
  *

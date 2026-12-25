@@ -4,6 +4,7 @@ import { auth } from "@clerk/nextjs/server";
 import { canViewOffering, getCurrentUserEmail, loadOfferingForViewer } from "@/lib/authz";
 import type { PluggableList } from "unified";
 import { logCourseUse } from "@/lib/course-log-visit";
+import { logErrorText } from "@/lib/log-error";
 import { lessonRemarkPlugins, prepareLessonMdxSource } from "@/lib/mdx-lesson-compile";
 import { selfTestsInSource } from "@/lib/mdx-self-test-blocks";
 import { loadLessonSource } from "@/lib/offerings";
@@ -32,7 +33,7 @@ export async function saveSelfTestResultAction(input: { offering: string; page: 
     await logCourseUse(offering, { kind: "test", page, id, score, total });
     return true;
   } catch (e) {
-    console.error(`[selftest] ${offering}: ${e instanceof Error ? e.message : "save failed"}`);
+    console.error(`[selftest] ${offering}: ${logErrorText(e)}`);
     return false;
   }
 }

@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 /** The daily backup job (app/api/cron/user-state-backup): what it alerts about. */
 const { sendAlert, backupUserState } = vi.hoisted(() => ({ sendAlert: vi.fn(), backupUserState: vi.fn() }));
 const { refreshLogExpiry, courseLogStore } = vi.hoisted(() => ({ refreshLogExpiry: vi.fn(), courseLogStore: vi.fn() }));
-vi.mock("@/lib/alerts", () => ({ sendAlert }));
+vi.mock("@/lib/alerts", async (orig) => ({ ...(await orig<typeof import("@/lib/alerts")>()), sendAlert }));
 vi.mock("@/lib/user-state", () => ({ userStateStore: () => ({}), allClerkUsers: async () => [], sweepClerkUsers: async () => ({ migrated: 0, failed: 0, clerkOnly: [] }) }));
 vi.mock("@/lib/user-state-backup", () => ({ backupUserState }));
-vi.mock("@/lib/course-log", () => ({ courseLogStore, logErrorText: (e: Error) => e.message }));
+vi.mock("@/lib/course-log", () => ({ courseLogStore }));
 vi.mock("@/lib/course-log-expiry", () => ({ refreshLogExpiry }));
 
 import { GET } from "@/app/api/cron/user-state-backup/route";
@@ -46,6 +46,7 @@ describe("the daily backup job", () => {
     expect(title).toBe("Student state backup is much smaller than before");
     expect(details.Customers).toBe("acme: user-state");
     expect(details["What to do"]).toContain("student-log");
+    expect(details["What to do"]).toContain("at most 30 days");
   });
 
   it("sets when the course logs are deleted before it copies them", async () => {
@@ -62,8 +63,8 @@ describe("the daily backup job", () => {
     expect(await (await call()).json()).toMatchObject({ ok: false });
     expect(sendAlert.mock.calls[0]![0].details["Course log"]).toMatch(/access data of acme can't be read/);
     refreshLogExpiry.mockRejectedValue(new Error("down"));
-    expect(await (await call()).json()).toMatchObject({ ok: false, courseLog: { error: "down" } });
-    expect(sendAlert.mock.calls[1]![0].details["Course log"]).toBe("down");
+    expect(await (await call()).json()).toMatchObject({ ok: false, courseLog: { error: "Error: down" } });
+    expect(sendAlert.mock.calls[1]![0].details["Course log"]).toBe("Error: down");
     expect(backupUserState).toHaveBeenCalledTimes(2);
   });
 

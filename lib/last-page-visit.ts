@@ -2,6 +2,7 @@ import { after } from "next/server";
 import { clerkClient, currentUser } from "@clerk/nextjs/server";
 import { getCurrentUserEmail, viewAsFor } from "@/lib/authz";
 import { lastPageOf, lastPagePatch } from "@/lib/last-page";
+import { logErrorText } from "@/lib/log-error";
 import type { ViewerLesson } from "@/lib/offering-release";
 import { currentLastPages } from "@/lib/progress-store";
 import { patchState } from "@/lib/user-state";
@@ -31,10 +32,10 @@ export async function rememberLastPage(offering: string, lesson: ViewerLesson): 
           updateClerk: async (id, privateMetadata) => void (await clerk.users.updateUserMetadata(id, { privateMetadata })),
         });
       } catch (e) {
-        console.error(`[last-page] ${offering}: ${e instanceof Error ? e.message : "save failed"}`);
+        console.error(`[last-page] ${offering}: ${logErrorText(e)}`);
       }
     });
   } catch (e) {
-    console.error(`[last-page] ${offering}: ${e instanceof Error ? e.message : "not remembered"}`);
+    console.error(`[last-page] ${offering}: ${logErrorText(e)}`);
   }
 }

@@ -25,7 +25,6 @@
  */
 import { createHash } from "node:crypto";
 import type { Redis } from "@upstash/redis";
-import { maskEmails } from "@/lib/alerts";
 import { redisFromEnv } from "@/lib/redis-env";
 import { isSelfTestId } from "@/lib/self-test-results";
 import { isSafeSlug } from "@/lib/slug";
@@ -307,13 +306,4 @@ export function courseLogStore(env: Record<string, string | undefined> = process
 /** For tests: a store (or null for "no Redis"); undefined goes back to the env. */
 export function setCourseLogStoreForTests(store: CourseLogStore | null | undefined): void {
   override = store === undefined ? null : { store };
-}
-
-/**
- * What a failure may say in a log line. Upstash's errors repeat the command that failed, and with it
- * the email, so that part is cut off, and anything that still looks like an email is masked.
- */
-export function logErrorText(e: unknown): string {
-  const message = e instanceof Error ? e.message : "failed";
-  return maskEmails(message.split(/,? *command was:/)[0]!).slice(0, 200);
 }

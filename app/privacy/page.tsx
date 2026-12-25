@@ -32,9 +32,9 @@ export default function PrivacyPage() {
           <strong>Your course work:</strong> when you use a course, we keep which pages you marked as done, your latest self-test
           scores and the last page you opened, so you can continue where you left off. We also keep a dated log of your use of the
           course: the pages you opened and marked as done, the self-tests you took and their scores, about how many minutes of a
-          recording you played, and when you opened the link to a live class. The log has one line a day for each page,
-          self-test, recording or live class. It is not a record of every click, and it holds no IP address and no details of your
-          device.
+          recording you played, and when you opened the link to a live class. For each page, self-test, recording or live class the
+          log has at most a few lines a day, with the first and the last time and how often. It is not a record of every click, and
+          it holds no IP address and no details of your device.
         </li>
         <li>
           <strong>Technical data:</strong> our hosting (Vercel) and video delivery (Bunny) receive your IP address and browser details
@@ -63,18 +63,20 @@ export default function PrivacyPage() {
       <p>
         Clerk (sign-in), Stripe (payments), Kit (email), Vercel (hosting), Upstash (the database that holds your course work), Bunny
         (video), Zoom (live classes) and GitHub (where course content and enrollment records are stored, in private repositories,
-        with a daily private copy of your course work). The author of a course you bought can see your enrollment (name, email,
-        date), your messages about the course, your self-test scores and the log of your use of that course, to run the course and to
-        answer payment disputes. They can&apos;t see your use of other authors&apos; courses.
+        with a daily private copy of your course work). The author of a course you bought or were enrolled in can see your enrollment
+        (name, email, date, amount), changes to your access, your messages about the course, your self-test scores and the log of
+        your use of that course, to run the course and to answer payment disputes. They can&apos;t see your use of other authors&apos; courses.
       </p>
 
       <h2>How long we keep it and your choices</h2>
       <p>
         We keep your account and enrollments while you have access to a course and as long as needed for accounting and refunds.
-        The log of your course use is deleted automatically one year after your access to the course ends or, if your access has no
-        end date, one year after you last used the course. The daily copies are deleted after seven days. You can ask us at any
-        time for a copy of your data, to correct it, or to delete your account, enrollments and course work; write to {mail}. You can
-        unsubscribe from emails with the link in any of them.
+        The log of your course use is deleted automatically about one year after your access to the course ends or, if your access
+        has no end date, about one year after you last used the course. If you use the course again, the year starts again, and if we
+        can&apos;t read our own access records for a while, we keep the log until we can. Each daily copy of this log is deleted
+        after about seven days; if the newer copies look incomplete, we keep the last good one for up to about 30 days. You can ask
+        us at any time for a copy of your data, to correct it, or to delete your account, enrollments and course work; write to{" "}
+        {mail}. You can unsubscribe from emails with the link in any of them.
       </p>
 
       <h2>Children</h2>

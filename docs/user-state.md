@@ -112,11 +112,16 @@ records), on a branch of its own, **`student-log`**:
 
 - **It never starts a deploy.** The build clones the branch the source is built from, and the redeploy
   check compares only that branch's head ([content-sources.md](content-sources.md#batched-deploys-enrollments-students-content)).
-- **The branch has one commit, replaced each day.** What is deleted from Redis leaves the branch within
-  7 days and stays in no history. GitHub can keep a replaced commit for some time, reachable only by its
-  exact id.
+- **The branch has one commit, replaced each day.** What is deleted from Redis leaves the branch within 7
+  days (at most 30, see the next point) and stays in no history. GitHub can keep a replaced commit for some
+  time, reachable only by its exact id.
 - **Seven days, not one,** so an emptied Redis can't overwrite the only good copy. A copy that is much
-  smaller than one still kept is alerted ([alerts.md](alerts.md)), every day until the larger one is dropped.
+  smaller than one still kept is alerted ([alerts.md](alerts.md)) every day. While that lasts, the last good
+  copy stays beyond the 7 days, until the size recovers (say, after a restore) or for 30 days at most. If the
+  drop was on purpose, delete the larger files from the branch and the alert stops.
+- **Course logs that were due to be deleted are no loss:** when a copy of them is much smaller, the job reads
+  the older ones and compares without the logs whose year is over, so a class whose logs expire together
+  raises no alert.
 - **What it refuses** ([`lib/log-branch.ts`](../lib/log-branch.ts)): a repository that isn't private, a
   `student-log` that is the default branch or the `ref:` of any source, and a branch that holds any
   other file. Nothing is written then and the owner gets an alert. Don't put anything else on that branch.

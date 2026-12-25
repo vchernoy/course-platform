@@ -1,8 +1,9 @@
 import { timingSafeEqual } from "crypto";
 import { sendAlert } from "@/lib/alerts";
-import { courseLogStore, logErrorText } from "@/lib/course-log";
+import { courseLogStore } from "@/lib/course-log";
 import { refreshLogExpiry, type ExpiryResult } from "@/lib/course-log-expiry";
-import { LOG_BRANCH } from "@/lib/log-branch";
+import { HOLD_DAYS, LOG_BRANCH } from "@/lib/log-branch";
+import { logErrorText } from "@/lib/log-error";
 import { allClerkUsers, sweepClerkUsers, userStateStore } from "@/lib/user-state";
 import { backupUserState } from "@/lib/user-state-backup";
 
@@ -17,9 +18,8 @@ function authorized(request: Request, secret: string): boolean {
 
 /**
  * Daily (vercel.json): migrates every Clerk user's state not yet in Redis, sets when each course log
- * is deleted from today's access (lib/course-log-expiry.ts), then writes each
- * customer's dated copy to the branch `student-log` of its private users repository
- * (lib/user-state-backup.ts, docs/user-state.md). Bearer CRON_SECRET, like the other cron jobs.
+ * is deleted from today's access (lib/course-log-expiry.ts), then writes each customer's dated copies
+ * to the branch `student-log` of its private users repository (lib/user-state-backup.ts, docs/user-state.md). Bearer CRON_SECRET, like the other cron jobs.
  * Counts only, never emails; non-200 only for auth or configuration errors. A failed customer is
  * alerted and reported in the body, and so is a copy much smaller than one still kept.
  */
@@ -35,7 +35,7 @@ export async function GET(request: Request) {
     const s = await sweepClerkUsers(store, await allClerkUsers());
     sweep = { migrated: s.migrated, failed: s.failed, clerkOnly: s.clerkOnly.length };
   } catch (e) {
-    sweep = { error: (e instanceof Error ? e.message : String(e)).slice(0, 200) };
+    sweep = { error: logErrorText(e) };
   }
   console.info(`[user-state-backup] sweep ${JSON.stringify(sweep)}`);
 
@@ -55,7 +55,7 @@ export async function GET(request: Request) {
   try {
     customers = await backupUserState(store, { courseLog });
   } catch (e) {
-    const error = (e instanceof Error ? e.message : String(e)).slice(0, 200);
+    const error = logErrorText(e);
     await sendAlert({ title: "Student state backup failed", details: { Error: error } });
     return Response.json({ ok: false, sweep, error });
   }
@@ -66,8 +66,8 @@ export async function GET(request: Request) {
       title: "Student state backup is much smaller than before",
       details: {
         Customers: shrunk.map((c) => `${c.customer}: ${c.shrunk!.join(", ")}`).join("; "),
-        "What it means": "Redis may have lost data (an emptied or replaced database). If students or courses were removed on purpose, ignore this: it stops within a week.",
-        "What to do": `The larger copies of the last days are still on the branch ${LOG_BRANCH} of the users repository, and are dropped one by one, each 7 days after its date. Restore one before that: docs/user-state.md, "Restoring".`,
+        "What it means": "Redis may have lost data (an emptied or replaced database). If students or courses were removed on purpose, ignore this: it stops within 30 days, or as soon as you delete the larger files.",
+        "What to do": `The larger copies of the last days are still on the branch ${LOG_BRANCH} of the users repository. The last good one stays until the size recovers, at most ${HOLD_DAYS} days after its date. Restore it before that: docs/user-state.md, "Restoring".`,
       },
     });
   }
@@ -81,7 +81,7 @@ export async function GET(request: Request) {
         Customers: failed.map((c) => `${c.customer}: ${c.error}`).join("; ") || undefined,
         Migration: sweepFailed ? JSON.stringify(sweep) : undefined,
         "Course log": expiryProblem,
-        "What happens": "Student state is still in Redis; the backup in the users repository is older. The next run tries again.",
+        "What happens": "Everything is still in Redis; only the copy in the users repository of what is named here is older. The next run tries again.",
       },
     });
   }

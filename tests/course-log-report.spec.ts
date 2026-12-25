@@ -45,7 +45,7 @@ import { NextRequest } from "next/server";
 import { POST } from "@/app/api/course-log/route";
 import { logKey, parseCourseLog, personId, setCourseLogStoreForTests, upstashCourseLog } from "@/lib/course-log";
 import { REPORTS_PER_MINUTE, resetReportThrottle } from "@/lib/course-log-report";
-import { logPageOpened } from "@/lib/course-log-visit";
+import { logPageOpened, WRITE_LIMIT_MS } from "@/lib/course-log-visit";
 import { setPageDoneAction } from "@/lib/progress-actions";
 import { savePageDone } from "@/lib/progress-store";
 import { saveSelfTestResultAction } from "@/lib/self-test-actions";
@@ -221,6 +221,30 @@ describe("the site's own entries", () => {
     redis.fail = new Error('ERR limit, command was: ["eval","…","student@example.com"]');
     await open();
     await expect(Promise.all(state.after.splice(0).map((fn) => fn()))).resolves.toBeDefined();
-    expect(error.mock.calls.map((c) => c.join(" "))).toEqual(["[course-log] course-a: page not logged: ERR limit"]);
+    expect(error.mock.calls.map((c) => c.join(" "))).toEqual(["[course-log] course-a: page not logged: Error: ERR limit"]);
   });
+
+  it("a write that hangs is given up after three seconds", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.useFakeTimers();
+    try {
+      setCourseLogStoreForTests({ ...upstashCourseLog(redis.client), record: () => new Promise(() => undefined) });
+      await open();
+      let settled = false;
+      const done = state.after.splice(0)[0]!().then(() => void (settled = true));
+      await vi.advanceTimersByTimeAsync(WRITE_LIMIT_MS - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toBe(true);
+      await done;
+      expect(error.mock.calls.map((c) => c.join(" "))).toEqual(["[course-log] course-a: page not logged: Error: no answer within 3 s"]);
+      // One in time leaves no timer behind.
+      setCourseLogStoreForTests(upstashCourseLog(redis.client));
+      await open();
+      await state.after.splice(0)[0]!();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 2000);
 });

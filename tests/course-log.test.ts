@@ -8,7 +8,6 @@ import { after, before, beforeEach, describe, it } from "node:test";
 import {
   courseLogStore,
   KEEP_SECONDS,
-  logErrorText,
   logKey,
   LOGS_SET,
   MAX_ENTRIES,
@@ -21,8 +20,8 @@ import {
   type CourseLogStore,
   type CourseUse,
 } from "../lib/course-log";
-import { logKeysOf, parseLogCopy, readAllLogs, restoreCourseLogs, serializeLogCopy } from "../lib/course-log-backup";
-import { logExpiry, refreshLogExpiry, UNREADABLE_KEEP_SECONDS, type CourseAccess } from "../lib/course-log-expiry";
+import { logCopyWithout, logKeysOf, parseLogCopy, readAllLogs, restoreCourseLogs, serializeLogCopy } from "../lib/course-log-backup";
+import { logExpiry, logOverCheck, refreshLogExpiry, UNREADABLE_KEEP_SECONDS, type CourseAccess } from "../lib/course-log-expiry";
 import { MAX_REPORT_SECONDS } from "../lib/watch-time";
 import { FakeUpstash, hasRedisServer, realUpstash } from "./course-log-redis";
 
@@ -170,9 +169,19 @@ function suite(name: string, open: () => Promise<Backend & { close: () => void; 
       people["until@example.com"] = { state: "ended", at: new Date((NOON + DAY) * 1000).toISOString() };
       await run();
       assert.equal(await days("until@example.com"), 366.5);
-      // Not found any more: the time set before stands.
+      // Not found any more while years are left: a year from now. Less than that stands.
+      people["until@example.com"] = { state: "until", day: new Date((NOON + 900 * DAY) * 1000).toISOString().slice(0, 10) };
+      await run();
       people["until@example.com"] = { state: "unknown" };
+      people["refunded@example.com"] = { state: "unknown" };
+      assert.equal((await run()).changed, 1);
+      assert.ok(Math.abs((await b.ttl(logKey(COURSE, personId("until@example.com")))) - KEEP_SECONDS) < 5);
+      assert.equal(await days("refunded@example.com"), 165.5);
       assert.equal((await run()).changed, 0);
+      // A course the site no longer has is the same.
+      await b.store.setExpiry(logKey(COURSE, personId("until@example.com")), NOON, NOON + 900 * DAY);
+      assert.equal((await refreshLogExpiry(b.store, { customerOf: () => null })).changed, 1);
+      assert.ok(Math.abs((await b.ttl(logKey(COURSE, personId("until@example.com")))) - KEEP_SECONDS) < 5);
     });
 
     it("never deletes a log whose access data can't be read", async (t) => {
@@ -189,6 +198,10 @@ function suite(name: string, open: () => Promise<Backend & { close: () => void; 
         });
       assert.deepEqual(await broken(), { logs: 1, changed: 1, deleted: 0, unreadable: ["acme"] });
       assert.ok(Math.abs((await b.ttl(key)) - UNREADABLE_KEEP_SECONDS) < 60);
+      // Nor is a time years ahead lowered then.
+      await b.store.setExpiry(key, NOON - 380 * DAY, NOON + 900 * DAY);
+      assert.equal((await broken()).changed, 0);
+      await b.store.setExpiry(key, NOON - 380 * DAY, NOON + 30 * DAY);
       // A course the site no longer has: the time that is set stands.
       assert.deepEqual(await refreshLogExpiry(b.store, { customerOf: () => null }), { logs: 1, changed: 0, deleted: 0, unreadable: [] });
     });
@@ -321,12 +334,66 @@ describe("course log, without a server", () => {
 
   it("the expiry of each kind of access", () => {
     const at = Date.parse("2027-06-01T10:00:00Z") / 1000;
+    const now = at + DAY;
+    const expiry = (access: CourseAccess, expiresAt: number | null = null) => logExpiry(access, { last: at, expiresAt }, now);
     const iso = (s: number | null) => (s === null ? null : new Date(s * 1000).toISOString());
-    assert.equal(iso(logExpiry({ state: "no-end" }, at)), "2028-05-31T10:00:00.000Z");
-    assert.equal(iso(logExpiry({ state: "until", day: "2027-12-31" }, at)), "2028-12-31T00:00:00.000Z");
-    assert.equal(iso(logExpiry({ state: "ended", at: "2027-07-01T00:00:00Z" }, at)), "2028-06-30T00:00:00.000Z");
-    assert.equal(iso(logExpiry({ state: "until", day: "2027-01-01" }, at)), "2028-05-31T10:00:00.000Z", "never before a year after the last entry");
-    assert.equal(logExpiry({ state: "unknown" }, at), null);
+    assert.equal(iso(expiry({ state: "no-end" })), "2028-05-31T10:00:00.000Z");
+    assert.equal(iso(expiry({ state: "until", day: "2027-12-31" })), "2028-12-31T00:00:00.000Z");
+    assert.equal(iso(expiry({ state: "ended", at: "2027-07-01T00:00:00Z" })), "2028-06-30T00:00:00.000Z");
+    assert.equal(iso(expiry({ state: "until", day: "2027-01-01" })), "2028-05-31T10:00:00.000Z", "never before a year after the last entry");
+    assert.equal(expiry({ state: "unknown" }), null);
+    assert.equal(expiry({ state: "unknown" }, now + 3 * KEEP_SECONDS), now + KEEP_SECONDS);
+    assert.equal(expiry({ state: "unknown" }, now + KEEP_SECONDS - 1), null, "never extended");
+  });
+
+  it("for someone no longer found the year starts once, though the job runs every day", async (t) => {
+    const fake = new FakeUpstash();
+    let now = NOON;
+    fake.now = () => now;
+    const store = upstashCourseLog(fake.client);
+    const key = logKey(COURSE, personId(EMAIL));
+    await store.record(COURSE, EMAIL, page("intro"), now * 1000);
+    await store.setExpiry(key, NOON, NOON + 5 * KEEP_SECONDS);
+    let access: CourseAccess = { state: "unknown" };
+    const run = () => refreshLogExpiry(store, { nowMs: now * 1000, customerOf: () => "acme", lookup: () => () => access });
+    let deletedAfter = 0;
+    for (let d = 1; d < 400 && !deletedAfter; d++) {
+      now = NOON + d * DAY;
+      await run();
+      if (!(await store.read(key)).email) deletedAfter = d;
+    }
+    assert.equal(deletedAfter, 366, "a year from the first run, on day 1");
+    // Found again meanwhile: that access counts.
+    await store.record(COURSE, EMAIL, page("intro"), now * 1000);
+    await store.setExpiry(key, now, now + 5 * KEEP_SECONDS);
+    await run();
+    access = { state: "until", day: new Date((now + 700 * DAY) * 1000).toISOString().slice(0, 10) };
+    await run();
+    assert.ok(fake.expires.get(key)! > now + KEEP_SECONDS + 699 * DAY);
+    // Not while the access data can't be read.
+    t.mock.method(console, "error", () => undefined);
+    const before = fake.expires.get(key);
+    const broken = () => {
+      throw new Error("broken");
+    };
+    assert.equal((await refreshLogExpiry(store, { nowMs: now * 1000, customerOf: () => "acme", lookup: broken })).changed, 0);
+    assert.equal(fake.expires.get(key), before);
+  });
+
+  it("knows which logs of an older copy are over by now", () => {
+    const now = NOON;
+    const over = logOverCheck({
+      nowMs: now * 1000,
+      customerOf: () => "acme",
+      lookup: () => (email) => (email === "ended@example.com" ? { state: "until", day: new Date((now - 400 * DAY) * 1000).toISOString().slice(0, 10) } : { state: "no-end" }),
+    });
+    const l = { email: EMAIL, offering: COURSE, last: now - 390 * DAY, expiresAt: now + DAY };
+    assert.equal(over({ ...l, last: now - 5 * DAY }), false);
+    assert.equal(over({ ...l, last: now - 5 * DAY, expiresAt: now }), true, "its own time has passed");
+    assert.equal(over({ ...l, email: "ended@example.com" }), true, "today's access puts it in the past");
+    const text = serializeLogCopy("acme", new Set([COURSE]), ["ended@example.com", EMAIL].map((email) => ({ email, course: COURSE, last: l.last, expiresAt: email === EMAIL ? now - 1 : l.expiresAt, entries: { "2027-01-01|page|intro": "1,2,3" } })));
+    assert.equal(parseLogCopy(logCopyWithout(text, () => false)).logs.length, 2);
+    assert.equal(parseLogCopy(logCopyWithout(text, over)).logs.length, 0);
   });
 
   it("refuses a copy with anything unexpected in it", () => {
@@ -343,12 +410,5 @@ describe("course log, without a server", () => {
   it("no Redis: no log", () => {
     assert.equal(courseLogStore({}), null);
     assert.equal(courseLogStore({ KV_REST_API_URL: "https://x.upstash.io", KV_REST_API_TOKEN: "t", VERCEL_ENV: "preview" }), null, "nor in a preview deployment");
-  });
-
-  it("a failure is logged without the command, which holds the email", () => {
-    const e = new Error('ERR max requests limit exceeded, command was: ["eval","local log",2,"ap:log:x","student@example.com"]');
-    assert.equal(logErrorText(e), "ERR max requests limit exceeded");
-    assert.equal(logErrorText(new Error("no such user a.b@example.com")), "no such user [email]");
-    assert.equal(logErrorText("x"), "failed");
   });
 });

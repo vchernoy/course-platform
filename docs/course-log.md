@@ -29,8 +29,8 @@ address, no device.
 - **Attendance** of a live session isn't here: see Zoom's own reports.
 - **Who isn't logged:** the course's owners and editors, unless they are enrolled in the course
   themselves, and nobody in "view as". Pages that aren't open to students yet aren't logged for anyone.
-- **It never gets in the way:** an entry is one Redis command after the response is sent. When Redis
-  fails, the entry is lost, a line goes to the server log (without the email), and the student notices nothing.
+- **It never gets in the way:** an entry is one Redis command after the response is sent, given up after
+  three seconds. When Redis fails, the entry is lost, a line goes to the server log (without the email), and the student notices nothing.
 - **Without Redis there is no log.** It never goes to Clerk metadata.
 
 ## Storage and limits
@@ -55,14 +55,19 @@ By Redis itself: each log has an expiry.
 - Every entry keeps the log for at least a year from then. The daily job
   ([user-state.md](user-state.md#daily-backup)) sets the exact time from the access of that day, because
   access can be extended, closed or moved ([`lib/course-log-expiry.ts`](../lib/course-log-expiry.ts)).
+- **No end on record** (a household place that ended, a row deleted by hand, a course that is gone from the
+  site): a year from the day the job first finds it so, unless an earlier time was set already. If they
+  are found again, their access counts again.
 - **When in doubt it is kept:** while a customer's access data can't be read, nothing is deleted and the
-  owner gets an alert. For someone who isn't found at all (say, a row deleted by hand) the time set before stands.
+  owner gets an alert.
 
 ## Daily copy
 
 The same job writes the logs of each customer's courses to the branch `student-log` of that customer's
 private users repository, next to the copy of student state: `<customer>/course-log/<day>.json` for the
-last 7 days ([user-state.md](user-state.md#daily-backup)). No deploy is built from that branch.
+last 7 days, or longer for the last good one after a loss ([user-state.md](user-state.md#daily-backup)). No
+deploy is built from that branch. If GitHub refuses the logs, the student state is copied without them and the
+owner gets an alert.
 [Restoring](user-state.md#restoring) adds only entries that Redis lacks, and leaves out logs whose year is over.
 
 ## The course record
@@ -85,7 +90,9 @@ What to do with it in a dispute: [selling-a-course.md](selling-a-course.md#answe
 
    `--course <slug>` limits it to one course. Someone who changed their email has a log under each.
 2. The daily copies drop it by themselves: the next one doesn't have it, and the last that does is
-   deleted 7 days after its date. Don't restore a copy from before the deletion, or delete again after it.
+   deleted 7 days after its date, or at most 30 if it is held as the last good copy
+   ([user-state.md](user-state.md#daily-backup)). Don't restore a copy from before the deletion, or delete
+   again after it.
 3. If they keep their access and go on using the course, a new log starts. Close their access first.
 
 The rest of the request (account, enrollment records, progress) isn't covered by this script: the account

@@ -42,7 +42,7 @@ vi.mock("@clerk/nextjs/server", () => {
   };
 });
 vi.mock("@/lib/redis-env", () => ({ redisFromEnv: () => null, redisCredentials: () => null }));
-vi.mock("@/lib/alerts", () => ({ alertChannels: () => [], sendAlert: async () => [] }));
+vi.mock("@/lib/alerts", async (orig) => ({ ...(await orig<typeof import("@/lib/alerts")>()), alertChannels: () => [], sendAlert: async () => [] }));
 vi.mock("@/lib/stripe", async (orig) => ({
   ...(await orig<typeof import("@/lib/stripe")>()),
   stripeClient: () => ({

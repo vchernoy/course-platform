@@ -1,7 +1,8 @@
 import { latestAccessChanges, accessChangeFor, type AccessChange } from "@/lib/access-changes";
-import { courseLogStore, isPersonId, logErrorText, logKey, parseCourseLog, personId, type CourseLog, type LogEntry } from "@/lib/course-log";
+import { courseLogStore, isPersonId, logKey, parseCourseLog, personId, type CourseLog, type LogEntry } from "@/lib/course-log";
 import type { CreditEnrollment } from "@/lib/credits";
 import { loadAccessChanges, loadAllEnrollmentRecords, loadCreditEnrollments } from "@/lib/enrollment-records";
+import { logErrorText } from "@/lib/log-error";
 import { offeringForViewer } from "@/lib/offering-release";
 import { unfinishedSelfTests } from "@/lib/offering-self-tests";
 import { loadOfferingVideos } from "@/lib/offering-videos";

@@ -9,15 +9,18 @@
  * - a person with nothing left for the customer is left out.
  *
  * People are keyed by their verified email (the users repository already holds students' emails).
- * The copy of the course logs (lib/course-log-backup.ts) goes into the same commit.
+ * The copy of the course logs (lib/course-log-backup.ts) goes into the same commit, but never holds
+ * the state's copy up: when the two together are refused, the state is written alone.
  *
  * Restore: see restoreUserState and docs/user-state.md. Logs and results carry counts only.
  */
 import { listCollectionSlugs } from "@/lib/content-roots";
-import { logErrorText, type CourseLogStore } from "@/lib/course-log";
-import { readAllLogs, serializeLogCopy, type CopiedLog } from "@/lib/course-log-backup";
+import type { CourseLogStore } from "@/lib/course-log";
+import { logCopyWithout, readAllLogs, serializeLogCopy, type CopiedLog } from "@/lib/course-log-backup";
+import { logOverCheck, type TimedLog } from "@/lib/course-log-expiry";
 import type { WriteDeps } from "@/lib/enrollment-writer";
-import { writeDailyCopies, type CopyKind, type DailyCopy } from "@/lib/log-branch";
+import { writeDailyCopies, type CopyKind, type DailyCopy, type ReplaceResult } from "@/lib/log-branch";
+import { logErrorText } from "@/lib/log-error";
 import { loadSourcesConfig } from "@/lib/sources";
 import { normalizeEmail } from "@/lib/students";
 import { parseTelegramLink } from "@/lib/telegram";
@@ -80,6 +83,8 @@ export type BackupDeps = WriteDeps & {
   write?: typeof writeDailyCopies;
   /** Where the course logs are; none are copied without it. */
   courseLog?: CourseLogStore | null;
+  /** Whether a log in an older copy was due to be deleted by now (default: from today's access). */
+  logOver?: (log: TimedLog) => boolean;
   /** The day the copies are named after (default: today, UTC). */
   day?: string;
 };
@@ -104,21 +109,33 @@ export async function backupUserState(store: UserStateRedis, deps: BackupDeps = 
       logsError = `course logs not copied: ${logErrorText(e)}`;
     }
   }
+  const logOver = deps.logOver ?? logOverCheck();
   const out: CustomerBackupResult[] = [];
   for (const c of customers) {
     const offerings = new Set(c.offerings);
     const backup = backupForCustomer(c.id, offerings, people);
     try {
-      const copies: DailyCopy[] = [{ kind: "user-state", body: serializeBackup(backup) }];
-      if (logs) copies.push({ kind: "course-log", body: serializeLogCopy(c.id, offerings, logs) });
-      const { result, shrunk } = await write(c.id, day, copies, deps);
+      const state: DailyCopy = { kind: "user-state", body: serializeBackup(backup) };
+      let written: ReplaceResult | undefined;
+      let error = logsError;
+      if (logs) {
+        try {
+          const log: DailyCopy = { kind: "course-log", body: serializeLogCopy(c.id, offerings, logs), withoutExpired: (older) => logCopyWithout(older, logOver) };
+          written = await write(c.id, day, [state, log], deps);
+        } catch (e) {
+          error = `course logs not copied: ${logErrorText(e)}`;
+        }
+      }
+      const withLogs = written !== undefined;
+      // The branch moves last (lib/log-branch.ts), so after a failure nothing was written: once more, without the logs.
+      written ??= await write(c.id, day, [state], deps);
       out.push({
         customer: c.id,
         people: backup.people.length,
-        ...(logs ? { logs: logs.filter((l) => offerings.has(l.course)).length } : {}),
-        result,
-        ...(shrunk.length ? { shrunk } : {}),
-        ...(logsError ? { error: logsError } : {}),
+        ...(withLogs ? { logs: logs!.filter((l) => offerings.has(l.course)).length } : {}),
+        result: written.result,
+        ...(written.shrunk.length ? { shrunk: written.shrunk } : {}),
+        ...(error ? { error } : {}),
       });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);

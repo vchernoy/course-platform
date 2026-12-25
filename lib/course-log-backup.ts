@@ -1,9 +1,11 @@
 /**
  * The daily copy of the course logs (lib/course-log.ts): one dated file per customer with the logs of
  * that customer's courses, next to the copy of student state (lib/log-branch.ts). An entry deleted
- * from Redis is gone from the copies within 7 days. Restore: docs/course-log.md.
+ * from Redis is gone from the copies within about 7 days (at most 30, when the last good copy is held).
+ * Restore: docs/user-state.md.
  */
 import { isPersonId, parseLogEntry, parseLogKey, type CourseLogStore, type LogMeta } from "@/lib/course-log";
+import type { TimedLog } from "@/lib/course-log-expiry";
 import { isSafeSlug } from "@/lib/slug";
 import { normalizeEmail } from "@/lib/students";
 
@@ -47,6 +49,12 @@ export function parseLogCopy(text: string): CourseLogCopy {
     if (!l.entries || typeof l.entries !== "object" || !Object.entries(l.entries).every(([f, v]) => typeof v === "string" && parseLogEntry(f, v))) throw new Error("a course log copy has an unexpected entry");
   }
   return raw as CourseLogCopy;
+}
+
+/** The text of a copy without the logs that are over (DailyCopy.withoutExpired in lib/log-branch.ts). */
+export function logCopyWithout(text: string, over: (log: TimedLog) => boolean): string {
+  const { customer, logs } = parseLogCopy(text);
+  return serializeLogCopy(customer, new Set(logs.map((l) => l.course)), logs.filter((l) => !over({ email: l.email, offering: l.course, last: l.last, expiresAt: l.expiresAt })));
 }
 
 /**
