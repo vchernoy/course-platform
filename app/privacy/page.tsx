@@ -72,9 +72,9 @@ export default function PrivacyPage() {
       <p>
         We keep your account and enrollments while you have access to a course and as long as needed for accounting and refunds.
         The log of your course use is deleted automatically about one year after your access to the course ends or, if your access
-        has no end date, about one year after you last used the course. If you use the course again, the year starts again, and if we
-        can&apos;t read our own access records for a while, we keep the log until we can. Each daily copy of this log is deleted
-        after about seven days; if the newer copies look incomplete, we keep the last good one for up to about 30 days. You can ask
+        has no end date, about one year after you last used the course. If you use the course again, or your access is interrupted, the
+        year starts again, and if we can&apos;t read our own access records for a while, we may keep the log about a month longer.
+        Each daily copy of this log is deleted after about seven days; if the newer copies look incomplete, we keep the last good one for up to about 30 days. You can ask
         us at any time for a copy of your data, to correct it, or to delete your account, enrollments and course work; write to{" "}
         {mail}. You can unsubscribe from emails with the link in any of them.
       </p>
