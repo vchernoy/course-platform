@@ -13,9 +13,12 @@ type World = {
   ops: string[];
   /** How often it was asked for the list. */
   lists: number;
+  list?: () => object | Promise<object>;
   finishTickets: string[];
+  start: () => object;
   finish: () => object;
   recordings: object[];
+  emptySlots?: { slot: string; title: string }[];
   /** Requests to Bunny. */
   tus: { method: string; headers: Record<string, string> }[];
   /** Holds the upload's bytes back, drops the connection, or answers with an HTTP error. */
@@ -26,8 +29,9 @@ type World = {
   offset: number;
 };
 
-async function open(page: Page): Promise<World> {
-  const w: World = { ops: [], lists: 0, finishTickets: [], finish: () => ({ ok: true, videoId: VIDEO }), recordings: [], tus: [], patch: "ok", headErrors: [], offset: 0 };
+async function open(page: Page, configure?: (world: World) => void): Promise<World> {
+  const w: World = { ops: [], lists: 0, finishTickets: [], start: () => ({ ok: true, libraryId: "111", videoId: VIDEO, expires: 1_900_000_000, signature: "sig", title: "Lesson 1", ticket: "ticket-1" }), finish: () => ({ ok: true, videoId: VIDEO }), recordings: [], tus: [], patch: "ok", headErrors: [], offset: 0 };
+  configure?.(w);
   // navigator.onLine is the test's to switch; the TUS client doesn't retry on its own while it's false.
   await page.addInitScript(() => {
     const flags = window as unknown as { __offline?: boolean };
@@ -39,9 +43,9 @@ async function open(page: Page): Promise<World> {
     else w.lists++;
     if (body.op === "finish") w.finishTickets.push(body.ticket!);
     const json =
-      body.op === "start" ? { ok: true, libraryId: "111", videoId: VIDEO, expires: 1_900_000_000, signature: "sig", title: "Lesson 1", ticket: "ticket-1" }
+      body.op === "start" ? w.start()
       : body.op === "finish" ? w.finish()
-      : { ok: true, recordings: w.recordings };
+      : w.list ? await w.list() : { ok: true, recordings: w.recordings, emptySlots: w.emptySlots };
     await route.fulfill({ json });
   });
   await page.route("**/fake-tus**", async (route) => {
@@ -304,10 +308,12 @@ test("an earlier unfinished upload isn't asked for again once another one runs o
   await expect(slot(page)).toContainText("Bunny couldn't use the file.");
   await expect(slot(page)).not.toContainText("Upload it again");
 
-  // A recording that Bunny couldn't encode is no replacement.
+  // A failed published recording still occupies the slot until removed.
   w.recordings = [earlier, { ...earlier, videoId: VIDEO, state: "failed", published: true }];
   await page.reload();
-  await expect(slot(page)).toContainText("hasn't finished");
+  await expect(slot(page)).toContainText("didn't finish");
+  await expect(slot(page)).not.toContainText("upload the file again");
+  await expect(slot(page).getByRole("button", { name: /Upload recording/ })).toHaveCount(0);
 });
 
 test("the video just published is never called unfinished, even by a list from before", async ({ page }) => {
@@ -323,4 +329,130 @@ test("the video just published is never called unfinished, even by a list from b
   await expect.poll(() => w.lists).toBe(2);
   await expect(slot(page)).not.toContainText("finish");
   await expect(slot(page)).not.toContainText("delete");
+});
+
+
+test("an open page forgets the empty slot when its recording becomes live and ready", async ({ page }) => {
+  await page.clock.install();
+  const w = await open(page);
+  const own = { videoId: VIDEO, slot: SLOT, title: "Lesson 1 · Intro", createdAt: "2027-01-10T12:00:00Z", progress: 40, published: true, live: false, state: "encoding" };
+  w.finish = () => {
+    w.recordings = [own];
+    return { ok: true, videoId: VIDEO };
+  };
+  await startUpload(page);
+  await expect(slot(page)).toContainText("Bunny is encoding it");
+  // The next deployment has the now-ready recording; the list forgets it.
+  w.recordings = [];
+  w.emptySlots = [{ slot: "lesson-02-recording", title: "Lesson 2" }];
+  const before = w.lists;
+  await expect.poll(async () => {
+    await page.clock.runFor(21_000);
+    return w.lists;
+  }).toBeGreaterThan(before);
+  await expect(slot(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Upload recording for Lesson 2" })).toBeVisible();
+});
+
+test("an immediate encoding failure replaces the local success status and avoids retrying an occupied slot", async ({ page }) => {
+  const w = await open(page);
+  w.finish = () => {
+    w.recordings = [{ videoId: VIDEO, slot: SLOT, title: "Lesson 1 · Intro", createdAt: "2027-01-10T12:00:00Z", progress: 0, published: true, live: false, state: "failed" }];
+    return { ok: true, videoId: VIDEO };
+  };
+  await startUpload(page);
+  await expect(slot(page)).toContainText("Bunny couldn't encode this file");
+  await expect(slot(page)).toContainText(`still refers to Bunny video ${VIDEO}`);
+  await expect(slot(page)).not.toContainText("Published. Students see it");
+  await expect(slot(page).getByRole("button", { name: /Upload recording/ })).toHaveCount(0);
+  expect(w.ops).toEqual(["start", "finish"]);
+});
+
+
+test("a stale page refreshes when the server refuses an upload into a filled slot", async ({ page }) => {
+  const w = await open(page);
+  w.start = () => {
+    w.emptySlots = [{ slot: "lesson-02-recording", title: "Lesson 2" }];
+    return { ok: false, error: "This lesson already has a recording, so nothing was changed." };
+  };
+  await startUpload(page);
+  await expect(slot(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Upload recording for Lesson 2" })).toBeVisible();
+  expect(w.ops).toEqual(["start"]);
+  expect(w.tus).toEqual([]);
+});
+
+async function delayedList(page: Page, later: object) {
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => { release = resolve; });
+  const w = await open(page, (world) => {
+    world.start = () => ({ ok: false, error: "This lesson already has a recording, so nothing was changed." });
+    world.list = async () => {
+      if (world.lists !== 1) return later;
+      await delayed;
+      return { ok: true, recordings: [], emptySlots: [{ slot: SLOT, title: "Lesson 1 · Intro" }] };
+    };
+  });
+  await expect.poll(() => w.lists).toBe(1);
+  return { w, async releaseOldResponse() {
+    const response = page.waitForResponse((r) => r.url().endsWith("/api/recording-upload") && r.request().postDataJSON().op === "list");
+    release();
+    await (await response).finished();
+    // Let the browser process the JSON body and React's update before checking the UI.
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  } };
+}
+
+test("a late list cannot restore a slot removed by a newer refusal refresh", async ({ page }) => {
+  const { w, releaseOldResponse } = await delayedList(page, { ok: true, recordings: [], emptySlots: [] });
+  await startUpload(page);
+  await expect(slot(page)).toHaveCount(0);
+  await expect(page.getByText("Every module with a recording slot has its recording.")).toBeVisible();
+  await releaseOldResponse();
+  await expect(slot(page)).toHaveCount(0);
+  expect(w.ops).toEqual(["start"]);
+  expect(w.tus).toEqual([]);
+});
+
+test("a late list cannot clear a newer refresh failure or re-enable upload", async ({ page }) => {
+  const { w, releaseOldResponse } = await delayedList(page, { ok: false, error: "Recording status unavailable." });
+  await startUpload(page);
+  await expect(page.getByText("Refresh recording status before starting another upload.", { exact: false })).toBeVisible();
+  await expect(slot(page).getByRole("button", { name: "Upload and publish" })).toBeDisabled();
+  await releaseOldResponse();
+  await expect(page.getByText("Recording status unavailable.", { exact: false })).toBeVisible();
+  await expect(slot(page).getByRole("button", { name: "Upload and publish" })).toBeDisabled();
+  // Recovery requires a successful fresh list, which removes the occupied slot.
+  w.list = () => ({ ok: true, recordings: [], emptySlots: [] });
+  await page.getByRole("button", { name: "Refresh recording status" }).click();
+  await expect(slot(page)).toHaveCount(0);
+  expect(w.ops).toEqual(["start"]);
+  expect(w.tus).toEqual([]);
+});
+
+
+test("slow successful polling is not superseded by the next interval", async ({ page }) => {
+  await page.clock.install();
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => { release = resolve; });
+  const w = await open(page, (world) => {
+    world.list = async () => {
+      if (world.lists === 1) return {
+        ok: true, emptySlots: [],
+        recordings: [{ videoId: VIDEO, slot: SLOT, title: "Lesson 1 · Intro", createdAt: "2027-01-10T12:00:00Z", progress: 40, published: true, live: true, state: "encoding" }],
+      };
+      await delayed;
+      return { ok: true, recordings: [], emptySlots: [] };
+    };
+  });
+  await expect(slot(page)).toContainText("Bunny is encoding it");
+  await page.clock.runFor(21_000);
+  await expect.poll(() => w.lists).toBe(2);
+  // More than another polling interval elapses, but the list request is still
+  // within its timeout. It should not be superseded by another periodic poll.
+  await page.clock.runFor(21_000);
+  release();
+  await expect(slot(page)).toHaveCount(0);
+  await expect(page.getByText("Every module with a recording slot has its recording.")).toBeVisible();
+  expect(w.lists).toBe(2);
 });
