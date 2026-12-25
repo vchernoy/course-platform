@@ -1,9 +1,10 @@
-import type { EnrollmentRecord, RefundRecord } from "@/lib/enrollment-records";
+import type { LoadedEnrollmentRecord } from "@/lib/enrollment-records";
 import type { StudentsConfig } from "@/lib/students";
 import { RELATIONS, type Household, type HouseholdMember, type HouseholdRequest, type Relation } from "@/lib/household";
 import { defuseCsvFormula } from "@/lib/csv-cell";
 
-export type EnrollmentStatus = "active" | "expired" | "refunded";
+/** "disputed": a card dispute of the payment is open, so its access is paused (lib/disputes.ts). */
+export type EnrollmentStatus = "active" | "expired" | "refunded" | "disputed";
 
 export type PaidRow = {
   email: string;
@@ -18,8 +19,10 @@ export type PaidRow = {
   until?: string;
   status: EnrollmentStatus;
   refundedAt?: string;
+  /** The Stripe dispute that is open (status "disputed") or was lost (status "refunded"), and since when. */
+  dispute?: { id: string; since: string };
   stripeSession: string;
-  /** Household members (#96) of this payment; they lose access with a refund. */
+  /** Household members (#96) of this payment; they lose access with a refund, or while a dispute is open. */
   household: { members: HouseholdMember[]; pending: HouseholdRequest[]; declined: HouseholdRequest[] };
   /** Active, and the same buyer (email) has other active payments for this course: a repeat payment. */
   paidTimes?: number;
@@ -33,7 +36,7 @@ export type ManualRow = { email: string; until?: string; status: "active" | "exp
 export type EnrollmentReport = {
   paid: PaidRow[];
   manual: ManualRow[];
-  /** Sum of non-refunded payments by currency, in minor units (net of refunds). */
+  /** Sum of non-refunded payments by currency, in minor units (net of refunds; one with an open dispute still counts). */
   revenue: Record<string, number>;
   /** All payments by currency, refunded ones included, and the refunded part. */
   gross: Record<string, number>;
@@ -46,6 +49,8 @@ export type EnrollmentReport = {
     active: number;
     expired: number;
     refunded: number;
+    /** Payments with an open card dispute. */
+    disputed: number;
     manualActive: number;
     /** Household members of payments that aren't refunded. */
     householdMembers: number;
@@ -68,7 +73,7 @@ function statusOf(until: string | undefined, today: string): "active" | "expired
  */
 export function enrollmentReport(
   offeringSlug: string,
-  records: readonly (EnrollmentRecord & { refund?: RefundRecord })[],
+  records: readonly LoadedEnrollmentRecord[],
   manual: StudentsConfig,
   today: string,
   households: ReadonlyMap<string, Household> = new Map()
@@ -86,8 +91,9 @@ export function enrollmentReport(
       discounts: r.discounts ?? [],
       codes: r.codes ?? [],
       ...(r.until ? { until: r.until } : {}),
-      status: r.refund ? ("refunded" as const) : statusOf(r.until, today),
+      status: r.refund ? ("refunded" as const) : r.dispute ? ("disputed" as const) : statusOf(r.until, today),
       ...(r.refund ? { refundedAt: r.refund.refundedAt } : {}),
+      ...(r.refund?.dispute ? { dispute: { id: r.refund.dispute, since: r.refund.refundedAt } } : r.dispute ? { dispute: { id: r.dispute.dispute, since: r.dispute.at } } : {}),
       stripeSession: r.stripeSession,
       household: (() => {
         const h = households.get(r.stripeSession);
@@ -171,6 +177,7 @@ export function enrollmentReport(
       active: paid.filter((r) => r.status === "active").length,
       expired: paid.filter((r) => r.status === "expired").length,
       refunded: paid.filter((r) => r.status === "refunded").length,
+      disputed: paid.filter((r) => r.status === "disputed").length,
       manualActive: manualRows.filter((r) => r.status === "active").length,
       householdMembers,
       participants: paid.filter((r) => r.status === "active").reduce((n, r) => n + 1 + r.household.members.length, 0),

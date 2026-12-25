@@ -176,9 +176,11 @@ export type RewardRow = {
    * On a "paid" row only a flag: a reward already paid stays paid, nothing is taken back.
    */
   sameHousehold?: true;
+  /** "holding" because the referred purchase has an open card dispute, whatever its due date. */
+  disputed?: true;
 };
 
-type Rec = EnrollmentRecord & { refund?: RefundRecord };
+type Rec = EnrollmentRecord & { refund?: RefundRecord; dispute?: unknown };
 
 /** The reward a referred purchase earns, in minor units: the rate on its payment day, at most what was paid. */
 export function rewardAmount(record: Pick<Rec, "paidAt" | "amount">, rules: RewardRules): number {
@@ -224,7 +226,7 @@ export function referralRewards(
     const dueAtMs = rewardDueAt(Date.parse(r.paidAt), startMsFor(r.offering), rules.holdDays);
     // An unpaid reward of a refunded purchase is gone already: that reason is the one shown.
     const household = (payout || !r.refund) && withinHousehold(r);
-    const status: RewardStatus = payout ? "paid" : r.refund || household ? "void" : dueAtMs === null || nowMs < dueAtMs ? "holding" : "due";
+    const status: RewardStatus = payout ? "paid" : r.refund || household ? "void" : r.dispute || dueAtMs === null || nowMs < dueAtMs ? "holding" : "due";
     out.push({
       referredSession: r.stripeSession,
       offering: r.offering,
@@ -239,6 +241,7 @@ export function referralRewards(
       ...(payout ? { payout } : {}),
       refundedAfterPayout: Boolean(payout && r.refund),
       ...(household ? { sameHousehold: true as const } : {}),
+      ...(status === "holding" && r.dispute ? { disputed: true as const } : {}),
     });
   }
   out.sort((a, b) => Date.parse(a.referredPaidAt) - Date.parse(b.referredPaidAt) || a.referredSession.localeCompare(b.referredSession));
@@ -329,7 +332,7 @@ export function referrerRewardsText(rows: readonly RewardRow[], money: (byCurren
 
 /**
  * The referrer's own payments a cashback could go onto, newest first: platform checkouts in the same
- * currency, not refunded, paid within `cashbackDays`. (Older payments, and payments made outside the
+ * currency, not refunded or in an open dispute, paid within `cashbackDays`. (Older payments, and payments made outside the
  * platform, are paid by hand.)
  */
 export function cashbackCandidates(records: readonly Rec[], referrer: string, currency: string, cashbackDays: number, nowMs: number = Date.now()): Rec[] {
@@ -339,6 +342,7 @@ export function cashbackCandidates(records: readonly Rec[], referrer: string, cu
       (r) =>
         r.userId === referrer &&
         !r.refund &&
+        !r.dispute &&
         (r.amount ?? 0) > CASHBACK_KEEP_MINOR &&
         (r.currency ?? "usd").toLowerCase() === currency &&
         nowMs - Date.parse(r.paidAt) <= cashbackDays * 86_400_000

@@ -2,6 +2,8 @@ import type Stripe from "stripe";
 import { addDuration, parseDuration } from "./dates";
 import type { Quote } from "@/lib/discounts";
 import type { EnrollmentRecord, RefundRecord } from "@/lib/enrollment-records";
+import { disputeStateOf, type DisputeRecord } from "@/lib/disputes";
+import type { DisputedPayment } from "@/lib/dispute-alert";
 import type { OfferingMeta } from "@/lib/offerings";
 import { isCreditId } from "@/lib/credits";
 import { GRANT_TTL_SECONDS } from "@/lib/paid-access-grant";
@@ -166,8 +168,11 @@ export type WebhookDeps = {
   afterRecorded?(customer: string, record: EnrollmentRecord): Promise<void>;
   /** After a paid checkout is recorded (new or a retry): idempotent, access-critical; a failure makes Stripe retry. */
   afterPaid?(customer: string, record: EnrollmentRecord): Promise<void>;
+  writeDispute?(customer: string, dispute: DisputeRecord): Promise<"created" | "exists">;
+  /** After a dispute's state is recorded (new or a retry): idempotent pause or its end, at once; a failure makes Stripe retry. */
+  afterDispute?(customer: string, dispute: DisputeRecord, buyer: { email: string; userId: string }): Promise<void>;
   /** Tells the owner about a card dispute of one of our payments; a failure makes Stripe retry. */
-  alertDispute?(dispute: Stripe.Dispute, closed: boolean, payment: { offering: string; session: string }): Promise<void>;
+  alertDispute?(dispute: Stripe.Dispute, closed: boolean, payment: DisputedPayment): Promise<void>;
   /** After a full refund is recorded (new or a retry): idempotent revocations; a failure makes Stripe retry. */
   afterRefunded?(customer: string, refund: RefundRecord, buyer: { email: string; userId: string; stripeSession: string }): Promise<void>;
 };
@@ -293,19 +298,40 @@ async function handleRefund(event: Stripe.Event, deps: WebhookDeps): Promise<Web
 }
 
 /**
- * A card dispute of a payment made through one of our checkouts: the owner is told, nothing else
- * happens (no record, no change of access). Other payments of the Stripe account are ignored.
+ * A card dispute of a payment made through one of our checkouts. A formal one closes the access that
+ * payment gives while it is open, gives it back when it is won, and ends it like a full refund when it
+ * is lost (lib/disputes.ts): first the record, then the live state, then the owner's alert, each safe
+ * to repeat, and a failure of any makes Stripe retry. An inquiry only alerts. The platform never
+ * answers, accepts or refunds a dispute. Other payments of the Stripe account are ignored.
  */
 async function handleDispute(event: Stripe.ChargeDisputeCreatedEvent | Stripe.ChargeDisputeClosedEvent, deps: WebhookDeps): Promise<WebhookOutcome> {
   const dispute = event.data.object;
   const paymentIntent = typeof dispute.payment_intent === "string" ? dispute.payment_intent : dispute.payment_intent?.id;
   if (!paymentIntent) return { result: "ignored", reason: "dispute without a payment intent" };
-  if (!deps.findCheckoutSession || !deps.alertDispute) throw new Error("disputes are not wired up");
+  if (!deps.findCheckoutSession || !deps.writeDispute || !deps.afterDispute || !deps.alertDispute) throw new Error("disputes are not wired up");
   const session = await deps.findCheckoutSession(paymentIntent);
   if (!session) return { result: "ignored", reason: "no checkout session for this payment" };
   const meta = platformCheckoutMetadata(session);
   if (!meta) return { result: "ignored", reason: "not a course-platform checkout" };
-  await deps.alertDispute(dispute, event.type === "charge.dispute.closed", { offering: meta.offering, session: session.id });
+  const closed = event.type === "charge.dispute.closed";
+  const state = disputeStateOf(dispute.status, closed);
+  // A course that isn't here (any more) has no access to pause: the owner is still told of the deadline.
+  const ours = deps.customerOfOffering(meta.offering) === meta.customer;
+  if (state && ours) {
+    const record: DisputeRecord = {
+      dispute: dispute.id,
+      stripeSession: session.id,
+      offering: meta.offering,
+      state,
+      at: new Date(event.created * 1000).toISOString(),
+      amount: dispute.amount,
+      currency: dispute.currency,
+      source: "stripe",
+    };
+    await deps.writeDispute(meta.customer, record);
+    await deps.afterDispute(meta.customer, record, { email: meta.email, userId: meta.userId });
+  }
+  await deps.alertDispute(dispute, closed, { offering: meta.offering, session: session.id, access: ours ? state : null });
   return { result: "dispute-alerted", customer: meta.customer, offering: meta.offering, session: session.id };
 }
 

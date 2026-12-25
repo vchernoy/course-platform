@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PausedAccessNote } from "@/components/PausedAccessNote";
 import type { OfferingEnrollment } from "@/lib/offerings";
 
 const button = "inline-flex justify-center rounded-lg px-5 py-2.5 text-sm font-medium";
@@ -29,6 +30,8 @@ export type EnrollmentViewer = {
   newsletter?: boolean;
   /** Signed out, from a link with ?code=…: the codes to keep through sign-in. */
   codes?: string[];
+  /** Their access is paused by a payment dispute (lib/paused-access.ts): who to write to, instead of a second "Pay". */
+  pausedContact?: string;
 };
 
 /**
@@ -98,6 +101,9 @@ export function EnrollmentSection({
           You&apos;re enrolled · Open the class
         </Link>
       );
+      secondary = null;
+    } else if (viewer?.pausedContact) {
+      action = <PausedAccessNote contact={viewer.pausedContact} />;
       secondary = null;
     } else if (!viewer?.paymentsReady) {
       action = <span className={muted}>Enrollment opens soon</span>;

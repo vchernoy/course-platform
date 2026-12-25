@@ -581,8 +581,13 @@ describe("cashback", () => {
       const got = await orig(pi);
       return pi === "pi_REFERRED0002" || pi === "pi_REFERRED0001" ? { ...got, latest_charge: { ...got.latest_charge, disputed: true } } : got;
     };
-    assert.deepEqual(await payRewardAsCredit("c", r2.stripeSession, ADMIN, d2), { result: "not-due" });
+    const asked: string[] = [];
+    const disputesWon = (won: boolean) => async (_c: string, session: string) => (asked.push(session), won);
+    assert.deepEqual(await payRewardAsCredit("c", r2.stripeSession, ADMIN, { ...d2, disputesWon: disputesWon(false) }), { result: "not-due" });
     assert.equal(c2.length, 0);
+    // Stripe marks a disputed charge for good: once our records say every dispute was won, the reward is paid.
+    assert.deepEqual(await payRewardAsCredit("c", r2.stripeSession, ADMIN, { ...d2, disputesWon: disputesWon(true) }), { result: "paid", method: "credit" });
+    assert.deepEqual(asked, [r2.stripeSession, r2.stripeSession]);
   });
   it("no double payout across kinds: a cashback, a credit and a mark by hand of one reward", async () => {
     // Cashback first: a credit after it is "already paid" and gives nothing.

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { MailtoLink } from "@/components/MailtoLink";
+import { PausedAccessNote } from "@/components/PausedAccessNote";
 import type { NoAccessHelp } from "@/lib/no-access-actions";
 
 /**
@@ -8,6 +9,7 @@ import type { NoAccessHelp } from "@/lib/no-access-actions";
  */
 export function NoAccessNextSteps({ help }: { help: NoAccessHelp }) {
   const { nextStep, contact } = help;
+  if (help.paused) return <PausedAccessNote contact={contact} className="mt-6" />;
   return (
     <>
       {nextStep ? (

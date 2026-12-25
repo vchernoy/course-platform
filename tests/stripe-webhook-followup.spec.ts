@@ -2,7 +2,8 @@
  * POST /api/stripe/webhook, the steps after the record is written: a paid event of a course without
  * Zoom registration is done even when the account's paid mark can't be saved; with Zoom registration,
  * and for every refund, the failure asks Stripe to retry. The alert says what was already recorded.
- * A card dispute of one of our payments only alerts the owner.
+ * A card dispute of one of our payments alerts the owner once its state is recorded (who loses and
+ * regains access: zoom-dispute.spec.ts).
  */
 import Stripe from "stripe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -32,7 +33,7 @@ vi.mock("@clerk/nextjs/server", () => ({
         return { id, privateMetadata: state.marks.length ? { zoomPayments: { "course-a": { paid: [...state.marks], refunded: [] } } } : {} };
       },
       updateUserMetadata: async (_id: string, patch: { privateMetadata: { zoomPayments: Record<string, { paid: string[] }> } }) => {
-        state.marks = patch.privateMetadata.zoomPayments["course-a"]!.paid;
+        state.marks = patch.privateMetadata.zoomPayments["course-a"]!.paid ?? state.marks;
       },
     },
   }),
@@ -49,6 +50,10 @@ vi.mock("@/lib/enrollment-writer", () => ({
     if (state.writeFails) throw new Error("GitHub refused the record (HTTP 500)");
     state.written.push("enrollment");
     return state.written.length > 1 ? "exists" : "created";
+  },
+  writeDisputeRecord: async (_customer: string, d: { state: string }) => {
+    state.written.push(`dispute ${d.state}`);
+    return "created";
   },
   writeRefundRecord: async () => {
     state.written.push("refund");
@@ -149,7 +154,7 @@ describe("a card dispute", () => {
       ...over,
     });
 
-  it("opened: the owner hears what, how much and by when, without the buyer's email; nothing is written", async () => {
+  it("opened: the owner hears what, how much and by when, without the buyer's email, and that access is paused", async () => {
     expect(await dispute("created")).toBe(200);
     expect(state.alerts).toHaveLength(1);
     expect(state.alerts[0]).toMatchObject({
@@ -158,7 +163,8 @@ describe("a card dispute", () => {
     });
     expect(state.priorities).toEqual(["essential"]);
     expect(JSON.stringify(state.alerts)).not.toContain("@");
-    expect([state.written, state.marks]).toEqual([[], []]);
+    expect(state.alerts[0]!.details!["What happens"]).toContain("Access to the course is paused");
+    expect(state.written).toEqual(["dispute open"]);
   });
 
   it("each kind has its own title; a decided one has no deadline", async () => {
@@ -175,7 +181,8 @@ describe("a card dispute", () => {
       expect(state.alerts.map((a) => a.title)).toEqual([title]);
       expect(Boolean(state.alerts[0]!.details?.["Answer by"])).toBe(title === "Payment inquiry opened");
     }
-    expect([state.written, state.marks]).toEqual([[], []]);
+    // Inquiries record nothing.
+    expect(state.written).toEqual(["dispute lost", "dispute won", "dispute lost", "dispute won"]);
   });
 
   it("of a payment that isn't ours: ignored", async () => {

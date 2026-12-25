@@ -6,10 +6,12 @@ import { createHmac, timingSafeEqual } from "crypto";
  * httpOnly cookie for that one offering and that one Clerk user, set only after the checkout session
  * was confirmed as paid with Stripe. It is useless to anyone else (bound to the user id) and expires.
  *
- * It also names the checkout (or the credit) it came from, so a refund or an owner's Close access
- * ends it at once (grantRevoked), not when the cookie expires: the webhook records refunds in the
- * buyer's live payment state (lib/zoom-join.ts), which every access check through the grant reads.
+ * It also names the checkout (or the credit) it came from, so a refund, a card dispute (until it is
+ * won) or an owner's Close access ends it at once (grantRevoked), not when the cookie expires: the
+ * webhook records them in the buyer's live payment state (lib/zoom-join.ts), which every access check
+ * through the grant reads.
  */
+import { disputeHolds } from "./disputes";
 import type { ZoomPayments } from "./zoom";
 
 export const GRANT_TTL_SECONDS = 6 * 60 * 60;
@@ -64,11 +66,13 @@ export function verifyGrant(
 }
 
 /**
- * Whether the grant's checkout no longer gives access: refunded (in the live payment state, or in a
- * deployed refund record), or an owner closed this person's access after the checkout.
+ * Whether the grant's checkout no longer gives access: refunded or held by a dispute (in the live
+ * payment state, or in a deployed record), or an owner closed this person's access after the checkout.
  */
 export function grantRevoked(grant: { session: string; expires: number }, live: ZoomPayments, deployedRefund: boolean): boolean {
   if (deployedRefund || live.refunded.includes(grant.session)) return true;
+  const disputes = Object.entries(live.disputes ?? {}).map(([dispute, d]) => ({ dispute, stripeSession: d.session, state: d.state, at: d.at }));
+  if (disputeHolds(disputes).has(grant.session)) return true;
   if (!live.closedAt) return false;
   const closed = Date.parse(live.closedAt);
   if (!Number.isFinite(closed)) return false;

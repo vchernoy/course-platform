@@ -12,6 +12,7 @@ import {
   type EnrollmentRecord,
   type RefundRecord,
 } from "@/lib/enrollment-records";
+import { disputeHolds, disputeRecordPath, serializeDisputeRecord, validateDisputeRecord, type DisputeRecord } from "@/lib/disputes";
 import { HOUSEHOLD_DIR, isHostKey, householdEventPath, householdEventSeq, serializeHouseholdEvent, validateHouseholdEvent, type HouseholdEvent } from "@/lib/household";
 import {
   DAILY_LIMIT,
@@ -85,20 +86,34 @@ export async function writeRefundRecord(customer: string, refund: RefundRecord, 
   return writeNewFile(customer, refundRecordPath(refund), serializeRefundRecord(refund), `Refund ${refund.offering} (Stripe ${refund.stripeSession})`, deps);
 }
 
+/** Records one state of a card dispute (lib/disputes.ts) next to the refunds; never overwrites, so a Stripe retry is "exists". */
+export async function writeDisputeRecord(customer: string, d: DisputeRecord, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  validateDisputeRecord(d);
+  return writeNewFile(customer, disputeRecordPath(d), serializeDisputeRecord(d), `Dispute ${d.state} for ${d.offering} (Stripe ${d.stripeSession})`, deps);
+}
+
 /**
- * The household events of one payment (or of a host's household, lib/household.ts) as they are stored now (not as of the last deploy), and the
- * number the next event takes. Read from the same source writes go to: the folder, or GitHub.
+ * Whether this payment was disputed and every dispute of it was decided in the business's favour, by
+ * the files as they are stored now (the deployed copy lags). A file that can't be read as a dispute
+ * is no such proof: false.
  */
-export async function readHouseholdEvents(
-  customer: string,
-  stripeSession: string,
-  deps: WriteDeps = {}
-): Promise<{ events: HouseholdEvent[]; nextSeq: number }> {
-  if (!/^cs_(test|live)_[A-Za-z0-9]{10,200}$/.test(stripeSession) && !isHostKey(stripeSession)) throw new Error("not a checkout session id or household host key");
+export async function disputesWon(customer: string, stripeSession: string, deps: WriteDeps = {}): Promise<boolean> {
+  if (!/^cs_(test|live)_[A-Za-z0-9]{10,200}$/.test(stripeSession)) return false;
+  const files = await readFilesNow(customer, `config/disputes/${stripeSession}`, (name) => /\.ya?ml$/.test(name), "dispute record", deps);
+  try {
+    const marks = files.map((f) => validateDisputeRecord(yaml.parse(f.text)));
+    return marks.some((m) => m.stripeSession === stripeSession) && !disputeHolds(marks).has(stripeSession);
+  } catch (e) {
+    console.error(`[disputes] ${stripeSession}: ${e instanceof Error ? e.message : String(e)}`);
+    return false;
+  }
+}
+
+/** The accepted files of one small folder of the enrollments source as they are stored now (none for a missing folder). */
+async function readFilesNow(customer: string, dir: string, accept: (name: string) => boolean, what: string, deps: WriteDeps): Promise<{ name: string; text: string }[]> {
   const projectRoot = deps.projectRoot ?? process.cwd();
   const source = enrollmentsSource(customer, projectRoot);
   if (!source) throw new Error(`customer ${customer} has no source with "enrollments:" in sources.yaml`);
-  const dir = `${HOUSEHOLD_DIR}/${stripeSession}`;
   const files: { name: string; text: string }[] = [];
   if (source.type === "dir") {
     const full = path.join(/*turbopackIgnore: true*/ sourceRootDir(projectRoot, customer, source), dir);
@@ -109,7 +124,7 @@ export async function readHouseholdEvents(
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
     }
     for (const name of names) {
-      if (householdEventSeq(name) === null) continue;
+      if (!accept(name)) continue;
       const file = path.join(/*turbopackIgnore: true*/ full, name);
       if (!fs.lstatSync(/*turbopackIgnore: true*/ file).isFile()) continue;
       files.push({ name, text: fs.readFileSync(/*turbopackIgnore: true*/ file, "utf8") });
@@ -126,16 +141,30 @@ export async function readHouseholdEvents(
     const headers = { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "course-platform" };
     const list = await fetchImpl(`${base}${ref}`, { headers, cache: "no-store" });
     if (list.status !== 404) {
-      if (!list.ok) throw new Error(`GitHub listing of household events failed (HTTP ${list.status})`);
+      if (!list.ok) throw new Error(`GitHub listing of ${what}s failed (HTTP ${list.status})`);
       const entries = (await list.json()) as { name?: string; type?: string }[];
       for (const entry of Array.isArray(entries) ? entries : []) {
-        if (entry.type !== "file" || !entry.name || householdEventSeq(entry.name) === null) continue;
+        if (entry.type !== "file" || !entry.name || !accept(entry.name)) continue;
         const res = await fetchImpl(`${base}/${encodeURIComponent(entry.name)}${ref}`, { headers: { ...headers, accept: "application/vnd.github.raw" }, cache: "no-store" });
-        if (!res.ok) throw new Error(`GitHub read of a household event failed (HTTP ${res.status})`);
+        if (!res.ok) throw new Error(`GitHub read of a ${what} failed (HTTP ${res.status})`);
         files.push({ name: entry.name, text: await res.text() });
       }
     }
   }
+  return files;
+}
+
+/**
+ * The household events of one payment (or of a host's household, lib/household.ts) as they are stored now (not as of the last deploy), and the
+ * number the next event takes. Read from the same source writes go to: the folder, or GitHub.
+ */
+export async function readHouseholdEvents(
+  customer: string,
+  stripeSession: string,
+  deps: WriteDeps = {}
+): Promise<{ events: HouseholdEvent[]; nextSeq: number }> {
+  if (!/^cs_(test|live)_[A-Za-z0-9]{10,200}$/.test(stripeSession) && !isHostKey(stripeSession)) throw new Error("not a checkout session id or household host key");
+  const files = await readFilesNow(customer, `${HOUSEHOLD_DIR}/${stripeSession}`, (name) => householdEventSeq(name) !== null, "household event", deps);
   const events: HouseholdEvent[] = [];
   let maxSeq = 0;
   for (const f of files) {

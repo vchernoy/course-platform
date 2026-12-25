@@ -129,7 +129,7 @@ export function StudentActions({ selected, unsubscribed, rowsByEmail, current, c
           {one ? (
             <>
               <span className="font-medium">{one}</span>
-              {rowHere ? ` · ${currentTitle}: ${rowHere.status}` : ` · no access to ${currentTitle} yet`}
+              {rowHere ? ` · ${currentTitle}: ${rowHere.status === "disputed" ? "access paused, the payment is disputed" : rowHere.status}` : ` · no access to ${currentTitle} yet`}
             </>
           ) : (
             <span className="font-medium">{emails.length} people selected</span>

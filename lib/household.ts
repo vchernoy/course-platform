@@ -183,7 +183,7 @@ export const HOUSEHOLD_PROBLEMS = {
   "host-no-access": "That student has no access to this course (changes from the last 15 minutes may not show yet).",
   "host-not-found": "That household wasn't found.",
   "host-lost-access": "That student has no access to this course now.",
-  "payment-inactive": "That payment isn't active (refunded or not found).",
+  "payment-inactive": "That payment isn't active (refunded, disputed or not found).",
   "not-pending": "That request isn't pending any more.",
   "not-member": "That person isn't a household member.",
 } as const;

@@ -12,7 +12,7 @@ import {
   type Quote,
 } from "@/lib/discounts";
 import { activeDiscountCodes, type LoadedDiscountCode } from "@/lib/discount-codes";
-import { loadCreditEnrollments, loadCredits, loadDiscountCodes, loadEnrollmentRecords, usedCreditIds } from "@/lib/enrollment-records";
+import { loadCreditEnrollments, loadCredits, loadDiscountCodes, loadPaidUses, usedCreditIds } from "@/lib/enrollment-records";
 import { bestCredit } from "@/lib/credits";
 import { creditReserver } from "@/lib/credit-reserve";
 import type { OfferingMeta } from "@/lib/offerings";
@@ -82,7 +82,7 @@ export function groupsForEmail(customer: string, email: string, loaded: LoadedDi
 export function discountUses(customer: string): { usesById: Map<string, number>; usesByIdAndEmail: Map<string, number> } {
   const usesById = new Map<string, number>();
   const usesByIdAndEmail = new Map<string, number>();
-  const uses = [...loadEnrollmentRecords(customer), ...loadCreditEnrollments(customer)];
+  const uses = [...loadPaidUses(customer), ...loadCreditEnrollments(customer)];
   for (const r of uses) {
     for (const id of r.discounts ?? []) {
       usesById.set(id, (usesById.get(id) ?? 0) + 1);

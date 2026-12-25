@@ -103,7 +103,8 @@ lessons:
   still gives access). The refund cancels every registration made through that payment: under each
   verified address of the buyer's account, and of the [household members](household.md) who lose access
   with it. Each one is checked on their own, so a member who also bought the course, or has a place in
-  another household, keeps their link. A partial refund cancels nobody. The course team sees a note instead (start the
+  another household, keeps their link. A partial refund cancels nobody. A card dispute of the payment cancels the same registrations, and after a
+  win the platform registers and approves each person again by itself when they next open the lesson. The course team sees a note instead (start the
   meeting from your Zoom app). Calendar entries and emails carry the lesson link only.
 
   **The host's denial stands (#119).** Someone you **deny** in Zoom (Registrants) gets no link and is

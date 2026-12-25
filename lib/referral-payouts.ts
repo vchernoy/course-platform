@@ -24,7 +24,7 @@ import { createHash } from "node:crypto";
 import type Stripe from "stripe";
 import { clerkClient } from "@clerk/nextjs/server";
 import { loadAllEnrollmentRecords, loadHouseholdEvents, loadReferralPayouts } from "@/lib/enrollment-records";
-import { creditInSource, referralPayoutRecorded, writeCredit, writeReferralPayout } from "@/lib/enrollment-writer";
+import { creditInSource, disputesWon, referralPayoutRecorded, writeCredit, writeReferralPayout } from "@/lib/enrollment-writer";
 import type { Credit } from "@/lib/credits";
 import { loadReferralSettings } from "@/lib/referral-profile";
 import { rewardsFor, type ReferralSettings } from "@/lib/referral-settings";
@@ -98,6 +98,8 @@ type Deps = {
   households?: readonly HouseholdEmails[];
   /** An account's verified addresses now (clerkVerifiedEmails); throws when they can't be read. */
   verifiedEmails?: (userId: string) => Promise<string[]>;
+  /** Whether every dispute of a payment was won, as recorded in the enrollments source now (disputesWon). */
+  disputesWon?: (customer: string, stripeSession: string) => Promise<boolean>;
 };
 
 /**
@@ -166,14 +168,16 @@ async function liveCharge(stripe: StripeLike, paymentIntent: string): Promise<St
  * Whether the referred purchase is still paid, asked of Stripe now: a refund made since the last
  * deploy isn't in the deployed records yet. Any refund of it (also partial) holds the reward, except
  * the buyer's own referral cashbacks (they referred someone too): those aren't refunds of the course.
+ * Stripe marks a charge as disputed for good, so after a dispute our own records say whether it was won.
  */
-async function referredStillPaid(stripe: StripeLike, customer: string, row: RewardRow): Promise<boolean> {
+async function referredStillPaid(stripe: StripeLike, customer: string, row: RewardRow, deps: Deps): Promise<boolean> {
   // The referral is Stripe's too: this customer's checkout of this course, made with this referrer.
   const session = await ownSession(stripe, customer, row.referredSession, { offering: row.offering, referredBy: row.referrer });
   const pi = typeof session?.payment_intent === "string" ? session.payment_intent : session?.payment_intent?.id;
   if (!pi) return false;
   const charge = await liveCharge(stripe, pi);
-  if (!charge || !charge.paid || charge.disputed) return false;
+  if (!charge || !charge.paid) return false;
+  if (charge.disputed && !(await (deps.disputesWon ?? disputesWon)(customer, row.referredSession))) return false;
   if (charge.amount_refunded === 0) return true;
   return !(await allRefunds(stripe, pi)).some((r) => live(r) && !isCashback(r));
 }
@@ -361,7 +365,7 @@ async function cashbackInner(customer: string, referredSession: string, deps: De
   }
   if (prior.pending) return { result: "pending" };
   if (row.sameHousehold) return { result: "same-household" };
-  if (row.status === "void" || !(await referredStillPaid(stripe, customer, row))) return { result: "not-due" };
+  if (row.status === "void" || !(await referredStillPaid(stripe, customer, row, deps))) return { result: "not-due" };
   const refusal = await householdRefusal(customer, row, records, deps);
   if (refusal) return refusal;
   // All of it goes against an earlier reward whose purchase was refunded: nothing to send.
@@ -446,7 +450,7 @@ async function manualInner(customer: string, referredSession: string, deps: Deps
   const confirmed = alreadySentMinor !== undefined;
   if (row.sameHousehold && !confirmed) return { result: "same-household" };
   const byHand = rewardByHand(rows, row, nowMs);
-  if (!byHand || (stripe && !(await referredStillPaid(stripe, customer, row)))) return { result: "not-due" };
+  if (!byHand || (stripe && !(await referredStillPaid(stripe, customer, row, deps)))) return { result: "not-due" };
   const refusal: PayResult | null = row.sameHousehold ? { result: "same-household" } : await householdRefusal(customer, row, records, deps);
   // With nothing to send there is nothing the owner could have sent: refused all the same.
   if (refusal && (!confirmed || byHand.amountMinor === 0)) return refusal;
@@ -517,7 +521,7 @@ async function creditInner(customer: string, referredSession: string, deps: Deps
   }
   if (prior.pending) return { result: "pending" };
   if (row.sameHousehold) return { result: "same-household" };
-  if (row.status === "void" || !(await referredStillPaid(stripe, customer, row))) return { result: "not-due" };
+  if (row.status === "void" || !(await referredStillPaid(stripe, customer, row, deps))) return { result: "not-due" };
   const refusal = await householdRefusal(customer, row, records, deps);
   if (refusal) return refusal;
   if (row.amountMinor === 0) return recordOffset(customer, row, nowMs, write);
