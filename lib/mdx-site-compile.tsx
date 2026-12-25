@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+import { approvedPythonSite } from "@/lib/site-python-trust";
+import { remarkPythonFences } from "@/lib/mdx-python-fences";
+import { SitePythonHighlight } from "@/components/mdx/SitePythonHighlight";
 import { MDXProvider } from "@mdx-js/react";
 import { NotifyMe } from "@/components/NotifyMe";
 import { ContactForm } from "@/components/site/ContactForm";
@@ -44,6 +48,8 @@ export type CompileSitePageMdxParams = {
   language?: "en" | "ru";
   /** Render for every signed-out reader at once (app/s-anon, cached by the CDN): forms don't look up the user. */
   signedOut?: boolean;
+  /** Host-only opt-in, independently checked against the canonical site source. */
+  highlightPython?: boolean;
 };
 
 /**
@@ -78,10 +84,10 @@ export function siteRehypePlugins() {
   ] as const;
 }
 
-function siteMdxOptions(): NonNullable<MDXRemoteProps["options"]> {
+function siteMdxOptions(onPythonMarked?: () => void): NonNullable<MDXRemoteProps["options"]> {
   return {
     mdxOptions: {
-      remarkPlugins: [...siteRemarkPlugins()] as NonNullable<NonNullable<MDXRemoteProps["options"]>["mdxOptions"]>["remarkPlugins"],
+      remarkPlugins: [...siteRemarkPlugins(), ...(onPythonMarked ? [() => remarkPythonFences(onPythonMarked)] : [])] as NonNullable<NonNullable<MDXRemoteProps["options"]>["mdxOptions"]>["remarkPlugins"],
       rehypePlugins: [...siteRehypePlugins()] as NonNullable<NonNullable<MDXRemoteProps["options"]>["mdxOptions"]>["rehypePlugins"],
     },
   };
@@ -171,11 +177,13 @@ function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageCon
 export async function compileSitePageMdx(params: CompileSitePageMdxParams): Promise<ReactElement> {
   const { siteSlug, source, preview = false, pageSlug, language, signedOut } = params;
   const mdxSource = prepareSiteMdxSource(source, siteSlug);
+  const approved = params.highlightPython === true && approvedPythonSite(siteSlug);
+  let marked = false;
 
   const { content } = await compileMDX({
     source: mdxSource,
-    options: siteMdxOptions(),
+    options: siteMdxOptions(approved ? () => { marked = true; } : undefined),
     components: siteMdxComponents(siteSlug, preview, { pageSlug, language, signedOut, cards: /^\s*<ArticleTopics\b/m.test(source) }) as ComponentProps<typeof MDXProvider>["components"],
   });
-  return content;
+  return marked && !preview ? <>{content}<SitePythonHighlight revision={createHash("sha256").update(source).digest("hex")} language={language} /></> : content;
 }

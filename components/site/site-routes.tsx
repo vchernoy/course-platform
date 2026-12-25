@@ -1,3 +1,4 @@
+import { approvedPythonSite } from "@/lib/site-python-trust";
 import { createHash } from "node:crypto";
 import { ArticleNavigation } from "@/components/site/ArticleNavigation";
 import { logicalSitePath, mountedPageSlug, publicFeedPath, publicSitePath, publishedMount, siteHomePage } from "@/lib/site-mount";
@@ -206,12 +207,15 @@ export async function SitePageArticle({
   }
 
   const language = sitePageLanguage(hit.site, pageSlug);
-  const content = await compileSitePageMdx({ siteSlug, source, pageSlug, language, signedOut: viewer !== undefined && !viewer.email });
+  const highlightPython = approvedPythonSite(siteSlug);
+  const content = await compileSitePageMdx({ siteSlug, source, pageSlug, language, signedOut: viewer !== undefined && !viewer.email, highlightPython });
 
   return (
     <>
       <ArticleNavigation site={hit.site} slug={siteSlug} page={pageSlug} now={siteNowMs()} headline={sitePageTitle(hit.site, pageSlug, source)} scope={hit.viewer.inputsScope} />
-      <article className={hasEnNotes(source) ? "lesson-mdx en-switch" : "lesson-mdx"} lang={language}>
+      <article key={highlightPython ? `${siteSlug}/${pageSlug}/${createHash("sha256").update(source).digest("hex")}` : undefined}
+        data-site-python-host={highlightPython ? "" : undefined}
+        className={hasEnNotes(source) ? "lesson-mdx en-switch" : "lesson-mdx"} lang={language}>
         <SitePageStateNote view={hit.view} isTeam={hit.viewer.isTeam} ownLabel={hit.ownLabel} />
         {hasRuNotes(source) ? <RuNotesToggle className="mb-4" /> : null}
         {hasEnNotes(source) ? <EnNotesToggle className="mb-4" /> : null}

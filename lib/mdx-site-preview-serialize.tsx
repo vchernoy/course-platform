@@ -1,8 +1,9 @@
+import { approvedPythonSite } from "@/lib/site-python-trust";
 import type { CompileSitePageMdxParams } from "@/lib/mdx-site-compile";
 import { compileSitePageMdx } from "@/lib/mdx-site-compile";
 
 export type SiteMdxPreviewSerialization =
-  | { ok: true; html: string }
+  | { ok: true; html: string; highlightPython?: true }
   | { ok: false; error: string };
 
 /**
@@ -16,7 +17,8 @@ export async function serializeSiteMdxPreviewHtml(
     const content = await compileSitePageMdx({ ...params, preview: true });
     const { renderToString } = await import("react-dom/server");
     const html = renderToString(<div className="lesson-mdx site-mdx ru-preview">{content}</div>);
-    return { ok: true, html };
+    const highlightPython = params.highlightPython === true && approvedPythonSite(params.siteSlug);
+    return { ok: true, html, ...(highlightPython ? { highlightPython: true as const } : {}) };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return {

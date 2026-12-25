@@ -24,10 +24,11 @@ import type { DraftMutationResult, SeenTexts } from "@/lib/draft-action-result";
 import type { DraftStatus } from "@/lib/drafts/draft-status";
 import { CONFLICT_MSG, serverFailureMessage } from "@/lib/drafts/publish-messages";
 import { useRouter } from "next/navigation";
+import { PYTHON_ASSET_PATH } from "@/lib/site-python-assets";
 import { useEffect, useRef, useState, useTransition } from "react";
 
 export type AdminMdxPreviewResult =
-  | { ok: true; html: string }
+  | { ok: true; html: string; highlightPython?: true }
   | { ok: false; error: string };
 
 /** As `hashPublishedMdxSource` (lib/drafts/source-hash.ts). Undefined where the browser can't, on plain http. */
@@ -59,6 +60,7 @@ export type AdminMdxDraftEditorProps =
     }
   | {
       variant: "site";
+      pythonPreviewAllowed?: boolean;
       siteSlug: string;
       pageSlug: string;
       initialSource: string;
@@ -141,13 +143,13 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
     setNotice(serverFailureMessage("The server request", err));
   }
 
-  function runPreview() {
+  function runPreview(highlightPython = false) {
     setNotice(null);
     startTransition(() => {
       const promise =
         props.variant === "lesson"
           ? previewLessonMdxAction(props.offeringSlug, props.lessonSlug, mdx)
-          : previewSiteMdxAction(props.siteSlug, props.pageSlug, mdx);
+          : previewSiteMdxAction(props.siteSlug, props.pageSlug, mdx, highlightPython);
       void promise.then(setPreview, (err: unknown) => setPreview({ ok: false, error: serverFailureMessage("Preview", err) }));
     });
   }
@@ -346,12 +348,17 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
             </button>
             <button
               type="button"
-              onClick={runPreview}
+              onClick={() => runPreview()}
               disabled={pending}
               className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-60"
             >
               {pending ? "Working…" : previewLabel}
             </button>
+            {props.variant === "site" && props.pythonPreviewAllowed ? (
+              <button type="button" disabled={pending} onClick={() => runPreview(true)} className="rounded-md border border-zinc-300 px-3 py-2 text-sm">
+                Preview trusted Python code with colors
+              </button>
+            ) : null}
           </div>
         </div>
         <InsertStarter variant={props.variant} editorRef={editorRef} onInserted={setMdx} />
@@ -380,10 +387,16 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
             {preview.error}
           </div>
         ) : (
-          <ActiveDocumentClient
-            className="mt-4 rounded-xl border border-zinc-200 bg-white px-4 py-6 shadow-sm"
-            html={preview.html}
-          />
+          <>
+            <ActiveDocumentClient
+              className="mt-4 rounded-xl border border-zinc-200 bg-white px-4 py-6 shadow-sm"
+              html={preview.html}
+              highlightPython={props.variant === "site" && props.pythonPreviewAllowed && preview.highlightPython === true}
+            />
+            {props.variant === "site" && props.pythonPreviewAllowed && preview.highlightPython === true ? (
+              <a href={`${PYTHON_ASSET_PATH}/notices.txt`} className="mt-2 inline-block text-xs text-zinc-600 underline">Python syntax highlighting notices</a>
+            ) : null}
+          </>
         )}
       </section>
     </div>

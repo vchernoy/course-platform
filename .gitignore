@@ -55,3 +55,6 @@ yarn-error.log*
 
 # Public, content-addressed covers generated after syncing content sources
 /public/site-og/
+
+# generated versioned Python highlighter assets
+/public/active-md-highlight/

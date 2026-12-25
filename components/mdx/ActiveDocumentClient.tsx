@@ -1,5 +1,6 @@
 "use client";
 
+import { enhanceSitePython } from "@/lib/site-python-client";
 import { useContext, useEffect, useRef } from "react";
 import { InputsScope, LegacyInputsPath, ScenarioPage } from "./LegacyInputsProvider";
 import { mount, type Mounted } from "@vchernoy/active-runtime";
@@ -393,10 +394,12 @@ function activate(element: HTMLElement, legacyPath?: string, page?: SharePage, r
 }
 
 /** Only a server-selected public article can enable sharing. */
-export function ActiveDocumentClient({ html, className = "active-document", persist = false, revision, scenario, carryOver = false }: {
+export function ActiveDocumentClient({ html, className = "active-document", persist = false, revision, scenario, carryOver = false, highlightPython = false }: {
   html: string; className?: string; persist?: boolean; revision?: string; scenario?: string;
   /** Values saved by position may move to a new scenario ID: lessons only (lib/active-carry-over.ts). */
   carryOver?: boolean;
+  /** Only a server-approved, explicitly requested site preview may set this. */
+  highlightPython?: boolean;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const legacyPath = useContext(LegacyInputsPath);
@@ -417,6 +420,7 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
           const live = mount(doc, { locale: "en-US" });
           return () => live.destroy();
         });
+      if (highlightPython && !persist) cleanups.push(enhanceSitePython(host));
     }
     restart(element);
     let previous = location.hash;
@@ -430,7 +434,7 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
       cleanups.forEach(done => done());
       element.innerHTML = html;
     };
-  }, [html, persist, legacyPath, enabled, revision, scenario, scope, carryOver]);
+  }, [html, persist, legacyPath, enabled, revision, scenario, scope, carryOver, highlightPython]);
   return <div className={className} ref={root} {...(persist ? { [PERSIST_ATTR]: "" } : {})}
     data-scenario-revision={enabled ? revision : undefined} data-scenario-id={persist ? scenario : undefined} dangerouslySetInnerHTML={{ __html: html }} />;
 }

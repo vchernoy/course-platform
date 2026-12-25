@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { approvedPythonSite } from "@/lib/site-python-trust";
 import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
 import { AdminMdxDraftEditor } from "@/components/admin/AdminMdxDraftEditor";
@@ -147,6 +148,7 @@ export default async function AdminSitePageDraftEditPage({ params }: Props) {
         <AdminMdxDraftEditor
           key={`${siteSlug}/${pageSlug}`}
           variant="site"
+          pythonPreviewAllowed={approvedPythonSite(siteSlug)}
           siteSlug={siteSlug}
           pageSlug={pageSlug}
           initialSource={editorSource}
