@@ -185,14 +185,16 @@ export async function deliverContactReply(
 export async function studentReplyOnQuestion(input: {
   customer: string;
   offering: { slug: string; title: string; help?: HelpRouting };
-  question: Pick<Question, "id" | "offering" | "topic" | "email">;
+  question: Pick<Question, "id" | "offering" | "topic" | "email" | "name">;
   email: string;
+  /** The student's name with this reply, if known (lib/replies.ts Reply.name). */
+  name?: string;
   message: string;
   siteOrigin: string;
 } & Via): Promise<StudentReplyResult> {
   const { customer, offering, question: q, email } = input;
   const slug = offering.slug;
-  const draft = { parent: q.id, scope: slug, from: "student" as const, message: input.message, at: new Date().toISOString(), ...(input.via ? { via: input.via } : {}) };
+  const draft = { parent: q.id, scope: slug, from: "student" as const, ...(input.name ? { name: input.name } : {}), message: input.message, at: new Date().toISOString(), ...(input.via ? { via: input.via } : {}) };
   // An earlier try's reply was counted then.
   const counted = !reuse(input.existing, draft);
   if (counted && (await replyThrottle(customer, "question", slug, q.id, slug, email, draft.at)) === "limit") return "limit";
@@ -225,11 +227,13 @@ export async function visitorReplyOnContact(input: {
   offering?: { slug: string; help?: HelpRouting };
   title: string;
   text: string;
+  /** The visitor's name with this reply, if known (lib/replies.ts Reply.name). */
+  name?: string;
   siteOrigin: string;
 } & Via): Promise<StudentReplyResult> {
   const { customer, site, message: m } = input;
   const bucket = `site:${site}`;
-  const draft = { parent: m.id, scope: site, from: "student" as const, message: input.text, at: new Date().toISOString(), ...(input.via ? { via: input.via } : {}) };
+  const draft = { parent: m.id, scope: site, from: "student" as const, ...(input.name ? { name: input.name } : {}), message: input.text, at: new Date().toISOString(), ...(input.via ? { via: input.via } : {}) };
   const counted = !reuse(input.existing, draft);
   if (counted && (await replyThrottle(customer, "contact", site, m.id, bucket, m.email, draft.at)) === "limit") return "limit";
   const reply = await recordOnce(customer, "contact", draft, input);

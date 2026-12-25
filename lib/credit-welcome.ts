@@ -1,3 +1,4 @@
+import { firstNameOf } from "@/lib/account-name";
 import { kitSubscribe, kitTags } from "@/lib/kit";
 import { loadOffering } from "@/lib/offerings";
 import { loadWelcomeIntro, sendWelcomeEmail } from "@/lib/welcome-email";
@@ -5,6 +6,8 @@ import { loadWelcomeIntro, sendWelcomeEmail } from "@/lib/welcome-email";
 export type CreditWelcomeInput = {
   customer: string;
   email: string;
+  /** The name on their account, if any: greets them, as a paid buyer's name does. */
+  name?: string;
   offering: string;
   /** Last day with access, as written on the credit enrollment. */
   until?: string;
@@ -28,13 +31,13 @@ const DEFAULT_DEPS: Deps = { kitSubscribe, sendWelcomeEmail, loadOffering, loadW
  * enrollment is already written, so a failure is logged and never undoes it.
  */
 export async function welcomeCreditEnrollment(input: CreditWelcomeInput, deps: Deps = DEFAULT_DEPS): Promise<void> {
-  const { customer, email, offering, until, newsOptIn, siteOrigin } = input;
+  const { customer, email, name, offering, until, newsOptIn, siteOrigin } = input;
   const [kit, welcome] = await Promise.allSettled([
-    newsOptIn ? deps.kitSubscribe(customer, email, [kitTags.student(offering)]) : Promise.resolve("skipped"),
+    newsOptIn ? deps.kitSubscribe(customer, email, [kitTags.student(offering)], { firstName: firstNameOf(name) }) : Promise.resolve("skipped"),
     (async () => {
       const o = deps.loadOffering(offering);
       return deps.sendWelcomeEmail(customer, {
-        record: { email, offering, ...(until ? { until } : {}) },
+        record: { email, ...(name ? { name } : {}), offering, ...(until ? { until } : {}) },
         offeringTitle: o.title,
         siteOrigin,
         modules: o.modules.filter((m) => !m.draft),

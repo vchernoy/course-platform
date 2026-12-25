@@ -2,13 +2,14 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { clerkClient } from "@clerk/nextjs/server";
 import { forbidden, notFound } from "next/navigation";
+import { accountName } from "@/lib/account-name";
 import { canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
 import { Person } from "@/components/admin/Person";
 import { personNames } from "@/lib/person-names";
 import { loadPastStudents } from "@/lib/past-students";
-import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
+import { loadAccountNames, loadAllEnrollmentRecords, type AccountName } from "@/lib/enrollment-records";
 import { formatMoney, loadOffering } from "@/lib/offerings";
 import { referralReport, REFERRAL_HOLD_DAYS, type ReferralRow } from "@/lib/referrals";
 import { loadReferralSettings } from "@/lib/referral-profile";
@@ -91,7 +92,7 @@ export default async function AdminReferralsPage({ params, searchParams }: Props
   const referrers = [...new Set([...paidRows.keys(), ...stats.keys(), ...rewards.map((r) => r.referrer)])];
 
   const emails = new Map<string, string>();
-  const names = personNames(records, loadPastStudents(customer));
+  const accounts: AccountName[] = [];
   if (referrers.length) {
     try {
       const { data } = await (await clerkClient()).users.getUserList({ userId: referrers, limit: 500 });
@@ -99,14 +100,14 @@ export default async function AdminReferralsPage({ params, searchParams }: Props
         if (!u.primaryEmailAddress) continue;
         const email = u.primaryEmailAddress.emailAddress;
         emails.set(u.id, email);
-        // A name from their account when no payment gave one.
-        const name = [u.firstName, u.lastName].filter(Boolean).join(" ").trim();
-        if (name && !names.has(normalizeEmail(email))) names.set(normalizeEmail(email), name);
+        const name = accountName(u);
+        if (name) accounts.push({ email, name });
       }
     } catch {
       // Clerk unreachable: show the user ids.
     }
   }
+  const names = personNames(records, loadPastStudents(customer), [...loadAccountNames(customer), ...accounts]);
   const rows = referrers
     .map((id) => ({ id, email: emails.get(id), st: stats.get(id) ?? NO_STATS, paid: paidRows.get(id) }))
     .sort((a, b) => (b.paid?.paid ?? 0) - (a.paid?.paid ?? 0) || b.st.clicks - a.st.clicks || a.id.localeCompare(b.id));

@@ -4,7 +4,7 @@ import { forbidden, notFound } from "next/navigation";
 import { canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
-import { loadAccessChanges, loadAllEnrollmentRecords, loadCredits, loadHouseholdEvents, loadHouseholds, usedCreditIds } from "@/lib/enrollment-records";
+import { loadAccessChanges, loadAccountNames, loadAllEnrollmentRecords, loadCredits, loadHouseholdEvents, loadHouseholds, usedCreditIds } from "@/lib/enrollment-records";
 import { accessChangeFor, latestAccessChanges, type AccessChange } from "@/lib/access-changes";
 import { changeAccessAction } from "@/lib/access-actions";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
@@ -19,7 +19,7 @@ import { loadReferralRewards } from "@/lib/referral-payouts";
 import { rewardsEndedByApproval } from "@/lib/referral-household";
 import { Person } from "@/components/admin/Person";
 import { PromoCodeInput } from "@/components/admin/PromoCodeInput";
-import { personNames } from "@/lib/person-names";
+import { nameOf, personNames } from "@/lib/person-names";
 import { loadPastStudents } from "@/lib/past-students";
 import { hostedHouseholdsOf } from "@/lib/household-hosted";
 import { householdSeats, RELATION_LABEL, RELATIONS } from "@/lib/household";
@@ -135,7 +135,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
   if (!customer) notFound();
 
   const allRecords = loadAllEnrollmentRecords(customer);
-  const names = personNames(allRecords, loadPastStudents(customer));
+  const names = personNames(allRecords, loadPastStudents(customer), loadAccountNames(customer));
   const report = enrollmentReport(offeringSlug, allRecords, loadManualStudentsForCustomer(customer), todayUtc(), loadHouseholds(customer));
   const endsRewards = rewardsEndedByRequests(customer, offeringSlug, admin, report.paid, allRecords);
   // Discount-code links (lib/code-link-stats.ts): opens need Redis; paid uses come from the records.
@@ -247,7 +247,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
                   <tr key={r.stripeSession} className={r.status === "refunded" ? "text-zinc-500" : ""}>
                     <td className="px-3 py-2">
                       <div className="font-medium text-zinc-900">{r.email}</div>
-                      {r.name ? <div className="text-xs text-zinc-500">{r.name}</div> : null}
+                      {(r.name ?? nameOf(names, r.email)) ? <div className="text-xs text-zinc-500">{r.name ?? nameOf(names, r.email)}</div> : null}
                       <AdminHousehold offering={offeringSlug} row={r} seats={seats} names={names} endsRewards={endsRewards.get(r.stripeSession)} />
                     </td>
                     <td className="whitespace-nowrap px-3 py-2">{r.paidAt.slice(0, 10)}</td>

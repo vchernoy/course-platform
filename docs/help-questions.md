@@ -13,7 +13,7 @@ The page also has **Join the Telegram group** ([telegram.md](telegram.md)) and *
 ## Where a question goes
 
 1. **Recorded** in the customer's private users source (the `enrollments:` source in `sources.yaml`), never the public repo:
-   - `config/questions/<offering>/<yyyy-mm>/<id>.yaml`: the question;
+   - `config/questions/<offering>/<yyyy-mm>/<id>.yaml`: the question, with the asker's `email` and the `name` on their account, if it has one ([names next to emails](students-table.md#names-next-to-emails));
    - `config/question-status/<offering>/<id>/<ms>.yaml`: each status change;
    - `config/question-replies/<offering>/<yyyy-mm>/<id>/<time>-<n>.yaml`: each reply in the conversation (below).
    Files are written once and never overwritten. Paths and commit messages hold no email.
@@ -53,6 +53,7 @@ parent: 20270302-0123456789ab-1  # the question's id
 scope: spring-2027               # the offering
 from: team                       # or student
 by: owner@example.com            # team replies only
+name: Pat Lee                    # student or visitor replies only, optional: the account's name, or the From line's for a reply by email
 message: …
 at: 2027-03-03T09:15:00.123Z
 via: email                       # only for a reply sent by email (below)
@@ -80,7 +81,7 @@ Files in the users source reach the site with the next deploy (about 15 minutes)
 Site pages can have a **Write to us** form (`<ContactForm />`, see [mdx-authoring.md](mdx-authoring.md#contact-form-site-pages)) for visitors who are not enrolled. Its messages are a separate kind from Help questions, so the team can tell them apart:
 
 1. **Recorded** in the same private users source, in their own folders:
-   - `config/contact/<site>/<yyyy-mm>/<id>.yaml`: the message, with `site`, `page`, the form's `offering` (if any), the optional `name`, `email`, `verified` (true when the visitor was signed in, so the email is their verified account address; false when they typed it), `message` and `at`;
+   - `config/contact/<site>/<yyyy-mm>/<id>.yaml`: the message, with `site`, `page`, the form's `offering` (if any), the optional `name` (left empty by someone signed in: the name on their account), `email`, `verified` (true when the visitor was signed in, so the email is their verified account address; false when they typed it), `message` and `at`;
    - `config/contact-status/<site>/<id>/<ms>.yaml`: each status change.
    Written once, never overwritten; no email in paths or commit messages.
 2. **Emailed** through Resend, like Help questions, to the course team only, with **reply-to set to the visitor**. Submitting the form never sends anything to the address a visitor typed, so the form can't be used to email strangers (only a team member's reply, below, goes there). The email says whether the address was verified.
@@ -140,7 +141,7 @@ With this set up, replying to a platform email puts the reply in that conversati
    - for an email that went to the student or visitor: the address that asked the question or sent the contact message (and a student must still be able to open the course; a new buyer whose enrollment isn't deployed yet, on a question from the last 24 hours, gets a retryable answer so Resend delivers it again after the deploy);
    - for an email that went to the team: an owner or editor of that course (questions), or someone who may answer that contact message in the admin (the site's owners and editors, or the course's for a message about the course).
 5. **The text**: the plain-text part (else the HTML made plain), without the quoted history (Gmail and Apple Mail "On … wrote:", Outlook's "From: … Sent: …" block and "-----Original Message-----", `>` lines) and without the signature (after a `-- ` line; a trailing "Sent from my iPhone"). Then the site's rules: up to 4,000 characters; no links from students and visitors (links in a signature below `-- ` are removed with it); a student's or visitor's replies count in the day's 10 (with Redis; else at most 10 files a day in the conversation); not on a closed question or message. Attachments aren't saved: the reply says "(attachments not saved)" (inline images, as in signatures, are ignored).
-6. **Recorded** like a reply on the site, with `via: email` (shown as **by email** in the admin and on the Help page): a student's or visitor's reply reopens the conversation (**new**) and emails the team; a team reply marks it **answered** and sends the student the usual notification, or the visitor the reply itself. The admin's own address is never in an email to a student or visitor (they see the customer's sender and the conversation's reply address).
+6. **Recorded** like a reply on the site, with `via: email` and, for a student or visitor, the display name of the From line as `name` (one line, up to 100 characters; only a label, never used to tell who wrote) (shown as **by email** in the admin and on the Help page): a student's or visitor's reply reopens the conversation (**new**) and emails the team; a team reply marks it **answered** and sends the student the usual notification, or the visitor the reply itself. The admin's own address is never in an email to a student or visitor (they see the customer's sender and the conversation's reply address).
 
 Anything that fails 4 or 5, or whose conversation is gone, is **not added**: it is forwarded to the customer's reply-to mailbox (`EMAIL_REPLY_TO_<CUSTOMER>`), with a line saying why ("from an unexpected sender", "contains links", …) and reply-to the original sender, at most 30 forwards a day per customer (Redis `ap:inbound:fwd:<customer>:<day>`; without Redis, per server). A conversation not deployed yet and not in Redis is read from the users source itself, so a reply to a brand-new question isn't refused. If a team member's answer by email to a contact message is recorded but the email to the visitor can't be sent, the webhook doesn't retry (that would record it twice): the admin who wrote it gets an email saying so, with a link to the message, where **Email it again** sends it. If that read, recording or the forward fails (GitHub or Resend unreachable), the webhook answers 5xx and Resend sends it again later (a failed forward doesn't count against the 30).
 

@@ -13,8 +13,9 @@ const env = vi.hoisted(() => ({
   counts: new Map<string, number>(),
 }));
 
-vi.mock("@/lib/authz", () => ({ getCurrentUserEmail: async () => env.email }));
-vi.mock("@/lib/content-roots", () => ({
+vi.mock("@/lib/authz", () => ({ getCurrentPerson: async () => ({ email: env.email, emails: env.email ? [env.email] : [] }) }));
+vi.mock("@/lib/content-roots", async (orig) => ({
+  ...(await orig<typeof import("@/lib/content-roots")>()),
   customerOfOffering: (s: string) => (s === "course" || s === "other-course" ? "acme" : s === "foreign" ? "elsewhere" : null),
   customerOfSite: (s: string) => (s === "promo" ? "acme" : null),
 }));

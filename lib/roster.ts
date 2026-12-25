@@ -2,7 +2,7 @@ import type { AccessChange } from "@/lib/access-changes";
 import { canAdminSeeEnrollmentsFromConfig, isCustomerOwnerFromConfig, type AdminsConfig } from "@/lib/admins";
 import { latestAccessChanges, accessChangeFor } from "@/lib/access-changes";
 import type { CreditEnrollment } from "@/lib/credits";
-import type { EnrollmentRecord, RefundRecord } from "@/lib/enrollment-records";
+import type { AccountName, EnrollmentRecord, RefundRecord } from "@/lib/enrollment-records";
 import type { Household, Relation } from "@/lib/household";
 import type { PastPurchase, PastStudent } from "@/lib/past-students";
 import { PAST_COURSE } from "@/lib/roster-filter";
@@ -66,6 +66,8 @@ export type RosterInput = {
   today: string;
   /** People who bought on the previous platform (lib/past-students.ts). */
   past?: readonly PastStudent[];
+  /** Names from people's accounts (lib/enrollment-records.ts loadAccountNames). */
+  accounts?: readonly AccountName[];
 };
 
 type Draft = RosterRow & { paidLive: number; paidRefunded: number; householdRefunded: boolean };
@@ -181,8 +183,8 @@ export function buildRoster(input: RosterInput): RosterRow[] {
       ...(p.unsubscribed ? { unsubscribed: true as const } : {}),
     });
   }
-  // A name known anywhere for this person (another course's payment, past students) fills every row.
-  const names = personNames(input.records, input.past ?? []);
+  // A name known anywhere for this person (another course's payment, their account, past students) fills every row.
+  const names = personNames(input.records, input.past ?? [], input.accounts ?? []);
   for (const r of out) {
     const name = names.get(r.email);
     if (!r.name && name) r.name = name;

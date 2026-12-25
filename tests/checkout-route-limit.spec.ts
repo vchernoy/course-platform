@@ -13,7 +13,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("@clerk/nextjs/server", () => ({ auth: async () => ({ userId: "user_a" }), clerkClient: async () => ({ users: { getUser: async () => { throw new Error("no clerk"); } } }) }));
-vi.mock("@/lib/authz", () => ({ canAccessOfferingNow: async () => false, getCurrentUserEmail: async () => "pat@example.com", viewAsFor: async () => null }));
+vi.mock("@/lib/authz", () => ({ canAccessOfferingNow: async () => false, getCurrentPerson: async () => ({ email: "pat@example.com", emails: ["pat@example.com"] }), viewAsFor: async () => null }));
 vi.mock("@/lib/checkout", () => ({ buildCheckoutSessionParams: () => ({}), recentPaymentFor: async () => false }));
 vi.mock("@/lib/discounts-load", () => ({ quoteForBuyer: () => ({ totalMinor: 4800, applied: [], invalidCodes: [] }) }));
 vi.mock("@/lib/content-roots", () => ({ customerOfOffering: () => "acme" }));

@@ -11,6 +11,7 @@ Steps for the owner to take the site from test mode (Clerk development keys, Str
 1. Clerk dashboard: create the **production** instance for the app.
 2. Add the domain `activepress.app` and the DNS records Clerk shows in Cloudflare (zone activepress.app), **DNS only** (grey cloud). Wait until Clerk shows them as verified.
 3. Turn on the sign-in methods you want (email code or link, Google, …), the same as in development.
+   - Optional: ask for a name at sign-up. In the user settings, turn on **First and last name** and mark it required. The platform keeps that name next to the email ([names next to emails](students-table.md#names-next-to-emails)). Without this, people who sign up with an email code have no name.
 4. Vercel (Production):
    - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` = `pk_live_…`
    - `CLERK_SECRET_KEY` = `sk_live_…`

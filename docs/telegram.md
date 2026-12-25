@@ -10,7 +10,7 @@ Each stream of a course can have its own private Telegram group. Only people wit
 4. **Every day** a job removes everyone the bot let in who has no access any more: a refund, an ended `until`, a household member removed. They can come back through the site if access returns.
 5. **You get a note** for each join, decline and removal: in Telegram, if `TELEGRAM_OWNER_CHAT_ID` is set, otherwise through the alert channels ([alerts.md](alerts.md)). Emails appear only in your private chat with the bot, never in the group.
 
-The admin page `/admin/offerings/<slug>/telegram` shows the setup status, who is in the group (Telegram name and email), and who has access but hasn't joined.
+The admin page `/admin/offerings/<slug>/telegram` shows the setup status, who is in the group (Telegram username, name if known, and email), and who has access but hasn't joined.
 
 ## Setup, once per platform
 

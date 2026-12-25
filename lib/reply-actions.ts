@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { canAdminMutateOffering } from "@/lib/admin-auth";
-import { canViewOffering, getCurrentUserEmail, getCurrentUserEmails } from "@/lib/authz";
+import { canViewOffering, getCurrentPerson, getCurrentUserEmail } from "@/lib/authz";
 import { canAdminActOnContact } from "@/lib/contact-access";
 import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
@@ -126,7 +126,7 @@ export async function resendContactReplyAction(formData: FormData): Promise<void
 export async function studentReplyAction(formData: FormData): Promise<void> {
   const slug = String(formData.get("offering") ?? "");
   if (!isSafeSlug(slug)) redirect("/");
-  const email = await getCurrentUserEmail();
+  const { email, name } = await getCurrentPerson();
   if (!email || !(await canViewOffering(email, slug))) redirect(`/offerings/${slug}`);
   const id = formData.get("id");
   if (!isQuestionId(id)) redirect(`/offerings/${slug}/help`);
@@ -149,7 +149,7 @@ export async function studentReplyAction(formData: FormData): Promise<void> {
     back("missing");
   }
 
-  back(await studentReplyOnQuestion({ customer, offering: { slug, title: offering.title, help: offering.help }, question: q, email, message: cleaned.message, siteOrigin: await requestOrigin() }));
+  back(await studentReplyOnQuestion({ customer, offering: { slug, title: offering.title, help: offering.help }, question: q, email, ...(name ? { name } : {}), message: cleaned.message, siteOrigin: await requestOrigin() }));
 }
 
 /**
@@ -161,7 +161,7 @@ export async function studentReplyAction(formData: FormData): Promise<void> {
 export async function ownerContactReplyAction(formData: FormData): Promise<void> {
   const site = String(formData.get("site") ?? "");
   const id = formData.get("id");
-  const emails = await getCurrentUserEmails();
+  const { emails, name } = await getCurrentPerson();
   if (!emails.length) redirect("/sign-in?redirect_url=/dashboard/messages");
   if (!isSafeSlug(site) || !isQuestionId(id)) redirect("/dashboard/messages");
   function back(state: StudentReplyState): never {
@@ -192,6 +192,7 @@ export async function ownerContactReplyAction(formData: FormData): Promise<void>
       ...(m.offering ? { offering: { slug: m.offering, help } } : {}),
       title,
       text: cleaned.message,
+      ...(name ? { name } : {}),
       siteOrigin: await requestOrigin(),
     })
   );

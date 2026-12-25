@@ -5,6 +5,7 @@ import { NotifyMeStatus } from "@/components/NotifyMeStatus";
 import { Say } from "@/components/Say";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
+import { MAX_NAME } from "@/lib/contact-shared";
 import { kitApiKey } from "@/lib/kit";
 import { HONEYPOT_FIELD } from "@/lib/subscribe";
 
@@ -19,6 +20,7 @@ const WORDS = {
     text: "Leave your email and we'll write when the next class is announced. No spam; unsubscribe in one click.",
     button: "Notify me",
     label: "Email address",
+    name: "Your name (optional)",
     writeTo: "We'll write to",
   },
   ru: {
@@ -26,6 +28,7 @@ const WORDS = {
     text: "Оставьте email, и мы напишем, когда объявим даты следующего потока. Без спама, отписаться можно в один клик.",
     button: "Сообщить мне",
     label: "Адрес email",
+    name: "Ваше имя (необязательно)",
     writeTo: "Напишем на",
   },
 } as const;
@@ -92,16 +95,28 @@ export async function NotifyMe({
             <Say lang={lang} ru={w.writeTo} en={en.writeTo} /> <span className="font-medium">{email}</span>.
           </span>
         ) : (
-          <input
-            type="email"
-            name="email"
-            required
-            maxLength={254}
-            autoComplete="email"
-            placeholder="you@example.com"
-            aria-label={w.label}
-            className="min-w-0 flex-1 rounded-lg border border-zinc-300 px-3 py-2 text-sm"
-          />
+          <>
+            {/* A line of its own on a phone; before the email otherwise. */}
+            <input
+              type="text"
+              name="name"
+              maxLength={MAX_NAME}
+              autoComplete="name"
+              placeholder={w.name}
+              aria-label={w.name}
+              className="w-full min-w-0 rounded-lg border border-zinc-300 px-3 py-2 text-sm sm:w-56"
+            />
+            <input
+              type="email"
+              name="email"
+              required
+              maxLength={254}
+              autoComplete="email"
+              placeholder="you@example.com"
+              aria-label={w.label}
+              className="min-w-0 flex-1 rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+            />
+          </>
         )}
         <button type="submit" className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800">
           <Say lang={lang} ru={button ?? w.button} en={buttonEn ?? (lang === "en" ? (button ?? en.button) : en.button)} />

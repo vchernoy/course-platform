@@ -15,6 +15,7 @@ vi.mock("@/lib/authz", async (orig) => ({
   ...(await orig<object>()),
   // An account may have no verified address: it is still a signed-in reader.
   getCurrentUserEmail: async () => undefined,
+  getCurrentPerson: async () => ({ emails: [] }),
   requireOfferingAccess: async () => {},
 }));
 vi.mock("@/lib/lesson-access", async (orig) => ({

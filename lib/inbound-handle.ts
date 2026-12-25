@@ -32,6 +32,7 @@ import { recordReceivedEmail } from "@/lib/email-budget";
 import { contactMessageInSource, enrollmentsWritable, questionInSource } from "@/lib/enrollment-writer";
 import {
   autoReplyReason,
+  displayNameOf,
   fullBody,
   isPlatformSender,
   normalizeHeaders,
@@ -452,7 +453,9 @@ async function processEmail(id: string, deps: HandleDeps, env: Env, mark: (h: Ha
   const { reply } = body;
   const attachments = (email.attachments ?? []).filter((a) => a?.content_disposition !== "inline").length;
   const raw = attachments && reply ? `${reply}\n\n${ATTACHMENTS_NOTE}` : reply;
-  const after: AfterWrite = { onRecorded: (r) => mark({ what: "recorded", reply: r }), ...(existing ? { existing } : {}) };
+  // The name in the From line, kept with a student's or visitor's reply as they wrote it.
+  const name = displayNameOf(parseAddress(email.from) ? email.from : headers.from?.[0]);
+  const after: AfterWrite = { ...(name ? { name } : {}), onRecorded: (r) => mark({ what: "recorded", reply: r }), ...(existing ? { existing } : {}) };
   const result = ref.kind === "question" ? await onQuestion(ref, from, raw, deps, after) : await onContact(ref, from, raw, deps, env, after, { emailId: id });
   if (result === "added") return { status: 200, result: existing ? "added (finished after a retry)" : "added" };
   // Recorded by an earlier try: never forwarded now, whatever changed since.
@@ -474,8 +477,8 @@ async function inSource<T>(read: () => Promise<T | null>): Promise<T | null | "e
   }
 }
 
-/** For the reply-core calls: mark the email handled right after the write; an earlier try's reply. */
-type AfterWrite = { onRecorded: (reply: Reply) => Promise<void>; existing?: Reply };
+/** For the reply-core calls: the sender's name; mark the email handled right after the write; an earlier try's reply. */
+type AfterWrite = { name?: string; onRecorded: (reply: Reply) => Promise<void>; existing?: Reply };
 type Ctx = { emailId: string };
 
 async function onQuestion(ref: ThreadRef, from: string, raw: string, deps: HandleDeps, after: AfterWrite): Promise<"added" | "retry" | ForwardReason> {

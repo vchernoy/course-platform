@@ -80,6 +80,8 @@ export async function submitContactForm(form: FormData, ctx: { ip: string | null
   if (!email || !isStrictEmail(email)) return "invalid";
   const name = cleanContactName(form.get("name"));
   if ("error" in name) return "long";
+  // Signed in and left empty: the name on their account.
+  const givenName = name.name ?? (verified ? viewer.name : undefined);
   const cleaned = cleanMessage(form.get("message"));
   if ("error" in cleaned) return cleaned.error;
 
@@ -135,7 +137,7 @@ export async function submitContactForm(form: FormData, ctx: { ip: string | null
       site: siteSlug,
       page: pageSlug,
       ...(offeringSlug ? { offering: offeringSlug } : {}),
-      ...(name.name ? { name: name.name } : {}),
+      ...(givenName ? { name: givenName } : {}),
       email,
       verified,
       message: cleaned.message,

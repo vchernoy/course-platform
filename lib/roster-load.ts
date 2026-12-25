@@ -1,5 +1,5 @@
 import { customerOfOffering } from "@/lib/content-roots";
-import { loadAccessChanges, loadAllEnrollmentRecords, loadCreditEnrollments, loadHouseholds } from "@/lib/enrollment-records";
+import { loadAccessChanges, loadAccountNames, loadAllEnrollmentRecords, loadCreditEnrollments, loadHouseholds } from "@/lib/enrollment-records";
 import { listOfferingSlugs, loadOffering } from "@/lib/offerings";
 import { loadAdminsForCustomer } from "@/lib/admins";
 import { loadPastStudents } from "@/lib/past-students";
@@ -21,6 +21,7 @@ export function loadRoster(customer: string, viewer: string | undefined): { rows
     effective: loadStudentsForCustomer(customer),
     today: todayUtc(),
     past: loadPastStudents(customer),
+    accounts: loadAccountNames(customer),
   });
   const rows = rosterVisibleTo(all, admins, viewer);
   const visible = new Set(rows.map((r) => r.offering));

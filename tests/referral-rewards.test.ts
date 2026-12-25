@@ -555,6 +555,13 @@ describe("cashback", () => {
     assert.doesNotMatch(text, /@/);
     assert.deepEqual(validateReferralPayout(yaml.parse(text)), written[0]);
   });
+  it("the credit keeps the name on the referrer's account; the payout record doesn't", async () => {
+    const { referred, written, credits, deps } = setup();
+    const named = { ...deps, referrerEmail: async () => ({ email: "Referrer@Example.com", name: "Ann Lee" }) };
+    assert.deepEqual(await payRewardAsCredit("c", referred.stripeSession, ADMIN, named), { result: "paid", method: "credit" });
+    assert.deepEqual([credits[0]!.email, credits[0]!.name], ["referrer@example.com", "Ann Lee"]);
+    assert.doesNotMatch(serializeReferralPayout(written[0]!), /Ann/);
+  });
   it("a credit payout is idempotent: paying again, or after the record failed, gives no second credit", async () => {
     const { referred, written, credits, deps } = setup();
     const failing = { ...deps, write: async () => Promise.reject(new Error("GitHub down")) };

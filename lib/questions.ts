@@ -12,6 +12,7 @@
 import { createHash } from "node:crypto";
 import yaml from "yaml";
 import { assignmentGrantsOfferingSlug, canAdminAccessOfferingFromConfig, type AdminsConfig } from "@/lib/admins";
+import { cleanName } from "@/lib/account-name";
 import { isSafeSlug } from "@/lib/slug";
 import { normalizeEmail } from "@/lib/students";
 import { isQuestionTopic, TOPIC_LABEL, type HelpRouting, type QuestionTopic } from "@/lib/help-routing";
@@ -33,6 +34,8 @@ export type Question = {
   /** The lesson or page it is about (a slug of the offering), when the student picked one. */
   page?: string;
   email: string;
+  /** The name on the asker's account then, if it had one. */
+  name?: string;
   message: string;
   /** ISO time it was asked. */
   at: string;
@@ -89,7 +92,9 @@ export function validateQuestion(raw: unknown): Question {
   if (typeof o.email !== "string" || !EMAIL_RE.test(o.email)) throw new Error("bad email");
   if (typeof o.message !== "string" || !o.message.trim() || o.message.length > MAX_MESSAGE) throw new Error("bad message");
   if (typeof o.at !== "string" || Number.isNaN(Date.parse(o.at))) throw new Error("bad time");
-  return { id: o.id, offering: o.offering, topic: o.topic, ...(o.page ? { page: o.page as string } : {}), email: o.email, message: o.message, at: o.at };
+  // An unusable name is left out; the question stays.
+  const name = cleanName(o.name);
+  return { id: o.id, offering: o.offering, topic: o.topic, ...(o.page ? { page: o.page as string } : {}), email: o.email, ...(name ? { name } : {}), message: o.message, at: o.at };
 }
 
 export function validateQuestionStatus(raw: unknown): QuestionStatusEvent {

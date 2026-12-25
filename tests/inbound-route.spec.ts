@@ -338,6 +338,19 @@ describe("the webhook itself", () => {
   });
 });
 
+describe("the name in the From line (#400)", () => {
+  it("is kept with the reply as a label; who may answer goes by the address alone", async () => {
+    expect((await post(webhook(email({ from: '"Pat <b>Lee" <pat@example.com>' })))).result).toBe("added");
+    expect(state.replies[0]).not.toHaveProperty("name"); // not a plain From line: no name rather than a wrong one
+    expect((await post(webhook(email({ from: '"Lee, Pat" <Pat@Example.com>' })))).result).toBe("added");
+    expect(state.replies[1]).toMatchObject({ from: "student", name: "Lee, Pat" });
+    // Another person's address under the asker's name is still another person.
+    expect((await post(webhook(email({ from: "Pat Lee <stranger@example.com>" })))).result).toMatch(/^forwarded: sender/);
+    expect((await post(webhook(email({ from: `${"x".repeat(300)} <pat@example.com>` })))).result).toBe("added");
+    expect(state.replies[2]!.name).toBe("x".repeat(100));
+  });
+});
+
 describe("a student's reply to the notification", () => {
   it("lands in the conversation like a reply on the Help page: stripped, via email, reopened, the team emailed", async () => {
     expect(await post(webhook(email({})))).toEqual({ status: 200, result: "added" });

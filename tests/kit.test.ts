@@ -49,6 +49,18 @@ describe("Kit client", () => {
     assert.equal(k.calls.filter((c) => c.method === "POST" && c.url.endsWith("/tags")).length, 2);
   });
 
+  it("a typed first name is only for an address Kit doesn't have; a known one always goes", async () => {
+    const name = async (state: string | null, first?: string, typed?: string) => {
+      const k = fakeKit({ state });
+      await new KitClient("k", k.fetch).subscribe("a@x.com", [], first, typed);
+      return (k.calls.find((c) => c.method === "POST")!.body as { first_name?: string }).first_name;
+    };
+    assert.equal(await name(null, undefined, "Typed"), "Typed");
+    assert.equal(await name("active", undefined, "Typed"), undefined);
+    assert.equal(await name("active", "Ann"), "Ann");
+    assert.equal(await name(null, "Ann", "Typed"), "Ann");
+  });
+
   it("leaves anyone not active in Kit alone (Kit can't reactivate), and says so", async () => {
     for (const state of ["cancelled", "bounced", "complained", "inactive"]) {
       const k = fakeKit({ state });

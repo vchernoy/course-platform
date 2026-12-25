@@ -32,6 +32,20 @@ The data comes from `config/past-students.yaml` in the private users repository:
 
 It is made from the XL export (`imports/xl/build_past_students.py`). It grants no access. Entries without a valid email are skipped with a warning in the logs. Only `config/` and `content/` of that repository are deployed, so the raw exports in `imports/` never reach the site.
 
+## Names next to emails
+
+The admin shows a person's name next to their email wherever it is known ([`lib/person-names.ts`](../lib/person-names.ts)). The best one is taken, in this order:
+
+1. The name given at Stripe Checkout (the latest payment with one).
+2. The name on their account, kept in the private users repository with what they did while signed in: a Help question, a "Notify me" sign-up, an enrollment with a credit, a referral reward paid as a credit. The latest one wins. A name they typed in a contact form while signed in counts after these.
+3. The name in `past-students.yaml`.
+
+- A name is optional everywhere. It is one line of up to 100 characters, and an email address or a link is not taken as a name. Older records have none and stay valid. An account has a name only if the person gave one ([go-live.md](go-live.md#1-clerk-sign-in-production-instance)).
+- **What someone signed out typed is never used for anyone**, because anyone can type anyone's email. It shows only on their own contact message, marked "typed by the visitor, not verified".
+- A reply sent by email shows the name from its From line, marked "in the email". It is only a label: who may reply is decided by the address.
+- Household members get no name from the household: the payer types only their email, and nothing is written when a member first signs in. Their name appears once they do one of the things above.
+- The Referrals and Telegram pages read accounts from Clerk anyway, so they also show those people's current account names.
+
 ## Acting on students
 
 Tick people in the table (the box in the header ticks everyone shown). Hiding someone with a filter also unticks them, so an action never reaches people you can't see. A panel above the table offers the same forms as the Enrollments page, filled in for them. Every action is for this page's course (a discount or a credit can also be for all courses). After saving, the page comes back with the same filters and a line saying what happened. Like the rest of the admin, changes take effect with the next deploy (about 15 minutes).

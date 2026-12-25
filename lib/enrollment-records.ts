@@ -24,6 +24,7 @@ import path from "path";
 import yaml from "yaml";
 import { contentRoots, readContentFile } from "@/lib/content-roots";
 import { isIsoCalendarDate } from "./dates";
+import { cleanName } from "@/lib/account-name";
 import { isSafeSlug } from "@/lib/slug";
 import { foldHousehold, HOUSEHOLD_DIR, validateHouseholdEvent, type Household, type HouseholdEvent } from "@/lib/household";
 import { CREDIT_ENROLLMENTS_DIR, CREDITS_DIR, validateCredit, validateCreditEnrollment, type Credit, type CreditEnrollment } from "@/lib/credits";
@@ -66,6 +67,8 @@ export type EnrollmentRecord = {
 
 export const ENROLLMENTS_DIR = path.join("config", "enrollments");
 export const REFUNDS_DIR = path.join("config", "refunds");
+/** Our copies of signed-in people's "Notify me" sign-ups (lib/enrollment-writer.ts writeSubscriberRecord). */
+export const SUBSCRIBERS_DIR = "config/subscribers";
 
 /**
  * A full refund of a platform checkout, written by the Stripe webhook (`charge.refunded`) under
@@ -387,4 +390,35 @@ export function loadContactRecords(customer: string, filter: { site: string } | 
 export function loadContactMessages(customer: string, filter: { site: string } | { offering: string }): ContactWithStatus[] {
   const { messages, events } = loadContactRecords(customer, filter);
   return foldContactMessages(messages, events);
+}
+
+/** A name someone used while signed in, with their verified email. */
+export type AccountName = { email: string; name: string };
+
+function subscriberName(raw: unknown): { email: string; name?: string; at: string } {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  if (typeof o.email !== "string" || !EMAIL_RE.test(o.email.trim())) throw new Error("email is not an email address");
+  const name = cleanName(o.name);
+  return { email: o.email.trim(), ...(name ? { name } : {}), at: typeof o.subscribedAt === "string" ? o.subscribedAt : "" };
+}
+
+/**
+ * Names of the customer's signed-in people, from the records that keep them (#400), the best one
+ * last: what someone typed in a contact form while signed in, then the names on their accounts, each
+ * by time. A name typed by someone signed out is never here: anyone can type anyone's email.
+ */
+export function loadAccountNames(customer: string): AccountName[] {
+  type Named = { email: string; name?: string; at: string };
+  const byTime = (list: Named[]) => list.sort((a, b) => a.at.localeCompare(b.at));
+  const typed: Named[] = loadValidated(customer, CONTACT_DIR, validateContactMessage, "contact").filter((m) => m.verified);
+  const accounts: Named[] = [
+    ...loadValidated(customer, QUESTIONS_DIR, validateQuestion, "questions"),
+    ...loadValidated(customer, SUBSCRIBERS_DIR, subscriberName, "subscribers"),
+    ...loadCreditEnrollments(customer).map((e) => ({ email: e.email, name: e.name, at: e.enrolledAt })),
+    ...loadCredits(customer).map((c) => ({ email: c.email, name: c.name, at: c.createdAt })),
+  ];
+  return [...byTime(typed), ...byTime(accounts)].flatMap((n) => {
+    const name = cleanName(n.name);
+    return name ? [{ email: n.email, name }] : [];
+  });
 }

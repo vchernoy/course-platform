@@ -78,12 +78,14 @@ export class KitClient {
    * Adds the subscriber (if new) and the tags. Someone already in Kit who is not active (unsubscribed,
    * bounced, complained, or never confirmed) is left alone and reported as "not-active": Kit's API
    * can't reactivate a subscriber (create is an upsert that doesn't change the state), so tagging them
-   * would look like success while they'd get no email.
+   * would look like success while they'd get no email. `firstName` replaces the one in Kit;
+   * `newFirstName` (typed by someone who may not own the address) is used only for an address Kit
+   * doesn't have yet.
    */
-  async subscribe(email: string, tags: readonly string[], firstName?: string): Promise<"ok" | "not-active"> {
+  async subscribe(email: string, tags: readonly string[], firstName?: string, newFirstName?: string): Promise<"ok" | "not-active"> {
     const state = await this.subscriberState(email);
     if (state && state !== "active") return "not-active";
-    await this.upsertSubscriber(email, firstName);
+    await this.upsertSubscriber(email, firstName ?? (state === null ? newFirstName : undefined));
     for (const name of tags) {
       const id = await this.tagId(name);
       await this.call("POST", `/tags/${id}/subscribers`, { email_address: email });
@@ -97,9 +99,9 @@ export async function kitSubscribe(
   customer: string,
   email: string,
   tags: readonly string[],
-  opts: { firstName?: string; env?: Env; fetch?: Fetch } = {}
+  opts: { firstName?: string; newFirstName?: string; env?: Env; fetch?: Fetch } = {}
 ): Promise<KitResult> {
   const key = kitApiKey(customer, opts.env);
   if (!key) return "disabled";
-  return new KitClient(key, opts.fetch).subscribe(email, tags, opts.firstName);
+  return new KitClient(key, opts.fetch).subscribe(email, tags, opts.firstName, opts.newFirstName);
 }

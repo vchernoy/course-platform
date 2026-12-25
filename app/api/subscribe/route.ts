@@ -1,17 +1,22 @@
+import { clerkClient } from "@clerk/nextjs/server";
 import { NextResponse, type NextRequest } from "next/server";
-import { getCurrentUserEmail } from "@/lib/authz";
+import { cleanName, firstNameOf } from "@/lib/account-name";
+import { getCurrentPerson } from "@/lib/authz";
 import { clientIp } from "@/lib/client-ip";
 import { contactHashSecret, throttleStore } from "@/lib/contact-throttle";
 import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
 import { enrollmentsWritable, writeSubscriberRecord } from "@/lib/enrollment-writer";
 import { kitSubscribe, kitTags } from "@/lib/kit";
+import { hasPurchase, loadPersonNames, nameOf } from "@/lib/person-names";
 import { isSafeSlug } from "@/lib/slug";
+import { normalizeEmail } from "@/lib/students";
 import { subscribeThrottle } from "@/lib/subscribe-throttle";
 import { HONEYPOT_FIELD, subscribeReturnPath, validSubscriberEmail, type SubscribeState } from "@/lib/subscribe";
 
 /**
  * "Notify me about the next class" (form on /p/<slug> and sites). Fields: `email` (ignored when
- * signed in: the verified account email is used), `offering` or `site` (decides the customer and
+ * signed in: the verified account email is used), `name` (optional, also ignored when signed in: the
+ * account's name is used), `offering` or `site` (decides the customer and
  * the topic), `topic` ("all" for any new class), `return`, and the hidden honeypot. No
  * confirmation email (owner's choice): signed-in emails are verified, bots are dropped by the
  * honeypot, and every Kit email carries an unsubscribe link. Only signed-in subscriptions get a copy
@@ -40,7 +45,7 @@ export async function POST(request: NextRequest) {
   // "all", or an offering of this customer; anything else counts as "all" (no tag of its own).
   const topic = topicRaw !== "all" && isSafeSlug(topicRaw) && customerOfOffering(topicRaw) === customer ? topicRaw : "all";
 
-  const accountEmail = await getCurrentUserEmail();
+  const { email: accountEmail, name: accountName } = await getCurrentPerson();
   const email = accountEmail ?? validSubscriberEmail(form.get("email"));
   if (!email) return back("invalid");
 
@@ -57,7 +62,12 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const result = await kitSubscribe(customer, email, [kitTags.interested(topic)]);
+    const result = await kitSubscribe(
+      customer,
+      email,
+      [kitTags.interested(topic)],
+      accountEmail ? { firstName: verifiedFirstName(customer, accountEmail, accountName) } : { newFirstName: await typedFirstName(customer, email, form.get("name")) }
+    );
     if (result === "disabled") return back("error");
     // Unsubscribed earlier (or never confirmed): Kit's API can't bring them back. Only the signed-in
     // owner of the address is told; anyone else gets the same answer as for any other address.
@@ -70,9 +80,30 @@ export async function POST(request: NextRequest) {
   // form anyone can post in a loop must not spend the GitHub token that records payments (#89).
   if (accountEmail && enrollmentsWritable(customer)) {
     const source = offering ? `/p/${offering}` : `/s/${site}`;
-    await writeSubscriberRecord(customer, { email, topic, source, subscribedAt: new Date().toISOString() }).catch((e) =>
+    await writeSubscriberRecord(customer, { email, ...(accountName ? { name: accountName } : {}), topic, source, subscribedAt: new Date().toISOString() }).catch((e) =>
       console.error(`[subscribe] copy for ${customer} ${topic}: ${e instanceof Error ? e.message : String(e)}`)
     );
   }
   return back("ok");
+}
+
+/** The first name for a signed-in person: from their best known name (lib/person-names.ts), else their account's. */
+function verifiedFirstName(customer: string, email: string, accountName: string | undefined): string | undefined {
+  return firstNameOf(nameOf(loadPersonNames(customer, accountName ? [{ email, name: accountName }] : []), email));
+}
+
+/**
+ * The first name someone signed out typed, unless the address belongs to a person with an account or
+ * a purchase: anyone can type anyone's email, and the name would greet its owner in our emails. When
+ * that can't be checked, no name (the sign-up itself goes on).
+ */
+async function typedFirstName(customer: string, email: string, raw: unknown): Promise<string | undefined> {
+  const first = firstNameOf(cleanName(raw));
+  if (!first) return undefined;
+  try {
+    const { data } = await (await clerkClient()).users.getUserList({ emailAddress: [normalizeEmail(email)], limit: 1 });
+    return data.length || hasPurchase(customer, email) ? undefined : first;
+  } catch {
+    return undefined;
+  }
 }
