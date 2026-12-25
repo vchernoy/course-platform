@@ -72,10 +72,11 @@ export function saveLocalNames(projectRoot: string, names: Map<string, string[]>
 }
 
 /**
- * Whether any customer's good copy was made from this repository and `path:`. That tells a customer
- * whose `id` in sources.yaml was renamed from a new one.
+ * Whether this repository and `path:` were last built under an `id` that sources.yaml no longer
+ * lists (`listed`): a customer whose `id` was renamed, not a new one. While a listed customer's copy
+ * has them too, they are shared (or the rename has been built since), so whoever else names them is new.
  */
-export function goodSnapshotHasRepo(projectRoot: string, repo: string, sourcePath = ""): boolean {
+export function goodSnapshotHasRenamedRepo(projectRoot: string, listed: string[], repo: string, sourcePath = ""): boolean {
   let ids: string[];
   try {
     ids = fs.readdirSync(path.join(projectRoot, GOOD_SOURCES_DIR));
@@ -83,13 +84,14 @@ export function goodSnapshotHasRepo(projectRoot: string, repo: string, sourcePat
     return false;
   }
   const name = sourceKey(repo).split("@")[0]; // any branch
-  return ids.some((id) =>
+  const holders = ids.filter((id) =>
     readGoodSnapshot(projectRoot, id)?.commits.some((line) => {
       // "<source id>:<owner/repo>@<ref>=<sha>:<path>"
       const [, key = "", ...rest] = line.split(":");
       return key.startsWith(`${name}@`) && rest.join(":") === sourcePath;
     })
   );
+  return holders.length > 0 && !holders.some((id) => listed.includes(id));
 }
 
 /**

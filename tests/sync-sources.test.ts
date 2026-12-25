@@ -382,6 +382,18 @@ describe("scripts/sync-sources.ts", () => {
     stops(/Duplicate sites slug "shop"/);
   });
 
+  it("strict: a new customer who shares a repository with a listed one is still new, and is left out", () => {
+    customers(["owner"]);
+    localRepo("owner/content").commit(site("shop", "Owner"));
+    passes();
+    // An entry copied from another one, with repo: not changed yet.
+    fs.writeFileSync(
+      path.join(project, "config/sources.yaml"),
+      "customers:\n  - id: owner\n    sources:\n      - repo: owner/content\n  - id: late\n    sources:\n      - repo: owner/content\n"
+    );
+    assert.match(passes().stdout, /Left out: late\./);
+  });
+
   it("strict: a customer whose id was renamed isn't left out as a new one; the build stops", () => {
     customers(["owner", "old"]);
     localRepo("owner/content").commit(site("shop", "Owner"));
@@ -398,6 +410,8 @@ describe("scripts/sync-sources.ts", () => {
     repo.commit(site("shop", "Old"));
     const r = stops(/no good copy/);
     assert.doesNotMatch(r.stdout, /Left out/);
+    assert.match(r.stderr, /renamed: not a new customer/);
+    assert.doesNotMatch(r.stderr, /It isn't clear/);
   });
 
   it("strict: a customer who moved from a folder to GitHub isn't left out as a new one", () => {

@@ -33,7 +33,7 @@ import { EXTERNAL_CONTENT_DIR, githubCloneDir, loadSourcesConfig, sourceRootDir,
 import { BUILD_INFO_FILE, sourceKey, sourcesFingerprint } from "../lib/source-fingerprint";
 import {
   goodSnapshotHas,
-  goodSnapshotHasRepo,
+  goodSnapshotHasRenamedRepo,
   neverHadGoodSnapshot,
   readLocalNames,
   restoreGoodSnapshot,
@@ -202,12 +202,12 @@ function hadName(c: CustomerSpec, { collection, slug }: NameClash): boolean {
   );
 }
 
-/** No earlier build had this customer: not under this `id`, and none of its repositories under another. */
+/** No earlier build had this customer: not under this `id`, and none of its repositories under one that is gone. */
 function isNew(c: CustomerSpec): boolean {
   return (
     !localNames.has(c.id) &&
     neverHadGoodSnapshot(projectRoot, c.id) &&
-    c.sources.every((src) => src.type === "github" && !goodSnapshotHasRepo(projectRoot, src.repo, src.path))
+    c.sources.every((src) => src.type === "github" && !goodSnapshotHasRenamedRepo(projectRoot, config.customers.map((x) => x.id), src.repo, src.path))
   );
 }
 
@@ -232,6 +232,9 @@ function settleName(clash: NameClash): boolean {
       standing.set(c.id, "out");
       setAside.push(`${c.id}: a course or site name is another customer's, and no earlier build had this customer; it is left out of the site and everyone else deploys. Rename it in the customer's repo.`);
     } else {
+      if (claimants.length > 1 && c.sources.every((src) => src.type === "github") && neverHadGoodSnapshot(projectRoot, c.id)) {
+        console.error(`[content-sources] ERROR ${c.id}: not a new customer (its id in sources.yaml was renamed, or it moved from a dir: source), so it isn't left out, and it has no good copy under this id.`);
+      }
       freeze(c, [clash.message], claimants.length > 1 ? "a course or site name is another customer's" : "a course or site name is there twice");
     }
   }
@@ -248,9 +251,11 @@ for (;;) {
   const clashes = nameClashes();
   if (clashes.length) {
     if (clashes.some(settleName)) continue;
-    for (const { message, customers } of clashes) {
+    for (const clash of clashes) {
+      const { message, customers } = clash;
       fatal.push(message);
-      console.error(`[content-sources] ERROR ${message}${customers.length > 1 ? " It isn't clear which customer had the name first." : ""}`);
+      const unclear = customers.length > 1 && config.customers.filter((c) => customers.includes(c.id) && hadName(c, clash)).length !== 1;
+      console.error(`[content-sources] ERROR ${message}${unclear ? " It isn't clear which customer had the name first." : ""}`);
     }
     break;
   }
