@@ -30,6 +30,39 @@ test("a starter goes in after the cursor's line, and undo takes it out", async (
   await expect(editor).toHaveValue("One\n\nTwo\n");
 });
 
+test("a starter respects focus and selection set before the listener effect", async ({ page }) => {
+  await page.goto("/editor?prefocus-starter");
+  await expect(page.locator("html")).toHaveAttribute("data-editor-effects-ready", "true");
+  const editor = page.getByLabel("MDX source editor");
+  await expect(editor).toBeFocused();
+  expect(await editor.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([1, 2]);
+
+  // Do not fill() or focus() here: either would hide the focus that was missed
+  // before the InsertStarter effect. Selecting the template may blur the editor.
+  await page.getByLabel("Insert starter").selectOption("english-russian");
+  await page.getByRole("button", { name: "Insert at the cursor" }).click();
+  await expect(editor).toHaveValue(/^One\n\n## A topic in English\n[^]*\n:::\n\nTwo\n$/);
+  await expect(editor).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(editor).toHaveValue("One\n\nTwo\n");
+});
+
+test("a starter still appends when the author has never visited the editor", async ({ page }) => {
+  await page.goto("/editor?starter-text");
+  await expect(page.locator("html")).toHaveAttribute("data-editor-effects-ready", "true");
+  const editor = page.getByLabel("MDX source editor");
+  await expect(editor).not.toBeFocused();
+  // Browsers may initialize the selection to zero: it must not count as a visited cursor.
+  await editor.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 0));
+  await expect(editor).not.toBeFocused();
+  await page.getByLabel("Insert starter").selectOption("english-russian");
+  await page.getByRole("button", { name: "Insert at the cursor" }).click();
+  await expect(editor).toHaveValue(/^One\n\nTwo\n\n## A topic in English\n[^]*\n:::\n$/);
+  await expect(editor).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(editor).toHaveValue("One\n\nTwo\n");
+});
+
 test("publishing shows what changes, again when the draft changed, and Escape gives the focus back", async ({ page }) => {
   await page.goto("/editor?draft&summary");
   const open = page.getByRole("button", { name: "Publish", exact: true });
