@@ -126,7 +126,7 @@ It also needs what other parts of the admin already use: the publish token of th
 
 The section lists what was uploaded from it until it can be watched: encoding progress, or that Bunny couldn't encode the file. It also lists:
 
-- **An upload that never finished** (the tab was closed, or it was cancelled): an empty video stays in Bunny. Upload the file again and delete the empty one in Bunny; nothing is deleted automatically. The line disappears once the video is gone.
+- **An upload that never finished** (the tab was closed, or it was cancelled): an empty video stays in Bunny. Upload the file again, unless the lesson has its recording by now, and delete the empty one in Bunny; nothing is deleted automatically. The line disappears once the video is gone.
 - **A complete upload that isn't in the course** (the tab was closed at the end): "Publish this upload" adds it.
 
 **What students see while Bunny encodes:** the player Bunny shows for such a video. If a player sends no message for 10 seconds, also after one new link, a note under it says to reload or to check that nothing blocks the video, and that a recording added today may still be being prepared (`components/mdx/RenewingBunnyPlayer.tsx`). It can show under any Bunny video, for example with an ad blocker, and goes as soon as the player answers. It isn't verified yet that Bunny's player always answers within that time, so the note is worded to be harmless under a video that plays. To avoid that stretch, upload before announcing the recording.

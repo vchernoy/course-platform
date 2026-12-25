@@ -271,3 +271,28 @@ test("lists what became of earlier uploads", async ({ page }) => {
   await page.reload();
   await expect(page.locator('[data-recording-slot="lesson-09-recording"]')).toContainText("couldn't encode this file");
 });
+
+test("an earlier unfinished upload isn't asked for again once another one runs or is published", async ({ page }) => {
+  const w = await open(page);
+  const earlier = { videoId: "earlier-video", slot: SLOT, title: "Lesson 1 · Intro", createdAt: "2027-01-10T12:00:00Z", progress: 0, state: "empty", published: false, live: false };
+  w.recordings = [earlier];
+  w.patch = "hold";
+  await page.reload();
+  await expect(slot(page)).toContainText("upload the file again");
+
+  await startUpload(page);
+  await expect(slot(page)).toContainText("An earlier upload, started");
+  await expect(slot(page)).not.toContainText("upload the file again");
+
+  w.recordings = [earlier, { ...earlier, videoId: VIDEO, state: "encoding", published: true }];
+  page.on("dialog", (d) => void d.accept());
+  await page.reload();
+  await expect(slot(page)).toContainText("Bunny is encoding it");
+  await expect(slot(page)).toContainText("delete its empty video in Bunny");
+  await expect(slot(page)).not.toContainText("upload the file again");
+
+  // A recording that Bunny couldn't encode is no replacement.
+  w.recordings = [earlier, { ...earlier, videoId: VIDEO, state: "failed", published: true }];
+  await page.reload();
+  await expect(slot(page)).toContainText("hasn't finished");
+});

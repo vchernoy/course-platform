@@ -305,12 +305,14 @@ function publishedText(r: RecordingInfo): string {
   return `${where}Bunny is encoding it${r.progress ? ` (${r.progress}%)` : ""}. Until that ends, the video may not start for students.`;
 }
 
-function Unfinished({ r, onAdd }: { r: RecordingInfo; onAdd: (r: RecordingInfo) => Promise<void> }) {
+/** `replaced`: the slot has its recording, or this page is uploading one, so there is nothing to upload again. */
+function Unfinished({ r, replaced, onAdd }: { r: RecordingInfo; replaced: boolean; onAdd: (r: RecordingInfo) => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   return (
     <div className="space-y-2 text-sm text-zinc-600">
       <p>
-        {r.state === "empty" ? `An upload started ${day(r.createdAt)} hasn't finished. If it isn't running in another tab, upload the file again and delete the empty video in Bunny.`
+        {r.state === "empty" && replaced ? `An earlier upload, started ${day(r.createdAt)}, didn't finish. If it isn't running in another tab, delete its empty video in Bunny.`
+          : r.state === "empty" ? `An upload started ${day(r.createdAt)} hasn't finished. If it isn't running in another tab, upload the file again and delete the empty video in Bunny.`
           : r.state === "failed" ? `The upload of ${day(r.createdAt)} failed: Bunny couldn't use the file. Upload it again.`
           : r.state === "unknown" ? `An upload was started ${day(r.createdAt)}. Bunny gave no status for it.`
           : r.ticket ? `The upload of ${day(r.createdAt)} is complete, but isn't in the course yet.`
@@ -399,7 +401,7 @@ export function RecordingUploads({ offering, emptySlots }: { offering: string; e
               {empty && (!published || published.state === "failed") ? <SlotUpload offering={offering} slot={slot} title={title} onVideo={onVideo} onChange={refresh} onActive={onActive} /> : null}
               {all.filter((r) => !r.published).map((r) => (
                 <div key={r.videoId} className="border-t border-zinc-100 pt-3">
-                  <Unfinished r={r} onAdd={add} />
+                  <Unfinished r={r} replaced={Boolean(mine[slot]) || Boolean(published && published.state !== "failed")} onAdd={add} />
                   {addError?.videoId === r.videoId ? <Problem>{addError.error}</Problem> : null}
                 </div>
               ))}
