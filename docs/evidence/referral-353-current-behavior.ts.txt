@@ -1,0 +1,44 @@
+
+/** #353 research only: reproduce both legitimate loss and legacy-cookie ambiguity.
+ * These assertions characterize current behavior, not the desired future policy.
+ * Once approved, replace with outcome regressions for verified touch evidence.
+ */
+describe("research: #353 sales page availability at read time", () => {
+  const buyer = () => ({ id: VISITOR, createdAt: 0, privateMetadata: {} });
+  it("loses an earlier anonymous click while the page is missing, then accepts it after recovery", async () => {
+    const cookie = await clickCookie(SHOP, 1000);
+    expect(await referralsWithCookie(buyer(), cookie)).toHaveProperty("spring.first.at", 1000);
+    state.missingPages = ["shop/buy"];
+    expect(await referralsWithCookie(buyer(), cookie)).toEqual({});
+    state.missingPages = [];
+    expect(await referralsWithCookie(buyer(), cookie)).toHaveProperty("spring.first.at", 1000);
+  });
+  it("keeps clicks already validated and stored in the profile despite disappearance", async () => {
+    state.user = buyer();
+    state.cookie = await clickCookie(SHOP, 1000);
+    await trackSalesPageReferralVisit("shop", "buy", code, "spring");
+    await settle();
+    state.missingPages = ["shop/buy"];
+    expect(await referralsWithCookie(state.user!, undefined)).toHaveProperty("spring.first.at", 1000);
+  });
+  it("cannot distinguish a legacy signature minted while the page was missing", async () => {
+    // Legitimate at the original time.
+    const good = await clickCookie(SHOP, 1000);
+    state.missingPages = ["shop/buy"];
+    // The edge only sees path, course, code shape and time, not sales-page validity.
+    const unknown = await clickCookie(SHOP, 1000);
+    expect(unknown).toBe(good);
+    await trackSalesPageReferralVisit("shop", "buy", code, "spring");
+    await settle();
+    expect(state.clicks).toEqual([]);
+    expect(await referralsWithCookie(buyer(), unknown)).toEqual({});
+    state.missingPages = [];
+    expect(await referralsWithCookie(buyer(), unknown)).toHaveProperty("spring.first.at", 1000);
+  });
+  it("also accepts a prior cookie for a page only later designated as this course's sales page", async () => {
+    const old = await clickCookie(salesPageKey("blog", "index", "spring"), 1000);
+    expect(await referralsWithCookie(buyer(), old)).toEqual({});
+    state.offerings.spring = course({ salesPage: { site: "blog", page: "index" } });
+    expect(await referralsWithCookie(buyer(), old)).toHaveProperty("spring.first.at", 1000);
+  });
+});
