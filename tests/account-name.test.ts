@@ -12,6 +12,11 @@ describe("names kept next to an email (#400)", () => {
     // Cut in the middle of an emoji: the half is dropped.
     assert.equal(cleanName(`${"x".repeat(99)}\u{1f600}`), "x".repeat(99));
     assert.equal(cleanName("Pat\ud83d Lee"), "Pat Lee");
+    assert.equal(cleanName("Pat\u3164\u3164Lee"), "PatLee");
+    // Joiners inside a word stay: Persian and Indic names need them.
+    assert.equal(cleanName("\u0639\u0644\u06cc\u200c\u0631\u0636\u0627"), "\u0639\u0644\u06cc\u200c\u0631\u0636\u0627");
+    // Only characters that show nothing, some of them letters by Unicode (Hangul fillers).
+    for (const invisible of ["\u3164", "\uffa0", "\u115f\u1160", "\u200c\u200d", "\u2800", "\u{e0041}"]) assert.equal(cleanName(invisible), undefined, invisible.codePointAt(0)!.toString(16));
     for (const none of [undefined, null, 7, {}, "", "  ", "\u0000\u202e", "---", "pat@example.com", "Pat <pat@example.com>", "https://evil.example", "www.evil.example"]) assert.equal(cleanName(none), undefined, String(none));
   });
 
@@ -28,7 +33,7 @@ describe("names kept next to an email (#400)", () => {
   it("a first name for emails: nothing that could read as a link, an address or a template tag", () => {
     assert.equal(firstNameOf("Ann-Marie O'Neil"), "Ann-Marie");
     assert.equal(firstNameOf("J. R. Smith"), "J.");
-    for (const none of [undefined, "", "evil.example Pat", "{{name}} Pat", "a/b", "<Pat>"]) assert.equal(firstNameOf(none), undefined, String(none));
+    for (const none of [undefined, "", "evil.example Pat", "{{name}} Pat", "a/b", "<Pat>", "\u115f Pat"]) assert.equal(firstNameOf(none), undefined, String(none));
   });
 
   it("the display name of an email's From line, decoded; nothing when there is none or it can't be read", () => {

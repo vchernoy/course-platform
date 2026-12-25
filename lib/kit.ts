@@ -30,6 +30,14 @@ export const kitTags = {
   pastStudents: (source: string) => `past students: ${source}`,
 };
 
+/**
+ * A first name to send with a subscriber, by how much it can be trusted (Kit's own is kept otherwise):
+ * `firstName` (given at checkout) replaces the one in Kit; `firstNameIfNone` (from the person's
+ * account) only fills an empty one; `newFirstName` (typed by someone who may not own the address) is
+ * used only for an address Kit doesn't have yet.
+ */
+export type KitNames = { firstName?: string; firstNameIfNone?: string; newFirstName?: string };
+
 export type KitResult = "ok" | "not-active" | "disabled";
 
 export class KitClient {
@@ -68,24 +76,23 @@ export class KitClient {
     return created.tag.id;
   }
 
-  /** The subscriber's state in Kit ("active", "cancelled", "bounced", "complained", …), or null when unknown. */
-  async subscriberState(email: string): Promise<string | null> {
-    const data = (await this.call("GET", `/subscribers?email_address=${encodeURIComponent(email)}&status=all`)) as { subscribers?: { state?: string }[] };
-    return data.subscribers?.[0]?.state ?? null;
+  /** The subscriber in Kit: state ("active", "cancelled", "bounced", "complained", …) and whether they have a first name; null when Kit doesn't have the address. */
+  async subscriber(email: string): Promise<{ state: string; named: boolean } | null> {
+    const data = (await this.call("GET", `/subscribers?email_address=${encodeURIComponent(email)}&status=all`)) as { subscribers?: { state?: string; first_name?: string | null }[] };
+    const s = data.subscribers?.[0];
+    return s ? { state: s.state ?? "active", named: Boolean(s.first_name?.trim()) } : null;
   }
 
   /**
    * Adds the subscriber (if new) and the tags. Someone already in Kit who is not active (unsubscribed,
    * bounced, complained, or never confirmed) is left alone and reported as "not-active": Kit's API
    * can't reactivate a subscriber (create is an upsert that doesn't change the state), so tagging them
-   * would look like success while they'd get no email. `firstName` replaces the one in Kit;
-   * `newFirstName` (typed by someone who may not own the address) is used only for an address Kit
-   * doesn't have yet.
+   * would look like success while they'd get no email.
    */
-  async subscribe(email: string, tags: readonly string[], firstName?: string, newFirstName?: string): Promise<"ok" | "not-active"> {
-    const state = await this.subscriberState(email);
-    if (state && state !== "active") return "not-active";
-    await this.upsertSubscriber(email, firstName ?? (state === null ? newFirstName : undefined));
+  async subscribe(email: string, tags: readonly string[], names: KitNames = {}): Promise<"ok" | "not-active"> {
+    const known = await this.subscriber(email);
+    if (known && known.state !== "active") return "not-active";
+    await this.upsertSubscriber(email, names.firstName ?? (known?.named ? undefined : names.firstNameIfNone) ?? (known ? undefined : names.newFirstName));
     for (const name of tags) {
       const id = await this.tagId(name);
       await this.call("POST", `/tags/${id}/subscribers`, { email_address: email });
@@ -99,9 +106,9 @@ export async function kitSubscribe(
   customer: string,
   email: string,
   tags: readonly string[],
-  opts: { firstName?: string; newFirstName?: string; env?: Env; fetch?: Fetch } = {}
+  opts: KitNames & { env?: Env; fetch?: Fetch } = {}
 ): Promise<KitResult> {
   const key = kitApiKey(customer, opts.env);
   if (!key) return "disabled";
-  return new KitClient(key, opts.fetch).subscribe(email, tags, opts.firstName, opts.newFirstName);
+  return new KitClient(key, opts.fetch).subscribe(email, tags, opts);
 }

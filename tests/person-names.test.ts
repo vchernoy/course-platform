@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import yaml from "yaml";
 import { loadAccountNames, loadContactMessages, loadCreditEnrollments, loadQuestions } from "../lib/enrollment-records";
 import { writeContactMessage, writeCredit, writeCreditEnrollment, writeQuestion, writeSubscriberRecord } from "../lib/enrollment-writer";
-import { hasPurchase, loadPersonNames, nameOf, personNames } from "../lib/person-names";
+import { householdHostKey } from "../lib/household";
+import { isKnownPerson, loadPersonNames, nameOf, personNames } from "../lib/person-names";
 import { buildRoster, type RosterInput } from "../lib/roster";
 
 describe("person names for admin pages", () => {
@@ -108,7 +109,23 @@ describe("names kept in the users source (#400)", () => {
     assert.equal(loadQuestions("acme", "course").length, 1);
     assert.deepEqual(loadCreditEnrollments("acme").map((e) => e.name?.length), [undefined, 100]);
     assert.deepEqual(loadAccountNames("acme"), [{ email: "old@mail.net", name: "x".repeat(100) }]);
-    assert.ok(hasPurchase("acme", "OLD@mail.net"));
-    assert.ok(!hasPurchase("acme", "new@mail.net"));
+    assert.ok(isKnownPerson("acme", "OLD@mail.net"));
+    assert.ok(!isKnownPerson("acme", "new@mail.net"));
+  });
+
+  it("knows everyone in the customer's access data, and nobody who only wrote or signed up", async () => {
+    write(users("config/students.yaml"), "students:\n  - email: Manual@mail.net\n    offerings:\n      - offering: course\n        until: 2020-01-01\n");
+    const session = "cs_test_aaaaaaaaaaaa";
+    write(users(`config/enrollments/2027-03/${session}.yaml`), yaml.stringify({ email: "payer@mail.net", offering: "course", paidAt: AT, stripeSession: session, source: "stripe" }));
+    const event = { offering: "course", kind: "approve", relation: "spouse", at: AT, by: "owner@mail.net" };
+    write(users(`config/household/${session}/0001.yaml`), yaml.stringify({ ...event, stripeSession: session, email: "Member@mail.net" }));
+    const hostKey = householdHostKey("course", "host@mail.net");
+    write(users(`config/household/${hostKey}/0001.yaml`), yaml.stringify({ ...event, stripeSession: hostKey, host: "host@mail.net", email: "child@mail.net" }));
+    write(users("config/access-changes/course/access-abcdefghijkl.yaml"), yaml.stringify({ id: "access-abcdefghijkl", offering: "course", email: "granted@mail.net", action: "grant", at: AT, by: "owner@mail.net", source: "platform" }));
+    await writeCredit("acme", { id: "credit-abcdefghijkm", email: "credit@mail.net", percent: 100, offerings: "all", createdAt: AT, source: "platform" });
+    write(users("config/past-students.yaml"), "- email: past@mail.net\n  purchases: []\n");
+    for (const who of ["manual", "payer", "member", "host", "child", "granted", "credit", "past"]) assert.ok(isKnownPerson("acme", ` ${who}@MAIL.net`), who);
+    await writeContactMessage("acme", { ...contact, email: "guest@mail.net", name: "Pat", verified: false });
+    for (const who of ["guest", "owner"]) assert.ok(!isKnownPerson("acme", `${who}@mail.net`), who);
   });
 });

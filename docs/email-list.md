@@ -27,10 +27,12 @@ They still get the welcome email and class emails from the platform; they can jo
   doesn't depend on Kit alone. Anonymous sign-ups are in Kit only: the form is open to anyone, and a
   script posting it in a loop must not use up the GitHub token that records payments (#89).
 - **Names:** signed out, the form has an optional name. Its first word becomes the subscriber's first name
-  in Kit, only for an address Kit doesn't have yet and that has no account or purchase here: anyone can
-  type anyone's email, so a typed name never changes a known person's. If Clerk can't be asked, the
-  sign-up goes on without the name. Signed in, Kit gets the first name from their checkout name, else
-  from their account, and it replaces the one in Kit.
+  in Kit, only for an address Kit doesn't have yet, that has no account and that isn't in your records here
+  (a payment, a credit, access given by hand, a household, a past purchase): anyone can
+  type anyone's email, so a typed name never changes a known person's. If Clerk fails or takes longer
+  than 2.5 seconds, the sign-up goes on without the name. Signed in, or enrolling with a credit, the
+  name from their checkout or account only fills an empty first name in Kit. Only the name given at a
+  paid checkout replaces the one there.
 
 ## Sending an announcement
 

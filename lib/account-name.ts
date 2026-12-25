@@ -8,11 +8,14 @@ import { MAX_NAME } from "@/lib/contact-shared";
 type ClerkNames = { firstName?: string | null; lastName?: string | null; fullName?: string | null };
 
 /** Marks that change the direction of the text around them, and invisible fillers. */
-const INVISIBLE = /[\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+const INVISIBLE = /[\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\u3164\ufeff\uffa0]/g;
+
+/** Something to read: some characters count as letters but show nothing (Hangul fillers). */
+const readable = (s: string) => /[\p{L}\p{N}]/u.test(s.replace(/\p{Default_Ignorable_Code_Point}/gu, ""));
 
 /**
  * One line, at most MAX_NAME characters (cut, never refused: a name must not stop what it comes
- * with), without control characters. Undefined when nothing is left, or when it is an email address
+ * with), without control characters. Undefined when nothing readable is left, or when it is an email address
  * or a link rather than a name.
  */
 export function cleanName(raw: unknown): string | undefined {
@@ -28,7 +31,7 @@ export function cleanName(raw: unknown): string | undefined {
     // Half of a character, from the cut or from the source.
     .replace(/\p{Cs}/gu, "")
     .trim();
-  if (!/[\p{L}\p{N}]/u.test(name) || /@|:\/\/|\bwww\./i.test(name)) return undefined;
+  if (!readable(name) || /@|:\/\/|\bwww\./i.test(name)) return undefined;
   return name;
 }
 
@@ -48,5 +51,5 @@ export function accountName(user: ClerkNames | null | undefined): string | undef
  */
 export function firstNameOf(name: string | undefined): string | undefined {
   const first = cleanName(name)?.split(" ")[0];
-  return first && !/[:/\\<>{}[\]|%]|\.\p{L}{2,}/u.test(first) ? first : undefined;
+  return first && readable(first) && !/[:/\\<>{}[\]|%]|\.\p{L}{2,}/u.test(first) ? first : undefined;
 }

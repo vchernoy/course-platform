@@ -5,7 +5,7 @@ import { subscribeReturnPath, validSubscriberEmail } from "../lib/subscribe";
 
 type Call = { method: string; url: string; body?: unknown; key?: string };
 
-function fakeKit(opts: { tags?: { id: number; name: string }[]; state?: string | null; failOn?: string } = {}) {
+function fakeKit(opts: { tags?: { id: number; name: string }[]; state?: string | null; firstName?: string | null; failOn?: string } = {}) {
   const calls: Call[] = [];
   const tags = [...(opts.tags ?? [])];
   const f: typeof fetch = async (input, init) => {
@@ -15,7 +15,7 @@ function fakeKit(opts: { tags?: { id: number; name: string }[]; state?: string |
     calls.push({ method, url, body, key: (init?.headers as Record<string, string>)["X-Kit-Api-Key"] });
     if (opts.failOn && url.includes(opts.failOn)) return new Response("no", { status: 500 });
     const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
-    if (method === "GET" && url.includes("/subscribers?")) return json({ subscribers: opts.state ? [{ state: opts.state }] : [] });
+    if (method === "GET" && url.includes("/subscribers?")) return json({ subscribers: opts.state ? [{ state: opts.state, first_name: opts.firstName ?? null }] : [] });
     if (method === "GET" && url.includes("/tags?")) return json({ tags, pagination: { has_next_page: false } });
     if (method === "POST" && url.endsWith("/tags")) {
       const t = { id: 100 + tags.length, name: (body as { name: string }).name };
@@ -31,7 +31,7 @@ describe("Kit client", () => {
   it("checks the state, upserts an active subscriber, creates tags (idempotent), tags by email, with the V4 key", async () => {
     const k = fakeKit();
     const kit = new KitClient("key-1", k.fetch);
-    assert.equal(await kit.subscribe("a@x.com", ["interested: all", "student: c"], "Ann"), "ok");
+    assert.equal(await kit.subscribe("a@x.com", ["interested: all", "student: c"], { firstName: "Ann" }), "ok");
     const sig = k.calls.map((c) => `${c.method} ${c.url.replace("https://api.kit.com/v4", "")}`);
     assert.deepEqual(sig, [
       "GET /subscribers?email_address=a%40x.com&status=all",
@@ -49,16 +49,30 @@ describe("Kit client", () => {
     assert.equal(k.calls.filter((c) => c.method === "POST" && c.url.endsWith("/tags")).length, 2);
   });
 
-  it("a typed first name is only for an address Kit doesn't have; a known one always goes", async () => {
-    const name = async (state: string | null, first?: string, typed?: string) => {
+  it("a typed first name is only for an address Kit doesn't have; a checkout one always goes", async () => {
+    const name = async (state: string | null, firstName?: string, newFirstName?: string) => {
       const k = fakeKit({ state });
-      await new KitClient("k", k.fetch).subscribe("a@x.com", [], first, typed);
+      await new KitClient("k", k.fetch).subscribe("a@x.com", [], { firstName, newFirstName });
       return (k.calls.find((c) => c.method === "POST")!.body as { first_name?: string }).first_name;
     };
     assert.equal(await name(null, undefined, "Typed"), "Typed");
     assert.equal(await name("active", undefined, "Typed"), undefined);
     assert.equal(await name("active", "Ann"), "Ann");
     assert.equal(await name(null, "Ann", "Typed"), "Ann");
+  });
+
+  it("an account's first name fills an empty one in Kit and never replaces it, without more calls", async () => {
+    const sent = async (state: string | null, inKit: string | null) => {
+      const k = fakeKit({ state, firstName: inKit });
+      await kitSubscribe("acme", "a@x.com", [], { firstNameIfNone: "Annie", env: { KIT_API_KEY_ACME: "k" }, fetch: k.fetch });
+      assert.deepEqual(k.calls.map((c) => c.method), ["GET", "POST"]);
+      return k.calls[1]!.body;
+    };
+    const plain = { email_address: "a@x.com", state: "active" };
+    assert.deepEqual(await sent("active", "Anna"), plain);
+    assert.deepEqual(await sent("active", null), { ...plain, first_name: "Annie" });
+    assert.deepEqual(await sent("active", " "), { ...plain, first_name: "Annie" });
+    assert.deepEqual(await sent(null, null), { ...plain, first_name: "Annie" });
   });
 
   it("leaves anyone not active in Kit alone (Kit can't reactivate), and says so", async () => {

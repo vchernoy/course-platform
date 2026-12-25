@@ -96,16 +96,22 @@ export async function NotifyMe({
           </span>
         ) : (
           <>
-            {/* A line of its own on a phone; before the email otherwise. */}
-            <input
-              type="text"
-              name="name"
-              maxLength={MAX_NAME}
-              autoComplete="name"
-              placeholder={w.name}
-              aria-label={w.name}
-              className="w-full min-w-0 rounded-lg border border-zinc-300 px-3 py-2 text-sm sm:w-56"
-            />
+            {/* A line of its own on a phone; before the email otherwise. A placeholder can't hold both
+                languages for the "Show English" switch, so the label lies over the empty field and
+                fades (still read out) once there is text. */}
+            <label className="relative w-full min-w-0 text-sm sm:w-56">
+              <input
+                type="text"
+                name="name"
+                maxLength={MAX_NAME}
+                autoComplete="name"
+                placeholder=" "
+                className="peer w-full rounded-lg border border-zinc-300 px-3 py-2"
+              />
+              <span className="pointer-events-none absolute inset-x-3 top-1/2 -translate-y-1/2 truncate text-zinc-500 opacity-0 peer-placeholder-shown:opacity-100">
+                <Say lang={lang} ru={w.name} en={en.name} />
+              </span>
+            </label>
             <input
               type="email"
               name="email"

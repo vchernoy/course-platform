@@ -81,7 +81,7 @@ Files in the users source reach the site with the next deploy (about 15 minutes)
 Site pages can have a **Write to us** form (`<ContactForm />`, see [mdx-authoring.md](mdx-authoring.md#contact-form-site-pages)) for visitors who are not enrolled. Its messages are a separate kind from Help questions, so the team can tell them apart:
 
 1. **Recorded** in the same private users source, in their own folders:
-   - `config/contact/<site>/<yyyy-mm>/<id>.yaml`: the message, with `site`, `page`, the form's `offering` (if any), the optional `name` (left empty by someone signed in: the name on their account), `email`, `verified` (true when the visitor was signed in, so the email is their verified account address; false when they typed it), `message` and `at`;
+   - `config/contact/<site>/<yyyy-mm>/<id>.yaml`: the message, with `site`, `page`, the form's `offering` (if any), the optional `name` (cleaned like [every name](students-table.md#names-next-to-emails); left empty by someone signed in: the name on their account), `email`, `verified` (true when the visitor was signed in, so the email is their verified account address; false when they typed it), `message` and `at`;
    - `config/contact-status/<site>/<id>/<ms>.yaml`: each status change.
    Written once, never overwritten; no email in paths or commit messages.
 2. **Emailed** through Resend, like Help questions, to the course team only, with **reply-to set to the visitor**. Submitting the form never sends anything to the address a visitor typed, so the form can't be used to email strangers (only a team member's reply, below, goes there). The email says whether the address was verified.

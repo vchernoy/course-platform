@@ -24,14 +24,23 @@ it.each([
   ["ru", "Ваше имя (необязательно)"],
 ] as const)("signed out (%s): an optional name before the required email, honeypot unchanged", async (lang, label) => {
   const out = await html(lang);
-  const input = /<input[^>]*name="name"[^>]*>/.exec(out)![0];
-  expect(input).toContain(`aria-label="${label}"`);
+  const field = /<label[^>]*>(?:(?!<\/label>)[\s\S])*name="name"[\s\S]*?<\/label>/.exec(out)![0];
+  const input = /<input[^>]*>/.exec(field)![0];
+  expect(field).toContain(label);
   expect(input).toContain('autoComplete="name"');
   expect(input).toContain('maxLength="100"');
   expect(input).not.toContain("required");
   expect(/<input[^>]*name="email"[^>]*>/.exec(out)![0]).toContain("required");
   expect(out.indexOf('name="name"')).toBeLessThan(out.indexOf('name="email"'));
   expect(out).toContain('name="website"');
+});
+
+it("the name's hint has both languages on a Russian page, for the Show English switch, and one on an English page", async () => {
+  const ru = await html("ru");
+  expect(ru).toContain('<span class="ap-ru">Ваше имя (необязательно)</span><span class="ap-en" lang="en">Your name (optional)</span>');
+  // Nothing in one language only: a real placeholder or aria-label can't follow the switch.
+  expect(/<input[^>]*name="name"[^>]*>/.exec(ru)![0]).not.toMatch(/[А-Яа-я]/);
+  expect(await html("en")).not.toContain("Ваше имя");
 });
 
 it("signed in: one click, no name or email to type", async () => {

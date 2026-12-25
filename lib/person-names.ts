@@ -1,6 +1,15 @@
-import { loadAccountNames, loadAllEnrollmentRecords, loadCreditEnrollments, type AccountName, type EnrollmentRecord } from "@/lib/enrollment-records";
+import {
+  loadAccessChanges,
+  loadAccountNames,
+  loadAllEnrollmentRecords,
+  loadCreditEnrollments,
+  loadCredits,
+  loadHouseholdEvents,
+  type AccountName,
+  type EnrollmentRecord,
+} from "@/lib/enrollment-records";
 import { loadPastStudents, type PastStudent } from "@/lib/past-students";
-import { normalizeEmail } from "@/lib/students";
+import { loadStudentFileRows, normalizeEmail } from "@/lib/students";
 
 /** People's names by normalized email, for showing next to emails on admin pages. */
 export type PersonNames = ReadonlyMap<string, string>;
@@ -42,8 +51,21 @@ export function loadPersonNames(customer: string, accounts: readonly AccountName
   return personNames(loadAllEnrollmentRecords(customer), loadPastStudents(customer), [...loadAccountNames(customer), ...accounts]);
 }
 
-/** Whether the customer's records have a purchase of this person: a payment, a credit used, or one on the previous platform. */
-export function hasPurchase(customer: string, email: string): boolean {
-  const e = normalizeEmail(email);
-  return [...loadAllEnrollmentRecords(customer), ...loadCreditEnrollments(customer), ...loadPastStudents(customer)].some((p) => normalizeEmail(p.email) === e);
+/**
+ * Whether the customer's records know this email as a student's, now or earlier: a payment (refunded
+ * too), a credit, access given by hand (students.yaml or the admin), a place in a household, asked for
+ * or given, or a purchase on the previous platform. Reads every source before it compares, so it
+ * takes the same time for anyone.
+ */
+export function isKnownPerson(customer: string, email: string): boolean {
+  const known = [
+    ...loadAllEnrollmentRecords(customer),
+    ...loadCreditEnrollments(customer),
+    ...loadCredits(customer),
+    ...loadStudentFileRows(customer),
+    ...loadAccessChanges(customer),
+    ...loadHouseholdEvents(customer).flatMap((h) => [{ email: h.email }, ...(h.host ? [{ email: h.host }] : [])]),
+    ...loadPastStudents(customer),
+  ];
+  return new Set(known.map((p) => normalizeEmail(p.email))).has(normalizeEmail(email));
 }

@@ -7,7 +7,7 @@ import { contactHashSecret, throttleStore } from "@/lib/contact-throttle";
 import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
 import { enrollmentsWritable, writeSubscriberRecord } from "@/lib/enrollment-writer";
 import { kitSubscribe, kitTags } from "@/lib/kit";
-import { hasPurchase, loadPersonNames, nameOf } from "@/lib/person-names";
+import { isKnownPerson, loadPersonNames, nameOf } from "@/lib/person-names";
 import { isSafeSlug } from "@/lib/slug";
 import { normalizeEmail } from "@/lib/students";
 import { subscribeThrottle } from "@/lib/subscribe-throttle";
@@ -66,7 +66,7 @@ export async function POST(request: NextRequest) {
       customer,
       email,
       [kitTags.interested(topic)],
-      accountEmail ? { firstName: verifiedFirstName(customer, accountEmail, accountName) } : { newFirstName: await typedFirstName(customer, email, form.get("name")) }
+      accountEmail ? { firstNameIfNone: verifiedFirstName(customer, accountEmail, accountName) } : { newFirstName: await typedFirstName(customer, email, form.get("name")) }
     );
     if (result === "disabled") return back("error");
     // Unsubscribed earlier (or never confirmed): Kit's API can't bring them back. Only the signed-in
@@ -87,6 +87,9 @@ export async function POST(request: NextRequest) {
   return back("ok");
 }
 
+/** How long to wait for Clerk about a typed name; the sign-up then goes on without the name. */
+const ACCOUNT_LOOKUP_MS = 2_500;
+
 /** The first name for a signed-in person: from their best known name (lib/person-names.ts), else their account's. */
 function verifiedFirstName(customer: string, email: string, accountName: string | undefined): string | undefined {
   return firstNameOf(nameOf(loadPersonNames(customer, accountName ? [{ email, name: accountName }] : []), email));
@@ -94,16 +97,32 @@ function verifiedFirstName(customer: string, email: string, accountName: string 
 
 /**
  * The first name someone signed out typed, unless the address belongs to a person with an account or
- * a purchase: anyone can type anyone's email, and the name would greet its owner in our emails. When
- * that can't be checked, no name (the sign-up itself goes on).
+ * a place in the customer's records: anyone can type anyone's email, and the name would greet its
+ * owner in our emails. When that can't be checked in time, no name (the sign-up itself goes on).
+ * Both are always looked up, so the answer takes the same time for either.
  */
 async function typedFirstName(customer: string, email: string, raw: unknown): Promise<string | undefined> {
   const first = firstNameOf(cleanName(raw));
   if (!first) return undefined;
   try {
-    const { data } = await (await clerkClient()).users.getUserList({ emailAddress: [normalizeEmail(email)], limit: 1 });
-    return data.length || hasPurchase(customer, email) ? undefined : first;
+    const known = isKnownPerson(customer, email);
+    const account = await hasAccount(email);
+    return known || account ? undefined : first;
   } catch {
     return undefined;
+  }
+}
+
+/** Whether Clerk has an account with this address. Throws when it fails or doesn't answer in time. */
+async function hasAccount(email: string): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Clerk took too long")), ACCOUNT_LOOKUP_MS);
+  });
+  const lookup = async () => (await (await clerkClient()).users.getUserList({ emailAddress: [normalizeEmail(email)], limit: 1 })).data.length > 0;
+  try {
+    return await Promise.race([lookup(), late]);
+  } finally {
+    clearTimeout(timer);
   }
 }
