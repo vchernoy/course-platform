@@ -28,6 +28,7 @@ import {
 import { redisFromEnv } from "../lib/redis-env";
 import { backupForCustomer, backupUserState, BACKUP_PATH, parseBackup, restoreUserState, serializeBackup } from "../lib/user-state-backup";
 import { gitBlobSha, putEnrollmentsFile } from "../lib/enrollment-writer";
+import type { writeDailyCopies } from "../lib/log-branch";
 import { cancelledOverPatch, cancelledPatch, closurePatch, paymentPatch } from "../lib/zoom-join";
 import { linkedUsers } from "../lib/telegram-deps";
 import { zoomPayments } from "../lib/zoom";
@@ -389,32 +390,44 @@ describe("user state backup", () => {
     assert.equal(backupForCustomer("none", new Set(["nope"]), people).people.length, 0);
   });
 
-  it("writes each customer's file and skips unchanged ones", async () => {
+  it("writes each customer's own dated copy", async () => {
     const store = new FakeRedis();
     for (const p of people) {
       for (const [f, v] of Object.entries(p.values)) await patchState({ email: p.email, clerkId: "" }, f as "progress", () => v, { store });
     }
     const files = new Map<string, string>();
-    const put = (async (customer: string, rel: string, body: string) => {
-      const k = `${customer}/${rel}`;
-      if (files.get(k) === body) return "unchanged";
-      const had = files.has(k);
-      files.set(k, body);
-      return had ? "updated" : "created";
-    }) as typeof putEnrollmentsFile;
+    const write: typeof writeDailyCopies = async (customer, day, copies) => {
+      const had = files.size > 1;
+      for (const c of copies) files.set(`${customer}/${c.kind}/${day}`, c.body);
+      return { result: had ? "replaced" : "created", shrunk: had ? ["user-state"] : [] };
+    };
     const customers = () => [
       { id: "acme", offerings: ["acme-course"] },
       { id: "other", offerings: ["other-course"] },
     ];
-    const first = await backupUserState(store, { customers, put });
-    assert.deepEqual(first.map((r) => [r.customer, r.people, r.result]), [["acme", 1, "created"], ["other", 2, "created"]]);
-    const again = await backupUserState(store, { customers, put });
-    assert.deepEqual(again.map((r) => r.result), ["unchanged", "unchanged"]);
-    assert.ok(!files.get(`acme/${BACKUP_PATH}`)!.includes("two@example.com"));
+    const first = await backupUserState(store, { customers, write, day: "2027-03-14" });
+    assert.deepEqual(first, [
+      { customer: "acme", people: 1, result: "created" },
+      { customer: "other", people: 2, result: "created" },
+    ]);
+    const again = await backupUserState(store, { customers, write, day: "2027-03-15" });
+    assert.deepEqual(again.map((r) => [r.result, r.shrunk]), [["replaced", ["user-state"]], ["replaced", ["user-state"]]]);
+    assert.deepEqual([...files.keys()], ["acme/user-state/2027-03-14", "other/user-state/2027-03-14", "acme/user-state/2027-03-15", "other/user-state/2027-03-15"]);
+    assert.ok(!files.get("acme/user-state/2027-03-14")!.includes("two@example.com"));
+
+    // One customer's failure doesn't stop the next one; without a users repository it is skipped.
+    const failing = await backupUserState(store, {
+      customers,
+      write: async (customer) => {
+        throw new Error(customer === "acme" ? "GitHub: replacing the branch failed for acme/users (HTTP 403)" : 'customer other has no source with "enrollments:" in sources.yaml');
+      },
+    });
+    assert.match(failing[0]!.error!, /HTTP 403/);
+    assert.match(failing[1]!.skipped!, /no users repository/);
 
     // Restore into an empty Redis: everything back; a second run changes nothing.
     const fresh = new FakeRedis();
-    const backup = parseBackup(files.get(`other/${BACKUP_PATH}`)!);
+    const backup = parseBackup(files.get("other/user-state/2027-03-15")!);
     const r1 = await restoreUserState(fresh, backup);
     assert.equal(r1.people, 2);
     assert.ok(r1.fieldsChanged >= 3);
@@ -455,8 +468,8 @@ describe("user state backup", () => {
     await readState(user, ["progress"], { store }); // migrated from Clerk
     await patchState(user, "progress", () => ({ "acme-course": { lesson: null } }), { store }); // unmarked in Redis
     let file = "";
-    const put = (async (_c: string, _r: string, body: string) => ((file = body), "created")) as typeof putEnrollmentsFile;
-    await backupUserState(store, { customers: () => [{ id: "acme", offerings: ["acme-course"] }], put });
+    const write: typeof writeDailyCopies = async (_c, _d, copies) => ((file = copies[0]!.body), { result: "created", shrunk: [] });
+    await backupUserState(store, { customers: () => [{ id: "acme", offerings: ["acme-course"] }], write });
     const backup = parseBackup(file);
     assert.deepEqual(backup.people[0]!.migratedClerkIds, ["user_1"]);
 
