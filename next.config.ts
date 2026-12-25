@@ -34,7 +34,7 @@ const nextConfig: NextConfig = {
   // including GitHub sources cloned into external-content/ before the build (docs/content-sources.md)
   // and the asset, self-test and preview indexes the prebuild step writes.
   outputFileTracingIncludes: {
-    "/**": ["./content/**/*", "./config/**/*", "./external-content/**/*", "./generated/asset-index.json", "./generated/self-test-index.json", "./generated/site-og-images.json", "./generated/site-redirects.json", "./generated/site-mounts.json"],
+    "/**": ["./content/**/*", "./config/**/*", "./external-content/**/*", "./external-content/source-provenance.json", "./generated/asset-index.json", "./generated/self-test-index.json", "./generated/site-og-images.json", "./generated/site-redirects.json", "./generated/site-mounts.json"],
   },
   async redirects() {
     return [

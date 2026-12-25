@@ -1,5 +1,6 @@
 import { findCollectionItem } from "./content-roots";
 import { loadSourcesConfig } from "./sources";
+import { isFreshGitHubSource } from "./source-provenance";
 
 /** A platform maintainer must approve an authored source, not merely a site's name or MDX. */
 export type TrustedPythonSite = {
@@ -26,7 +27,8 @@ export function approvedPythonSite(site: string, approved: readonly TrustedPytho
           entry.sourceType !== source.type || (entry.path ?? "") !== (source.path ?? "")) return false;
       if (entry.sourceType === "self") return source.type === "self";
       // Require an explicit ref: a repository default branch can change without a config edit.
-      return source.type === "github" && source.repo === entry.repo && source.ref === entry.ref;
+      return source.type === "github" && source.repo === entry.repo && source.ref === entry.ref &&
+        isFreshGitHubSource(process.cwd(), item.customer, source);
     });
   } catch {
     // Missing/inconsistent roots and ambiguous names must never grant trust.
