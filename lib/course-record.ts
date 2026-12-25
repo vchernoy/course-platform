@@ -7,6 +7,7 @@ import { offeringForViewer } from "@/lib/offering-release";
 import { unfinishedSelfTests } from "@/lib/offering-self-tests";
 import { loadOfferingVideos } from "@/lib/offering-videos";
 import { loadOffering } from "@/lib/offerings";
+import { loadPersonNames, nameOf } from "@/lib/person-names";
 import type { Reply } from "@/lib/replies";
 import { loadRoster } from "@/lib/roster-load";
 import type { RosterRow } from "@/lib/roster";
@@ -87,10 +88,12 @@ export async function loadCourseRecord(customer: string, offering: string, perso
   const own = <T extends { email: string; offering: string }>(list: readonly T[]) => list.filter((x) => x.offering === offering && is(x.email));
 
   const [scores, messages] = await Promise.all([ownScores(offering, email), ownMessages(customer, offering, is)]);
+  // A roster row has the best name known; someone who isn't on it may still have one.
+  const name = row ? row.name : nameOf(loadPersonNames(customer), email);
   const latestChange = accessChangeFor(latestAccessChanges(allChanges), email, offering);
   return {
     email: normalizeEmail(email),
-    ...(row?.name ? { name: row.name } : {}),
+    ...(name ? { name } : {}),
     ...(row ? { row } : {}),
     payments: own(loadAllEnrollmentRecords(customer)).sort((a, b) => a.paidAt.localeCompare(b.paidAt)),
     credits: own(loadCreditEnrollments(customer)).sort((a, b) => a.enrolledAt.localeCompare(b.enrolledAt)),

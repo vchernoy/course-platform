@@ -9,7 +9,7 @@
 
 The rows are built on the server, and the browser filters them. That is fine for hundreds of people.
 
-- **Default:** this course, active students.
+- **Default:** this course, active students. When nobody with the chosen status matches, but someone with another status does, the table says so, with a button that shows all statuses.
 - **Filter chips** come in rows: Course (this, other courses, all), How, Status, Only (discount or code, has household members, is a household member, paid twice), plus a search by email, name or the household's main student. Chips in one row combine with OR; rows combine with AND.
 - **The page address keeps the filters**, so you can share a view or bookmark it.
 - **Download CSV** exports exactly the rows shown.

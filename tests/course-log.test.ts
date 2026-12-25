@@ -352,7 +352,7 @@ describe("course log, without a server", () => {
   it("the expiry of each kind of access", () => {
     const at = Date.parse("2027-06-01T10:00:00Z") / 1000;
     const now = at + DAY;
-    const expiry = (access: CourseAccess, endedAt: number | null = null) => logExpiry(access, { last: at, endedAt }, now).expiresAt;
+    const expiry = (access: CourseAccess, endedAt: number | null = null) => logExpiry(access, { last: at, expiresAt: null, endedAt }, now).expiresAt;
     const iso = (s: number) => new Date(s * 1000).toISOString();
     assert.equal(iso(expiry({ state: "no-end" })), "2028-05-31T10:00:00.000Z");
     assert.equal(iso(expiry({ state: "until", day: "2027-12-31" })), "2028-12-31T00:00:00.000Z");
@@ -361,7 +361,7 @@ describe("course log, without a server", () => {
     assert.equal(expiry({ state: "unknown" }), now + KEEP_SECONDS);
     assert.equal(expiry({ state: "unknown" }, now - DAY / 2), now - DAY / 2 + KEEP_SECONDS, "never extended");
     assert.equal(expiry({ state: "ended", at: "2027-06-01T12:00:00Z" }), at + DAY / 12 + KEEP_SECONDS, "a recent end is exact");
-    assert.deepEqual(logExpiry({ state: "no-end" }, { last: at, endedAt: at }, now).endedAt, null, "access again: no longer noted");
+    assert.deepEqual(logExpiry({ state: "no-end" }, { last: at, expiresAt: null, endedAt: at }, now).endedAt, null, "access again: no longer noted");
   });
 
   it("for someone no longer found the year starts once, though the job runs every day", async (t) => {
@@ -425,6 +425,42 @@ describe("course log, without a server", () => {
       assert.equal(deletedOn, 465);
     });
   }
+
+  // Each row: how long before the dispute they last used the course (days), and the day the log is deleted,
+  // counted from the day the dispute opened. Access has no end date, and comes back on day 40.
+  for (const [what, unused, used, deleted] of [
+    ["not used since", 330, null, 366],
+    ["used after it came back", 330, 50, 415],
+  ] as [string, number, number | null, number][]) {
+    it(`a dispute won doesn't bring the deletion forward: ${what}`, async () => {
+      const fake = new FakeUpstash();
+      let now = NOON - unused * DAY;
+      fake.now = () => now;
+      const store = upstashCourseLog(fake.client);
+      const key = logKey(COURSE, personId(EMAIL));
+      await store.record(COURSE, EMAIL, page("intro"), now * 1000);
+      let deletedOn = 0;
+      for (let d = 1 - unused; d < 900 && !deletedOn; d++) {
+        now = NOON + d * DAY;
+        if (d === used) await store.record(COURSE, EMAIL, page("intro"), now * 1000);
+        const access: CourseAccess = d >= 1 && d < 40 ? { state: "unknown" } : { state: "no-end" };
+        await refreshLogExpiry(store, { nowMs: now * 1000, customerOf: () => "acme", lookup: () => () => access });
+        if (!(await store.read(key)).email) deletedOn = d;
+      }
+      assert.equal(deletedOn, deleted);
+    });
+  }
+
+  it("an end date years ahead that is taken away doesn't keep an unused log for years", async () => {
+    const fake = new FakeUpstash();
+    fake.now = () => NOON;
+    const store = upstashCourseLog(fake.client);
+    await store.record(COURSE, EMAIL, page("intro"), (NOON - 100 * DAY) * 1000);
+    const run = (access: CourseAccess) => refreshLogExpiry(store, { nowMs: NOON * 1000, customerOf: () => "acme", lookup: () => () => access });
+    await run({ state: "until", day: "2099-12-31" });
+    await run({ state: "no-end" });
+    assert.equal(fake.expires.get(logKey(COURSE, personId(EMAIL))), NOON - 100 * DAY + KEEP_SECONDS);
+  });
 
   it("access that ended long ago stays ended: a course gone later, a refund later, a restored log don't start the year anew", async () => {
     const fake = new FakeUpstash();

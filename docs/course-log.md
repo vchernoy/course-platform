@@ -51,7 +51,8 @@ address, no device.
 By Redis itself: each log has an expiry.
 
 - **A year after access to the course ends:** the last day of access, a refund, or an owner closing it.
-- **Access without an end date:** a year after the last entry.
+- **Access without an end date:** a year after the last entry. If that access was gone for a while and came back
+  (a dispute won, a closure undone), not before a year after it had ended, so the log isn't deleted that same day.
 - Every entry keeps the log for at least a year from then. The daily job
   ([user-state.md](user-state.md#daily-backup)) sets the exact time from the access of that day, because
   access can be extended, closed or moved ([`lib/course-log-expiry.ts`](../lib/course-log-expiry.ts)).
@@ -78,7 +79,8 @@ owner gets an alert.
 
 **Admin → course → Students → tick one person → Course record.** Only owners of the course see it (the same
 check as Enrollments; not editors or viewers). It shows this course only, and a household member's page
-doesn't name who paid. The address has a hash instead of the email, and the page is never cached or indexed.
+doesn't name who paid. A payment with an open dispute says **Payment disputed**, one whose dispute was lost
+**Dispute lost**. The address has a hash instead of the email, and the page is never cached or indexed.
 Times are UTC. **Print or save as PDF** makes the file.
 
 What to do with it in a dispute: [selling-a-course.md](selling-a-course.md#answering-a-dispute).

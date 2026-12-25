@@ -56,7 +56,11 @@ function Payments({ record }: { record: CourseRecord }) {
               ...(p.listAmount !== undefined && p.listAmount !== p.amount ? ([["Full price", money(p.listAmount, p.currency)]] as [string, ReactNode][]) : []),
               ...(p.name ? ([["Name given at checkout", p.name]] as [string, ReactNode][]) : []),
               ["Stripe Checkout session", <span key="s" className="break-all font-mono text-xs">{p.stripeSession}</span>],
-              ...(p.refund ? ([["Refunded", `${money(p.refund.amount, p.refund.currency ?? p.currency)} on ${utcTime(p.refund.refundedAt)}`]] as [string, ReactNode][]) : []),
+              ...(p.refund
+                ? // A lost dispute counts as a refund, but it was the bank that gave the money back.
+                  ([[p.refund.dispute ? "Dispute lost" : "Refunded", `${money(p.refund.amount, p.refund.currency ?? p.currency)} on ${utcTime(p.refund.refundedAt)}`]] as [string, ReactNode][])
+                : []),
+              ...(p.dispute ? ([["Payment disputed", `${money(p.dispute.amount, p.dispute.currency ?? p.currency)} on ${utcTime(p.dispute.at)}, not decided yet`]] as [string, ReactNode][]) : []),
             ]}
           />
         </li>

@@ -123,7 +123,9 @@ Past-student prices, personal codes, public codes with limits and early-bird pri
 When a buyer tells their bank they don't know the payment or never got the course, Stripe asks for
 evidence. The student's **course record** has it on one page:
 
-1. **Admin → course → Students**, tick the person, **Course record → Open the course record**.
+1. **Admin → course → Students**, find the person and tick them, then **Course record → Open the course record**.
+   The table starts with active students only, and a dispute pauses access: under **Status**, choose
+   **Payment disputed** (**Refunded** once the dispute is lost). Someone with another way in stays **Active**.
 2. Check that it is the disputed payment (amount, date, Checkout session) and read the messages: print only
    what you want the bank to see.
 3. **Print or save as PDF**, and attach the file to the dispute in Stripe (Payments → Disputes → the dispute →

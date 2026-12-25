@@ -9,6 +9,8 @@
  *
  * - The first day the job finds no access, it notes since when in the log (`endedAt`), and the year runs
  *   from there. If they get access again, the note goes, and that access counts.
+ * - Access without an end date that comes back (a dispute won, a closure undone) never brings the deletion
+ *   forward: someone who last used the course long ago would lose their log that same day.
  * - "Since when" is the end on record (the last day, a refund, an owner's closure) if that is recent.
  *   An older one isn't the end of the access there was until now: they had access again since, through
  *   something no longer on record (a second purchase refunded, a row deleted by hand). Then, and with no
@@ -40,8 +42,14 @@ const seconds = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 export type LogTimes = { expiresAt: number; endedAt: number | null };
 
 /** Both times for this access. `endedAt` as noted before, null when the last run still found access. */
-export function logExpiry(access: CourseAccess, { last, endedAt }: Pick<LogMeta, "last" | "endedAt">, now: number): LogTimes {
-  if (access.state === "no-end") return { expiresAt: last + KEEP_SECONDS, endedAt: null };
+export function logExpiry(access: CourseAccess, { last, expiresAt, endedAt }: Pick<LogMeta, "last" | "expiresAt" | "endedAt">, now: number): LogTimes {
+  if (access.state === "no-end") {
+    // A time within a year from now is left from when there was no access (a year after that end), so it
+    // stands, also on the days after, when the note is gone. A later one is from an end date that was
+    // still to come, and goes with it.
+    const floor = expiresAt !== null && expiresAt <= now + KEEP_SECONDS ? expiresAt : 0;
+    return { expiresAt: Math.max(last + KEEP_SECONDS, floor), endedAt: null };
+  }
   const end = access.state === "until" ? seconds(`${access.day}T00:00:00Z`) + DAY : access.state === "ended" ? seconds(access.at) : null;
   if (access.state === "until" && end! > now) return { expiresAt: Math.max(end!, last) + KEEP_SECONDS, endedAt: null };
   // Noted once and then kept, or the year would start anew every day.
