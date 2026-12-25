@@ -2,6 +2,9 @@ import type Stripe from "stripe";
 import { addDuration, parseDuration } from "./dates";
 import type { Quote } from "@/lib/discounts";
 import type { EnrollmentRecord, RefundRecord } from "@/lib/enrollment-records";
+import { disputeStateOf, type DisputeEventKind, type DisputeRecord } from "@/lib/disputes";
+import type { DisputedPayment } from "@/lib/dispute-alert";
+import type { DisputeRecorded } from "@/lib/enrollment-writer";
 import type { OfferingMeta } from "@/lib/offerings";
 import { isCreditId } from "@/lib/credits";
 import { GRANT_TTL_SECONDS } from "@/lib/paid-access-grant";
@@ -166,15 +169,21 @@ export type WebhookDeps = {
   afterRecorded?(customer: string, record: EnrollmentRecord): Promise<void>;
   /** After a paid checkout is recorded (new or a retry): idempotent, access-critical; a failure makes Stripe retry. */
   afterPaid?(customer: string, record: EnrollmentRecord): Promise<void>;
+  /** Records a dispute event and says what stands of the dispute; `lift`: closed without a decision (recordDispute). */
+  writeDispute?(customer: string, dispute: DisputeRecord, opts: { lift: boolean; prevented: boolean }): Promise<DisputeRecorded>;
+  /** What stands of a dispute now, for an event that changes nothing itself. */
+  readDispute?(customer: string, dispute: { stripeSession: string; dispute: string }): Promise<DisputeRecord | undefined>;
+  /** After a dispute event is recorded (new or a retry), with the record that stands: idempotent pause or its end, at once; a failure makes Stripe retry. */
+  afterDispute?(customer: string, dispute: DisputeRecord, buyer: { email: string; userId: string }): Promise<void>;
   /** Tells the owner about a card dispute of one of our payments; a failure makes Stripe retry. */
-  alertDispute?(dispute: Stripe.Dispute, closed: boolean, payment: { offering: string; session: string }): Promise<void>;
+  alertDispute?(dispute: Stripe.Dispute, closed: boolean, payment: DisputedPayment): Promise<void>;
   /** After a full refund is recorded (new or a retry): idempotent revocations; a failure makes Stripe retry. */
   afterRefunded?(customer: string, refund: RefundRecord, buyer: { email: string; userId: string; stripeSession: string }): Promise<void>;
 };
 
 export type WebhookOutcome =
   | { result: "ignored"; reason: string }
-  | { result: "recorded" | "already-recorded" | "refunded" | "already-refunded" | "dispute-alerted"; customer: string; offering: string; session: string };
+  | { result: "recorded" | "already-recorded" | "refunded" | "already-refunded" | "dispute-alerted" | "dispute-followed"; customer: string; offering: string; session: string };
 
 /**
  * Turns a verified Stripe event into an enrollment record. Throws when a paid checkout of ours can't
@@ -183,7 +192,7 @@ export type WebhookOutcome =
  */
 export async function handleStripeEvent(event: Stripe.Event, deps: WebhookDeps): Promise<WebhookOutcome> {
   if (event.type === "charge.refunded") return handleRefund(event, deps);
-  if (event.type === "charge.dispute.created" || event.type === "charge.dispute.closed") return handleDispute(event, deps);
+  if (event.type === "charge.dispute.created" || event.type === "charge.dispute.funds_withdrawn" || event.type === "charge.dispute.closed") return handleDispute(event, deps);
   if (event.type !== "checkout.session.completed" && event.type !== "checkout.session.async_payment_succeeded") {
     return { result: "ignored", reason: `event ${event.type}` };
   }
@@ -293,20 +302,76 @@ async function handleRefund(event: Stripe.Event, deps: WebhookDeps): Promise<Web
 }
 
 /**
- * A card dispute of a payment made through one of our checkouts: the owner is told, nothing else
- * happens (no record, no change of access). Other payments of the Stripe account are ignored.
+ * A card dispute of a payment made through one of our checkouts. A formal one closes the access that
+ * payment gives while it is open, gives it back when it is won, and ends it like a full refund when it
+ * is lost (lib/disputes.ts): first the record, then the live state, then the owner's alert, each safe
+ * to repeat, and a failure of any makes Stripe retry. An inquiry only alerts. The platform never
+ * answers, accepts or refunds a dispute. Other payments of the Stripe account are ignored.
+ *
+ * A dispute that opens sends `created` and `funds_withdrawn`, in any order; an inquiry that becomes one
+ * may send only the second. Either pauses, and the one that wrote the record tells the owner, so there
+ * is one alert, and a retry of that event still sends it if it failed. The same for a dispute that opens
+ * as lost, which is closed as lost too.
  */
-async function handleDispute(event: Stripe.ChargeDisputeCreatedEvent | Stripe.ChargeDisputeClosedEvent, deps: WebhookDeps): Promise<WebhookOutcome> {
+async function handleDispute(event: Stripe.ChargeDisputeCreatedEvent | Stripe.ChargeDisputeFundsWithdrawnEvent | Stripe.ChargeDisputeClosedEvent, deps: WebhookDeps): Promise<WebhookOutcome> {
   const dispute = event.data.object;
   const paymentIntent = typeof dispute.payment_intent === "string" ? dispute.payment_intent : dispute.payment_intent?.id;
   if (!paymentIntent) return { result: "ignored", reason: "dispute without a payment intent" };
-  if (!deps.findCheckoutSession || !deps.alertDispute) throw new Error("disputes are not wired up");
+  const kind = event.type.slice("charge.dispute.".length) as DisputeEventKind;
+  const change = disputeStateOf(dispute.status, kind);
+  // Taken for a lost one: the loss has its own event, but after a win the owner should know (below).
+  if (kind === "funds_withdrawn" && !change && dispute.status !== "lost") return { result: "ignored", reason: `funds withdrawn for a dispute already ${dispute.status}` };
+  if (!deps.findCheckoutSession || !deps.writeDispute || !deps.readDispute || !deps.afterDispute || !deps.alertDispute) throw new Error("disputes are not wired up");
   const session = await deps.findCheckoutSession(paymentIntent);
   if (!session) return { result: "ignored", reason: "no checkout session for this payment" };
   const meta = platformCheckoutMetadata(session);
   if (!meta) return { result: "ignored", reason: "not a course-platform checkout" };
-  await deps.alertDispute(dispute, event.type === "charge.dispute.closed", { offering: meta.offering, session: session.id });
-  return { result: "dispute-alerted", customer: meta.customer, offering: meta.offering, session: session.id };
+  const outcome = { customer: meta.customer, offering: meta.offering, session: session.id };
+  // A course that isn't here (any more) has no access to pause: the owner is still told of the deadline.
+  const ours = deps.customerOfOffering(meta.offering) === meta.customer;
+  let access: DisputedPayment["access"] = null;
+  // Told by the other event that opened this dispute (whose own retries make sure of it).
+  let told = kind === "funds_withdrawn";
+  const at = new Date(event.created * 1000).toISOString();
+  // The money was taken once more after the win: a new round, which only its decision settles for access.
+  const takenAgain = (standing?: DisputeRecord) => kind === "funds_withdrawn" && standing?.state === "won" && Date.parse(at) > Date.parse(standing.at);
+  let withdrawnAgain = false;
+  if (ours && !change) {
+    const standing = await deps.readDispute(meta.customer, { stripeSession: session.id, dispute: dispute.id });
+    withdrawnAgain = takenAgain(standing);
+    // An inquiry heard after the dispute it became is old news too. What stands is the owner's to know otherwise.
+    if (kind === "created") told = standing !== undefined;
+    else if (standing) access = standing.state;
+  }
+  if (change && ours) {
+    const record: DisputeRecord = {
+      dispute: dispute.id,
+      stripeSession: session.id,
+      offering: meta.offering,
+      state: change === "lift" ? "won" : change,
+      at,
+      amount: dispute.amount,
+      currency: dispute.currency,
+      source: "stripe",
+      event: event.id,
+    };
+    const { standing = record, writtenBy, nothingToLift, before, retried } = await deps.writeDispute(meta.customer, record, { lift: change === "lift", prevented: dispute.status === "prevented" });
+    if (!nothingToLift) {
+      // What stands decides, not this event: Stripe may send them late, twice and out of order.
+      await deps.afterDispute(meta.customer, standing, { email: meta.email, userId: meta.userId });
+      // Prevented with nothing paused: recorded, but nothing was given back.
+      if (change !== "lift" || before === "open") access = standing.state;
+    }
+    // "Opened" after the decision is old news; that alert is out.
+    if (change === "open") told = standing.state !== "open" || (writtenBy ? writtenBy !== event.id : kind === "funds_withdrawn");
+    // Lost already, by another event: that one tells. A retry of this one still sends its own alert.
+    if (change === "lost") told = !retried && (before === "lost" || (writtenBy !== undefined && writtenBy !== event.id));
+    withdrawnAgain = takenAgain(standing);
+  }
+  if (withdrawnAgain) told = false;
+  if (told) return { result: "dispute-followed", ...outcome };
+  await deps.alertDispute(dispute, kind === "closed", { offering: meta.offering, session: session.id, access, ...(withdrawnAgain ? { withdrawnAgain } : {}) });
+  return { result: "dispute-alerted", ...outcome };
 }
 
 /** How far back a payment by the same user for the same course blocks a new checkout (seconds). */

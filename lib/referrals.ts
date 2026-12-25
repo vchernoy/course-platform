@@ -82,14 +82,14 @@ export type ReferralRow = {
   refunded: number;
   /** What the referred buyers paid (not refunded), by currency, in minor units. */
   amountMinor: Record<string, number>;
-  /** Of `paid`: past the refund window, so a reward could be paid for them. */
+  /** Of `paid`: past the refund window and with no open dispute, so a reward could be paid for them. */
   settled: number;
   settledAmountMinor: Record<string, number>;
 };
 
 /** Paid referrals per referrer and offering, newest referrer activity order not guaranteed (sorted by referrer, offering). */
 export function referralReport(
-  records: readonly (EnrollmentRecord & { refund?: RefundRecord })[],
+  records: readonly (EnrollmentRecord & { refund?: RefundRecord; dispute?: unknown })[],
   nowMs: number = Date.now(),
   holdDays = REFERRAL_HOLD_DAYS
 ): ReferralRow[] {
@@ -106,7 +106,7 @@ export function referralReport(
     const cur = (r.currency ?? "usd").toLowerCase();
     row.paid++;
     row.amountMinor[cur] = (row.amountMinor[cur] ?? 0) + (r.amount ?? 0);
-    if (Date.parse(r.paidAt) + holdDays * 86_400_000 <= nowMs) {
+    if (!r.dispute && Date.parse(r.paidAt) + holdDays * 86_400_000 <= nowMs) {
       row.settled++;
       row.settledAmountMinor[cur] = (row.settledAmountMinor[cur] ?? 0) + (r.amount ?? 0);
     }

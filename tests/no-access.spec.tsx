@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   siteTeam: false,
   memberOf: new Set<string>(),
   missingPages: [] as string[],
+  paused: false,
 }));
 
 vi.mock("@clerk/nextjs/server", () => ({ auth: async () => ({ userId: state.userId }) }));
@@ -57,6 +58,8 @@ vi.mock("@/lib/user-groups", () => ({
 }));
 vi.mock("@/lib/question-email", () => ({ fallbackRecipient: () => state.replyTo }));
 
+vi.mock("@/lib/paused-access", async (orig) => ({ ...(await orig<typeof import("@/lib/paused-access")>()), accessPausedByDispute: () => state.paused }));
+
 import { offeringNoAccessHelp } from "@/lib/no-access-actions";
 import { offeringNextStep, purchaseOpenNow } from "@/lib/no-access";
 import { offeringSlugFromPath } from "@/lib/no-access-path";
@@ -77,6 +80,7 @@ beforeEach(() => {
   state.siteTeam = false;
   state.memberOf = new Set();
   state.missingPages = [];
+  state.paused = false;
   const nav = [{ title: "Home", page: "index" }];
   state.sites = {
     shop: { title: "Shop", visibility: "unlisted", navigation: nav, pages: { buy: { visibility: "unlisted" } } },
@@ -156,6 +160,20 @@ describe("no-access page: next step for a course", () => {
   it("someone who can open the course (enrolled, editor) gets nothing from it", async () => {
     state.canView = true;
     expect((await offeringNoAccessHelp("open")).nextStep).toBeNull();
+  });
+
+  it("someone whose payment is disputed reads that access is paused and who to write to, with nothing to buy, for a private course too", async () => {
+    state.paused = true;
+    for (const slug of ["open", "priv"]) {
+      const help = await offeringNoAccessHelp(slug);
+      expect(help).toEqual({ nextStep: null, contact: "help@example.com", paused: true });
+      const html = renderToStaticMarkup(<NoAccessNextSteps help={help} />);
+      expect(html).toContain("Access to this course is paused");
+      expect(html).toContain("help@example.com");
+      expect(html).not.toMatch(/enrollment|\/p\//);
+    }
+    state.canView = true;
+    expect((await offeringNoAccessHelp("open")).paused).toBeUndefined();
   });
 
   it("the rule matches the sales page's button", () => {

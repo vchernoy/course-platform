@@ -20,6 +20,7 @@ import { canAccessOfferingNow, canEditOffering, getCurrentUserEmail, viewAsFor }
 import { customerOfOffering } from "@/lib/content-roots";
 import { kitApiKey } from "@/lib/kit";
 import type { OfferingEnrollment } from "@/lib/offerings";
+import { accessPausedByDispute, pausedAccessContact } from "@/lib/paused-access";
 import { platformPaymentsReady } from "@/lib/payments-ready";
 import { modulesForLanding } from "@/lib/offering-release";
 import { parseCodesInput } from "@/lib/discounts";
@@ -67,6 +68,8 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
   // Previewing editors: as a student they're enrolled, as a visitor they aren't.
   const viewAs = await viewAsFor(email, offeringSlug);
   const enrolled = viewAs ? viewAs === "student" : await canAccessOfferingNow(email, offeringSlug);
+  // Paid already, and the payment is disputed: no second "Pay" button, a note with who to write to.
+  if (!enrolled && !viewAs && accessPausedByDispute(email, offeringSlug)) return { signedIn: true, enrolled, paymentsReady, pausedContact: pausedAccessContact(offeringSlug) };
   if (enrolled || !paymentsReady) return { signedIn: true, enrolled, paymentsReady };
   // This buyer's own price: automatic discounts they qualify for, plus codes they entered. Rules,
   // groups and other codes stay on the server.

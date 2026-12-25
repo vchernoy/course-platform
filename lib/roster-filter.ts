@@ -20,12 +20,12 @@ export const SPECIAL_LABEL: Record<Special, string> = {
   notnew: "Not in any new course",
 };
 export const VIA_LABEL: Record<RosterVia, string> = { paid: "Paid", credit: "Credit", manual: "Added by hand", household: "Household", file: "students.yaml", xl: "XL (past)" };
-export const STATUS_LABEL: Record<RosterStatus, string> = { active: "Active", expired: "Expired", closed: "Closed", refunded: "Refunded", past: "Past" };
+export const STATUS_LABEL: Record<RosterStatus, string> = { active: "Active", expired: "Expired", closed: "Closed", refunded: "Refunded", disputed: "Payment disputed", past: "Past" };
 
 export type RosterFilters = { course: string[] | "all"; via: RosterVia[]; status: RosterStatus[]; has: Special[]; q: string };
 
 const VIAS: readonly string[] = ["paid", "credit", "manual", "household", "file", "xl"];
-const STATUSES: readonly string[] = ["active", "expired", "closed", "refunded", "past"];
+const STATUSES: readonly string[] = ["active", "expired", "closed", "refunded", "disputed", "past"];
 
 /** Filters from a query string; the defaults are this offering and active students. */
 export function parseRosterFilters(search: string, current: string): RosterFilters {

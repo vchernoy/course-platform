@@ -25,7 +25,7 @@ import {
   validateEnrollmentRecord,
   type EnrollmentRecord,
 } from "../lib/enrollment-records";
-import { enrollmentsWritable, writeEnrollmentRecord, writeRefundRecord } from "../lib/enrollment-writer";
+import { enrollmentsWritable, recordDispute, writeEnrollmentRecord, writeRefundRecord } from "../lib/enrollment-writer";
 import { customerOfOffering } from "../lib/content-roots";
 import { loadOffering, validateOfferingContent } from "../lib/offerings";
 import { GRANT_TTL_SECONDS, grantExpiresAt, grantRevoked, signGrant, verifyGrant } from "../lib/paid-access-grant";
@@ -610,6 +610,67 @@ describe("GitHub enrollment writer", () => {
     const refused = (async () => new Response("{}", { status: 403 })) as typeof fetch;
     await assert.rejects(writeEnrollmentRecord("acme", record, { fetch: refused, env }), /HTTP 403/);
     await assert.rejects(writeEnrollmentRecord("acme", record, { fetch: refused, env: {} }), /GITHUB_TOKEN_ENROLLMENTS_ACME is not set/);
+  });
+
+  /** A branch that takes one commit at a time: a write that arrives during another answers 409, as GitHub's does. */
+  function fakeBranch() {
+    const files = new Map<string, string>();
+    const puts: { url: string; status: number; sha: unknown }[] = [];
+    let busy = false;
+    const answer = (init: RequestInit | undefined, url: string): Response | Promise<Response> => {
+      const file = url.split("?")[0]!;
+      if (init?.method !== "PUT") {
+        if (files.has(file)) return new Response(files.get(file));
+        const inside = [...files.keys()].filter((f) => f.startsWith(`${file}/`));
+        return inside.length ? Response.json(inside.map((f) => ({ type: "file", name: f.slice(file.length + 1) }))) : new Response("{}", { status: 404 });
+      }
+      const { content, sha } = JSON.parse(String(init.body));
+      const done = (status: number) => (puts.push({ url: file, status, sha }), new Response("{}", { status }));
+      if (busy) return done(409);
+      if (files.has(file)) return done(422);
+      busy = true;
+      return new Promise((resolve) =>
+        setTimeout(() => {
+          files.set(file, Buffer.from(content, "base64").toString("utf8"));
+          busy = false;
+          resolve(done(201));
+        }, 20)
+      );
+    };
+    return { files, puts, fetch: (async (url: string, init?: RequestInit) => answer(init, url)) as typeof fetch };
+  }
+
+  it("two events of one dispute at the same moment: one file, both succeed and agree on who wrote it", async () => {
+    const github = fakeBranch();
+    const event = (id: string) =>
+      recordDispute("acme", { dispute: "dp_1", stripeSession: SESSION, offering: "spring-2027", state: "open", at: "2027-03-10T10:00:00.000Z", source: "stripe", event: id }, {}, { fetch: github.fetch, env });
+    const both = await Promise.all([event("evt_created"), event("evt_withdrawn")]);
+    assert.deepEqual(both.map((r) => [r.standing?.state, r.writtenBy]), [["open", "evt_created"], ["open", "evt_created"]]);
+    assert.equal(github.files.size, 1);
+    assert.ok(github.puts.some((p) => p.status === 409));
+    assert.match([...github.files.values()][0]!, /event: evt_created/);
+  });
+
+  it("two different records at the same moment: both are written, each once and never over a file", async () => {
+    const github = fakeBranch();
+    const refund: RefundRecord = { stripeSession: "cs_test_zzzzzzzzzzzz", offering: "spring-2027", refundedAt: "2027-03-10T12:00:00.000Z", source: "stripe" };
+    const deps = { fetch: github.fetch, env };
+    assert.deepEqual(await Promise.all([writeEnrollmentRecord("acme", record, deps), writeRefundRecord("acme", refund, deps)]), ["created", "created"]);
+    assert.deepEqual(github.puts.map((p) => p.status), [409, 201, 201]);
+    const before = [...github.files.values()];
+    assert.equal(await writeEnrollmentRecord("acme", { ...record, email: "other@example.com" }, deps), "exists");
+    assert.deepEqual([...github.files.values()], before);
+    assert.ok(github.puts.every((p) => p.sha === undefined));
+  });
+
+  it("gives up on a conflict that stays, so the caller's own retry takes over", async () => {
+    let puts = 0;
+    const conflict = (async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") puts++;
+      return new Response("{}", { status: init?.method === "PUT" ? 409 : 404 });
+    }) as typeof fetch;
+    await assert.rejects(writeEnrollmentRecord("acme", record, { fetch: conflict, env }), /HTTP 409/);
+    assert.equal(puts, 3);
   });
 });
 

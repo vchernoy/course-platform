@@ -2,7 +2,7 @@ import type { AccessChange } from "@/lib/access-changes";
 import { canAdminSeeEnrollmentsFromConfig, isCustomerOwnerFromConfig, type AdminsConfig } from "@/lib/admins";
 import { latestAccessChanges, accessChangeFor } from "@/lib/access-changes";
 import type { CreditEnrollment } from "@/lib/credits";
-import type { EnrollmentRecord, RefundRecord } from "@/lib/enrollment-records";
+import type { LoadedEnrollmentRecord } from "@/lib/enrollment-records";
 import type { Household, Relation } from "@/lib/household";
 import type { PastPurchase, PastStudent } from "@/lib/past-students";
 import { PAST_COURSE } from "@/lib/roster-filter";
@@ -18,7 +18,8 @@ import { normalizeEmail, studentAccessUntil, studentAllowsOffering, type Student
 /** How someone got access, in the order shown. "file": a students.yaml row; "xl": bought on the previous platform. */
 export const ROSTER_VIA = ["paid", "credit", "manual", "household", "file", "xl"] as const;
 export type RosterVia = (typeof ROSTER_VIA)[number];
-export const ROSTER_STATUS = ["active", "expired", "closed", "refunded", "past"] as const;
+/** "disputed": no access because a card dispute of the payment that covers them is open (lib/disputes.ts). */
+export const ROSTER_STATUS = ["active", "expired", "closed", "refunded", "disputed", "past"] as const;
 export type RosterStatus = (typeof ROSTER_STATUS)[number];
 
 export type RosterRow = {
@@ -55,7 +56,7 @@ export type RosterRow = {
 export { PAST_COURSE, PAST_COURSE_TITLE } from "@/lib/roster-filter";
 
 export type RosterInput = {
-  records: readonly (EnrollmentRecord & { refund?: RefundRecord })[];
+  records: readonly LoadedEnrollmentRecord[];
   /** students.yaml rows as written. */
   files: readonly StudentEntry[];
   credits: readonly CreditEnrollment[];
@@ -68,7 +69,7 @@ export type RosterInput = {
   past?: readonly PastStudent[];
 };
 
-type Draft = RosterRow & { paidLive: number; paidRefunded: number; householdRefunded: boolean };
+type Draft = RosterRow & { paidLive: number; paidRefunded: number; householdRefunded: boolean; disputed: boolean };
 
 export function buildRoster(input: RosterInput): RosterRow[] {
   const rows = new Map<string, Draft>();
@@ -78,7 +79,7 @@ export function buildRoster(input: RosterInput): RosterRow[] {
     const key = `${offering}\n${e}`;
     let r = rows.get(key);
     if (!r) {
-      r = { email: e, offering, via: [], status: "expired", refunds: 0, discounts: [], codes: [], members: [], paidLive: 0, paidRefunded: 0, householdRefunded: false };
+      r = { email: e, offering, via: [], status: "expired", refunds: 0, discounts: [], codes: [], members: [], paidLive: 0, paidRefunded: 0, householdRefunded: false, disputed: false };
       rows.set(key, r);
     }
     return r;
@@ -102,6 +103,7 @@ export function buildRoster(input: RosterInput): RosterRow[] {
       r.refunds++;
     } else {
       r.paidLive++;
+      if (p.dispute) r.disputed = true;
       r.sessions = [p.stripeSession, ...(r.sessions ?? [])];
       r.paid = { ...(p.amount !== undefined ? { amount: p.amount } : {}), ...(p.currency ? { currency: p.currency } : {}), ...(p.listAmount !== undefined ? { listAmount: p.listAmount } : {}), times: r.paidLive };
       union(r.discounts, p.discounts);
@@ -116,6 +118,7 @@ export function buildRoster(input: RosterInput): RosterRow[] {
       mr.householdOf = normalizeEmail(p.email);
       mr.relation = m.relation;
       if (p.refund) mr.householdRefunded = true;
+      if (p.dispute) mr.disputed = true;
       if (!r.members.some((x) => x.email === m.email)) r.members.push({ email: m.email, relation: m.relation });
     }
   }
@@ -153,9 +156,10 @@ export function buildRoster(input: RosterInput): RosterRow[] {
     let status: RosterStatus;
     if (studentAllowsOffering(input.effective, r.email, r.offering, input.today)) status = "active";
     else if (accessChangeFor(latest, r.email, r.offering)?.action === "end") status = "closed";
+    else if (r.disputed) status = "disputed";
     else if ((r.paidRefunded > 0 && r.paidLive === 0 && r.via.every((v) => v === "paid" || v === "household")) || (r.householdRefunded && r.via.length === 1)) status = "refunded";
     else status = "expired";
-    const { paidLive: _l, paidRefunded: _r, householdRefunded: _h, ...row } = r;
+    const { paidLive: _l, paidRefunded: _r, householdRefunded: _h, disputed: _d, ...row } = r;
     row.via.sort((a, b) => ROSTER_VIA.indexOf(a) - ROSTER_VIA.indexOf(b));
     out.push({ ...row, status, ...(until ? { until } : {}) });
   }

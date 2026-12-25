@@ -3,12 +3,12 @@ import { alertChannels, sendAlert } from "@/lib/alerts";
 import { handleStripeEvent } from "@/lib/checkout";
 import { customerOfOffering } from "@/lib/content-roots";
 import { disputeAlert } from "@/lib/dispute-alert";
-import { writeEnrollmentRecord, writeRefundRecord } from "@/lib/enrollment-writer";
+import { disputeInSource, recordDispute, writeEnrollmentRecord, writeRefundRecord } from "@/lib/enrollment-writer";
 import { kitSubscribe, kitTags } from "@/lib/kit";
 import { loadOffering } from "@/lib/offerings";
 import { loadWelcomeIntro, sendWelcomeEmail } from "@/lib/welcome-email";
 import { eventMatchesKeyMode, stripeClient, stripeWebhookSecret } from "@/lib/stripe";
-import { zoomAfterPaid, zoomAfterRefund } from "@/lib/zoom-join";
+import { zoomAfterDispute, zoomAfterPaid, zoomAfterRefund } from "@/lib/zoom-join";
 
 export const runtime = "nodejs";
 
@@ -17,10 +17,18 @@ const RECORDED_NOTE = {
   Refund: "The refund is recorded and ends access with the next deploy. Stripe retries the step after it (ending access and the Zoom link at once) for up to 3 days.",
 };
 
+const DISPUTE_NOTE = {
+  untouched: "Stripe retries for up to 3 days. Look at the dispute in the Stripe dashboard; the payment may not be from this platform.",
+  failing: "Stripe retries for up to 3 days. Until then the dispute isn't recorded here and the buyer's access is as it was. Look at the dispute in the Stripe dashboard: it may have a date to answer by.",
+  recorded: "The dispute is recorded, and access follows it with the next deploy. Stripe retries the step after it (the pass of a fresh buyer and personal Zoom links, at once) for up to 3 days. Look at the dispute in the Stripe dashboard: it may have a date to answer by.",
+  done: "Access already follows the dispute; only this message's details are missing. Stripe retries for up to 3 days. Look at the dispute in the Stripe dashboard: it may have a date to answer by.",
+};
+
 /**
  * Stripe webhook (#21). Verifies the signature, then records paid checkouts created by this platform
  * as enrollment files in the customer's users repository, and full refunds of them (`charge.refunded`)
- * as refund files next to them. A card dispute of one of them only alerts the owner. Answers 500 when a paid checkout of ours
+ * as refund files next to them. A formal card dispute of one of them is recorded too, pauses its
+ * access until it is won, and alerts the owner. Answers 500 when a paid checkout of ours
  * could not be recorded, or a step after it that must not be lost failed, so Stripe retries (for up
  * to 3 days) and the failure shows in the dashboard, and alerts the owner (Slack / email, lib/alerts.ts) on each failed attempt.
  */
@@ -47,6 +55,8 @@ export async function POST(request: Request) {
 
   // What was already written when a later step fails, so the alert says what is really missing.
   const written: { what: "Payment" | "Refund" | null } = { what: null };
+  // How far a dispute's change of access got, for the same reason.
+  const disputed: { access: "untouched" | "failing" | "recorded" | "done" } = { access: "untouched" };
   try {
     const outcome = await handleStripeEvent(event, {
       loadOffering,
@@ -91,6 +101,19 @@ export async function POST(request: Request) {
         // Durable at once (the deployed records lag); the link is cancelled only if access ended (#68).
         await zoomAfterRefund(customer, refund.offering, loadOffering(refund.offering), buyer);
       },
+      writeDispute: async (customer, dispute, opts) => {
+        disputed.access = "failing";
+        const result = await recordDispute(customer, dispute, opts);
+        // Nothing to lift: access is as it should be, only the alert is left.
+        disputed.access = result.nothingToLift ? "done" : "recorded";
+        return result;
+      },
+      readDispute: disputeInSource,
+      // `dispute`: what stands, not the event at hand. The pause, or its end, at once (the deployed records lag), as after a refund.
+      afterDispute: async (customer, dispute, buyer) => {
+        await zoomAfterDispute(customer, dispute.offering, loadOffering(dispute.offering), buyer, dispute);
+        disputed.access = "done";
+      },
       // Essential: a dispute has a deadline. Not delivered on any channel that is set up: Stripe retries.
       alertDispute: async (dispute, closed, payment) => {
         const sent = await sendAlert(disputeAlert(dispute, closed, payment), { priority: "essential" });
@@ -109,17 +132,17 @@ export async function POST(request: Request) {
     if (event.type.startsWith("charge.dispute.")) {
       await sendAlert(
         {
-          title: "Payment dispute: details not sent",
+          title: disputed.access === "failing" || disputed.access === "recorded" ? "Payment dispute: access not updated" : "Payment dispute: details not sent",
           details: {
             "Stripe event": `${event.id} (${event.type})`,
             Dispute: obj.id,
             Error: reason,
-            "What happens": "Stripe retries for up to 3 days. Look at the dispute in the Stripe dashboard; the payment may not be from this platform.",
+            "What happens": DISPUTE_NOTE[disputed.access],
           },
         },
         { priority: "essential" }
       );
-      return new Response("Could not send the dispute alert", { status: 500 });
+      return new Response("Could not finish handling the dispute", { status: 500 });
     }
     await sendAlert({
       title: written.what ? `${written.what} recorded, follow-up step failed` : event.type === "charge.refunded" ? "Refund not recorded" : "Payment not recorded",
