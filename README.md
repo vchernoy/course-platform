@@ -33,6 +33,7 @@ Portal chrome: [`PortalHeader`](components/portal/PortalHeader.tsx), [`PortalBre
 |------|--------|
 | `/dashboard` | Signed in; lists the offerings the user may open |
 | `/dashboard/referrals` | Signed in |
+| `/dashboard/messages` | Signed in; the person's own site contact-form conversations ([help questions](docs/help-questions.md#site-contact-form-write-to-us)) |
 | `/offerings/[offeringSlug]`, `/offerings/.../[lessonSlug]`, `/offerings/.../help`, `/offerings/.../search` | `requireOfferingAccess` → `canViewOffering` ([`lib/authz.ts`](lib/authz.ts)): enrolled ([`students.yaml`](config/students.yaml), a paid enrollment record, a household place, or the short post-payment grant) once the offering is open; owners and editors always |
 | `/offerings/[offeringSlug]/calendar` | Same as the offering (`canViewOffering`); `.ics` of its live sessions |
 | `/offerings/[offeringSlug]/telegram` | Enrolled, offering open, and the offering has a Telegram group; redirects to the bot ([telegram](docs/telegram.md)) |
@@ -47,9 +48,10 @@ Portal chrome: [`PortalHeader`](components/portal/PortalHeader.tsx), [`PortalBre
 | `/admin/offerings/…/lessons/…/edit` | Owners and editors of that offering; **Publish** is for owners |
 | `/admin/offerings/[slug]/questions`, `/admin/offerings/[slug]/selftests` | Owners and editors of that offering |
 | `/admin/offerings/[slug]/outline` | Owners of that offering: add, rename, hide and reorder lessons and pages |
-| `/admin/offerings/[slug]/enrollments` (and `…/enrollments/csv`), `/referrals`, `/telegram` | Owners of that offering |
+| `/admin/offerings/[slug]/enrollments` (and `…/enrollments/csv`), `/students`, `/referrals`, `/telegram` | Owners of that offering |
 | `/admin/sites/[siteSlug]` | Team of that site (any role); creating, opening, hiding and deleting pages is for owners |
 | `/admin/sites/…/pages/…/edit` | Owners and editors of that site; **Publish** is for owners |
+| `/admin/sites/[siteSlug]/messages` | Owners and editors of that site |
 | `/admin/groups` | Customer-wide owners (`owner` with a `platform` scope) |
 
 **Save draft** uses **`DRAFT_BACKEND`** (`local` → `.data/drafts`, `blob` → Vercel Blob). **Publish** commits to the content repository when the source has `publish.tokenEnv`; otherwise it writes under `content/`, which is not available on Vercel ([admin authoring](docs/admin-authoring.md)).
@@ -62,10 +64,16 @@ Portal chrome: [`PortalHeader`](components/portal/PortalHeader.tsx), [`PortalBre
 | `/api/site-assets/[siteSlug]/…` | Anyone when the site is open and not `private`; otherwise signed in and on the team or in `sharedWith` |
 | `/api/calendar/[offeringSlug]/[token]` | Calendar feed for calendar apps: the signed token names the user; enrolled (offering open) or owner/editor |
 | `/api/subscribe` (POST) | Anyone, same-site form; "notify me about the next class" ([email list](docs/email-list.md)) |
+| `/s/[siteSlug]/feed.xml` | Anyone; RSS of a public site's dated articles |
 | `/api/view-as` (POST) | Owners and editors of the offering, same-site form |
+| `/api/contact` (POST) | Anyone, same-site form; "Write to us" on site pages ([help questions](docs/help-questions.md#site-contact-form-write-to-us)) |
+| `/api/video-link` (POST) | Same-site; renews a signed recording link for someone who may see that lesson ([Bunny](docs/video-bunny.md)) |
+| `/api/recording-upload` (POST) | Owners of the offering, same-site ([uploading recordings](docs/video-bunny.md#uploading-from-the-admin)) |
+| `/api/admin-active-preview` (POST) | The team of the offering or site, same-site; the editor's live calculator preview |
+| `/api/inbound-email` (POST) | Resend, verified by the webhook signature; replies by email ([help questions](docs/help-questions.md#replies-by-email)) |
 | `/api/stripe/webhook` (POST) | Stripe, verified by the webhook signature (`STRIPE_WEBHOOK_SECRET`) |
 | `/api/telegram/webhook` (POST) | Telegram, verified by the webhook secret header |
-| `/api/cron/session-reminders`, `/api/cron/telegram-cleanup` | Vercel Cron with `Authorization: Bearer $CRON_SECRET` ([`vercel.json`](vercel.json)) |
+| `/api/cron/session-reminders`, `…/telegram-cleanup`, `…/enrollments-live`, `…/user-state-backup` | Vercel Cron with `Authorization: Bearer $CRON_SECRET` ([`vercel.json`](vercel.json)) |
 
 Legacy: `/courses/investing-basics/:lesson` → `/offerings/investing-basics-2026-05/:lesson` ([`next.config.ts`](next.config.ts)).
 
@@ -101,6 +109,7 @@ Open [http://localhost:3000](http://localhost:3000). In dev, offering footers ma
 | [docs/telegram.md](docs/telegram.md) | Telegram group for a stream |
 | [docs/help-questions.md](docs/help-questions.md) | Help page, students' questions and replies; the site contact form |
 | [docs/alerts.md](docs/alerts.md) | Alerts: hear about problems before students do |
+| [docs/students-table.md](docs/students-table.md) | The admin's Students table |
 | [docs/user-state.md](docs/user-state.md) | Student state in Redis (keyed by email), migration from Clerk metadata, daily backup and restore |
 | [docs/e2e-stripe.md](docs/e2e-stripe.md) | End-to-end checkout test (Stripe sandbox) |
 
@@ -114,6 +123,8 @@ Open [http://localhost:3000](http://localhost:3000). In dev, offering footers ma
 | `npm run lint` | ESLint |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm test` | `tsx --test tests/**/*.test.ts` and Vitest ([`vitest.config.ts`](vitest.config.ts)) |
+| `npm run test:browser` | Playwright browser tests ([`playwright.config.ts`](playwright.config.ts)) |
+| `npm run check:content` | Compile and check every lesson and site page |
 
 ## Current status / scope
 

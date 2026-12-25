@@ -84,7 +84,7 @@ A **site** is a directory under **`content/sites/<siteSlug>/`** with **`site.yam
 ### Offering-scoped search
 
 - Path: **`/offerings/[offeringSlug]/search`** (`?q=` query). Implemented in [`app/offerings/[offeringSlug]/search/page.tsx`](../app/offerings/%5BofferingSlug%5D/search/page.tsx).
-- **Auth:** Same as other `/offerings/*` routes (Clerk + [`students.yaml`](../config/students.yaml)); the offering layout runs before the search page.
+- **Auth:** Same as other `/offerings/*` routes (Clerk and offering access); the offering layout runs before the search page.
 - **Index:** Built per request with [`MiniSearch`](https://github.com/lucaong/minisearch) from lesson MDX on disk ([`lib/offering-search.ts`](../lib/offering-search.ts)), cached for the lifetime of the React request cache ([`React.cache`](https://react.dev/reference/react/cache)). Fields include lesson title, module title, markdown headings (outside fenced blocks), stripped lesson text, and **text inside fenced code blocks** (fence lines removed; code remains searchable — see [`lib/offering-search-text.ts`](../lib/offering-search-text.ts)).
 - **No global or cross-offering search** in this design; no separate search database.
 
@@ -103,7 +103,7 @@ The reserved URL segment **`search`** is documented with slug rules in [Content 
 ### Draft persistence and publish
 
 - **Published** lessons and site pages live under **`content/`**. **Save draft** writes **only** the configured **`DraftRepository`** backend ([`createDraftRepository()`](../lib/drafts/index.ts)): either **`.data/drafts/`** on disk (**`DRAFT_BACKEND=local`**, default) or **[Vercel Blob](https://vercel.com/docs/storage/vercel-blob)** pathnames under **`drafts/…`** (**`DRAFT_BACKEND=blob`** + **`BLOB_READ_WRITE_TOKEN`** — suitable for production drafts on Vercel).
-- **Publish** (server actions) writes **one** lesson or page file. When the file's content source has **`publish.tokenEnv`** in [`config/sources.yaml`](../config/sources.yaml) and that token is set, it is a **commit to the source's GitHub repository** through the Contents API ([`lib/drafts/git-publish.ts`](../lib/drafts/git-publish.ts)); the change goes live with the next build (the scheduled redeploy starts one within about 15 minutes — [content sources](./content-sources.md)). Otherwise it writes the file under the runtime filesystem, which is **blocked on Vercel** (`VERCEL=1`) and works in **local development / self-hosted** deploys. Authorization + **`baseHash`** conflict checks apply either way ([`lib/drafts/publish-local.ts`](../lib/drafts/publish-local.ts), [`lib/draft-lesson-actions.ts`](../lib/draft-lesson-actions.ts), [`lib/draft-site-actions.ts`](../lib/draft-site-actions.ts)).
+- **Publish** of a draft (server actions) writes **one** lesson or page file. When the file's content source has **`publish.tokenEnv`** in [`config/sources.yaml`](../config/sources.yaml) and that token is set, it is a **commit to the source's GitHub repository** through the Contents API ([`lib/drafts/git-publish.ts`](../lib/drafts/git-publish.ts)); the change goes live with the next build (the scheduled redeploy starts one within about 15 minutes — [content sources](./content-sources.md)). Otherwise it writes the file under the runtime filesystem, which is **blocked on Vercel** (`VERCEL=1`) and works in **local development / self-hosted** deploys. Authorization + **`baseHash`** conflict checks apply either way ([`lib/drafts/publish-local.ts`](../lib/drafts/publish-local.ts), [`lib/draft-lesson-actions.ts`](../lib/draft-lesson-actions.ts), [`lib/draft-site-actions.ts`](../lib/draft-site-actions.ts)).
 - **Implementations:** [`LocalFileDraftRepository`](../lib/drafts/local-file-draft-repository.ts), [`BlobDraftRepository`](../lib/drafts/blob-draft-repository.ts) — both satisfy [`DraftRepository`](../lib/drafts/types.ts); same YAML frontmatter + MDX body ([`lib/drafts/draft-frontmatter.ts`](../lib/drafts/draft-frontmatter.ts)).
 - **Operational caveat:** filesystem draft storage on typical serverless disks remains unusable unless **`DRAFT_BACKEND=blob`**. **`DatabaseDraftRepository`** remains a future option.
 
@@ -135,19 +135,19 @@ Setup and env vars: [Auth and visibility](./auth-and-visibility.md).
 
 ## Students allowlist
 
-[`config/students.yaml`](../config/students.yaml) maps normalized emails to allowed offering slugs. Authorization helpers live in [`lib/authz.ts`](../lib/authz.ts) and [`lib/students.ts`](../lib/students.ts). No sync step: edits apply on next request.
+[`config/students.yaml`](../config/students.yaml) maps normalized emails to allowed offering slugs. It is one of the ways in, next to paid enrollment records and household places ([Auth and visibility](./auth-and-visibility.md)). Authorization helpers live in [`lib/authz.ts`](../lib/authz.ts) and [`lib/students.ts`](../lib/students.ts). The files are read from the build's content sources, so on a deployed site a change applies with the next deploy.
 
 ## Asset flow
 
 1. Lesson MDX may reference `../assets/...` or `<CourseImage />`; URLs are rewritten to `/api/offering-assets/[offeringSlug]/...`.
-2. The API route validates Clerk session and allowlist, resolves paths under the offering’s `assets/` directory, and streams files.
+2. The API route validates the Clerk session and the person's access, resolves paths under the offering’s `assets/` directory, and streams files.
 3. Per file, [`lib/asset-index.ts`](../lib/asset-index.ts) knows which lessons (and pages, for site assets) use it, and [`lib/asset-access.ts`](../lib/asset-access.ts) serves it only to someone who can see one of them now, with the page routes' own visibility checks ([Per-file asset access](./auth-and-visibility.md#per-file-asset-access)).
 
 Unauthorized requests receive 401/403, and a file of a lesson or page the viewer can't see gets the same 404 as a missing file; lesson bodies never bypass this for filesystem assets.
 
 ## Visibility model
 
-`offering.yaml` may set `visibility`: `private` \| `public` \| `unlisted`. Omitted implies `private`. This controls whether `/p/[slug]` renders (public/unlisted) or returns 404 (private). It does **not** relax `/offerings/*`; enrolled access remains Clerk + `students.yaml`.
+`offering.yaml` may set `visibility`: `private` \| `public` \| `unlisted`. Omitted implies `private`. This controls whether `/p/[slug]` renders (public/unlisted) or returns 404 (private). It does **not** relax `/offerings/*`; enrolled access is still checked for each signed-in person.
 
 `published` is validated but has **no runtime effect** today.
 
