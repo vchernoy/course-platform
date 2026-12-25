@@ -1,5 +1,6 @@
 import { inboundConfig, verifyWebhookSignature } from "@/lib/inbound-email";
 import { handleInboundEvent, inboundStore } from "@/lib/inbound-handle";
+import { readSmallText } from "@/lib/small-json-body";
 
 export const runtime = "nodejs";
 /** Below the handler's lease (lib/inbound-handle.ts LEASE_SECONDS), so a killed run lets go of it. */
@@ -18,10 +19,10 @@ const MAX_BODY_BYTES = 256 * 1024;
 export async function POST(request: Request) {
   const config = inboundConfig();
   if (!config) return new Response("Not found", { status: 404 });
-  const declared = Number(request.headers.get("content-length") ?? "");
-  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return new Response("Too large", { status: 413 });
-  const body = await request.text();
-  if (body.length > MAX_BODY_BYTES) return new Response("Too large", { status: 413 });
+  const input = await readSmallText(request, MAX_BODY_BYTES);
+  if (input.tooLarge) return new Response("Too large", { status: 413 });
+  if (input.text === null) return new Response("Cannot read body", { status: 503 });
+  const body = input.text;
   const signed = verifyWebhookSignature(
     config.webhookSecret,
     { id: request.headers.get("svix-id"), timestamp: request.headers.get("svix-timestamp"), signature: request.headers.get("svix-signature") },
