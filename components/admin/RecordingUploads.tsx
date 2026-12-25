@@ -26,6 +26,8 @@ const isVideoFile = (f: File) => f.type.startsWith("video/") || (!f.type && VIDE
 
 const buttonClass = "inline-flex rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50";
 const primaryClass = "inline-flex rounded-lg bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50";
+/** The browser draws the picker's own button; without these it reads as plain text. */
+const fileInputClass = "mt-1 block w-full cursor-pointer text-sm text-zinc-600 file:mr-3 file:cursor-pointer file:rounded-lg file:border file:border-solid file:border-zinc-300 file:bg-white file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-zinc-800 hover:file:bg-zinc-50";
 
 function size(bytes: number): string {
   return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : `${Math.max(bytes / 1e6, 0.1).toFixed(bytes >= 1e7 ? 0 : 1)} MB`;
@@ -249,7 +251,7 @@ function SlotUpload({ offering, slot, title, onVideo, onChange, onActive }: Slot
         </p>
         <label className="block text-sm text-zinc-700">
           Video file
-          <input type="file" accept="video/*,.mp4,.m4v,.mov,.mkv,.webm" className="mt-1 block w-full text-sm" onChange={(e) => pick(e.target.files?.[0] ?? null)} />
+          <input type="file" accept="video/*,.mp4,.m4v,.mov,.mkv,.webm" className={fileInputClass} onChange={(e) => pick(e.target.files?.[0] ?? null)} />
         </label>
         {file ? <p className="text-sm text-zinc-600">{file.name}, {size(file.size)}</p> : null}
         <p className="text-xs text-zinc-500">It is published right after the upload, with the next deploy (about 15 minutes). Keep this tab open until the upload ends.</p>
