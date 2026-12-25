@@ -13,6 +13,7 @@ type World = {
   ops: string[];
   /** How often it was asked for the list. */
   lists: number;
+  list?: () => object | Promise<object>;
   finishTickets: string[];
   start: () => object;
   finish: () => object;
@@ -28,8 +29,9 @@ type World = {
   offset: number;
 };
 
-async function open(page: Page): Promise<World> {
+async function open(page: Page, configure?: (world: World) => void): Promise<World> {
   const w: World = { ops: [], lists: 0, finishTickets: [], start: () => ({ ok: true, libraryId: "111", videoId: VIDEO, expires: 1_900_000_000, signature: "sig", title: "Lesson 1", ticket: "ticket-1" }), finish: () => ({ ok: true, videoId: VIDEO }), recordings: [], tus: [], patch: "ok", headErrors: [], offset: 0 };
+  configure?.(w);
   // navigator.onLine is the test's to switch; the TUS client doesn't retry on its own while it's false.
   await page.addInitScript(() => {
     const flags = window as unknown as { __offline?: boolean };
@@ -43,7 +45,7 @@ async function open(page: Page): Promise<World> {
     const json =
       body.op === "start" ? w.start()
       : body.op === "finish" ? w.finish()
-      : { ok: true, recordings: w.recordings, emptySlots: w.emptySlots };
+      : w.list ? await w.list() : { ok: true, recordings: w.recordings, emptySlots: w.emptySlots };
     await route.fulfill({ json });
   });
   await page.route("**/fake-tus**", async (route) => {
@@ -376,6 +378,54 @@ test("a stale page refreshes when the server refuses an upload into a filled slo
   await startUpload(page);
   await expect(slot(page)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Upload recording for Lesson 2" })).toBeVisible();
+  expect(w.ops).toEqual(["start"]);
+  expect(w.tus).toEqual([]);
+});
+
+async function delayedList(page: Page, later: object) {
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => { release = resolve; });
+  const w = await open(page, (world) => {
+    world.start = () => ({ ok: false, error: "This lesson already has a recording, so nothing was changed." });
+    world.list = async () => {
+      if (world.lists !== 1) return later;
+      await delayed;
+      return { ok: true, recordings: [], emptySlots: [{ slot: SLOT, title: "Lesson 1 · Intro" }] };
+    };
+  });
+  await expect.poll(() => w.lists).toBe(1);
+  return { w, async releaseOldResponse() {
+    const response = page.waitForResponse((r) => r.url().endsWith("/api/recording-upload") && r.request().postDataJSON().op === "list");
+    release();
+    await (await response).finished();
+    // Let the browser process the JSON body and React's update before checking the UI.
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  } };
+}
+
+test("a late list cannot restore a slot removed by a newer refusal refresh", async ({ page }) => {
+  const { w, releaseOldResponse } = await delayedList(page, { ok: true, recordings: [], emptySlots: [] });
+  await startUpload(page);
+  await expect(slot(page)).toHaveCount(0);
+  await expect(page.getByText("Every module with a recording slot has its recording.")).toBeVisible();
+  await releaseOldResponse();
+  await expect(slot(page)).toHaveCount(0);
+  expect(w.ops).toEqual(["start"]);
+  expect(w.tus).toEqual([]);
+});
+
+test("a late list cannot clear a newer refresh failure or re-enable upload", async ({ page }) => {
+  const { w, releaseOldResponse } = await delayedList(page, { ok: false, error: "Recording status unavailable." });
+  await startUpload(page);
+  await expect(page.getByText("Refresh recording status before starting another upload.", { exact: false })).toBeVisible();
+  await expect(slot(page).getByRole("button", { name: "Upload and publish" })).toBeDisabled();
+  await releaseOldResponse();
+  await expect(page.getByText("Recording status unavailable.", { exact: false })).toBeVisible();
+  await expect(slot(page).getByRole("button", { name: "Upload and publish" })).toBeDisabled();
+  // Recovery requires a successful fresh list, which removes the occupied slot.
+  w.list = () => ({ ok: true, recordings: [], emptySlots: [] });
+  await page.getByRole("button", { name: "Refresh recording status" }).click();
+  await expect(slot(page)).toHaveCount(0);
   expect(w.ops).toEqual(["start"]);
   expect(w.tus).toEqual([]);
 });

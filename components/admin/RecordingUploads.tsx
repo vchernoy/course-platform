@@ -87,13 +87,14 @@ type SlotProps = {
   offering: string;
   slot: string;
   title: string;
+  canStart: boolean;
   /** The video this page puts into the slot (null: none any more). */
   onVideo: (slot: string, videoId: string | null) => void;
   onChange: () => void;
   onActive: (slot: string, active: boolean) => void;
 };
 
-function SlotUpload({ offering, slot, title, onVideo, onChange, onActive }: SlotProps) {
+function SlotUpload({ offering, slot, title, canStart, onVideo, onChange, onActive }: SlotProps) {
   const [phase, setPhase] = useState<Phase>({ at: "idle" });
   const upload = useRef<Upload | null>(null);
   const started = useRef<StartedUpload | null>(null);
@@ -142,6 +143,7 @@ function SlotUpload({ offering, slot, title, onVideo, onChange, onActive }: Slot
   };
 
   const start = async (file: File) => {
+    if (!canStart) return;
     setPhase({ at: "starting" });
     // Loaded first (after a deploy it may be gone), so that no empty video is created for nothing.
     const tus = await import("tus-js-client").catch(() => null);
@@ -237,7 +239,7 @@ function SlotUpload({ offering, slot, title, onVideo, onChange, onActive }: Slot
   if (phase.at === "idle") {
     return (
       <div className="space-y-2">
-        <button type="button" className={buttonClass} onClick={() => setPhase({ at: "confirm", file: null })} aria-label={`Upload recording for ${title}`}>
+        <button type="button" className={buttonClass} disabled={!canStart} onClick={() => setPhase({ at: "confirm", file: null })} aria-label={`Upload recording for ${title}`}>
           Upload recording
         </button>
         {phase.error ? <Problem>{phase.error}</Problem> : null}
@@ -260,7 +262,7 @@ function SlotUpload({ offering, slot, title, onVideo, onChange, onActive }: Slot
         {file ? <p className="text-sm text-zinc-600">{file.name}, {size(file.size)}</p> : null}
         <p className="text-xs text-zinc-500">It is published right after the upload, with the next deploy (about 15 minutes). Keep this tab open until the upload ends.</p>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={primaryClass} disabled={!file} onClick={() => file && void start(file)}>Upload and publish</button>
+          <button type="button" className={primaryClass} disabled={!file || !canStart} onClick={() => file && void start(file)}>Upload and publish</button>
           <button type="button" className={buttonClass} onClick={() => setPhase({ at: "idle" })}>Cancel</button>
         </div>
         {phase.error ? <Problem>{phase.error}</Problem> : null}
@@ -351,8 +353,15 @@ export function RecordingUploads({ offering, emptySlots }: { offering: string; e
   const [active, setActive] = useState<Record<string, boolean>>({});
   useLeaveWarning(Object.values(active).some(Boolean));
 
+  const listSession = useRef<{ offering: string; generation: number } | null>(null);
   const refresh = useCallback(async () => {
+    // The interval, a completed upload, and a refused start can overlap. Only the
+    // newest request for this mounted offering may change the available slots.
+    const session = listSession.current;
+    if (session?.offering !== offering) return;
+    const generation = ++session.generation;
     const answer = await recordingRequest({ op: "list", offering });
+    if (listSession.current !== session || generation !== session.generation) return;
     if (answer.ok) {
       setRecordings(answer.recordings);
       if (answer.emptySlots !== undefined) setLatestEmptySlots(answer.emptySlots);
@@ -361,10 +370,14 @@ export function RecordingUploads({ offering, emptySlots }: { offering: string; e
   }, [offering]);
 
   useEffect(() => {
+    listSession.current = { offering, generation: 0 };
     // The state is set when the answer arrives, not while rendering.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh();
-  }, [refresh]);
+    return () => {
+      listSession.current = null;
+    };
+  }, [offering, refresh]);
 
   // While Bunny is still working on something, keep looking (not in a hidden tab).
   const working = recordings.some((r) => r.state === "uploaded" || r.state === "encoding" || (r.published && r.state === "empty"));
@@ -390,11 +403,11 @@ export function RecordingUploads({ offering, emptySlots }: { offering: string; e
   const currentEmptySlots = latestEmptySlots ?? emptySlots;
   const others = recordings.filter((r) => !currentEmptySlots.some((s) => s.slot === r.slot));
   const rows = [...currentEmptySlots, ...[...new Map(others.map((r) => [r.slot, { slot: r.slot, title: r.title }])).values()]];
-  if (!rows.length) return <p className="mt-2 text-sm text-zinc-600">Every module with a recording slot has its recording.</p>;
+  if (!rows.length && !listError) return <p className="mt-2 text-sm text-zinc-600">Every module with a recording slot has its recording.</p>;
   return (
     <>
       <p className="mt-1 text-sm text-zinc-600">Modules without a recording yet. The file goes straight from your browser to Bunny.</p>
-      {listError ? <div className="mt-2"><Problem>{listError}</Problem></div> : null}
+      {listError ? <div className="mt-2 space-y-2"><Problem>{listError} Refresh recording status before starting another upload.</Problem><button type="button" className={buttonClass} onClick={() => void refresh()}>Refresh recording status</button></div> : null}
       <ul className="mt-4 space-y-3">
         {rows.map(({ slot, title }) => {
           const all = recordings.filter((r) => r.slot === slot && (r.published || r.videoId !== mine[slot]));
@@ -402,7 +415,7 @@ export function RecordingUploads({ offering, emptySlots }: { offering: string; e
           const empty = currentEmptySlots.some((s) => s.slot === slot);
           const uploadingHere = Boolean(mine[slot]) && mine[slot] !== published?.videoId;
           // Once the recording is live and ready, the list leaves it out; its slot is no longer empty then.
-          const replaced = uploadingHere || Boolean(published) || !empty;
+          const replaced = uploadingHere || Boolean(published) || !empty || Boolean(listError);
           return (
             <li key={slot} data-recording-slot={slot} className="space-y-3 rounded-xl border border-zinc-200 bg-white p-4 shadow-sm">
               <div>
@@ -410,7 +423,7 @@ export function RecordingUploads({ offering, emptySlots }: { offering: string; e
                 <p className="text-xs text-zinc-500">{slot}</p>
               </div>
               {published ? <p role="status" className="text-sm text-zinc-700">{publishedText(published)}</p> : null}
-              {empty && !published ? <SlotUpload offering={offering} slot={slot} title={title} onVideo={onVideo} onChange={refresh} onActive={onActive} /> : null}
+              {empty && !published ? <SlotUpload offering={offering} slot={slot} title={title} canStart={!listError} onVideo={onVideo} onChange={refresh} onActive={onActive} /> : null}
               {all.filter((r) => !r.published).map((r) => (
                 <div key={r.videoId} className="border-t border-zinc-100 pt-3">
                   <Unfinished r={r} replaced={replaced} onAdd={add} />
