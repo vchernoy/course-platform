@@ -5,6 +5,7 @@ import { customerConfigFiles, customerOfOffering, readContentFile } from "@/lib/
 import { householdAccessRows, loadAccessChanges, loadCreditEnrollments, loadEnrollmentRecords, loadHouseholds, type EnrollmentRecord } from "@/lib/enrollment-records";
 import { accessMoves, type AccessChange, grantRows, latestAccessChanges, payerAccessEnded, withoutOverridden } from "@/lib/access-changes";
 import type { CreditEnrollment } from "@/lib/credits";
+import type { DisputeMark } from "@/lib/disputes";
 import type { Household } from "@/lib/household";
 import { isIsoCalendarDate } from "./dates";
 import { isSafeSlug } from "@/lib/slug";
@@ -329,15 +330,15 @@ export function studentsAfterAccessChanges(customer: string, pending: readonly A
 }
 
 /**
- * Everyone's own access (no household places) without these payments: refunds the webhook just saw,
- * not deployed yet (lib/zoom-join.ts).
+ * Everyone's own access (no household places) without these payments, and with these disputes known:
+ * refunds and disputes the webhook just saw, not deployed yet (lib/zoom-join.ts).
  */
-export function studentsWithoutPayments(customer: string, sessions: ReadonlySet<string>): StudentsConfig {
-  return buildStudents(customer, false, [], sessions);
+export function studentsWithoutPayments(customer: string, sessions: ReadonlySet<string>, disputes: readonly DisputeMark[] = []): StudentsConfig {
+  return buildStudents(customer, false, [], sessions, disputes);
 }
 
-function buildStudents(customer: string, withHousehold: boolean, pending: readonly AccessChange[], without: ReadonlySet<string> = new Set()): StudentsConfig {
-  const records = loadEnrollmentRecords(customer).filter((r) => !without.has(r.stripeSession));
+function buildStudents(customer: string, withHousehold: boolean, pending: readonly AccessChange[], without: ReadonlySet<string> = new Set(), disputes: readonly DisputeMark[] = []): StudentsConfig {
+  const records = loadEnrollmentRecords(customer, disputes).filter((r) => !without.has(r.stripeSession));
   // Owners' access changes (lib/access-changes.ts) override every way in that started before them.
   const changes = [...loadAccessChanges(customer), ...pending];
   const latest = latestAccessChanges(changes);

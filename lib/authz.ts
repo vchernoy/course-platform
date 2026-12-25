@@ -5,7 +5,7 @@ import { customerOfOffering } from "@/lib/content-roots";
 import { loadAllEnrollmentRecords } from "@/lib/enrollment-records";
 import { grantCookieName, grantRevoked, verifyGrant } from "@/lib/paid-access-grant";
 import { readState } from "@/lib/user-state";
-import { zoomPayments } from "@/lib/zoom";
+import { liveDisputes, zoomPayments } from "@/lib/zoom";
 import { isSafeSlug } from "@/lib/slug";
 import { stripeWebhookSecret } from "@/lib/stripe";
 import { emailHasOfferingAccess } from "@/lib/students";
@@ -55,8 +55,8 @@ export function canAccessOffering(
 /**
  * True when the signed-in user holds a valid post-payment grant for this offering (set by
  * /p/<slug>/checkout/return after Stripe confirmed the payment; bridges the wait for the deploy that
- * publishes their enrollment record). A refund of that checkout, or an owner closing their access
- * after it, ends the grant at once (lib/paid-access-grant.ts grantRevoked). When the live payment
+ * publishes their enrollment record). A refund or an undecided or lost dispute of that checkout, or
+ * an owner closing their access after it, ends the grant at once (lib/paid-access-grant.ts grantRevoked). When the live payment
  * state can't be read, the Clerk copy is used (readState), and failing that the grant stands.
  */
 export async function hasPaidAccessGrant(offeringSlug: string): Promise<boolean> {
@@ -70,7 +70,7 @@ export async function hasPaidAccessGrant(offeringSlug: string): Promise<boolean>
   const user = await currentUser().catch(() => null);
   const live = zoomPayments(user ? await readState(user, ["zoomPayments"]).catch(() => undefined) : undefined, offeringSlug);
   const customer = customerOfOffering(offeringSlug);
-  const deployedRefund = customer ? loadAllEnrollmentRecords(customer).some((r) => r.stripeSession === grant.session && r.refund) : false;
+  const deployedRefund = customer ? loadAllEnrollmentRecords(customer, liveDisputes(live)).some((r) => r.stripeSession === grant.session && (r.refund || r.dispute)) : false;
   return !grantRevoked(grant, live, deployedRefund);
 }
 

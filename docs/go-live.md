@@ -24,14 +24,14 @@ Steps for the owner to take the site from test mode (Clerk development keys, Str
 2. **Restricted key** (Developers → API keys → Create restricted key), live mode:
    - *Checkout Sessions*: **Write**. Write includes reading sessions, which refunds need to find the purchase.
    - *Payment Intents*: **Read** and *Charges*: **Read**. Before a second checkout, the site asks Stripe whether this account already paid for the course in the last day ([Paying twice](selling-a-course.md#paying-twice)). Without them that check is skipped.
-   - To pay referral rewards ([Discounts](discounts.md#rewards)): also *Refunds*: **Read**, or **Write** to pay them as cashback.
+   - To pay referral rewards ([Discounts](discounts.md#rewards)): also *Refunds*: **Read**, or **Write** to pay them as cashback. Optional: *Disputes*: **Read**, to pay the reward of a purchase that was disputed and won; without it such a reward isn't paid.
    - Everything else: **None**.
    - The sandbox key needs the same permissions. You can edit a key's permissions later without rolling it.
 3. **Webhook** (Developers → Webhooks → Add endpoint), live mode:
    - URL: `https://activepress.app/api/stripe/webhook`
    - Stripe does **not** follow redirects. An endpoint on the old `course-platform.vchernoy.xyz` stops receiving events once that address redirects, so add the new endpoint (and its secret) first, check a test payment, and only then turn on the redirect.
-   - Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`
-   - An endpoint made before the two `charge.dispute.…` events were listed here needs them added by hand: Stripe → Developers → Webhooks → the endpoint → edit its events. They only send you an alert when a buyer disputes a card payment, and when that is decided ([alerts.md](alerts.md)). Until they are added, only Stripe itself tells you about disputes.
+   - Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.funds_withdrawn`, `charge.dispute.closed`
+   - An endpoint made before the three `charge.dispute.…` events were listed here needs them added by hand: Stripe → Developers → Webhooks → the endpoint → edit its events. With them, access is paused while a card payment is disputed and given back if you win, and you get an alert each time ([selling-a-course.md](selling-a-course.md#refunds-and-changes)). All three are needed: without `charge.dispute.closed` a won dispute would never give access back, and without `charge.dispute.funds_withdrawn` an inquiry that turns into a dispute may pause nothing. Until they are added, only Stripe itself tells you about disputes, and access stays open.
 4. Vercel (Production):
    - `STRIPE_SECRET_KEY` = the live restricted key (`rk_live_…`)
    - `STRIPE_WEBHOOK_SECRET` = the live endpoint's signing secret (`whsec_…`)

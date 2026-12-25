@@ -30,7 +30,7 @@ export type EndedRewardNote = EndedReward | null;
  */
 export function AdminHousehold({ offering, row, seats, names = new Map(), endsRewards }: { offering: string; row: PaidRow; seats: number; names?: PersonNames; endsRewards?: ReadonlyMap<string, readonly EndedRewardNote[]> }) {
   const { members, pending, declined } = row.household;
-  const active = row.status !== "refunded";
+  const active = row.status !== "refunded" && row.status !== "disputed";
   const free = seats - members.length;
   if (!members.length && !pending.length && !declined.length && (!active || free <= 0)) return null;
   return (

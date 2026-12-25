@@ -18,12 +18,13 @@ import {
 } from "@/lib/roster-filter";
 
 const VIAS: RosterVia[] = ["paid", "credit", "manual", "household", "file", "xl"];
-const STATUSES: RosterStatus[] = ["active", "expired", "closed", "refunded", "past"];
+const STATUSES: RosterStatus[] = ["active", "expired", "closed", "refunded", "disputed", "past"];
 const STATUS_CLASS: Record<RosterStatus, string> = {
   active: "bg-emerald-50 text-emerald-900 border-emerald-200",
   expired: "bg-zinc-100 text-zinc-700 border-zinc-200",
   closed: "bg-zinc-100 text-zinc-700 border-zinc-300",
   refunded: "bg-amber-50 text-amber-900 border-amber-200",
+  disputed: "bg-red-50 text-red-900 border-red-200",
   past: "bg-sky-50 text-sky-900 border-sky-200",
 };
 

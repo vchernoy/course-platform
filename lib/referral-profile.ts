@@ -43,7 +43,7 @@ export function loadReferralSettings(customer: string): ReferralSettings {
 }
 
 export type PersonCourses = {
-  /** Paid and not refunded, or a students.yaml row, for this course. */
+  /** Paid, not refunded and with no open dispute, or a students.yaml row, for this course. */
   enrolledThis: boolean;
   /** The same, for any course of this customer. */
   enrolledAny: boolean;
@@ -57,8 +57,8 @@ export function personCourses(customer: string, offering: string, person: { emai
   const records = loadAllEnrollmentRecords(customer).filter((r) => (e && normalizeEmail(r.email) === e) || (person.userId && r.userId === person.userId));
   const manualThis = rows.some((s) => s.offerings.includes(offering));
   return {
-    enrolledThis: manualThis || records.some((r) => r.offering === offering && !r.refund),
-    enrolledAny: rows.some((s) => s.offerings.length > 0) || records.some((r) => !r.refund),
+    enrolledThis: manualThis || records.some((r) => r.offering === offering && !r.refund && !r.dispute),
+    enrolledAny: rows.some((s) => s.offerings.length > 0) || records.some((r) => !r.refund && !r.dispute),
     hadThisCourse: manualThis || records.some((r) => r.offering === offering),
   };
 }

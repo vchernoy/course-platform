@@ -1,3 +1,5 @@
+import { disputeHolds, type DisputeMark, type DisputeState } from "@/lib/disputes";
+
 /**
  * Zoom meeting registration (#68): each student gets their own join link instead of one shared
  * link. The owner sets up one recurring meeting with registration required ("register once, attend
@@ -231,6 +233,9 @@ export async function cancelRegistration(api: ZoomClient, meetingId: string, ema
 /** The registrations of one meeting that the platform itself cancelled, and when (the last time). */
 export type ZoomCancelled = { ids: string[]; at: string };
 
+/** One card dispute as last heard: Stripe's time of the event (`at`), and when it was saved here (`seen`). */
+export type LiveDispute = { session: string; state: DisputeState; at: string; seen: string };
+
 /**
  * Live payment state per offering in the person's `zoomPayments` (#68; Upstash Redis, or Clerk
  * privateMetadata without it: lib/user-state.ts), written by the Stripe
@@ -244,8 +249,10 @@ export type ZoomCancelled = { ids: string[]; at: string };
  * `wasClosed`: access was closed at some point, so a cached join link may have been cancelled.
  * `cancelled`: by meeting id, what the platform cancelled in Zoom (a refund, closed access) since it
  * last gave this person a link; it tells our own cancellation from a denial by the host (#119).
+ * `disputes`: by Stripe dispute id, the card disputes of a payment that covers (or covered) this
+ * person. A win replaces "open", so nothing of a pause stays (lib/disputes.ts).
  */
-export type ZoomPayments = { paid: string[]; refunded: string[]; refundedAt?: string; paidAt?: Record<string, string>; closedAt?: string; wasClosed?: true; cancelled?: Record<string, ZoomCancelled> };
+export type ZoomPayments = { paid: string[]; refunded: string[]; refundedAt?: string; paidAt?: Record<string, string>; closedAt?: string; wasClosed?: true; cancelled?: Record<string, ZoomCancelled>; disputes?: Record<string, LiveDispute> };
 const MAX_SESSIONS = 10;
 
 export function zoomPayments(meta: unknown, offeringSlug: string): ZoomPayments {
@@ -262,6 +269,14 @@ export function zoomPayments(meta: unknown, offeringSlug: string): ZoomPayments 
     const c = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
     if (c && typeof c.at === "string" && list(c.ids).length) cancelled[meeting] = { ids: list(c.ids), at: c.at };
   }
+  const rawDisputes = f?.disputes && typeof f.disputes === "object" ? (f.disputes as Record<string, unknown>) : {};
+  const disputes: Record<string, LiveDispute> = Object.create(null);
+  for (const [id, v] of Object.entries(rawDisputes)) {
+    const d = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+    if (d && typeof d.session === "string" && (d.state === "open" || d.state === "won" || d.state === "lost") && typeof d.at === "string") {
+      disputes[id] = { session: d.session, state: d.state, at: d.at, seen: typeof d.seen === "string" ? d.seen : d.at };
+    }
+  }
   return {
     paid,
     refunded: list(f?.refunded),
@@ -270,6 +285,7 @@ export function zoomPayments(meta: unknown, offeringSlug: string): ZoomPayments 
     ...(typeof f?.closedAt === "string" ? { closedAt: f.closedAt } : {}),
     ...(f?.wasClosed === true ? { wasClosed: true as const } : {}),
     ...(Object.keys(cancelled).length ? { cancelled } : {}),
+    ...(Object.keys(disputes).length ? { disputes } : {}),
   };
 }
 
@@ -322,31 +338,42 @@ export function recentRefunds(live: ZoomPayments, nowMs: number = Date.now()): s
 }
 
 /**
- * Whether a refund keeps this person from a new Zoom registration. Grants that still stand lift it:
+ * The disputes in the live state, to be read together with the deployed files: a pause or a loss
+ * outranks files that don't have it yet for the deploy grace, like a refund; a win always counts.
+ */
+export function liveDisputes(live: ZoomPayments, nowMs: number = Date.now()): DisputeMark[] {
+  return Object.entries(live.disputes ?? {})
+    .filter(([, d]) => d.state === "won" || !(nowMs - Date.parse(d.seen) > REFUND_FLAG_GRACE_MS))
+    .map(([dispute, d]) => ({ dispute, stripeSession: d.session, state: d.state, at: d.at }));
+}
+
+/**
+ * Whether a refund or an open or lost dispute keeps this person from a new Zoom registration. Grants that still stand lift it:
  * a live students.yaml row; a purchase (deployed record, or one the webhook just saw) that isn't
- * refunded, by either source, and isn't past its `until` (one only the webhook saw stands for the
+ * refunded (or `dispute`d: `mine` has the live disputes worked in), by either source, and isn't past its `until` (one only the webhook saw stands for the
  * deploy grace: still undeployed after that, its record was deleted). A refunded purchase whose deployed record
  * shows it as not refunded long after the refund (the owner deleted the refund file) counts again.
- * Without any refund anywhere, nothing is blocked.
+ * Without any refund or dispute anywhere, nothing is blocked.
  */
 export function zoomBlocked(
   live: ZoomPayments,
-  mine: readonly { stripeSession: string; refund?: unknown; until?: string }[],
+  mine: readonly { stripeSession: string; refund?: unknown; dispute?: unknown; until?: string }[],
   hasManualAccess: boolean,
   nowMs: number = Date.now()
 ): boolean {
-  const deployedRefunds = mine.filter((r) => r.refund).map((r) => r.stripeSession);
-  if (!live.refunded.length && !deployedRefunds.length) return false;
+  const deployedRefunds = mine.filter((r) => r.refund || r.dispute).map((r) => r.stripeSession);
+  const held = disputeHolds(liveDisputes(live, nowMs));
+  if (!live.refunded.length && !deployedRefunds.length && !held.size) return false;
   if (hasManualAccess) return false;
   const today = new Date(nowMs).toISOString().slice(0, 10);
   const recent = recentRefunds(live, nowMs);
   for (const r of mine) {
-    if (!r.refund && !recent.includes(r.stripeSession) && (!r.until || r.until >= today)) return false;
+    if (!r.refund && !r.dispute && !recent.includes(r.stripeSession) && (!r.until || r.until >= today)) return false;
   }
   // A fresh purchase the webhook saw, not deployed yet (its access length isn't known here; it's new).
   // Only within the deploy grace: a record still absent after that was removed by the owner.
   for (const s of live.paid) {
-    if (mine.some((r) => r.stripeSession === s) || live.refunded.includes(s)) continue;
+    if (mine.some((r) => r.stripeSession === s) || live.refunded.includes(s) || held.has(s)) continue;
     const at = live.paidAt && Object.hasOwn(live.paidAt, s) ? Date.parse(live.paidAt[s]!) : NaN;
     if (Number.isFinite(at) && nowMs - at <= REFUND_FLAG_GRACE_MS) return false;
   }
