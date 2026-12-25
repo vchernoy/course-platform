@@ -87,7 +87,7 @@ type SlotProps = {
   offering: string;
   slot: string;
   title: string;
-  /** The video this page is uploading into (null: none any more). */
+  /** The video this page puts into the slot (null: none any more). */
   onVideo: (slot: string, videoId: string | null) => void;
   onChange: () => void;
   onActive: (slot: string, active: boolean) => void;
@@ -126,14 +126,17 @@ function SlotUpload({ offering, slot, title, onVideo, onChange, onActive }: Slot
     }
     if (gone.current) return;
     if (answer.ok) {
+      // The video stays this page's own: a list from before it was published would call it unfinished.
       setPhase({ at: "done" });
-    } else if (answer.retry) {
+      onChange();
+      return;
+    }
+    if (answer.retry) {
       // The ticket stays, so "Try again" adds the same video without uploading it again.
       setPhase({ at: "unsaved", error: answer.error });
       return;
-    } else {
-      setPhase({ at: "idle", error: answer.error });
     }
+    setPhase({ at: "idle", error: answer.error });
     onVideo(slot, null);
     onChange();
   };
@@ -313,7 +316,7 @@ function Unfinished({ r, replaced, onAdd }: { r: RecordingInfo; replaced: boolea
       <p>
         {r.state === "empty" && replaced ? `An earlier upload, started ${day(r.createdAt)}, didn't finish. If it isn't running in another tab, delete its empty video in Bunny.`
           : r.state === "empty" ? `An upload started ${day(r.createdAt)} hasn't finished. If it isn't running in another tab, upload the file again and delete the empty video in Bunny.`
-          : r.state === "failed" ? `The upload of ${day(r.createdAt)} failed: Bunny couldn't use the file. Upload it again.`
+          : r.state === "failed" ? `The upload of ${day(r.createdAt)} failed: Bunny couldn't use the file.${replaced ? "" : " Upload it again."}`
           : r.state === "unknown" ? `An upload was started ${day(r.createdAt)}. Bunny gave no status for it.`
           : r.ticket ? `The upload of ${day(r.createdAt)} is complete, but isn't in the course yet.`
           : `The upload of ${day(r.createdAt)} isn't used in the course, which has another recording there.`}{" "}
@@ -341,7 +344,7 @@ export function RecordingUploads({ offering, emptySlots }: { offering: string; e
   const [recordings, setRecordings] = useState<RecordingInfo[]>([]);
   const [listError, setListError] = useState<string | null>(null);
   const [addError, setAddError] = useState<{ videoId: string; error: string } | null>(null);
-  /** Slot → the video this page is uploading right now: not listed as unfinished. */
+  /** Slot → the video this page is uploading or has just published: not listed as unfinished. */
   const [mine, setMine] = useState<Record<string, string | null>>({});
   const [active, setActive] = useState<Record<string, boolean>>({});
   useLeaveWarning(Object.values(active).some(Boolean));
@@ -388,9 +391,12 @@ export function RecordingUploads({ offering, emptySlots }: { offering: string; e
       {listError ? <div className="mt-2"><Problem>{listError}</Problem></div> : null}
       <ul className="mt-4 space-y-3">
         {rows.map(({ slot, title }) => {
-          const all = recordings.filter((r) => r.slot === slot && r.videoId !== mine[slot]);
+          const all = recordings.filter((r) => r.slot === slot && (r.published || r.videoId !== mine[slot]));
           const published = all.find((r) => r.published);
           const empty = emptySlots.some((s) => s.slot === slot);
+          const uploadingHere = Boolean(mine[slot]) && mine[slot] !== published?.videoId;
+          // Once the recording is live and ready, the list leaves it out; its slot is no longer empty then.
+          const replaced = uploadingHere || (published ? published.state !== "failed" : !empty);
           return (
             <li key={slot} data-recording-slot={slot} className="space-y-3 rounded-xl border border-zinc-200 bg-white p-4 shadow-sm">
               <div>
@@ -401,7 +407,7 @@ export function RecordingUploads({ offering, emptySlots }: { offering: string; e
               {empty && (!published || published.state === "failed") ? <SlotUpload offering={offering} slot={slot} title={title} onVideo={onVideo} onChange={refresh} onActive={onActive} /> : null}
               {all.filter((r) => !r.published).map((r) => (
                 <div key={r.videoId} className="border-t border-zinc-100 pt-3">
-                  <Unfinished r={r} replaced={Boolean(mine[slot]) || Boolean(published && published.state !== "failed")} onAdd={add} />
+                  <Unfinished r={r} replaced={replaced} onAdd={add} />
                   {addError?.videoId === r.videoId ? <Problem>{addError.error}</Problem> : null}
                 </div>
               ))}

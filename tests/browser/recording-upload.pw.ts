@@ -11,6 +11,8 @@ const FILE = { name: "zoom.mp4", mimeType: "video/mp4", buffer: Buffer.alloc(2_0
 type World = {
   /** What the site was asked. */
   ops: string[];
+  /** How often it was asked for the list. */
+  lists: number;
   finishTickets: string[];
   finish: () => object;
   recordings: object[];
@@ -25,7 +27,7 @@ type World = {
 };
 
 async function open(page: Page): Promise<World> {
-  const w: World = { ops: [], finishTickets: [], finish: () => ({ ok: true, videoId: VIDEO }), recordings: [], tus: [], patch: "ok", headErrors: [], offset: 0 };
+  const w: World = { ops: [], lists: 0, finishTickets: [], finish: () => ({ ok: true, videoId: VIDEO }), recordings: [], tus: [], patch: "ok", headErrors: [], offset: 0 };
   // navigator.onLine is the test's to switch; the TUS client doesn't retry on its own while it's false.
   await page.addInitScript(() => {
     const flags = window as unknown as { __offline?: boolean };
@@ -34,6 +36,7 @@ async function open(page: Page): Promise<World> {
   await page.route("**/api/recording-upload", async (route) => {
     const body = route.request().postDataJSON() as { op: string; ticket?: string };
     if (body.op !== "list") w.ops.push(body.op);
+    else w.lists++;
     if (body.op === "finish") w.finishTickets.push(body.ticket!);
     const json =
       body.op === "start" ? { ok: true, libraryId: "111", videoId: VIDEO, expires: 1_900_000_000, signature: "sig", title: "Lesson 1", ticket: "ticket-1" }
@@ -291,8 +294,33 @@ test("an earlier unfinished upload isn't asked for again once another one runs o
   await expect(slot(page)).toContainText("delete its empty video in Bunny");
   await expect(slot(page)).not.toContainText("upload the file again");
 
+  // Live and ready: the list no longer has the recording, and its slot isn't empty any more.
+  w.recordings = [{ ...earlier, slot: "lesson-09-recording", title: "Lesson 9" }];
+  await page.reload();
+  await expect(page.locator('[data-recording-slot="lesson-09-recording"]')).toContainText("delete its empty video in Bunny");
+
+  w.recordings = [{ ...earlier, state: "failed" }, { ...earlier, videoId: VIDEO, state: "encoding", published: true }];
+  await page.reload();
+  await expect(slot(page)).toContainText("Bunny couldn't use the file.");
+  await expect(slot(page)).not.toContainText("Upload it again");
+
   // A recording that Bunny couldn't encode is no replacement.
   w.recordings = [earlier, { ...earlier, videoId: VIDEO, state: "failed", published: true }];
   await page.reload();
   await expect(slot(page)).toContainText("hasn't finished");
+});
+
+test("the video just published is never called unfinished, even by a list from before", async ({ page }) => {
+  const w = await open(page);
+  const own = { videoId: VIDEO, slot: SLOT, title: "Lesson 1 · Intro", createdAt: "2027-01-10T12:00:00Z", progress: 0, state: "empty", published: false, live: false };
+  w.finish = () => {
+    // Bunny's list still has it as empty, and the course file isn't read again yet.
+    w.recordings = [own];
+    return { ok: true, videoId: VIDEO };
+  };
+  await startUpload(page);
+  await expect(slot(page)).toContainText("Published.");
+  await expect.poll(() => w.lists).toBe(2);
+  await expect(slot(page)).not.toContainText("finish");
+  await expect(slot(page)).not.toContainText("delete");
 });
