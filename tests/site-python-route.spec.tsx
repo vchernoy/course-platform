@@ -6,6 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prerender } from "react-dom/static";
+import { fromHtml } from "hast-util-from-html";
+import { toString } from "hast-util-to-string";
+import { visit } from "unist-util-visit";
 import type { TrustedPythonSite } from "../lib/site-python-trust";
 
 const state = vi.hoisted(() => ({ approved: [] as TrustedPythonSite[], mutate: false }));
@@ -62,6 +65,25 @@ describe("signed-out real site route and admin preview authorization", () => {
     registry("different-customer");
     expect(await reader()).not.toContain("data-active-highlight");
   });
+  it("SSR and explicitly approved admin preview preserve authored Python asset-like text while rewriting actual links", async () => {
+    const code = 'sample = "[diagram](../assets/example.png)"\nprint(sample)\n';
+    const body = '[diagram](../assets/example.png)\n\n```python\n' + code + '```\n';
+    write("content/sites/book/pages/index.mdx", body);
+    state.approved = [approval]; state.mutate = true;
+    const preview = await previewSiteMdxAction("book", "index", body, true);
+    expect(preview.ok && preview.highlightPython).toBe(true);
+    for (const html of [await reader(), preview.ok ? preview.html : ""]) {
+      const codes: string[] = [];
+      const links: unknown[] = [];
+      visit(fromHtml(html, { fragment: true }), "element", node => {
+        if (node.tagName === "code" && node.properties.dataActiveHighlight === "python") codes.push(toString(node));
+        if (node.tagName === "a") links.push(node.properties.href);
+      });
+      expect(codes).toEqual([code]);
+      expect(links).toContain("/api/site-assets/book/example.png");
+    }
+  });
+
   it("ordinary preview or unauthorized mutation stays plain; only explicit request by approved site editor marks", async () => {
     state.approved = [approval];
     const plain = await previewSiteMdxAction("book", "index", source, true);

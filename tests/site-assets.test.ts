@@ -2,23 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   buildSiteAssetHref,
-  rewriteSiteAssetUrls,
   safeSiteAssetFilePath,
 } from "../lib/site-assets";
-
-describe("rewriteSiteAssetUrls", () => {
-  it("rewrites markdown asset paths to site API", () => {
-    const src = "See ![x](../assets/chart.png) and [y](../assets/doc.pdf).";
-    const out = rewriteSiteAssetUrls(src, "demo-site");
-    assert.ok(out.includes("](/api/site-assets/demo-site/chart.png)"));
-    assert.ok(out.includes("](/api/site-assets/demo-site/doc.pdf)"));
-  });
-
-  it("no-op when site slug is unsafe", () => {
-    const src = "![](../assets/x.png)";
-    assert.equal(rewriteSiteAssetUrls(src, "../evil"), src);
-  });
-});
 
 describe("buildSiteAssetHref", () => {
   it("encodes path segments", () => {

@@ -29,7 +29,7 @@ import { remarkRuNotes } from "@/lib/mdx-ru-notes";
 import { rehypeScrollableTables } from "@/lib/mdx-tables";
 import { rehypeMdxHtmlAllowlist } from "@/lib/mdx-html-allowlist";
 import { remarkActiveBlocks } from "@/lib/mdx-active-blocks";
-import { rewriteSiteAssetUrls } from "@/lib/site-assets";
+import { rewriteSiteAssetUrls } from "@/lib/mdx-asset-urls";
 
 /** Resolve `](../assets/...` for site MDX (same convention as lesson `../assets/`). */
 export function prepareSiteMdxSource(source: string, siteSlug: string): string {
