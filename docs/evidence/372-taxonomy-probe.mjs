@@ -30,7 +30,7 @@ function vocabulary(concepts) {
     assert.ok(!c.merge || !(c.parents?.length || c.related?.length),'retired edges must be migrated explicitly');
     for (const [locale,labels] of Object.entries(c.labels)) {
       assert.ok(['en','ru'].includes(locale));
-      assert.ok(labels.length && labels.every(x=>typeof x==='string' && norm(x)));
+      assert.ok(labels.length && labels.every(x=>typeof x==='string' && norm(x) && !/[\p{Cc}\p{Cf}]/u.test(x)));
       for (const label of labels) {
         const key=locale+'|'+norm(label), prev=aliases.get(key);
         assert.ok(!prev || prev===id,'alias conflict');
@@ -141,6 +141,7 @@ assert.throws(()=>index(v,'sample',[{site:'other',id:'b',tags:['t-back']}]),/sit
 assert.deepEqual(sorted(index(v,'other',[{site:'other',id:'b',tags:['t-back']}]).query(['t-root'])),['b']);
 assert.ok(!idx.universe.has('private-or-draft'));
 assert.throws(()=>vocabulary([...sample,C('t-x','IRA')]),/alias conflict/);
+for (const hidden of ['Roth\u200bIRA','Roth\u00adIRA','Roth\u0001IRA']) assert.throws(()=>vocabulary([...sample,C('t-x',hidden)]));
 assert.throws(()=>vocabulary([...sample,C('t-x','X',['t-x'])]),/broader cycle/);
 assert.throws(()=>vocabulary([...sample,C('t-x','X',['t-missing'])]),/unknown concept/);
 assert.throws(()=>vocabulary([...sample,C('t-x','X',[],{merge:'t-y'}),C('t-y','Y',[],{merge:'t-x'})]),/merge cycle/);
