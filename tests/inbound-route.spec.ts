@@ -141,7 +141,7 @@ vi.mock("@/lib/question-throttle", () => ({
   questionThrottleState: async () => state.throttle,
   releaseQuestionThrottle: async () => undefined,
 }));
-vi.mock("@/lib/alerts", () => ({ sendAlert: async () => undefined }));
+vi.mock("@/lib/alerts", async (orig) => ({ ...(await orig<typeof import("@/lib/alerts")>()), sendAlert: async () => undefined }));
 
 function statusOnce(e: Record<string, unknown>): "created" | "exists" {
   if (state.statuses.some((x) => x.id === e.id && x.at === e.at)) return "exists";

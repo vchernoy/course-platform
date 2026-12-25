@@ -11,6 +11,7 @@
  * key it was taken from, so a late give-back never takes a slot from a later window.
  */
 import type { Redis } from "@upstash/redis";
+import { logErrorText } from "@/lib/log-error";
 import { redisFromEnv } from "@/lib/redis-env";
 
 export const CHECKOUTS_PER_WINDOW = 10;
@@ -48,7 +49,7 @@ export async function checkoutThrottle(userId: string, store: CheckoutThrottleSt
     }
     return { result: "ok", slot: key };
   } catch (e) {
-    console.error(`[checkout] throttle unavailable: ${e instanceof Error ? e.message : "error"}`);
+    console.error(`[checkout] throttle unavailable: ${logErrorText(e)}`);
     return { result: "error" };
   }
 }

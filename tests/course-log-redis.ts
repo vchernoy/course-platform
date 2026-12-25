@@ -78,6 +78,8 @@ export class FakeUpstash {
       const h = this.hash(log);
       if (h) {
         if (h.get("last") !== argv[0]) return 0;
+        if (argv[2]) h.set("ended", argv[2]);
+        else h.delete("ended");
         this.expires.set(log, Number(argv[1]));
         if (this.hash(log)) return 1;
       }
@@ -85,8 +87,10 @@ export class FakeUpstash {
       return -1;
     }
     if (script === RESTORE_SCRIPT) {
-      const [email, course, last, expiry, ...fields] = argv as [string, string, string, string, ...string[]];
+      const [email, course, last, expiry, ended, ...fields] = argv as [string, string, string, string, string, ...string[]];
+      const isNew = !this.hash(log);
       const h = this.ensure(log);
+      if (ended && isNew) h.set("ended", ended);
       const setNx = (f: string, v: string) => (h.has(f) ? 0 : (h.set(f, v), 1));
       let added = 0;
       for (let i = 0; i < fields.length; i += 2) added += setNx(fields[i]!, fields[i + 1]!);
@@ -122,7 +126,7 @@ export class FakeUpstash {
       last = Math.max(last, l);
       n = Math.min(n + c, 999_999_999);
     }
-    h.set(field, `${first},${last},${n}${what === "test" ? `,${x},${y}` : ""}`).set("email", email).set("course", course);
+    h.set(field, `${first},${last},${n}${what === "test" ? `,${x},${y}` : ""}`).set("email", email).set("course", course).delete("ended");
     if (now > Number(h.get("last") ?? 0)) h.set("last", nowArg);
     if (!cur && h.size > Number(max)) {
       const entries = [...h.keys()].filter((k) => k.includes("|")).sort();

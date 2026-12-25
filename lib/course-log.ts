@@ -8,7 +8,8 @@
  *
  *   ap:log:<course>:<sha256 of the email>   one hash per person and course
  *     <day>|<kind>|<item>   "<first>,<last>,<number>[,<score>,<total>]"
- *     email, course, last (time of the last entry), credited (see below), dropped
+ *     email, course, last (time of the last entry), credited (see below), dropped,
+ *     ended (since when the daily job has found no access; absent while there is access)
  *   ap:logs                                 the set of those keys (the daily job)
  *
  * - One entry per day (UTC) and item, so opening a page ten times a day is one entry with the first
@@ -131,6 +132,7 @@ if cur then
   end
 end
 redis.call('HSET', log, ARGV[1], string.format('%d,%d,%d', first, last, n) .. tail, 'email', ARGV[3], 'course', ARGV[4])
+redis.call('HDEL', log, 'ended')
 if now > tonumber(redis.call('HGET', log, 'last') or '0') then redis.call('HSET', log, 'last', ARGV[2]) end
 if not cur and redis.call('HLEN', log) > tonumber(ARGV[5]) then
   local e = {}
@@ -149,12 +151,13 @@ return add
 
 /**
  * KEYS: the log, LOGS_SET. ARGV: the \`last\` the new expiry was worked out from, the expiry (Unix s;
- * a past one deletes the log now). Returns 1 when set, 0 when the person was active in between (the
- * next daily run looks again), -1 when the log is gone.
+ * a past one deletes the log now), since when there is no access ('' while there is). Returns 1 when
+ * set, 0 when the person was active in between (the next daily run looks again), -1 when the log is gone.
  */
 export const EXPIRE_SCRIPT = `
 if redis.call('EXISTS', KEYS[1]) == 1 then
   if redis.call('HGET', KEYS[1], 'last') ~= ARGV[1] then return 0 end
+  if ARGV[3] == '' then redis.call('HDEL', KEYS[1], 'ended') else redis.call('HSET', KEYS[1], 'ended', ARGV[3]) end
   redis.call('EXPIREAT', KEYS[1], ARGV[2])
   if redis.call('EXISTS', KEYS[1]) == 1 then return 1 end
 end
@@ -163,12 +166,14 @@ return -1
 `;
 
 /**
- * KEYS: the log, LOGS_SET. ARGV: email, course, last, expiry (Unix s), then field, value, … Adds only
- * fields that aren't there, and never shortens how long the log is kept. Returns how many it added.
+ * KEYS: the log, LOGS_SET. ARGV: email, course, last, expiry (Unix s), since when there was no access
+ * (or ''), then field, value, … Adds only fields that aren't there, and never shortens how long the log
+ * is kept. A log that is there already knows better whether there is access. Returns how many it added.
  */
 export const RESTORE_SCRIPT = `
 local added = 0
-for i = 5, #ARGV, 2 do added = added + redis.call('HSETNX', KEYS[1], ARGV[i], ARGV[i + 1]) end
+if ARGV[5] ~= '' and redis.call('EXISTS', KEYS[1]) == 0 then redis.call('HSET', KEYS[1], 'ended', ARGV[5]) end
+for i = 6, #ARGV, 2 do added = added + redis.call('HSETNX', KEYS[1], ARGV[i], ARGV[i + 1]) end
 redis.call('HSETNX', KEYS[1], 'email', ARGV[1])
 redis.call('HSETNX', KEYS[1], 'course', ARGV[2])
 if tonumber(ARGV[3]) > tonumber(redis.call('HGET', KEYS[1], 'last') or '0') then redis.call('HSET', KEYS[1], 'last', ARGV[3]) end
@@ -177,8 +182,11 @@ redis.call('SADD', KEYS[2], KEYS[1])
 return added
 `;
 
-/** What the daily job needs to know about a log. `expiresAt`: Unix seconds, or null for none. */
-export type LogMeta = { key: string; email: string; offering: string; last: number; expiresAt: number | null };
+/**
+ * What the daily job needs to know about a log, in Unix seconds. `expiresAt`: null for none. `endedAt`:
+ * since when the job has found no access, null while there is access (or it hasn't looked yet).
+ */
+export type LogMeta = { key: string; email: string; offering: string; last: number; expiresAt: number | null; endedAt: number | null };
 
 /** What the platform needs from Redis for the log (tests run it on a real server, too). */
 export interface CourseLogStore {
@@ -188,8 +196,9 @@ export interface CourseLogStore {
   keys(): Promise<string[]>;
   /** For existing logs; keys whose log is gone are left out (and out of LOGS_SET). */
   metas(keys: readonly string[], nowMs: number): Promise<LogMeta[]>;
-  setExpiry(key: string, last: number, expiresAt: number): Promise<number>;
-  restore(log: { offering: string; email: string; last: number; expiresAt: number; fields: Record<string, string> }): Promise<number>;
+  /** Sets both times (LogMeta). */
+  setExpiry(key: string, last: number, expiresAt: number, endedAt?: number | null): Promise<number>;
+  restore(log: { offering: string; email: string; last: number; expiresAt: number; endedAt?: number | null; fields: Record<string, string> }): Promise<number>;
   /** Deletes the logs; returns how many there were. */
   remove(keys: readonly string[]): Promise<number>;
 }
@@ -259,25 +268,25 @@ export function upstashCourseLog(redis: UpstashLike): CourseLogStore {
       const gone: string[] = [];
       for (const some of chunks(keys, 100)) {
         const p = redis.pipeline();
-        for (const k of some) p.hmget(k, "email", "course", "last").ttl(k);
+        for (const k of some) p.hmget(k, "email", "course", "last", "ended").ttl(k);
         const replies = (await p.exec()) as unknown[];
         some.forEach((key, i) => {
           const raw = replies[i * 2];
-          const [email, offering, last] = Array.isArray(raw) ? raw : raw && typeof raw === "object" ? ["email", "course", "last"].map((f) => (raw as Record<string, unknown>)[f]) : [];
+          const [email, offering, last, ended] = Array.isArray(raw) ? raw : raw && typeof raw === "object" ? ["email", "course", "last", "ended"].map((f) => (raw as Record<string, unknown>)[f]) : [];
           const ttl = Number(replies[i * 2 + 1]);
           if (!email || !offering) gone.push(key);
-          else out.push({ key, email: String(email), offering: String(offering), last: Number(last) || 0, expiresAt: ttl >= 0 ? Math.floor(nowMs / 1000) + ttl : null });
+          else out.push({ key, email: String(email), offering: String(offering), last: Number(last) || 0, expiresAt: ttl >= 0 ? Math.floor(nowMs / 1000) + ttl : null, endedAt: Number(ended) || null });
         });
       }
       // The script checks again that there is no log, so one started just now stays listed.
-      for (const k of gone) await redis.eval(EXPIRE_SCRIPT, [k, LOGS_SET], ["", "0"]);
+      for (const k of gone) await redis.eval(EXPIRE_SCRIPT, [k, LOGS_SET], ["", "0", ""]);
       return out;
     },
-    setExpiry: async (key, last, expiresAt) => Number(await redis.eval(EXPIRE_SCRIPT, [key, LOGS_SET], [String(last), String(expiresAt)])),
-    restore: async ({ offering, email, last, expiresAt, fields }) => {
+    setExpiry: async (key, last, expiresAt, endedAt = null) => Number(await redis.eval(EXPIRE_SCRIPT, [key, LOGS_SET], [String(last), String(expiresAt), endedAt === null ? "" : String(endedAt)])),
+    restore: async ({ offering, email, last, expiresAt, endedAt, fields }) => {
       let added = 0;
       for (const some of chunks(Object.entries(fields), 200)) {
-        added += Number(await redis.eval(RESTORE_SCRIPT, [logKey(offering, personId(email)), LOGS_SET], [normalizeEmail(email), offering, String(last), String(expiresAt), ...some.flat()]));
+        added += Number(await redis.eval(RESTORE_SCRIPT, [logKey(offering, personId(email)), LOGS_SET], [normalizeEmail(email), offering, String(last), String(expiresAt), String(endedAt ?? ""), ...some.flat()]));
       }
       return added;
     },

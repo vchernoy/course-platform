@@ -5,6 +5,7 @@ import { buildCheckoutSessionParams, recentPaymentFor } from "@/lib/checkout";
 import { parseCodesInput } from "@/lib/discounts";
 import { quoteForBuyer } from "@/lib/discounts-load";
 import { customerOfOffering } from "@/lib/content-roots";
+import { logErrorText } from "@/lib/log-error";
 import { isPublicOfferingLanding, loadOffering, type OfferingMeta } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
@@ -203,7 +204,7 @@ async function enrollWithCredit(
   // Like a paid checkout's webhook: the new enrollment stands against an earlier refund's Zoom block
   // at once, before the credit enrollment file deploys (#68). Best effort: access itself is granted.
   await recordZoomPayment(userId, offeringSlug, "paid", creditId).catch((e) =>
-    console.error(`[checkout] ${offeringSlug}: zoom state: ${e instanceof Error ? e.message : String(e)}`)
+    console.error(`[checkout] ${offeringSlug}: zoom state: ${logErrorText(e)}`)
   );
   // As for a paid buyer: the welcome email, and the mailing list only if they asked (best effort).
   await welcomeCreditEnrollment({

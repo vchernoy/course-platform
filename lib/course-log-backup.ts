@@ -11,8 +11,8 @@ import { normalizeEmail } from "@/lib/students";
 
 export const LOG_COPY_VERSION = 1;
 
-/** `last` and `expiresAt`: Unix seconds. `entries`: the hash fields as stored (lib/course-log.ts parseLogEntry). */
-export type CopiedLog = { email: string; course: string; last: number; expiresAt: number; entries: Record<string, string> };
+/** `last`, `expiresAt` and `endedAt` (left out while there is access; LogMeta): Unix seconds. `entries`: the hash fields as stored (lib/course-log.ts parseLogEntry). */
+export type CopiedLog = { email: string; course: string; last: number; expiresAt: number; endedAt?: number; entries: Record<string, string> };
 export type CourseLogCopy = { version: number; kind: "course-log"; customer: string; logs: CopiedLog[] };
 
 /** Every log in Redis, read once for all customers. */
@@ -24,7 +24,7 @@ export async function readAllLogs(store: CourseLogStore, nowMs: number = Date.no
 
 function copyOf(m: LogMeta, hash: Record<string, string>): CopiedLog | null {
   const entries = Object.fromEntries(Object.entries(hash).filter(([f, v]) => parseLogEntry(f, v)).sort(([a], [b]) => (a < b ? -1 : 1)));
-  return m.expiresAt !== null && Object.keys(entries).length ? { email: m.email, course: m.offering, last: m.last, expiresAt: m.expiresAt, entries } : null;
+  return m.expiresAt !== null && Object.keys(entries).length ? { email: m.email, course: m.offering, last: m.last, expiresAt: m.expiresAt, ...(m.endedAt !== null ? { endedAt: m.endedAt } : {}), entries } : null;
 }
 
 /** One customer's file: a line per log, so it stays readable without growing much. */
@@ -45,7 +45,7 @@ export function parseLogCopy(text: string): CourseLogCopy {
   const whole = (n: unknown) => typeof n === "number" && Number.isInteger(n) && n > 0;
   for (const l of raw.logs) {
     if (!l || typeof l.email !== "string" || !l.email.includes("@") || typeof l.course !== "string" || !isSafeSlug(l.course)) throw new Error("a course log copy has a log without a person or a course");
-    if (!whole(l.last) || !whole(l.expiresAt)) throw new Error("a course log copy has a log without its times");
+    if (!whole(l.last) || !whole(l.expiresAt) || (l.endedAt !== undefined && !whole(l.endedAt))) throw new Error("a course log copy has a log without its times");
     if (!l.entries || typeof l.entries !== "object" || !Object.entries(l.entries).every(([f, v]) => typeof v === "string" && parseLogEntry(f, v))) throw new Error("a course log copy has an unexpected entry");
   }
   return raw as CourseLogCopy;
@@ -54,7 +54,7 @@ export function parseLogCopy(text: string): CourseLogCopy {
 /** The text of a copy without the logs that are over (DailyCopy.withoutExpired in lib/log-branch.ts). */
 export function logCopyWithout(text: string, over: (log: TimedLog) => boolean): string {
   const { customer, logs } = parseLogCopy(text);
-  return serializeLogCopy(customer, new Set(logs.map((l) => l.course)), logs.filter((l) => !over({ email: l.email, offering: l.course, last: l.last, expiresAt: l.expiresAt })));
+  return serializeLogCopy(customer, new Set(logs.map((l) => l.course)), logs.filter((l) => !over({ email: l.email, offering: l.course, last: l.last, expiresAt: l.expiresAt, endedAt: l.endedAt ?? null })));
 }
 
 /**
@@ -66,7 +66,7 @@ export async function restoreCourseLogs(store: CourseLogStore, copy: CourseLogCo
   const live = copy.logs.filter((l) => l.expiresAt > now);
   let added = 0;
   for (const l of live) {
-    added += opts.dryRun ? Object.keys(l.entries).length : await store.restore({ offering: l.course, email: normalizeEmail(l.email), last: l.last, expiresAt: l.expiresAt, fields: l.entries });
+    added += opts.dryRun ? Object.keys(l.entries).length : await store.restore({ offering: l.course, email: normalizeEmail(l.email), last: l.last, expiresAt: l.expiresAt, endedAt: l.endedAt, fields: l.entries });
   }
   return { logs: live.length, expired: copy.logs.length - live.length, added };
 }

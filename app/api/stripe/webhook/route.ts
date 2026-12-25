@@ -5,6 +5,7 @@ import { customerOfOffering } from "@/lib/content-roots";
 import { disputeAlert } from "@/lib/dispute-alert";
 import { disputeInSource, recordDispute, writeEnrollmentRecord, writeRefundRecord } from "@/lib/enrollment-writer";
 import { kitSubscribe, kitTags } from "@/lib/kit";
+import { logErrorText } from "@/lib/log-error";
 import { loadOffering } from "@/lib/offerings";
 import { loadWelcomeIntro, sendWelcomeEmail } from "@/lib/welcome-email";
 import { eventMatchesKeyMode, stripeClient, stripeWebhookSecret } from "@/lib/stripe";
@@ -126,7 +127,7 @@ export async function POST(request: Request) {
     console.info(`[stripe] ${event.id} ${event.type}: ${outcome.result}${"session" in outcome ? ` ${outcome.offering} ${outcome.session}` : ` (${outcome.reason})`}`);
     return Response.json({ received: true, result: outcome.result });
   } catch (e) {
-    const reason = e instanceof Error ? e.message : String(e);
+    const reason = logErrorText(e);
     console.error(`[stripe] ${event.id} ${event.type} failed: ${reason}`);
     const obj = event.data.object as { id?: string; metadata?: Record<string, string> | null };
     if (event.type.startsWith("charge.dispute.")) {

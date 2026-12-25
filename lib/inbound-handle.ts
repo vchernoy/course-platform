@@ -22,6 +22,7 @@
  * slugs, ids, the SPF/DKIM/DMARC results and reasons only, never an address or the text.
  */
 import { Redis } from "@upstash/redis";
+import { logErrorText } from "@/lib/log-error";
 import { redisCredentials } from "@/lib/redis-env";
 import { canAdminMutateOffering } from "@/lib/admin-auth";
 import { canAccessOffering, canEditOffering, offeringOpenNow } from "@/lib/authz";
@@ -171,7 +172,7 @@ async function claim(store: InboundStore | null, id: string): Promise<"new" | "b
       if ((await store.get(doneKey(id))) !== null) return "done";
       return (await store.set(leaseKey(id), "1", { nx: true, ex: LEASE_SECONDS })) ? "new" : "busy";
     } catch (e) {
-      console.error(`[inbound] idempotency store unavailable: ${e instanceof Error ? e.message : "error"}`);
+      console.error(`[inbound] idempotency store unavailable: ${logErrorText(e)}`);
     }
   }
   if (doneHere.has(id)) return "done";
@@ -194,7 +195,7 @@ async function finish(store: InboundStore | null, id: string, done: boolean): Pr
     if (done) await store.set(doneKey(id), "1", { ex: SEEN_TTL_SECONDS });
     await store.del(leaseKey(id));
   } catch (e) {
-    console.error(`[inbound] idempotency store unavailable: ${e instanceof Error ? e.message : "error"}`);
+    console.error(`[inbound] idempotency store unavailable: ${logErrorText(e)}`);
   }
 }
 
@@ -396,7 +397,7 @@ export async function handleInboundEvent(event: unknown, deps: HandleDeps): Prom
         ? { status: 200, result: "forwarded (already, before a retry)" }
         : await processEmail(id, deps, env, (h) => markHandled(deps.store, id, h), before?.reply);
   } catch (e) {
-    console.error(`[inbound] ${id}: ${e instanceof Error ? e.message.slice(0, 200) : "error"}`);
+    console.error(`[inbound] ${id}: ${logErrorText(e)}`);
     outcome = { status: 500, result: "error" };
   }
   // Done only when handled to the end; else Resend's retry is handled again.

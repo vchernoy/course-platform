@@ -150,8 +150,12 @@ function suite(name: string, open: () => Promise<Backend & { close: () => void; 
       };
       const lastOf: Record<string, number> = { "refunded@example.com": NOON - 210 * DAY, "long-gone@example.com": NOON - 500 * DAY };
       for (const email of Object.keys(people)) await add(page("intro"), lastOf[email] ?? NOON, email);
+      // As earlier runs left the two whose access ended a while ago: noted the day after.
+      const noted = (email: string, endedAt: number) => b.store.setExpiry(logKey(COURSE, personId(email)), lastOf[email]!, NOON + 5 * DAY, endedAt);
+      await noted("refunded@example.com", NOON - 200 * DAY);
+      await noted("long-gone@example.com", NOON - 399.5 * DAY);
       const run = () => refreshLogExpiry(b.store, { customerOf: () => "acme", lookup: () => (email) => people[email]! });
-      assert.deepEqual(await run(), { logs: 5, changed: 2, deleted: 1, unreadable: [] });
+      assert.deepEqual(await run(), { logs: 5, changed: 3, deleted: 1, unreadable: [] });
       // Days from the start of today to the expiry, to a hundredth.
       const days = async (email: string) => Math.round(((Date.now() / 1000 + (await b.ttl(logKey(COURSE, personId(email)))) - NOON) / DAY + 0.5) * 100) / 100;
       const aYear = (d: number) => assert.ok(d >= 365 && d <= 366.01, String(d));
@@ -169,7 +173,7 @@ function suite(name: string, open: () => Promise<Backend & { close: () => void; 
       people["until@example.com"] = { state: "ended", at: new Date((NOON + DAY) * 1000).toISOString() };
       await run();
       assert.equal(await days("until@example.com"), 366.5);
-      // Not found any more while years are left: a year from now. Less than that stands.
+      // Not found any more: a year from now. The year of someone whose access was over already goes on.
       people["until@example.com"] = { state: "until", day: new Date((NOON + 900 * DAY) * 1000).toISOString().slice(0, 10) };
       await run();
       people["until@example.com"] = { state: "unknown" };
@@ -178,9 +182,9 @@ function suite(name: string, open: () => Promise<Backend & { close: () => void; 
       assert.ok(Math.abs((await b.ttl(logKey(COURSE, personId("until@example.com")))) - KEEP_SECONDS) < 5);
       assert.equal(await days("refunded@example.com"), 165.5);
       assert.equal((await run()).changed, 0);
-      // A course the site no longer has is the same.
+      // A course the site no longer has is the same (also for the one without an end date).
       await b.store.setExpiry(logKey(COURSE, personId("until@example.com")), NOON, NOON + 900 * DAY);
-      assert.equal((await refreshLogExpiry(b.store, { customerOf: () => null })).changed, 1);
+      assert.equal((await refreshLogExpiry(b.store, { customerOf: () => null })).changed, 2);
       assert.ok(Math.abs((await b.ttl(logKey(COURSE, personId("until@example.com")))) - KEEP_SECONDS) < 5);
     });
 
@@ -201,8 +205,8 @@ function suite(name: string, open: () => Promise<Backend & { close: () => void; 
       // Nor is a time years ahead lowered then.
       await b.store.setExpiry(key, NOON - 380 * DAY, NOON + 900 * DAY);
       assert.equal((await broken()).changed, 0);
-      await b.store.setExpiry(key, NOON - 380 * DAY, NOON + 30 * DAY);
-      // A course the site no longer has: the time that is set stands.
+      // A course the site no longer has, gone since a while: the time that is set stands.
+      await b.store.setExpiry(key, NOON - 380 * DAY, NOON + 30 * DAY, NOON - 335 * DAY);
       assert.deepEqual(await refreshLogExpiry(b.store, { customerOf: () => null }), { logs: 1, changed: 0, deleted: 0, unreadable: [] });
     });
 
@@ -253,6 +257,19 @@ function suite(name: string, open: () => Promise<Backend & { close: () => void; 
       assert.ok(Math.abs(Date.now() / 1000 + (await b.ttl(logKey(COURSE, personId(EMAIL)))) - (NOON + 600 * DAY)) < 5);
       assert.equal(await log("gone@example.com"), null);
       assert.equal((await b.members()).length, 1);
+
+      // Since when there is no access comes back with the log, unless there is one already.
+      const since = async () => (await b.store.metas([logKey(COURSE, personId(EMAIL))], Date.now()))[0]!.endedAt;
+      const over = { ...copy, logs: [{ ...copy.logs[0]!, endedAt: NOON - 9 * DAY }] };
+      await restoreCourseLogs(b.store, over);
+      assert.equal(await since(), null);
+      await b.clear();
+      await restoreCourseLogs(b.store, over);
+      assert.equal(await since(), NOON - 9 * DAY);
+      assert.equal((await readAllLogs(b.store))[0]!.endedAt, NOON - 9 * DAY);
+      // Used again: there is access.
+      await add(page("intro"), NOON + 300);
+      assert.equal(await since(), null);
     });
 
     it("deletes one person's logs, of all courses or one", async () => {
@@ -335,15 +352,16 @@ describe("course log, without a server", () => {
   it("the expiry of each kind of access", () => {
     const at = Date.parse("2027-06-01T10:00:00Z") / 1000;
     const now = at + DAY;
-    const expiry = (access: CourseAccess, expiresAt: number | null = null) => logExpiry(access, { last: at, expiresAt }, now);
-    const iso = (s: number | null) => (s === null ? null : new Date(s * 1000).toISOString());
+    const expiry = (access: CourseAccess, endedAt: number | null = null) => logExpiry(access, { last: at, endedAt }, now).expiresAt;
+    const iso = (s: number) => new Date(s * 1000).toISOString();
     assert.equal(iso(expiry({ state: "no-end" })), "2028-05-31T10:00:00.000Z");
     assert.equal(iso(expiry({ state: "until", day: "2027-12-31" })), "2028-12-31T00:00:00.000Z");
     assert.equal(iso(expiry({ state: "ended", at: "2027-07-01T00:00:00Z" })), "2028-06-30T00:00:00.000Z");
-    assert.equal(iso(expiry({ state: "until", day: "2027-01-01" })), "2028-05-31T10:00:00.000Z", "never before a year after the last entry");
-    assert.equal(expiry({ state: "unknown" }), null);
-    assert.equal(expiry({ state: "unknown" }, now + 3 * KEEP_SECONDS), now + KEEP_SECONDS);
-    assert.equal(expiry({ state: "unknown" }, now + KEEP_SECONDS - 1), null, "never extended");
+    assert.equal(iso(expiry({ state: "until", day: "2027-01-01" }, Date.parse("2027-01-02") / 1000)), "2028-05-31T10:00:00.000Z", "never before a year after the last entry");
+    assert.equal(expiry({ state: "unknown" }), now + KEEP_SECONDS);
+    assert.equal(expiry({ state: "unknown" }, now - DAY / 2), now - DAY / 2 + KEEP_SECONDS, "never extended");
+    assert.equal(expiry({ state: "ended", at: "2027-06-01T12:00:00Z" }), at + DAY / 12 + KEEP_SECONDS, "a recent end is exact");
+    assert.deepEqual(logExpiry({ state: "no-end" }, { last: at, endedAt: at }, now).endedAt, null, "access again: no longer noted");
   });
 
   it("for someone no longer found the year starts once, though the job runs every day", async (t) => {
@@ -380,6 +398,64 @@ describe("course log, without a server", () => {
     assert.equal(fake.expires.get(key), before);
   });
 
+  // Each row: how access was until day 100, what is found from then on, and the last use (day).
+  const vanishing: [string, CourseAccess, (day: (n: number) => string) => CourseAccess, number][] = [
+    ["dated access after an old refund", { state: "until", day: "2099-12-31" }, (day) => ({ state: "ended", at: day(-630) }), -300],
+    ["dated access after a refund within the last year", { state: "until", day: "2099-12-31" }, (day) => ({ state: "ended", at: day(-200) }), 0],
+    ["a second purchase refunded, the first one over long ago", { state: "until", day: "2099-12-31" }, (day) => ({ state: "until", day: day(-500).slice(0, 10) }), -300],
+    ["access without an end date, nothing on record", { state: "no-end" }, () => ({ state: "unknown" }), -200],
+    ["access without an end date, an old refund on record", { state: "no-end" }, (day) => ({ state: "ended", at: day(-630) }), -200],
+    ["access without an end date, refunded", { state: "no-end" }, (day) => ({ state: "ended", at: day(99.8) }), -200],
+  ];
+  for (const [what, before, found, lastUse] of vanishing) {
+    it(`a year after the access that ended last: ${what}`, async () => {
+      const fake = new FakeUpstash();
+      let now = NOON + lastUse * DAY;
+      fake.now = () => now;
+      const store = upstashCourseLog(fake.client);
+      const key = logKey(COURSE, personId(EMAIL));
+      await store.record(COURSE, EMAIL, page("intro"), now * 1000);
+      const after = found((n) => new Date((NOON + n * DAY) * 1000).toISOString());
+      let deletedOn = 0;
+      for (let d = lastUse + 1; d < 900 && !deletedOn; d++) {
+        now = NOON + d * DAY;
+        await refreshLogExpiry(store, { nowMs: now * 1000, customerOf: () => "acme", lookup: () => () => (d < 100 ? before : after) });
+        if (!(await store.read(key)).email) deletedOn = d;
+      }
+      assert.equal(deletedOn, 465);
+    });
+  }
+
+  it("access that ended long ago stays ended: a course gone later, a refund later, a restored log don't start the year anew", async () => {
+    const fake = new FakeUpstash();
+    let now = NOON;
+    fake.now = () => now;
+    const store = upstashCourseLog(fake.client);
+    const key = logKey(COURSE, personId(EMAIL));
+    await store.record(COURSE, EMAIL, page("intro"), now * 1000);
+    const run = (access: CourseAccess, course: string | null = "acme") => refreshLogExpiry(store, { nowMs: now * 1000, customerOf: () => course, lookup: () => () => access });
+    now += DAY;
+    // Used on the last day.
+    await run({ state: "until", day: today });
+    const set = NOON + DAY / 2 + KEEP_SECONDS;
+    assert.equal(fake.expires.get(key), set);
+    now = NOON + 200 * DAY;
+    await run({ state: "unknown" }, null);
+    await run({ state: "ended", at: new Date((now - 60) * 1000).toISOString() });
+    assert.equal(fake.expires.get(key), set);
+    const copy = parseLogCopy(serializeLogCopy("acme", new Set([COURSE]), await readAllLogs(store, now * 1000)));
+    fake.hashes.clear();
+    fake.expires.clear();
+    await restoreCourseLogs(store, copy, { nowMs: now * 1000 });
+    await run({ state: "unknown" });
+    assert.equal(fake.expires.get(key), set);
+    // Used again, so there was access again: a year from when that is over.
+    await store.record(COURSE, EMAIL, page("intro"), now * 1000);
+    now += 10 * DAY;
+    await run({ state: "unknown" });
+    assert.equal(fake.expires.get(key), now + KEEP_SECONDS);
+  });
+
   it("knows which logs of an older copy are over by now", () => {
     const now = NOON;
     const over = logOverCheck({
@@ -387,11 +463,11 @@ describe("course log, without a server", () => {
       customerOf: () => "acme",
       lookup: () => (email) => (email === "ended@example.com" ? { state: "until", day: new Date((now - 400 * DAY) * 1000).toISOString().slice(0, 10) } : { state: "no-end" }),
     });
-    const l = { email: EMAIL, offering: COURSE, last: now - 390 * DAY, expiresAt: now + DAY };
+    const l = { email: EMAIL, offering: COURSE, last: now - 390 * DAY, expiresAt: now + DAY, endedAt: null };
     assert.equal(over({ ...l, last: now - 5 * DAY }), false);
     assert.equal(over({ ...l, last: now - 5 * DAY, expiresAt: now }), true, "its own time has passed");
-    assert.equal(over({ ...l, email: "ended@example.com" }), true, "today's access puts it in the past");
-    const text = serializeLogCopy("acme", new Set([COURSE]), ["ended@example.com", EMAIL].map((email) => ({ email, course: COURSE, last: l.last, expiresAt: email === EMAIL ? now - 1 : l.expiresAt, entries: { "2027-01-01|page|intro": "1,2,3" } })));
+    assert.equal(over({ ...l, email: "ended@example.com", endedAt: now - 399 * DAY }), true, "today's access puts it in the past");
+    const text = serializeLogCopy("acme", new Set([COURSE]), ["ended@example.com", EMAIL].map((email) => ({ email, course: COURSE, last: l.last, expiresAt: email === EMAIL ? now - 1 : l.expiresAt, endedAt: now - 399 * DAY, entries: { "2027-01-01|page|intro": "1,2,3" } })));
     assert.equal(parseLogCopy(logCopyWithout(text, () => false)).logs.length, 2);
     assert.equal(parseLogCopy(logCopyWithout(text, over)).logs.length, 0);
   });
@@ -404,6 +480,7 @@ describe("course log, without a server", () => {
     assert.throws(() => parseLogCopy(copy({ version: 2 })), /not a course log copy/);
     assert.throws(() => parseLogCopy(copy({}, { course: "../x" })), /without a person or a course/);
     assert.throws(() => parseLogCopy(copy({}, { expiresAt: "soon" })), /without its times/);
+    assert.throws(() => parseLogCopy(copy({}, { endedAt: "soon" })), /without its times/);
     assert.throws(() => parseLogCopy(copy({}, { entries: { email: "x" } })), /unexpected entry/);
   });
 

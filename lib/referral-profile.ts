@@ -6,6 +6,7 @@ import yaml from "yaml";
 import { clerkClient } from "@clerk/nextjs/server";
 import { customerConfigFiles, customerOfOffering, readContentFile } from "@/lib/content-roots";
 import { loadAllEnrollmentRecords, loadHouseholdEvents } from "@/lib/enrollment-records";
+import { logErrorText } from "@/lib/log-error";
 import { loadManualStudentsForCustomer, normalizeEmail } from "@/lib/students";
 import { referralCredit, verifyReferralCode } from "@/lib/referrals";
 import { paymentEmails, referralHouseholds, sameHousehold } from "@/lib/referral-household";
@@ -195,7 +196,7 @@ export async function syncReferralProfile(
     }
     return stored;
   } catch (e) {
-    console.error(`[referrals] profile update failed: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`[referrals] profile update failed: ${logErrorText(e)}`);
     return current;
   }
 }

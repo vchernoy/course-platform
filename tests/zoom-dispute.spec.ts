@@ -49,7 +49,8 @@ vi.mock("@clerk/nextjs/server", () => {
 });
 vi.mock("@/lib/redis-env", () => ({ redisFromEnv: () => null, redisCredentials: () => null }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: (name: string) => (name === "cp_paid_c" ? { value: state.cookie } : undefined) }) }));
-vi.mock("@/lib/alerts", () => ({
+vi.mock("@/lib/alerts", async (orig) => ({
+  ...(await orig<typeof import("@/lib/alerts")>()),
   alertChannels: () => ["slack"],
   sendAlert: async (a: (typeof state.alerts)[number]) => {
     state.alerts.push(a);

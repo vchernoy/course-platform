@@ -37,7 +37,7 @@ address, no device.
 
 | Redis key | What |
 |---|---|
-| `ap:log:<course>:<sha256 of the email>` | A hash: `<day>\|<kind>\|<item>` → `<first>,<last>,<number>` (Unix seconds; the number is seconds for a recording; a self-test adds `,<score>,<total>`), plus `email`, `course`, `last`, `credited` (up to when played time was counted) and `dropped` |
+| `ap:log:<course>:<sha256 of the email>` | A hash: `<day>\|<kind>\|<item>` → `<first>,<last>,<number>` (Unix seconds; the number is seconds for a recording; a self-test adds `,<score>,<total>`), plus `email`, `course`, `last`, `credited` (up to when played time was counted), `dropped` and `ended` (since when the daily job has found no access) |
 | `ap:logs` | The set of those keys, for the daily job |
 
 - Days are UTC.
@@ -55,9 +55,13 @@ By Redis itself: each log has an expiry.
 - Every entry keeps the log for at least a year from then. The daily job
   ([user-state.md](user-state.md#daily-backup)) sets the exact time from the access of that day, because
   access can be extended, closed or moved ([`lib/course-log-expiry.ts`](../lib/course-log-expiry.ts)).
-- **No end on record** (a household place that ended, a row deleted by hand, a course that is gone from the
-  site): a year from the day the job first finds it so, unless an earlier time was set already. If they
-  are found again, their access counts again.
+- **The year starts once:** the first day the job finds no access, it notes since when (`ended`). If they get
+  access again, the note goes and that access counts.
+- **No end on record** (a household place that ended, a row deleted by hand, a payment held by a dispute, a
+  course that is gone from the site): a year from the day the job first finds it so. The same when the end on
+  record is more than a week old by then: it belongs to an earlier access, such as a first purchase that ran
+  out before a second one was refunded.
+- **Access moved to another email:** the log stays under the old email, and is deleted a year after the move.
 - **When in doubt it is kept:** while a customer's access data can't be read, nothing is deleted and the
   owner gets an alert.
 

@@ -11,6 +11,7 @@
 import { after } from "next/server";
 import { cookies, headers } from "next/headers";
 import { clerkClient, currentUser } from "@clerk/nextjs/server";
+import { logErrorText } from "@/lib/log-error";
 import { isBot, parseRefCookie, REF_CODE_RE, REF_COOKIE, referralSecret, salesPageKey, serializeRefCookie, signedTouch, sourceHost, withClick } from "@/lib/referral-attribution";
 import { salesPageClickCounts } from "@/lib/referral-sales-page";
 import { isSafeSlug } from "@/lib/slug";
@@ -65,7 +66,7 @@ export async function trackReferralVisit(offering: string, refParam: unknown, co
         if (user) await syncReferralProfile(user, cookieValue, clerk);
         if (counted && clerk) await countClick(counted, clerk);
       } catch (e) {
-        console.error(`[referrals] visit: ${e instanceof Error ? e.message : String(e)}`);
+        console.error(`[referrals] visit: ${logErrorText(e)}`);
       }
     });
   } catch {

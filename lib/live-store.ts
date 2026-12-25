@@ -19,6 +19,7 @@
  * picked them up).
  */
 import { Redis } from "@upstash/redis";
+import { logErrorText } from "@/lib/log-error";
 import { redisCredentials } from "@/lib/redis-env";
 import { isSafeSlug } from "@/lib/slug";
 
@@ -57,7 +58,7 @@ export async function pushLive(list: LiveList, scope: string, item: unknown, sto
     await store.expire(key, LIVE_TTL_SECONDS);
     return true;
   } catch (e) {
-    console.error(`[live] ${list} ${scope}: not stored: ${e instanceof Error ? e.message : "error"}`);
+    console.error(`[live] ${list} ${scope}: not stored: ${logErrorText(e)}`);
     return false;
   }
 }
@@ -78,7 +79,7 @@ export async function readLive<T extends { at: string }>(
   try {
     raw = await store.lrange<unknown>(liveKey(list, scope), 0, -1);
   } catch (e) {
-    console.error(`[live] ${list} ${scope}: not read: ${e instanceof Error ? e.message : "error"}`);
+    console.error(`[live] ${list} ${scope}: not read: ${logErrorText(e)}`);
     return [];
   }
   const out: T[] = [];
