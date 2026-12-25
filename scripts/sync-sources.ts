@@ -212,12 +212,12 @@ function hadName(c: CustomerSpec, { collection, slug }: NameClash): boolean {
   );
 }
 
-/** No earlier build had this customer: not under this `id`, and none of its repositories under one that is gone. */
+/** No earlier build had this customer: not under this `id`, and none of its repository/ref/path sources under one that is gone. */
 function isNew(c: CustomerSpec): boolean {
   return (
     !localNames.has(c.id) &&
     neverHadGoodSnapshot(projectRoot, c.id) &&
-    c.sources.every((src) => src.type === "github" && !goodSnapshotHasRenamedRepo(projectRoot, config.customers.map((x) => x.id), src.repo, src.path))
+    c.sources.every((src) => src.type === "github" && !goodSnapshotHasRenamedRepo(projectRoot, config.customers.map((x) => x.id), src.repo, src.path, src.ref))
   );
 }
 
