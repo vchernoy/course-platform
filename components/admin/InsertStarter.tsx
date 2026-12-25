@@ -29,6 +29,8 @@ export function InsertStarter({
     const visit = () => {
       visited.current = true;
     };
+    // The author may already be in the textarea before hydration/effect setup.
+    if (editor && editor.ownerDocument.activeElement === editor) visit();
     editor?.addEventListener("focus", visit);
     return () => editor?.removeEventListener("focus", visit);
   }, [editorRef]);

@@ -6,7 +6,7 @@ const has = (name: string) => new URLSearchParams(location.search).has(name);
 
 // What the server has: with /editor?draft a saved draft that can be published.
 export type OnServer = { source: string; draftAt: string | null };
-let current: OnServer = { source: "# Page", draftAt: has("draft") ? "2027-01-01" : null };
+let current: OnServer = { source: has("starter-text") || has("prefocus-starter") ? "One\n\nTwo\n" : "# Page", draftAt: has("draft") ? "2027-01-01" : null };
 export const onServer = () => current;
 // /editor?reload: saving works, and a refresh of the page shows what the server has, but only once
 // the test calls finishReload() (a slow server). Without it, a refresh does nothing.
