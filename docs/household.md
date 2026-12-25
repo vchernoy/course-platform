@@ -45,7 +45,7 @@ Every step is one file in the customer's private users repository, next to the e
 - Every change first re-reads the household from the repository (not from the deployed site), so seat limits hold between deploys. Steps are numbered per payment. If two changes happen at the same moment, the second can't take the same number; it is refused with "try again".
 - The platform never edits these files. The current state is all steps in time order.
 - To undo one step by hand, delete its file.
-- No email appears in file names or commit messages.
+- No email appears in file names or commit messages. A member's name is not in these files: the payer types only the email ([names next to emails](students-table.md#names-next-to-emails)).
 
 ## Reports
 

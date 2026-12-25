@@ -9,7 +9,7 @@ import { validateSiteContent } from "@/lib/sites";
  * goes to the course team only (reply-to the visitor), never to the address a visitor typed.
  */
 const state = vi.hoisted(() => ({
-  viewer: { isTeam: false } as { email?: string; isTeam: boolean },
+  viewer: { isTeam: false } as { email?: string; name?: string; isTeam: boolean },
   store: null as unknown,
   writable: true,
   writeThrows: false,
@@ -169,6 +169,17 @@ describe("POST /api/contact", () => {
     expect(state.mails[0]!.to).toEqual(["site-owner@example.com"]);
     expect(state.mails[0]!.replyTo).toBe("visitor@example.com");
     expect(state.mails[0]!.text).toContain("typed by the visitor, not verified");
+  });
+
+  it("signed in with the name left empty: the account's name; a typed one stays; signed out: only what was typed (#400)", async () => {
+    state.viewer = { isTeam: false, email: "ann@example.com", name: "Ann Lee" };
+    expect(await post({ ...FIELDS, name: " " })).toBe("ok");
+    expect(await post({ ...FIELDS, name: "Annie" })).toBe("ok");
+    state.viewer = { isTeam: false, email: "kim@example.com" }; // no name on the account
+    expect(await post({ ...FIELDS, name: "" })).toBe("ok");
+    state.viewer = { isTeam: false };
+    expect(await post({ ...FIELDS, name: "" })).toBe("ok");
+    expect(state.writes.map((w) => w.name)).toEqual(["Ann Lee", "Annie", undefined, undefined]);
   });
 
   it("sends a course's form to that course's Help team, never to the typed address", async () => {

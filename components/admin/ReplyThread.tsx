@@ -33,6 +33,9 @@ export function isReplyState(v: unknown): v is ReplyState {
   return typeof v === "string" && (REPLY_STATES as readonly string[]).includes(v);
 }
 
+/** After "Student" or "Visitor": the name with the reply; one from an email is only what their mail program says. */
+const replyName = (r: Reply) => (r.name ? (r.via === "email" ? ` (“${r.name}” in the email)` : ` (${r.name})`) : "");
+
 const when = (iso: string) => `${new Date(iso).toLocaleString("en-US", { timeZone: "America/Los_Angeles", dateStyle: "medium", timeStyle: "short" })} PT`;
 
 /**
@@ -69,7 +72,7 @@ export function ReplyThread({
             <li key={r.id} className={`flex ${r.from === "team" ? "justify-end" : "justify-start"}`} data-from={r.from}>
               <div className={`max-w-[85%] rounded-2xl px-3 py-2 ${r.from === "team" ? "rounded-br-sm bg-emerald-50 text-zinc-900" : "rounded-bl-sm border border-zinc-200 bg-white text-zinc-900"}`}>
                 <p className="text-xs text-zinc-500">
-                  <span className="font-medium text-zinc-700">{r.from === "team" ? `Team (${r.by})` : kind === "question" ? "Student" : "Visitor"}</span> ·{" "}
+                  <span className="font-medium text-zinc-700">{r.from === "team" ? `Team (${r.by})` : `${kind === "question" ? "Student" : "Visitor"}${replyName(r)}`}</span> ·{" "}
                   <time dateTime={r.at}>{when(r.at)}</time>
                   {r.via === "email" ? (
                     <span className="ml-1 rounded bg-zinc-100 px-1 text-[10px] uppercase tracking-wide text-zinc-500" data-via="email">

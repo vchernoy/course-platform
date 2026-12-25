@@ -13,6 +13,7 @@ import { accountEmails, verifiedAccountEmail } from "@/lib/verified-email";
 import { canAdminMutateOffering } from "@/lib/admin-auth";
 import { isPublicOfferingLanding, loadOffering, offeringReleased } from "@/lib/offerings";
 import { offeringForViewer, type ViewerOffering } from "@/lib/offering-release";
+import { accountName } from "@/lib/account-name";
 import { VIEW_AS_COOKIE, parseViewAs, type ViewAs } from "@/lib/view-as";
 
 /**
@@ -22,6 +23,18 @@ import { VIEW_AS_COOKIE, parseViewAs, type ViewAs } from "@/lib/view-as";
 export async function getCurrentUserEmail(): Promise<string | undefined> {
   const user = await currentUser();
   return user ? verifiedAccountEmail(user) : undefined;
+}
+
+/**
+ * The signed-in person, from one Clerk lookup: their email ({@link getCurrentUserEmail}), every
+ * verified address, and the name on their account, if it has one (to keep next to the email, #400).
+ */
+export async function getCurrentPerson(): Promise<{ email?: string; emails: string[]; name?: string }> {
+  const user = await currentUser();
+  if (!user) return { emails: [] };
+  const email = verifiedAccountEmail(user);
+  const name = accountName(user);
+  return { ...(email ? { email } : {}), emails: accountEmails(user), ...(name ? { name } : {}) };
 }
 
 /** Every verified address of the signed-in account (none when signed out). */

@@ -10,6 +10,8 @@ import type { Reply } from "@/lib/replies";
 const nav = vi.hoisted(() => ({ query: "" }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(nav.query) }));
 
+import { ContactMessageList } from "@/components/admin/ContactMessageList";
+import type { ContactWithStatus } from "@/lib/contact";
 import { ReplyThread } from "@/components/admin/ReplyThread";
 import { QuestionThread } from "@/components/help/QuestionThread";
 import { ContactFormClient } from "@/components/site/ContactFormClient";
@@ -128,6 +130,30 @@ describe("the admin's reply box", () => {
     expect(html("question", "sent")).toMatch(/role="status"/);
     expect(html("question", "unsent")).toMatch(/role="alert"/);
     expect(html("contact", "error")).toContain("it wasn&#x27;t saved");
+  });
+});
+
+describe("names in the admin (#400)", () => {
+  const html = (replies: Reply[], kind: "question" | "contact" = "question") => renderToStaticMarkup(<ReplyThread kind={kind} replies={replies} action={action} hidden={{}} note="" />);
+
+  it("a reply shows the account's name; one from an email's From line says so, escaped", () => {
+    expect(html([{ ...student, name: "Pat Lee" }])).toContain("Student (Pat Lee)");
+    expect(html([{ ...student, name: "<b>Pat", via: "email" }], "contact")).toContain("Visitor (“&lt;b&gt;Pat” in the email)");
+    expect(html([student])).toContain(">Student</span>");
+  });
+
+  it("a contact message: the known name for a signed-in sender; signed out, only the typed one, marked", () => {
+    const names = new Map([["ann@example.com", "Ann Lee"]]);
+    const msg = (over: Partial<ContactWithStatus>): ContactWithStatus => ({ id: QID, site: "promo", page: "index", email: "ann@example.com", verified: true, message: "Hi", at: question().at, status: "new", ...over });
+    const row = (over: Partial<ContactWithStatus>) => renderToStaticMarkup(<ContactMessageList messages={[msg(over)]} names={names} />);
+    expect(row({})).toContain("Ann Lee · ");
+    expect(row({ name: "Annie" })).toContain("Ann Lee · ");
+    expect(row({ email: "kim@example.com", name: "Kim" })).toContain("Kim · ");
+    const typed = row({ verified: false, name: "Mallory" });
+    expect(typed).toContain("Mallory · ");
+    expect(typed).toContain("(name and email typed by the visitor, not verified)");
+    expect(typed).not.toContain("Ann Lee");
+    expect(row({ verified: false })).not.toContain("Ann Lee");
   });
 });
 

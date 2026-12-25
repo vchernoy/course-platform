@@ -23,6 +23,7 @@
  * the scope's customer. The local part `reply+<token>` is 42 characters (64 at most).
  */
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { cleanName } from "@/lib/account-name";
 import { isStrictEmail } from "@/lib/email-address";
 import { PLATFORM_DOMAIN } from "@/lib/brand";
 import { isQuestionId } from "@/lib/questions";
@@ -222,6 +223,39 @@ export function parseAddress(raw: unknown): string | null {
   const angle = /<([^<>]*)>\s*$/.exec(s);
   const addr = (angle ? angle[1]! : s).trim().toLowerCase();
   return isStrictEmail(addr) ? addr : null;
+}
+
+/** One RFC 2047 encoded word (`=?utf-8?B?…?=`), as mail programs write names that aren't plain ASCII. */
+const ENCODED_WORD = /=\?([\w-]{1,40})(?:\*[\w-]{1,20})?\?([bq])\?([^?\s]{0,400})\?=/gi;
+
+function decodeWords(s: string): string {
+  // The space between two encoded words isn't part of the text.
+  return s.replace(/(\?=)\s+(?==\?)/g, "$1").replace(ENCODED_WORD, (all, charset: string, kind: string, data: string) => {
+    try {
+      const bytes =
+        kind.toLowerCase() === "b"
+          ? Buffer.from(data, "base64")
+          : Buffer.from(data.replace(/_/g, " ").replace(/=([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16))), "latin1");
+      return new TextDecoder(charset).decode(bytes);
+    } catch {
+      return all;
+    }
+  });
+}
+
+/**
+ * The display name of `Name <addr>` or `"Name" <addr>`, or undefined. Whatever the sender's mail
+ * program says, so only a label (cleanName): the sender is known by the address alone.
+ */
+export function displayNameOf(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || raw.length > 512) return undefined;
+  const m = /^([^<>]*)<[^<>]*>\s*$/.exec(raw);
+  if (!m) return undefined;
+  const text = m[1]!.trim();
+  const quoted = /^"([\s\S]*)"$/.exec(text);
+  const name = cleanName(decodeWords(quoted ? quoted[1]!.replace(/\\([\s\S])/g, "$1") : text));
+  // Still encoded (an unknown charset, a broken word): not a name anyone can read.
+  return name?.includes("=?") ? undefined : name;
 }
 
 export type HeaderMap = Record<string, string[]>;

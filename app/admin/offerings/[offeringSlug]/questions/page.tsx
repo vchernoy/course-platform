@@ -107,7 +107,7 @@ export default async function AdminQuestionsPage({ params, searchParams }: Props
                 ) : null}
               </div>
               <p className="mt-2 font-medium text-zinc-900">
-                {nameOf(names, q.email) ? `${nameOf(names, q.email)} · ` : ""}
+                {(nameOf(names, q.email) ?? q.name) ? `${nameOf(names, q.email) ?? q.name} · ` : ""}
                 <MailtoLink email={q.email} className="underline-offset-2 hover:underline" />
               </p>
               <p className="mt-2 whitespace-pre-wrap text-zinc-800">{q.message}</p>
@@ -141,7 +141,7 @@ export default async function AdminQuestionsPage({ params, searchParams }: Props
       {shownContact.length === 0 ? (
         <p className="mt-4 text-sm text-zinc-600">{show === "all" ? "No messages yet." : `No ${show} messages.`}</p>
       ) : (
-        <ContactMessageList messages={shownContact} offering={offeringSlug} replies={contactReplies} result={to && replyState ? { to, state: replyState } : undefined} />
+        <ContactMessageList messages={shownContact} offering={offeringSlug} replies={contactReplies} names={names} result={to && replyState ? { to, state: replyState } : undefined} />
       )}
     </main>
   );

@@ -23,6 +23,7 @@
 import { createHash } from "node:crypto";
 import type Stripe from "stripe";
 import { clerkClient } from "@clerk/nextjs/server";
+import { accountName } from "@/lib/account-name";
 import { loadAllEnrollmentRecords, loadHouseholdEvents, loadReferralPayouts } from "@/lib/enrollment-records";
 import { creditInSource, referralPayoutRecorded, writeCredit, writeReferralPayout } from "@/lib/enrollment-writer";
 import type { Credit } from "@/lib/credits";
@@ -74,6 +75,7 @@ export type PayResult =
   /** No lock shared by the server instances (Upstash Redis): two cashbacks could both be sent. Nothing is paid. */
   | { result: "no-lock" };
 
+type Referrer = { email: string; name?: string };
 type StripeLike = Pick<Stripe, "checkout" | "paymentIntents" | "refunds" | "disputes">;
 type Deps = {
   stripe?: StripeLike | null;
@@ -90,8 +92,8 @@ type Deps = {
   /** The credit given for a reward, as it is in the enrollments source now (creditInSource), or null. */
   readCredit?: (customer: string, creditId: string) => Promise<Credit | null>;
   writeCredit?: typeof writeCredit;
-  /** The referrer's verified email, the one a credit belongs to (clerkVerifiedEmail), or null. */
-  referrerEmail?: (userId: string) => Promise<string | null>;
+  /** The referrer's verified email, the one a credit belongs to, and their name if known (clerkReferrer); null without one. */
+  referrerEmail?: (userId: string) => Promise<string | Referrer | null>;
   /** The courses a reward credit is for: "all" or the ones the acting admin owns (payRewardAsCredit). */
   creditOfferings?: (offering: string) => "all" | string[];
   /** The customer's households (referralHouseholds of the deployed events). */
@@ -492,11 +494,15 @@ export function rewardCreditOfferings(adminEmail: string | undefined, offering: 
 /**
  * The referrer's verified email in Clerk (the primary one when verified, else another verified one),
  * or null: none verified, deleted account, Clerk unreachable. A credit belongs to whoever signs in
- * with that address, so it never goes to an address the referrer hasn't proven is theirs.
+ * with that address, so it never goes to an address the referrer hasn't proven is theirs. The name on
+ * the account comes along, to be kept next to the address.
  */
-async function clerkVerifiedEmail(userId: string): Promise<string | null> {
+async function clerkReferrer(userId: string): Promise<Referrer | null> {
   try {
-    return verifiedAccountEmail(await (await clerkClient()).users.getUser(userId)) ?? null;
+    const user = await (await clerkClient()).users.getUser(userId);
+    const email = verifiedAccountEmail(user);
+    const name = accountName(user);
+    return email ? { email, ...(name ? { name } : {}) } : null;
   } catch {
     return null;
   }
@@ -542,13 +548,15 @@ async function creditInner(customer: string, referredSession: string, deps: Deps
   if (refusal) return refusal;
   if (row.amountMinor === 0) return recordOffset(customer, row, nowMs, write);
   if (!deps.lock) return { result: "no-lock" };
-  const email = await (deps.referrerEmail ?? clerkVerifiedEmail)(row.referrer);
+  const found = await (deps.referrerEmail ?? clerkReferrer)(row.referrer);
+  const { email, name }: Partial<Referrer> = typeof found === "string" ? { email: found } : (found ?? {});
   if (!email) return { result: "unavailable", reason: "the referrer has no verified email" };
   const offerings = (deps.creditOfferings ?? (() => [row.offering]))(row.offering);
   if (offerings !== "all" && !offerings.length) return { result: "unavailable", reason: "you own no course this credit could be for" };
   const credit: Credit = {
     id: rewardCreditId(referredSession),
     email: email.trim().toLowerCase(),
+    ...(name ? { name } : {}),
     amount: row.amountMinor,
     currency: row.currency,
     offerings,
