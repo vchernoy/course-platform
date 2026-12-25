@@ -416,10 +416,13 @@ export function scanText(prepared: string, ctx: AssetRefContext): string[][] {
  * be fixed in the next deployment), a plain-text scan for the same forms.
  */
 function referencesOrScan(prepared: string, ctx: AssetRefContext): string[][] {
+  // The old source rewrite also fed literal asset-like text to the conservative API URL
+  // catch-all. Keep that access-index evidence without mutating displayed or copied code.
+  const legacyText = prepared.replace(/\]\(\.\.\/assets\//g, "](" + ctx.apiPrefix);
   try {
-    return assetReferences(prepared, ctx);
+    return [...assetReferences(prepared, ctx), ...apiUrlsInText(legacyText, ctx.apiPrefix)];
   } catch {
-    return scanText(prepared, ctx);
+    return scanText(legacyText, ctx);
   }
 }
 
@@ -575,7 +578,7 @@ export function buildOfferingAssetIndex(offeringSlug: string): AssetIndex {
       resources: undefined,
       readActiveDocument: undefined,
     };
-    builder.use(referencesOrScan(prepareLessonMdxSource(a.body, offeringSlug), ctx), { kind: "announcement", id: a.id });
+    builder.use(referencesOrScan(prepareLessonMdxSource(a.body, offeringSlug, "announcement"), ctx), { kind: "announcement", id: a.id });
   }
 
   // Offering-wide files: the cover, and asset URLs in offering-wide settings.

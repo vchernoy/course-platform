@@ -277,6 +277,14 @@ describe("site asset index", () => {
     expect(lookup(siteAssetIndex("blog"), siteAsset("page.png")).restricted).toBe(false);
   });
 
+  it("keeps conservative restrictions on literal references and malformed MDX after the display rewrite fix", () => {
+    site("pages/post.mdx", '```python\nprint("[literal](../assets/unused.png)")\n```\n\n[actual](../assets/page-link.pdf)');
+    expect(lookup(buildSiteAssetIndex("blog"), siteAsset("unused.png")).restricted).toBe(true);
+    expect(usesOf(buildSiteAssetIndex("blog"), siteAsset("page-link.pdf"))).toEqual(["page:post"]);
+    site("pages/post.mdx", "{ broken MDX\n\n[actual](../assets/page-link.pdf)");
+    expect(usesOf(buildSiteAssetIndex("blog"), siteAsset("page-link.pdf"))).toEqual(["page:post"]);
+  });
+
   it("throws for a broken site.yaml", () => {
     site("site.yaml", "title: [\n");
     expect(() => buildSiteAssetIndex("blog")).toThrow();

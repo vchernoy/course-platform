@@ -8,7 +8,7 @@ import { fromHtml } from "hast-util-from-html";
 import { toString } from "hast-util-to-string";
 import { renderActive } from "@vchernoy/remark-active";
 import { readActiveDocument } from "../lib/active-document";
-import { compileLessonMdxContent, compileLessonMdxContentForHtmlPreview } from "../lib/mdx-lesson-compile";
+import { compileAnnouncementMarkdown, compileLessonMdxContent, compileLessonMdxContentForHtmlPreview } from "../lib/mdx-lesson-compile";
 
 // Every element under a parsed HTML node, in document order (for structural assertions).
 const isElement = (node: Nodes): node is Element => node.type === "element";
@@ -22,6 +22,23 @@ const outputs = (html: string, expression: string) => descendants(fromHtml(html,
   .filter(el => el.tagName === "output" && el.properties.dataActiveValue === expression).map(el => toString(el));
 
 describe("ActiveDocument", () => {
+  it("preserves literal lesson and announcement code while resolving genuine asset links, including rendered ActiveMD", async () => {
+    const code = 'sample = "[literal](../assets/example.png)"\n';
+    const base = '[image](../assets/example.png)\n\n```python\n' + code + '```\n';
+    const inline = '`[literal](../assets/inline.png)`';
+    const options = { offeringSlug: "investing-basics-2026-05", videos: {}, resources: {} };
+    for (const compile of [compileLessonMdxContent, compileLessonMdxContentForHtmlPreview, compileAnnouncementMarkdown]) {
+      const nested = compile === compileAnnouncementMarkdown ? "" : '\n````active-md\n[inside](../assets/chart.png)\n\n```python\n' + code + '```\n````\n';
+      const html = renderToStaticMarkup(await compile({ ...options, source: base + "\n" + inline + "\n" + nested }));
+      const nodes = descendants(fromHtml(html, { fragment: true }));
+      const codes = nodes.filter(el => el.tagName === "code").map(el => toString(el));
+      expect(codes).toEqual(compile === compileAnnouncementMarkdown ? [code, "[literal](../assets/inline.png)"] : [code, "[literal](../assets/inline.png)", code]);
+      const hrefs = nodes.filter(el => el.tagName === "a").map(el => el.properties.href);
+      expect(hrefs).toContain("/api/offering-assets/investing-basics-2026-05/example.png");
+      if (nested) expect(hrefs).toContain("/api/offering-assets/investing-basics-2026-05/chart.png");
+    }
+  });
+
   it("supports bounded fenced ActiveMD inside MDX while preserving components and ordinary calc examples", async () => {
     const active = '```calc\ninput x = 2\ny = x * 3\n```\n\n:edit{input=x}\n\n:value[y]\n\n$$y={{y}}$$';
     const source = '<Details title="MDX">Normal component</Details>\n\n````active-md\n' + active + '\n````\n\n```calc\nexample = 123\n```';

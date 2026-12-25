@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-const text = 'def greet(name):\n    # <script>alert(1)</script> {{x}} 😀\n    return name\n';
+const text = 'def greet(name):\n    # <script>alert(1)</script> {{x}} 😀\n    # [literal](../assets/example.png)\n    return name\n';
 const marker = 'pre > code[data-active-highlight="python"]';
 const token = marker + ' span[class^="active-code-"]';
 const asset = /\/active-md-highlight\//;
@@ -43,6 +43,7 @@ test("reader hydrates plain exact source, shares one worker, changes palette and
   await expect(page.locator(marker)).toHaveCount(2);
   await expect(page.locator(token).first()).toBeVisible();
   expect(await page.locator(marker).first().textContent()).toBe(text);
+  await expect(page.getByRole("link", { name: "asset", exact: true })).toHaveAttribute("href", "/api/site-assets/example-site/example.png");
   expect(await page.locator("article script, article img").count()).toBe(0);
   expect(workers.filter(url => asset.test(url))).toHaveLength(1);
   const keyword = page.locator(marker + " .active-code-keyword").first();

@@ -24,7 +24,7 @@ import { createLessonVideoPlayer } from "@/components/mdx/VideoPlayer";
 import { createGlossaryComponents } from "@/components/mdx/Term";
 import { EMPTY_GLOSSARY, loadOfferingGlossary, type Glossary } from "@/lib/glossary";
 import { remarkGlossaryTerms } from "@/lib/mdx-glossary-auto";
-import { rewriteLessonAssetUrls } from "@/lib/offering-assets";
+import { rewriteLessonAssetUrls } from "@/lib/mdx-asset-urls";
 import { remarkCalloutDirectives } from "@/lib/mdx-callouts";
 import { remarkRuNotes } from "@/lib/mdx-ru-notes";
 import { rehypeScrollableTables } from "@/lib/mdx-tables";
@@ -35,8 +35,8 @@ import type { OfferingResourceMap } from "@/lib/offering-resources";
 import type { OfferingVideoMap } from "@/lib/offering-videos";
 
 /** Resolve asset paths for MDX and TOC extraction (same as lesson rendering). */
-export function prepareLessonMdxSource(source: string, offeringSlug: string): string {
-  return rewriteLessonAssetUrls(source, offeringSlug);
+export function prepareLessonMdxSource(source: string, offeringSlug: string, format: "mdx" | "announcement" = "mdx"): string {
+  return rewriteLessonAssetUrls(source, offeringSlug, format);
 }
 
 export type CompileLessonMdxParams = {
@@ -266,7 +266,7 @@ export function announcementRemarkPlugins() {
 export async function compileAnnouncementMarkdown(params: CompileLessonMdxParams): Promise<ReactElement> {
   const { offeringSlug, videos, resources, recordings } = params;
   const { content } = await compileMDX({
-    source: prepareLessonMdxSource(params.source, offeringSlug),
+    source: prepareLessonMdxSource(params.source, offeringSlug, "announcement"),
     options: {
       mdxOptions: {
         format: "md",

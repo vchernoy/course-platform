@@ -8,6 +8,7 @@ import * as jsxRuntime from "react/jsx-runtime";
 import { buildPythonHighlight } from "../../scripts/build-python-highlight.mts";
 import { PYTHON_ASSET_PATH } from "../../lib/site-python-assets";
 import { remarkPythonFences } from "../../lib/mdx-python-fences";
+import { rewriteSiteAssetUrls } from "../../lib/mdx-asset-urls";
 import { build } from "esbuild";
 import postcss from "postcss";
 import tailwind from "@tailwindcss/postcss";
@@ -286,9 +287,9 @@ const pythonBundle = await build({ entryPoints: ["tests/browser/python-highlight
   write: false, format: "esm", splitting: true, outdir: join(pythonDirectory, "js"), jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' } });
 const pythonFiles = new Map(pythonBundle.outputFiles.map(f => ["/python-fixture-js/" + f.path.split("/").pop(), f.text]));
 const { PythonHighlightApp } = createRequire(import.meta.url)("./python-highlight-app.tsx");
-const pythonSource = '```python\ndef greet(name):\n    # <script>alert(1)</script> {{x}} 😀\n    return name\n```\n\n```py\nprint(2)\n```';
+const pythonSource = '```python\ndef greet(name):\n    # <script>alert(1)</script> {{x}} 😀\n    # [literal](../assets/example.png)\n    return name\n```\n\n```py\nprint(2)\n```\n\n[asset](../assets/example.png)';
 async function pythonMdx(marked: boolean, source: string) {
-  const compiled = await compile(source, { outputFormat: "function-body", remarkPlugins: marked ? [() => remarkPythonFences()] : [] });
+  const compiled = await compile(rewriteSiteAssetUrls(source, "example-site"), { outputFormat: "function-body", remarkPlugins: marked ? [() => remarkPythonFences()] : [] });
   const { default: Content } = await run(compiled, jsxRuntime);
   return renderToStaticMarkup(createElement(Content));
 }

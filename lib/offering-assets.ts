@@ -1,20 +1,13 @@
 import fs from "fs";
 import path from "path";
 import { containedFileRealPath, offeringDir } from "@/lib/content-roots";
-import { assertSafeAssetSegments, assertSafeSlug, isSafeSlug } from "@/lib/slug";
+import { assertSafeAssetSegments, assertSafeSlug } from "@/lib/slug";
 
 
 /** `assets/` folder of an offering, or null when no configured source has the offering. */
 export function offeringAssetsDir(offeringSlug: string): string | null {
   const dir = offeringDir(offeringSlug);
   return dir ? path.join(/*turbopackIgnore: true*/ dir, "assets") : null;
-}
-
-/** Rewrite markdown images so ../assets/foo resolves under this offering. */
-export function rewriteLessonAssetUrls(source: string, offeringSlug: string): string {
-  if (!isSafeSlug(offeringSlug)) return source;
-  const base = `](/api/offering-assets/${offeringSlug}/`;
-  return source.replace(/\]\(\.\.\/assets\//g, base);
 }
 
 /**
