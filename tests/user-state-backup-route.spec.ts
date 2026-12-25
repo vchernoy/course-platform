@@ -1,0 +1,51 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/** The daily backup job (app/api/cron/user-state-backup): what it alerts about. */
+const { sendAlert, backupUserState } = vi.hoisted(() => ({ sendAlert: vi.fn(), backupUserState: vi.fn() }));
+vi.mock("@/lib/alerts", () => ({ sendAlert }));
+vi.mock("@/lib/user-state", () => ({ userStateStore: () => ({}), allClerkUsers: async () => [], sweepClerkUsers: async () => ({ migrated: 0, failed: 0, clerkOnly: [] }) }));
+vi.mock("@/lib/user-state-backup", () => ({ backupUserState }));
+
+import { GET } from "@/app/api/cron/user-state-backup/route";
+
+const call = (token = "cron-secret") => GET(new Request("https://example.com/api/cron/user-state-backup", { headers: { authorization: `Bearer ${token}` } }));
+
+beforeEach(() => {
+  vi.stubEnv("CRON_SECRET", "cron-secret");
+  vi.spyOn(console, "info").mockImplementation(() => undefined);
+  sendAlert.mockReset();
+  backupUserState.mockReset();
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+describe("the daily backup job", () => {
+  it("refuses a wrong secret", async () => {
+    expect((await call("other")).status).toBe(401);
+    expect(backupUserState).not.toHaveBeenCalled();
+  });
+
+  it("is quiet when all went well", async () => {
+    backupUserState.mockResolvedValue([{ customer: "acme", people: 3, result: "replaced" }]);
+    expect(await (await call()).json()).toMatchObject({ ok: true });
+    expect(sendAlert).not.toHaveBeenCalled();
+  });
+
+  it("alerts about a much smaller copy, though the copy was written", async () => {
+    backupUserState.mockResolvedValue([{ customer: "acme", people: 0, result: "replaced", shrunk: ["user-state"] }, { customer: "other", people: 2, result: "replaced" }]);
+    expect(await (await call()).json()).toMatchObject({ ok: true });
+    expect(sendAlert).toHaveBeenCalledTimes(1);
+    const { title, details } = sendAlert.mock.calls[0]![0];
+    expect(title).toBe("Student state backup is much smaller than before");
+    expect(details.Customers).toBe("acme: user-state");
+    expect(details["What to do"]).toContain("student-log");
+  });
+
+  it("alerts about a failed customer", async () => {
+    backupUserState.mockResolvedValue([{ customer: "acme", people: 3, error: "GitHub: replacing the branch failed for acme/users (HTTP 403)" }]);
+    expect(await (await call()).json()).toMatchObject({ ok: false });
+    expect(sendAlert.mock.calls[0]![0].title).toBe("Student state backup incomplete");
+  });
+});

@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "crypto";
 import { sendAlert } from "@/lib/alerts";
+import { LOG_BRANCH } from "@/lib/log-branch";
 import { allClerkUsers, sweepClerkUsers, userStateStore } from "@/lib/user-state";
 import { backupUserState } from "@/lib/user-state-backup";
 
@@ -14,10 +15,10 @@ function authorized(request: Request, secret: string): boolean {
 
 /**
  * Daily (vercel.json): migrates every Clerk user's state not yet in Redis, then writes each
- * customer's `user-state/backup.json` to its private users repository when it changed
+ * customer's dated copy to the branch `student-log` of its private users repository
  * (lib/user-state-backup.ts, docs/user-state.md). Bearer CRON_SECRET, like the other cron jobs.
  * Counts only, never emails; non-200 only for auth or configuration errors. A failed customer is
- * alerted and reported in the body.
+ * alerted and reported in the body, and so is a copy much smaller than one still kept.
  */
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET?.trim();
@@ -44,6 +45,17 @@ export async function GET(request: Request) {
     return Response.json({ ok: false, sweep, error });
   }
   for (const c of customers) console.info(`[user-state-backup] ${JSON.stringify(c)}`);
+  const shrunk = customers.filter((c) => c.shrunk?.length);
+  if (shrunk.length) {
+    await sendAlert({
+      title: "Student state backup is much smaller than before",
+      details: {
+        Customers: shrunk.map((c) => `${c.customer}: ${c.shrunk!.join(", ")}`).join("; "),
+        "What it means": "Redis may have lost data (an emptied or replaced database). If students or courses were removed on purpose, ignore this: it stops within a week.",
+        "What to do": `The larger copies of the last days are still on the branch ${LOG_BRANCH} of the users repository, and are dropped one by one, each 7 days after its date. Restore one before that: docs/user-state.md, "Restoring".`,
+      },
+    });
+  }
   const failed = customers.filter((c) => c.error);
   const sweepFailed = "error" in sweep || sweep.failed > 0;
   if (failed.length || sweepFailed) {

@@ -107,7 +107,7 @@ A `salesPage` whose site is broken or deleted, or whose page is missing, is no s
 A name leads to one customer's content, students and settings, so two sources with one name never deploy together. The build settles it from the last good copies (below), never by the order in `sources.yaml`:
 
 - **The customer who had the name in the last good build keeps it** and deploys as usual. Any other customer who takes it is frozen at their last good sources until they rename the course or site.
-- **A new customer**, whom no build has had yet, has nothing to go back to: they are left out of the site as a whole, and the owner gets an alert. A customer whose `id` in `sources.yaml` was renamed (same repository and `path:`), or that moved from a `dir:` source to GitHub, is not new: the build stops instead of leaving their students and courses out. A rename is recognised by a good copy under an `id` that is no longer listed, so a new customer who shares a repository with a listed one is still new, but one who takes over a removed customer's repository and a taken name stops the build.
+- **A new customer**, whom no build has had yet, has nothing to go back to: they are left out of the site as a whole, and the owner gets an alert. A customer whose `id` in `sources.yaml` was renamed (same repository, `ref:` and `path:`), or that moved from a `dir:` source to GitHub, is not new: the build stops instead of leaving their students and courses out. A rename is recognised by a good copy under an `id` that is no longer listed, so a new customer who shares the exact repository, ref and path with a listed one is still new, but one who takes over a removed customer's source on the same ref and path and a taken name stops the build. An unspecified `ref:` uses the recorded `HEAD` key, not a named branch.
 - **If it isn't clear who had it first, the build stops** and names both sources: it is new to both, or there are no good copies, or both copies have it. A name in this repository or a `dir:` source has no copy, but the build keeps a list of these names, so its owner keeps it too, and another customer who takes it is frozen or left out.
 - **The same name twice in one customer's own sources** is that customer's mistake alone: they are frozen, like for a mistake in a config file.
 
@@ -245,6 +245,8 @@ One scheduled workflow in **this** repository covers every customer's sources: [
 1. reads the current commit of each GitHub source in `config/sources.yaml` (`git ls-remote`, no cloning) and hashes them into one fingerprint ([`scripts/sources-fingerprint.ts`](../scripts/sources-fingerprint.ts));
 2. fetches `/build-info.json` from the live site, the same fingerprint written by [`scripts/sync-sources.ts`](../scripts/sync-sources.ts) for the commits that build actually used. It holds only a hash: no repository names or commits;
 3. calls the Vercel deploy hook only when the two differ, at most once per 20 minutes for the same state.
+
+A commit on any other branch of a source changes nothing here. The platform uses that for the daily copy of student state, on the branch `student-log` of the users repository ([user-state.md](user-state.md#daily-backup)); don't use that name as a source's `ref:`.
 
 The live site is the source of truth. A failed deploy is retried on a later run, and a manual redeploy is noticed. Source repositories need no workflow or secrets of their own.
 
