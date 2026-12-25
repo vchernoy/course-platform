@@ -353,15 +353,20 @@ export function RecordingUploads({ offering, emptySlots }: { offering: string; e
   const [active, setActive] = useState<Record<string, boolean>>({});
   useLeaveWarning(Object.values(active).some(Boolean));
 
-  const listSession = useRef<{ offering: string; generation: number } | null>(null);
-  const refresh = useCallback(async () => {
+  const listSession = useRef<{ offering: string; generation: number; pending: boolean } | null>(null);
+  const refresh = useCallback(async (poll = false) => {
     // The interval, a completed upload, and a refused start can overlap. Only the
     // newest request for this mounted offering may change the available slots.
     const session = listSession.current;
     if (session?.offering !== offering) return;
+    // Do not let slow successful polling starve itself by issuing a new request
+    // every interval. Explicit refreshes may still supersede an in-flight list.
+    if (poll && session.pending) return;
+    session.pending = true;
     const generation = ++session.generation;
     const answer = await recordingRequest({ op: "list", offering });
     if (listSession.current !== session || generation !== session.generation) return;
+    session.pending = false;
     if (answer.ok) {
       setRecordings(answer.recordings);
       if (answer.emptySlots !== undefined) setLatestEmptySlots(answer.emptySlots);
@@ -370,7 +375,7 @@ export function RecordingUploads({ offering, emptySlots }: { offering: string; e
   }, [offering]);
 
   useEffect(() => {
-    listSession.current = { offering, generation: 0 };
+    listSession.current = { offering, generation: 0, pending: false };
     // The state is set when the answer arrives, not while rendering.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh();
@@ -384,7 +389,7 @@ export function RecordingUploads({ offering, emptySlots }: { offering: string; e
   useEffect(() => {
     if (!working) return;
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible") void refresh();
+      if (document.visibilityState === "visible") void refresh(true);
     }, REFRESH_MS);
     return () => clearInterval(timer);
   }, [working, refresh]);

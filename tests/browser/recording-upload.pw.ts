@@ -429,3 +429,30 @@ test("a late list cannot clear a newer refresh failure or re-enable upload", asy
   expect(w.ops).toEqual(["start"]);
   expect(w.tus).toEqual([]);
 });
+
+
+test("slow successful polling is not superseded by the next interval", async ({ page }) => {
+  await page.clock.install();
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => { release = resolve; });
+  const w = await open(page, (world) => {
+    world.list = async () => {
+      if (world.lists === 1) return {
+        ok: true, emptySlots: [],
+        recordings: [{ videoId: VIDEO, slot: SLOT, title: "Lesson 1 · Intro", createdAt: "2027-01-10T12:00:00Z", progress: 40, published: true, live: true, state: "encoding" }],
+      };
+      await delayed;
+      return { ok: true, recordings: [], emptySlots: [] };
+    };
+  });
+  await expect(slot(page)).toContainText("Bunny is encoding it");
+  await page.clock.runFor(21_000);
+  await expect.poll(() => w.lists).toBe(2);
+  // More than another polling interval elapses, but the list request is still
+  // within its timeout. It should not be superseded by another periodic poll.
+  await page.clock.runFor(21_000);
+  release();
+  await expect(slot(page)).toHaveCount(0);
+  await expect(page.getByText("Every module with a recording slot has its recording.")).toBeVisible();
+  expect(w.lists).toBe(2);
+});
