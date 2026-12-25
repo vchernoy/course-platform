@@ -3,7 +3,7 @@ import { alertChannels, sendAlert } from "@/lib/alerts";
 import { handleStripeEvent } from "@/lib/checkout";
 import { customerOfOffering } from "@/lib/content-roots";
 import { disputeAlert } from "@/lib/dispute-alert";
-import { recordDispute, writeEnrollmentRecord, writeRefundRecord } from "@/lib/enrollment-writer";
+import { disputeInSource, recordDispute, writeEnrollmentRecord, writeRefundRecord } from "@/lib/enrollment-writer";
 import { kitSubscribe, kitTags } from "@/lib/kit";
 import { loadOffering } from "@/lib/offerings";
 import { loadWelcomeIntro, sendWelcomeEmail } from "@/lib/welcome-email";
@@ -108,6 +108,7 @@ export async function POST(request: Request) {
         disputed.access = result.nothingToLift ? "done" : "recorded";
         return result;
       },
+      readDispute: disputeInSource,
       // `dispute`: what stands, not the event at hand. The pause, or its end, at once (the deployed records lag), as after a refund.
       afterDispute: async (customer, dispute, buyer) => {
         await zoomAfterDispute(customer, dispute.offering, loadOffering(dispute.offering), buyer, dispute);

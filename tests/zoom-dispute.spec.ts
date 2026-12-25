@@ -266,14 +266,15 @@ describe.each(["Redis", "account metadata"])("a card dispute, state in %s", (whe
     expect((await open("user_payer", PAYER)).live.zoom).toBeDefined();
   });
 
-  it("an inquiry and a prevented dispute change nothing, opened or closed; the owner hears", async () => {
+  it("an inquiry and a prevented dispute change no access, opened or closed; the owner hears", async () => {
     const z = zoomWith([PAYER]);
     expect(await event("created", "warning_needs_response")).toBe(200);
     expect(await event("closed", "warning_closed")).toBe(200);
     expect(await event("created", "prevented")).toBe(200);
     expect(await withdrawn("prevented")).toBe(200);
+    expect(files()).toEqual([]);
     expect(await event("closed", "prevented")).toBe(200);
-    expect([access(PAYER), await pass(), z.calls, files()]).toEqual([true, true, [], []]);
+    expect([access(PAYER), await pass(), z.calls, files()]).toEqual([true, true, [], [`${S1}/dp_1-won-20270115T081640Z.yaml`]]);
     expect(state.alerts).toHaveLength(4);
     for (const a of state.alerts) expect(a.details!["What happens"]).toContain("The platform changed nothing");
   });
@@ -313,13 +314,97 @@ describe.each(["Redis", "account metadata"])("a card dispute, state in %s", (whe
     expect(files()).toEqual([`${S1}/dp_1-open.yaml`, `${S1}/dp_2-open.yaml`]);
   });
 
-  it("money taken, heard after the decision, changes nothing and tells nobody", async () => {
+  it("money taken before the decision, heard after it, changes nothing and tells nobody", async () => {
     const z = zoomWith([PAYER]);
     await won();
     state.alerts = [];
-    for (const status of ["needs_response", "won", "lost", "prevented"]) expect(await withdrawn(status, {}, 2000)).toBe(200);
+    for (const status of ["needs_response", "won", "lost", "prevented"]) expect(await withdrawn(status, {}, 500)).toBe(200);
+    for (const status of ["won", "prevented"]) expect(await withdrawn(status, {}, 2000)).toBe(200);
     expect(await opened()).toBe(200);
     expect([access(PAYER), await pass(), statuses(z)[PAYER], state.alerts]).toEqual([true, true, "approved", []]);
+  });
+
+  for (const status of ["needs_response", "lost"])
+    it(`money taken again after a win (status ${status}): the owner hears, access stays until a loss says otherwise`, async () => {
+      const z = zoomWith([PAYER]);
+      await opened();
+      await won();
+      state.alerts = [];
+      state.delivered = false;
+      expect(await withdrawn(status, {}, 2000)).toBe(500);
+      state.alerts = [];
+      state.delivered = true;
+      expect(await withdrawn(status, {}, 2000)).toBe(200);
+      expect(state.alerts.map((a) => a.title)).toEqual(["Payment dispute: money withdrawn again"]);
+      expect(state.alerts[0]!.details!["What happens"]).toContain("access stays as it was");
+      expect([access(PAYER), await pass()]).toEqual([true, true]);
+      await event("closed", "lost", {}, 3000);
+      expect(state.alerts.map((a) => a.title)).toEqual(["Payment dispute: money withdrawn again", "Payment dispute lost"]);
+      expect([access(PAYER), await pass()]).toEqual([false, false]);
+      // After the loss, that is old news.
+      expect(await withdrawn(status, {}, 2500)).toBe(200);
+      expect(state.alerts).toHaveLength(2);
+      expect(z.regs[0]!.status).toBe("cancelled");
+    });
+
+  it("prevented, heard before 'opened' and the money taken: nothing ever pauses, and no alert says that access was given back", async () => {
+    await addMember(KID, S1);
+    const z = zoomWith([PAYER, KID]);
+    state.delivered = false;
+    expect(await event("closed", "prevented")).toBe(500);
+    state.alerts = [];
+    state.delivered = true;
+    expect(await event("closed", "prevented")).toBe(200);
+    expect(await opened()).toBe(200);
+    expect(await withdrawn()).toBe(200);
+    expect([access(PAYER), access(KID), await pass(), statuses(z)]).toEqual([true, true, true, { [PAYER]: "approved", [KID]: "approved" }]);
+    expect(state.alerts.map((a) => a.title)).toEqual(["Payment dispute prevented"]);
+    expect(state.alerts[0]!.details!["What happens"]).toContain("The platform changed nothing");
+  });
+
+  it("an inquiry closed before the dispute it became is heard of doesn't stop the pause", async () => {
+    zoomWith([PAYER]);
+    expect(await event("closed", "warning_closed")).toBe(200);
+    expect(files()).toEqual([]);
+    expect(await withdrawn("needs_response", {}, 2000)).toBe(200);
+    expect(access(PAYER)).toBe(false);
+  });
+
+  it("an inquiry heard after the dispute it became: no alert says that nothing changed while access is paused", async () => {
+    zoomWith([PAYER]);
+    expect(await withdrawn("warning_needs_response", {}, 500)).toBe(200);
+    for (const status of ["warning_needs_response", "warning_under_review"]) expect(await event("created", status)).toBe(200);
+    expect(state.alerts.map((a) => a.title)).toEqual(["Payment dispute opened"]);
+    expect(access(PAYER)).toBe(false);
+    // Closed, its status undecided: the alert says what stands.
+    expect(await event("closed", "under_review")).toBe(200);
+    expect(state.alerts.at(-1)!.details!["What happens"]).toContain("paused");
+  });
+
+  it("opened as lost, then closed as lost, in any order: one alert, and the retry of the event that sends it still does", async () => {
+    zoomWith([PAYER]);
+    const openedLost = (id: string) => event("created", "lost", { id });
+    const titles = () => state.alerts.map((a) => a.title);
+    await openedLost("dp_1");
+    await lost();
+    expect(titles()).toEqual(["Payment dispute lost"]);
+    state.alerts = [];
+    await lost({ id: "dp_2" });
+    await openedLost("dp_2");
+    expect(titles()).toEqual(["Payment dispute lost"]);
+    for (const [first, second] of [
+      [() => openedLost("dp_3"), () => lost({ id: "dp_3" })],
+      [() => lost({ id: "dp_4" }), () => openedLost("dp_4")],
+    ] as const) {
+      state.delivered = false;
+      expect(await first()).toBe(500);
+      state.alerts = [];
+      state.delivered = true;
+      expect(await second()).toBe(200);
+      expect(titles()).toEqual([]);
+      expect(await first()).toBe(200);
+      expect(titles()).toEqual(["Payment dispute lost"]);
+    }
   });
 
   it("won, lost and won again: the last decision stands, also when an earlier event is sent again", async () => {

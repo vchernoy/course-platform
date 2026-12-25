@@ -12,7 +12,7 @@ import {
   type EnrollmentRecord,
   type RefundRecord,
 } from "@/lib/enrollment-records";
-import { disputeRecordPath, disputeStanding, serializeDisputeRecord, validateDisputeRecord, type DisputeRecord } from "@/lib/disputes";
+import { disputeRecordPath, disputeStanding, serializeDisputeRecord, validateDisputeRecord, type DisputeRecord, type DisputeState } from "@/lib/disputes";
 import { HOUSEHOLD_DIR, isHostKey, householdEventPath, householdEventSeq, serializeHouseholdEvent, validateHouseholdEvent, type HouseholdEvent } from "@/lib/household";
 import {
   DAILY_LIMIT,
@@ -100,25 +100,38 @@ export type DisputeRecorded = {
   writtenBy?: string;
   /** The event only closes a pause, and there was none: nothing was written. */
   nothingToLift?: true;
+  /** What stood of this dispute before this event, if anything; the same on this event's retry. */
+  before?: DisputeState;
+  /** This event had written its file already: Stripe sent it again. */
+  retried?: true;
 };
 
 /**
  * Records one dispute event and says what stands, by the files as they are stored now (the deployed
- * copy lags). `lift` (lib/disputes.ts): `d` says "won", and is written only over a pause.
+ * copy lags). `lift` (lib/disputes.ts): `d` says "won", and is written only over a pause, or, when the
+ * dispute was `prevented`, also when nothing is known of it: that is final, so "opened", heard after it,
+ * must not pause. An inquiry that closes may still become a dispute, so it leaves nothing behind.
  */
-export async function recordDispute(customer: string, d: DisputeRecord, opts: { lift?: boolean } = {}, deps: WriteDeps = {}): Promise<DisputeRecorded> {
+export async function recordDispute(customer: string, d: DisputeRecord, opts: { lift?: boolean; prevented?: boolean } = {}, deps: WriteDeps = {}): Promise<DisputeRecorded> {
   const file = disputeRecordPath(d);
   const holder = (records: readonly DisputeRecord[]) => records.find((r) => disputeRecordPath(r) === file);
   let known = await readDisputesNow(customer, d, deps);
-  if (opts.lift && !holder(known) && disputeStanding(known)?.state !== "open") return { standing: disputeStanding(known), nothingToLift: true };
+  const retried = d.event !== undefined && holder(known)?.event === d.event;
+  const before = disputeStanding(known.filter((r) => !retried || r.event !== d.event))?.state;
+  if (opts.lift && !holder(known) && before !== "open" && (before || !opts.prevented)) return { standing: disputeStanding(known), nothingToLift: true };
   const written = await writeDisputeRecord(customer, d, deps);
   // Another event wrote it between the read and the write.
   if (written === "exists" && !holder(known)) known = await readDisputesNow(customer, d, deps);
-  return { standing: disputeStanding([...known, d]), writtenBy: written === "created" ? d.event : holder(known)?.event };
+  return { standing: disputeStanding([...known, d]), writtenBy: written === "created" ? d.event : holder(known)?.event, ...(before ? { before } : {}), ...(retried ? { retried } : {}) };
+}
+
+/** What stands of one dispute, by the files as they are stored now; undefined when nothing is recorded of it. */
+export async function disputeInSource(customer: string, d: Pick<DisputeRecord, "stripeSession" | "dispute">, deps: WriteDeps = {}): Promise<DisputeRecord | undefined> {
+  return disputeStanding(await readDisputesNow(customer, d, deps));
 }
 
 /** The recorded events of one dispute as they are stored now. A malformed file is skipped, as by the loader. */
-async function readDisputesNow(customer: string, d: DisputeRecord, deps: WriteDeps): Promise<DisputeRecord[]> {
+async function readDisputesNow(customer: string, d: Pick<DisputeRecord, "stripeSession" | "dispute">, deps: WriteDeps): Promise<DisputeRecord[]> {
   const out: DisputeRecord[] = [];
   for (const f of await readFilesNow(customer, `config/disputes/${d.stripeSession}`, (name) => name.startsWith(`${d.dispute}-`) && /\.ya?ml$/.test(name), "dispute record", deps)) {
     try {
@@ -581,6 +594,12 @@ function writeToFolder(projectRoot: string, customer: string, source: SourceSpec
   return "created";
 }
 
+/**
+ * GitHub answers 409 to one of two commits made to a branch at the same moment, whatever files they
+ * touch: how long to wait (ms, on average) before each new try.
+ */
+const CONFLICT_WAITS = [200, 500];
+
 async function writeToGitHub(
   source: Extract<SourceSpec, { type: "github" }>,
   relative: string,
@@ -594,30 +613,38 @@ async function writeToGitHub(
   if (!token) throw new Error(`enrollments token ${tokenEnv ?? "(none)"} is not set`);
   const repoPath = source.path ? `${source.path}/${relative}` : relative;
   const url = `https://api.github.com/repos/${source.repo}/contents/${repoPath.split("/").map(encodeURIComponent).join("/")}`;
-  const res = await fetchImpl(url, {
-    method: "PUT",
-    headers: {
-      authorization: `Bearer ${token}`,
-      accept: "application/vnd.github+json",
-      "x-github-api-version": "2022-11-28",
-      "content-type": "application/json",
-      "user-agent": "course-platform",
-    },
-    body: JSON.stringify({
-      message,
-      content: Buffer.from(body, "utf8").toString("base64"),
-      ...(source.ref ? { branch: source.ref } : {}),
-    }),
-  });
-  if (res.status === 201) return "created";
-  // Creating a file that already exists (no sha given) is refused with 422: a retry of the same checkout.
-  if (res.status === 422) {
-    const exists = await fetchImpl(`${url}${source.ref ? `?ref=${encodeURIComponent(source.ref)}` : ""}`, {
-      headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "course-platform" },
+  for (let attempt = 0; ; attempt++) {
+    // Never with a sha, so no try can replace a file.
+    const res = await fetchImpl(url, {
+      method: "PUT",
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28",
+        "content-type": "application/json",
+        "user-agent": "course-platform",
+      },
+      body: JSON.stringify({
+        message,
+        content: Buffer.from(body, "utf8").toString("base64"),
+        ...(source.ref ? { branch: source.ref } : {}),
+      }),
     });
-    if (exists.status === 200) return "exists";
+    if (res.status === 201) return "created";
+    // Creating a file that already exists (no sha given) is refused with 422: a retry of the same checkout.
+    // After a 409 the other commit may have been this very file.
+    if (res.status === 422 || res.status === 409) {
+      const exists = await fetchImpl(`${url}${source.ref ? `?ref=${encodeURIComponent(source.ref)}` : ""}`, {
+        headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "course-platform" },
+        cache: "no-store",
+      });
+      if (exists.status === 200) return "exists";
+    }
+    const wait = res.status === 409 ? CONFLICT_WAITS[attempt] : undefined;
+    if (wait === undefined) throw new Error(`GitHub refused the record for ${source.repo} (HTTP ${res.status})`);
+    // Half to one and a half of it, so the two don't meet again.
+    await new Promise((resolve) => setTimeout(resolve, wait * (0.5 + Math.random())));
   }
-  throw new Error(`GitHub refused the record for ${source.repo} (HTTP ${res.status})`);
 }
 
 /**

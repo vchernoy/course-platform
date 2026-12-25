@@ -11,8 +11,11 @@ import { formatMoney } from "@/lib/offerings";
  */
 export type DisputeFacts = Pick<Stripe.Dispute, "id" | "amount" | "currency" | "reason" | "status"> & { evidence_details?: Pick<Stripe.Dispute.EvidenceDetails, "due_by"> | null };
 
-/** The payment, and what stands for its access: null when this event did nothing to it (an inquiry, a course no longer here). */
-export type DisputedPayment = { offering: string; session: string; access: DisputeState | null };
+/**
+ * The payment, and what stands for its access: null when this event did nothing to it (an inquiry, a course no longer here).
+ * `withdrawnAgain`: Stripe took the money once more after the dispute was won; access stays as decided.
+ */
+export type DisputedPayment = { offering: string; session: string; access: DisputeState | null; withdrawnAgain?: boolean };
 
 /** Access given separately from the payment doesn't follow it, after a refund neither. */
 const BY_HAND = " Access you moved to another email or extended by hand stays open: if it should end too, close it in Admin → the course → Enrollments → Student access.";
@@ -21,6 +24,8 @@ const ACCESS: Record<DisputeState, string> = {
   won: "Any pause this dispute caused is over, and access is given back for the buyer and the household members on this payment, unless the payment was refunded or another dispute of it is open or lost.",
   lost: "Access to the course is closed for the buyer and the household members on this payment, as after a full refund, unless they have another way in." + BY_HAND,
 };
+const WITHDRAWN_AGAIN =
+  "Stripe took the money for this dispute again, after it was won or closed. Look at it in the Stripe dashboard (Payments → Disputes): it may have to be answered again. The platform changed nothing: access stays as it was after that decision. If the dispute is now lost, access closes by itself and you get an alert; to end it sooner, close it in Admin → the course → Enrollments → Student access.";
 const TIMING = " Course pages follow with the next deploy (about 15 minutes); a fresh buyer's pass and personal Zoom links at once.";
 
 export function disputeAlert(dispute: DisputeFacts, closed: boolean, payment: DisputedPayment): Alert {
@@ -28,7 +33,7 @@ export function disputeAlert(dispute: DisputeFacts, closed: boolean, payment: Di
   const due = dispute.evidence_details?.due_by;
   const open = !closed && status !== "lost" && status !== "won" && status !== "prevented";
   return {
-    title: title(status, closed, payment.access),
+    title: payment.withdrawnAgain ? "Payment dispute: money withdrawn again" : title(status, closed, payment.access),
     details: {
       Offering: payment.offering,
       Amount: formatMoney(dispute.amount / 100, dispute.currency),
@@ -37,7 +42,7 @@ export function disputeAlert(dispute: DisputeFacts, closed: boolean, payment: Di
       "Answer by": open && due ? `${new Date(due * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC` : undefined,
       Dispute: dispute.id,
       Checkout: payment.session,
-      "What happens": `${open ? "Answer it in the Stripe dashboard (Payments → Disputes). " : ""}${payment.access ? ACCESS[payment.access] + TIMING : "The platform changed nothing: the buyer's access and the enrollment record are as they were."}`,
+      "What happens": payment.withdrawnAgain ? WITHDRAWN_AGAIN : `${open ? "Answer it in the Stripe dashboard (Payments → Disputes). " : ""}${payment.access ? ACCESS[payment.access] + TIMING : "The platform changed nothing: the buyer's access and the enrollment record are as they were."}`,
     },
   };
 }

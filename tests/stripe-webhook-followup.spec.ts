@@ -56,6 +56,7 @@ vi.mock("@/lib/enrollment-writer", () => ({
     state.written.push(`dispute ${d.state}`);
     return { standing: d, writtenBy: d.event };
   },
+  disputeInSource: async () => undefined,
   writeRefundRecord: async () => {
     state.written.push("refund");
     return "created";

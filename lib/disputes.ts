@@ -49,8 +49,8 @@ export type DisputeEventKind = "created" | "funds_withdrawn" | "closed";
  * - Once the money is taken it is a dispute, whatever it was before: an inquiry that escalates goes on
  *   under the same id, and `funds_withdrawn` may be the only event that says so. A decision is left to
  *   the event that brings it (`closed`, or `created` for one that opens as lost).
- * - `lift`: closed without a decision (prevented, or an inquiry). It ends a pause if there is one, and
- *   records nothing otherwise.
+ * - `lift`: closed without a decision (prevented, or an inquiry). It ends a pause if there is one.
+ *   Otherwise an inquiry records nothing, and a prevented one only that it is over (recordDispute).
  * - Any other open status pauses, whatever the disputed amount: a formal dispute of a part of the
  *   payment is still the buyer telling their bank that the purchase isn't right.
  */
@@ -118,7 +118,7 @@ export function disputeRecordPath(d: Pick<DisputeRecord, "stripeSession" | "disp
 
 const HEADERS: Record<DisputeState, string> = {
   open: "# Written by the course platform: the buyer disputed this payment, so its access is paused until the dispute is decided.\n",
-  won: "# Written by the course platform: this dispute was won, or closed without a decision, so the pause is over.\n",
+  won: "# Written by the course platform: this dispute was won, or closed without a decision, so it pauses nothing any more.\n",
   lost: "# Written by the course platform: this dispute was lost, so the payment counts as refunded. Delete this file and the -open one to restore access.\n",
 };
 
