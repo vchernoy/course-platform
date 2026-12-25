@@ -9,8 +9,9 @@ import fs from "fs";
 import path from "path";
 import { assertNoCrossSourceLink, findCollectionItem, type ContentCollection } from "@/lib/content-roots";
 import { sitePageFilesystemMutationBlockedReason } from "@/lib/drafts/deployment-policy";
-import { commitFilesToGitHub } from "@/lib/drafts/git-commit";
+import { commitFilesToGitHub, GitCommitHttpError } from "@/lib/drafts/git-commit";
 import { usableGitPublishTarget, type GitPublishDeps } from "@/lib/drafts/git-publish";
+import { GIT_SETTINGS_HINT } from "@/lib/drafts/publish-messages";
 import { isSafeSlug } from "@/lib/slug";
 
 /**
@@ -131,6 +132,11 @@ export async function applyContentChanges(
   } catch (e) {
     // No token or response details: status codes only.
     console.error(`[content] ${target.repo}: ${e instanceof Error ? e.message : String(e)}`);
-    return { ok: false, error: CONTENT_COMMIT_FAILED_MSG };
+    return {
+      ok: false,
+      error: e instanceof GitCommitHttpError && e.status === 422
+        ? `${CONTENT_COMMIT_FAILED_MSG} ${GIT_SETTINGS_HINT}`
+        : CONTENT_COMMIT_FAILED_MSG,
+    };
   }
 }

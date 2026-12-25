@@ -30,3 +30,6 @@ export function serverFailureMessage(what: string, err: unknown): string {
   const detail = err instanceof Error && err.message ? ` (${err.message})` : "";
   return `${what} failed${detail}. Reload the page to see what was saved, then try again.`;
 }
+
+/** Added after a 422: often a branch that is gone or a rule of the repository, which trying again doesn't change. */
+export const GIT_SETTINGS_HINT = "If it keeps failing, check the repository's settings on GitHub: the branch it publishes to, and the rules for that branch.";
