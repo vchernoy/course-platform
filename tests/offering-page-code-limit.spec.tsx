@@ -54,7 +54,9 @@ vi.mock("@/lib/credit-reserve", () => ({
   quoteWithFreeCredit: async (quoteFor: (excluded: ReadonlySet<string>) => unknown) => ({ quote: quoteFor(new Set()), heldElsewhere: false }),
 }));
 // The customer's private discount rules: one short code, 100% off.
+vi.mock("@/lib/discount-live-uses", () => ({ liveUses: async () => undefined }));
 vi.mock("@/lib/discounts-load", () => ({
+  NO_LIVE_USES: undefined,
   quoteForBuyer: (_slug: string, _offering: unknown, _email: string | null, codes: readonly string[]) => {
     state.checked.push([...codes]);
     const hit = codes.includes(GOOD_CODE);

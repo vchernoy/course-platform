@@ -10,6 +10,7 @@ import { changeAccessAction } from "@/lib/access-actions";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { giveCreditAction } from "@/lib/credit-actions";
 import { createDiscountCodeAction, stopDiscountCodeAction } from "@/lib/discount-code-actions";
+import { liveUses } from "@/lib/discount-live-uses";
 import { discountUses, loadDiscountsForCustomer } from "@/lib/discounts-load";
 import type { DiscountRule } from "@/lib/discounts";
 import { enrollmentReport, type EnrollmentStatus, type PaidRow } from "@/lib/enrollments-report";
@@ -61,11 +62,11 @@ function discountStatus(d: DiscountRule, uses: number, nowMs: number, stopped: b
 type DiscountRow = { rule: DiscountRule; uses: number; status: string; admin?: { by: string; createdAt: string } };
 
 /** Every discount that can apply to this course (discounts.yaml rules and those made here), with uses and status now. */
-function discountRowsFor(customer: string, offeringSlug: string): { rows: DiscountRow[]; error: boolean } {
+async function discountRowsFor(customer: string, offeringSlug: string): Promise<{ rows: DiscountRow[]; error: boolean }> {
   try {
     const loaded = loadDiscountsForCustomer(customer);
     const admin = new Map(loaded.adminCodes.map((c) => [c.id, c]));
-    const { usesById } = discountUses(customer);
+    const { usesById } = discountUses(customer, await liveUses(customer, offeringSlug));
     const nowMs = Date.now();
     const rows = loaded.config.discounts
       .filter((d) => d.offerings === "all" || d.offerings.includes(offeringSlug))
@@ -154,7 +155,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
     .filter((c) => c.fromOffering === offeringSlug)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const writable = enrollmentsWritable(customer);
-  const { rows: discountRows, error: discountsError } = discountRowsFor(customer, offeringSlug);
+  const { rows: discountRows, error: discountsError } = await discountRowsFor(customer, offeringSlug);
   const currency = offering.enrollment?.currency ?? "usd";
   const dayOf = (ms: number | undefined, endOfDay = false) => (ms === undefined ? null : new Date(endOfDay ? ms - 1 : ms).toISOString().slice(0, 10));
   // Owners' access changes for this course, newest first, with each person's access now.

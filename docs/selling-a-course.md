@@ -99,7 +99,7 @@ Past-student prices, personal codes, public codes with limits and early-bird pri
 
 ### Refunds and changes
 
-- **Refund:** refund the payment in full in Stripe. The webhook (`charge.refunded`) then writes `config/refunds/<yyyy-mm>/<checkout>.yaml` next to the enrollments. From the next deploy (about 15 minutes) that purchase no longer gives access and no longer counts as a use of its discount codes.
+- **Refund:** refund the payment in full in Stripe. The webhook (`charge.refunded`) then writes `config/refunds/<yyyy-mm>/<checkout>.yaml` next to the enrollments. From the next deploy (about 15 minutes) that purchase no longer gives access. It stops counting as a use of its discount codes at once (with Redis, see [Use limits and timing](./discounts.md#use-limits-and-timing)).
   - The enrollment file stays, so the history is complete.
   - To give access back, delete the refund file.
   - A **partial** refund keeps access.
