@@ -339,26 +339,80 @@ describe("scripts/sync-sources.ts", () => {
     assert.ok(has("b", "content/sites/shop") && !has("a", "content/sites/shop"));
   });
 
-  it("strict: a name in a folder source, which has no good copy, stops the build", () => {
-    // The owner has it in a folder: nothing tells since when.
+  const put = (files: Record<string, string>, base: string) => {
+    for (const [rel, body] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(project, base, rel)), { recursive: true });
+      fs.writeFileSync(path.join(project, base, rel), body);
+    }
+  };
+
+  // This repository's own content/ (`self`) and `dir:` sources have no copy, only a list of names.
+  for (const [kind, line, base] of [["this repository", "      - self: true\n", "."], ["a folder", "      - dir: folder\n", "folder"]] as const) {
+    it(`strict: a name in ${kind} stays its owner's, and another customer who takes it doesn't stop the build`, () => {
+      customers(["a", "b"], { a: line });
+      put(site("shop", "Platform"), base);
+      localRepo("a/content").commit(site("a", "A"));
+      const b = localRepo("b/content");
+      b.commit({ "config/students.yaml": enrolled("first"), ...site("b", "B") });
+      passes();
+      b.commit({ "config/students.yaml": enrolled("first", "second"), ...site("shop", "B") });
+      let r = passes();
+      assert.match(r.stderr, /a had it in the last good build and keeps it/);
+      assert.match(r.stdout, /Frozen at their last good sources: b\./);
+      assert.ok(!has("b", "content/sites/shop"));
+      // A customer no build has had is left out instead.
+      customers(["a", "b", "late"], { a: line });
+      localRepo("late/content").commit(site("shop", "Late"));
+      r = passes();
+      assert.match(r.stdout, /Left out: late\./);
+      // Without the list (a build without cache), nothing tells who had it: the build stops.
+      fs.rmSync(path.join(project, ".next"), { recursive: true });
+      stops(UNCLEAR);
+    });
+  }
+
+  it("strict: a folder source that takes a GitHub customer's name stops the build", () => {
     customers(["a", "b"], { a: "      - dir: folder\n" });
-    for (const [rel, body] of Object.entries(site("shop", "A"))) {
-      fs.mkdirSync(path.dirname(path.join(project, "folder", rel)), { recursive: true });
-      fs.writeFileSync(path.join(project, "folder", rel), body);
-    }
+    fs.mkdirSync(path.join(project, "folder"));
     localRepo("a/content").commit(site("a", "A"));
-    localRepo("b/content").commit(site("b", "B"));
-    passes();
     localRepo("b/content").commit(site("shop", "B"));
-    stops(UNCLEAR);
-    // The newcomer has it in a folder: freezing its GitHub source doesn't take the name back.
-    fs.rmSync(path.join(project, "folder/content/sites/shop"), { recursive: true });
     passes();
-    for (const [rel, body] of Object.entries(site("shop", "A"))) {
-      fs.mkdirSync(path.dirname(path.join(project, "folder", rel)), { recursive: true });
-      fs.writeFileSync(path.join(project, "folder", rel), body);
-    }
+    // Freezing a's GitHub source doesn't take the name back.
+    put(site("shop", "A"), "folder");
     stops(/Duplicate sites slug "shop"/);
+  });
+
+  it("strict: a customer whose id was renamed isn't left out as a new one; the build stops", () => {
+    customers(["owner", "old"]);
+    localRepo("owner/content").commit(site("shop", "Owner"));
+    const repo = localRepo("old/content");
+    repo.commit({ "config/students.yaml": enrolled("first"), ...site("blog", "Old") });
+    passes();
+    fs.writeFileSync(
+      path.join(project, "config/sources.yaml"),
+      "customers:\n  - id: owner\n    sources:\n      - repo: owner/content\n  - id: renamed\n    sources:\n      - repo: Old/Content\n        id: old-content\n"
+    );
+    // The repository's address stays; only the capitals differ, as GitHub allows.
+    fs.mkdirSync(path.join(project, "github/Old"), { recursive: true });
+    fs.symlinkSync(path.join(project, "github/old/content.git"), path.join(project, "github/Old/Content.git"));
+    repo.commit(site("shop", "Old"));
+    const r = stops(/no good copy/);
+    assert.doesNotMatch(r.stdout, /Left out/);
+  });
+
+  it("strict: a customer who moved from a folder to GitHub isn't left out as a new one", () => {
+    customers(["owner"]);
+    localRepo("owner/content").commit(site("shop", "Owner"));
+    const moved = localRepo("moved/content");
+    moved.commit(site("shop", "Moved"));
+    const owner = "  - id: owner\n    sources:\n      - repo: owner/content\n";
+    const sources = (entry: string) => fs.writeFileSync(path.join(project, "config/sources.yaml"), `customers:\n${owner}  - id: moved\n    sources:\n      - ${entry}\n`);
+    put({ "config/students.yaml": enrolled("first") }, "folder");
+    sources("dir: folder");
+    passes();
+    sources("repo: moved/content");
+    const r = stops(/Duplicate sites slug "shop"/);
+    assert.doesNotMatch(r.stdout, /Left out/);
   });
 
   it("strict: one name twice in a customer's own sources is that customer's problem only", () => {

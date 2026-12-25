@@ -27,11 +27,19 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadEnvConfig } from "@next/env";
 import { checkCustomerConfig, missingSalesPages } from "../lib/config-check";
-import { markerFile, nameClashes, type NameClash } from "../lib/content-roots";
+import { findCollectionItem, listCollectionSlugs, markerFile, nameClashes, type NameClash } from "../lib/content-roots";
 import { findSymlinks, keepOnlyPlatformFolders } from "../lib/source-prune";
 import { EXTERNAL_CONTENT_DIR, githubCloneDir, loadSourcesConfig, sourceRootDir, type CustomerSpec, type SourcesConfig } from "../lib/sources";
 import { BUILD_INFO_FILE, sourceKey, sourcesFingerprint } from "../lib/source-fingerprint";
-import { goodSnapshotHas, neverHadGoodSnapshot, restoreGoodSnapshot, saveGoodSnapshot } from "../lib/source-freeze";
+import {
+  goodSnapshotHas,
+  goodSnapshotHasRepo,
+  neverHadGoodSnapshot,
+  readLocalNames,
+  restoreGoodSnapshot,
+  saveGoodSnapshot,
+  saveLocalNames,
+} from "../lib/source-freeze";
 import { sendAlert } from "../lib/alerts";
 
 const projectRoot = process.cwd();
@@ -183,10 +191,23 @@ function freeze(c: CustomerSpec, problems: string[], why: string): void {
   setAside.push(`${c.id}: ${why}; this customer keeps the sources of ${restored.savedAt} and everyone else deploys. Fix them in the customer's repo.`);
 }
 
-/** Whether the customer had the name in the last good build, as far as the copy of its GitHub sources tells. */
+/** Names of the `self` and `dir:` sources in the last good build: those have no copy. */
+const localNames = readLocalNames(projectRoot);
+
+/** Whether the customer had the name in the last good build: in the copy of its GitHub sources, or in a local one. */
 function hadName(c: CustomerSpec, { collection, slug }: NameClash): boolean {
+  if (localNames.get(c.id)?.includes(`${collection}/${slug}`)) return true;
   return c.sources.some(
     (src) => src.type === "github" && goodSnapshotHas(projectRoot, c.id, path.join(src.id, src.path ?? "", "content", collection, slug, markerFile(collection)))
+  );
+}
+
+/** No earlier build had this customer: not under this `id`, and none of its repositories under another. */
+function isNew(c: CustomerSpec): boolean {
+  return (
+    !localNames.has(c.id) &&
+    neverHadGoodSnapshot(projectRoot, c.id) &&
+    c.sources.every((src) => src.type === "github" && !goodSnapshotHasRepo(projectRoot, src.repo, src.path))
   );
 }
 
@@ -194,7 +215,8 @@ function hadName(c: CustomerSpec, { collection, slug }: NameClash): boolean {
  * Settles one name that several sources have; false when it can't. Two sources of one customer: that
  * customer's own mistake. Two customers: the one who had the name in the last good copy keeps it, and
  * the others are frozen at theirs. A customer that no build has had yet has nothing to go back to and is
- * left out as a whole. Nobody or several had it, or the name is still there after freezing: unclear, so
+ * left out as a whole; one whose `id` was renamed, or that came from a `dir:` source, is not such a
+ * customer, so without a copy the build stops. Nobody or several had it, or the name is still there after freezing: unclear, so
  * the build stops.
  */
 function settleName(clash: NameClash): boolean {
@@ -205,7 +227,7 @@ function settleName(clash: NameClash): boolean {
   if (!wrong.length) return false;
   console.error(`[content-sources] ERROR ${clash.message}${claimants.length > 1 ? ` ${owners[0]!.id} had it in the last good build and keeps it.` : ""}`);
   for (const c of wrong) {
-    if (claimants.length > 1 && c.sources.every((src) => src.type === "github") && neverHadGoodSnapshot(projectRoot, c.id)) {
+    if (claimants.length > 1 && isNew(c)) {
       fs.rmSync(path.join(projectRoot, EXTERNAL_CONTENT_DIR, c.id), { recursive: true, force: true });
       standing.set(c.id, "out");
       setAside.push(`${c.id}: a course or site name is another customer's, and no earlier build had this customer; it is left out of the site and everyone else deploys. Rename it in the customer's repo.`);
@@ -254,6 +276,23 @@ const leftOut = inStanding("out");
 const salesPagesGone: string[] = [];
 if (!fatal.length) {
   for (const line of setAside) console.error(`[content-sources] ERROR ${line}`);
+  // Every customer with a local source, so a later move to GitHub doesn't make it look new.
+  const local = config.customers.filter((c) => c.sources.some((src) => src.type !== "github"));
+  const names = new Map(
+    local.map((c) => [
+      c.id,
+      (["offerings", "sites"] as const).flatMap((collection) =>
+        listCollectionSlugs(collection, c.id)
+          .filter((slug) => findCollectionItem(collection, slug)?.root.sourceType !== "github")
+          .map((slug) => `${collection}/${slug}`)
+      ),
+    ])
+  );
+  try {
+    saveLocalNames(projectRoot, names);
+  } catch (e) {
+    console.warn(`[content-sources] could not keep the names of the local sources: ${e instanceof Error ? e.message : String(e)}`);
+  }
   for (const c of config.customers) {
     // A sales page that is gone costs its course a link, so nothing is frozen for it: enrollments must go live.
     const gone = missingSalesPages(c.id);
