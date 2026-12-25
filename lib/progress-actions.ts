@@ -4,6 +4,7 @@ import { auth } from "@clerk/nextjs/server";
 import { revalidatePath } from "next/cache";
 import { canViewOffering, getCurrentUserEmail, loadOfferingForViewer } from "@/lib/authz";
 import { loadOffering } from "@/lib/offerings";
+import { logCourseUse } from "@/lib/course-log-visit";
 import { savePageDone } from "@/lib/progress-store";
 import { isSafeSlug } from "@/lib/slug";
 
@@ -36,6 +37,7 @@ export async function setPageDoneAction(formData: FormData): Promise<void> {
     console.error(`[progress] ${offering}: ${e instanceof Error ? e.message : "save failed"}`);
     return;
   }
+  if (done) await logCourseUse(offering, { kind: "done", page });
   revalidatePath(`/offerings/${offering}`, "layout");
   revalidatePath("/dashboard");
 }

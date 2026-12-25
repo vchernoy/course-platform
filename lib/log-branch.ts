@@ -3,7 +3,8 @@
  * `enrollments:` in sources.yaml): a branch of its own, `student-log`, with one dated file per kind
  * for each of the last KEEP_DAYS days.
  *
- *   <customer>/user-state/2027-03-14.json
+ *   <customer>/user-state/2027-03-14.json   lib/user-state-backup.ts
+ *   <customer>/course-log/2027-03-14.json   lib/course-log-backup.ts
  *
  * - **Never starts a deploy.** The build clones the source's own branch, and the redeploy check
  *   compares that branch's head only (lib/source-fingerprint.ts).
@@ -28,7 +29,7 @@ import { enrollmentsSource, loadSourcesConfig, sourceRootDir, type SourcesConfig
 export const LOG_BRANCH = "student-log";
 /** How many days of copies are kept, today's included. */
 export const KEEP_DAYS = 7;
-export const COPY_KINDS = ["user-state"] as const;
+export const COPY_KINDS = ["user-state", "course-log"] as const;
 export type CopyKind = (typeof COPY_KINDS)[number];
 
 export type DailyCopy = { kind: CopyKind; body: string };

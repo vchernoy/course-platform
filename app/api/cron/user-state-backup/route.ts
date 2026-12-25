@@ -1,5 +1,7 @@
 import { timingSafeEqual } from "crypto";
 import { sendAlert } from "@/lib/alerts";
+import { courseLogStore, logErrorText } from "@/lib/course-log";
+import { refreshLogExpiry, type ExpiryResult } from "@/lib/course-log-expiry";
 import { LOG_BRANCH } from "@/lib/log-branch";
 import { allClerkUsers, sweepClerkUsers, userStateStore } from "@/lib/user-state";
 import { backupUserState } from "@/lib/user-state-backup";
@@ -14,7 +16,8 @@ function authorized(request: Request, secret: string): boolean {
 }
 
 /**
- * Daily (vercel.json): migrates every Clerk user's state not yet in Redis, then writes each
+ * Daily (vercel.json): migrates every Clerk user's state not yet in Redis, sets when each course log
+ * is deleted from today's access (lib/course-log-expiry.ts), then writes each
  * customer's dated copy to the branch `student-log` of its private users repository
  * (lib/user-state-backup.ts, docs/user-state.md). Bearer CRON_SECRET, like the other cron jobs.
  * Counts only, never emails; non-200 only for auth or configuration errors. A failed customer is
@@ -36,9 +39,21 @@ export async function GET(request: Request) {
   }
   console.info(`[user-state-backup] sweep ${JSON.stringify(sweep)}`);
 
+  // Before the copy, so a log whose year is over isn't copied once more.
+  const courseLog = courseLogStore();
+  let expiry: ExpiryResult | { error: string } | undefined;
+  if (courseLog) {
+    try {
+      expiry = await refreshLogExpiry(courseLog);
+    } catch (e) {
+      expiry = { error: logErrorText(e) };
+    }
+    console.info(`[course-log] expiry ${JSON.stringify(expiry)}`);
+  }
+
   let customers: Awaited<ReturnType<typeof backupUserState>>;
   try {
-    customers = await backupUserState(store);
+    customers = await backupUserState(store, { courseLog });
   } catch (e) {
     const error = (e instanceof Error ? e.message : String(e)).slice(0, 200);
     await sendAlert({ title: "Student state backup failed", details: { Error: error } });
@@ -58,15 +73,17 @@ export async function GET(request: Request) {
   }
   const failed = customers.filter((c) => c.error);
   const sweepFailed = "error" in sweep || sweep.failed > 0;
-  if (failed.length || sweepFailed) {
+  const expiryProblem = expiry && ("error" in expiry ? expiry.error : expiry.unreadable.length ? `access data of ${expiry.unreadable.join(", ")} can't be read; their course logs are kept meanwhile` : undefined);
+  if (failed.length || sweepFailed || expiryProblem) {
     await sendAlert({
       title: "Student state backup incomplete",
       details: {
         Customers: failed.map((c) => `${c.customer}: ${c.error}`).join("; ") || undefined,
         Migration: sweepFailed ? JSON.stringify(sweep) : undefined,
+        "Course log": expiryProblem,
         "What happens": "Student state is still in Redis; the backup in the users repository is older. The next run tries again.",
       },
     });
   }
-  return Response.json({ ok: failed.length === 0 && !sweepFailed, sweep, customers });
+  return Response.json({ ok: failed.length === 0 && !sweepFailed && !expiryProblem, sweep, ...(expiry ? { courseLog: expiry } : {}), customers });
 }

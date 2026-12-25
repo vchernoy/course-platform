@@ -28,7 +28,9 @@ import {
 import { redisFromEnv } from "../lib/redis-env";
 import { backupForCustomer, backupUserState, BACKUP_PATH, parseBackup, restoreUserState, serializeBackup } from "../lib/user-state-backup";
 import { gitBlobSha, putEnrollmentsFile } from "../lib/enrollment-writer";
+import { upstashCourseLog } from "../lib/course-log";
 import type { writeDailyCopies } from "../lib/log-branch";
+import { FakeUpstash } from "./course-log-redis";
 import { cancelledOverPatch, cancelledPatch, closurePatch, paymentPatch } from "../lib/zoom-join";
 import { linkedUsers } from "../lib/telegram-deps";
 import { zoomPayments } from "../lib/zoom";
@@ -435,6 +437,30 @@ describe("user state backup", () => {
     assert.deepEqual(fresh.field("one@example.com", "lastPages"), { "other-course": "q1" });
     assert.equal((await restoreUserState(fresh, backup)).fieldsChanged, 0);
     assert.throws(() => parseBackup('{"version":2}'), /not a user state backup/);
+  });
+
+  it("the course logs go along, each customer's own; a failure to read them doesn't hold up the rest", async () => {
+    const store = new FakeRedis();
+    await patchState({ email: EMAIL, clerkId: "" }, "progress", () => ({ "acme-course": { p1: 1 } }), { store });
+    const redis = new FakeUpstash();
+    const courseLog = upstashCourseLog(redis.client);
+    await courseLog.record("acme-course", EMAIL, { kind: "page", page: "p1" }, Date.now());
+    await courseLog.record("other-course", EMAIL, { kind: "page", page: "q1" }, Date.now());
+    const written = new Map<string, string>();
+    const write: typeof writeDailyCopies = async (customer, _day, copies) => {
+      for (const c of copies) written.set(`${customer}/${c.kind}`, c.body);
+      return { result: "created", shrunk: [] };
+    };
+    const customers = () => [{ id: "acme", offerings: ["acme-course"] }];
+    assert.deepEqual(await backupUserState(store, { customers, write, courseLog }), [{ customer: "acme", people: 1, logs: 1, result: "created" }]);
+    assert.deepEqual([...written.keys()], ["acme/user-state", "acme/course-log"]);
+    assert.ok(!written.get("acme/course-log")!.includes("other-course"));
+
+    written.clear();
+    redis.fail = new Error("down");
+    const [r] = await backupUserState(store, { customers, write, courseLog });
+    assert.equal(r!.error, "course logs not copied: down");
+    assert.deepEqual([...written.keys()], ["acme/user-state"]);
   });
 
   it("a full set of self-test scores is backed up and restored whole, and stays bounded (#331)", async () => {

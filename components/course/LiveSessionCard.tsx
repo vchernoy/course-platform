@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { JoinZoomLink } from "@/components/course/JoinZoomLink";
 import { LocalTime } from "@/components/LocalTime";
 import { SESSION_ZONES, sessionDate, sessionTimeRange, type LiveSession, type LiveState } from "@/lib/live-sessions";
 
@@ -13,6 +14,7 @@ export function LiveSessionCard({
   note,
   calendar,
   joinNote,
+  log,
 }: {
   live: LiveSession;
   state: Exclude<LiveState, "ended">;
@@ -21,6 +23,8 @@ export function LiveSessionCard({
   calendar?: { googleUrl: string; icsUrl: string };
   /** Zoom registration (#68) without a link to show: the team's note, contact the team, or "try again". */
   joinNote?: "team" | "unavailable" | "denied";
+  /** The lesson page the card is on, to note in the course log that the Zoom link was opened. */
+  log?: { offering: string; lesson: string };
 }) {
   const zoom = live.zoom;
   return (
@@ -57,14 +61,7 @@ export function LiveSessionCard({
       ) : null}
       {zoom ? (
         <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
-          <a
-            href={zoom.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex rounded-lg bg-zinc-900 px-4 py-2 font-medium text-white hover:bg-zinc-800"
-          >
-            Join on Zoom
-          </a>
+          <JoinZoomLink url={zoom.url} log={log} />
           {zoom.meetingId ? (
             <span>
               Meeting ID <span className="font-mono font-medium">{zoom.meetingId}</span>

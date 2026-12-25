@@ -11,6 +11,8 @@ What each student does on the site, kept per person:
 | `zoomPayments` | Live payment state per offering (paid, refunded, an owner's closure), and which of the person's Zoom registrations the platform cancelled. A refund that ends a household member's place is also marked as refunded in the member's own state | The Stripe webhook, credit checkouts, the admin's access changes, the lesson page's Zoom link ([`lib/zoom-join.ts`](../lib/zoom-join.ts)) |
 | `referrals` | Referral clicks per course (first and last), up to 40 courses | Sign-in, course pages, checkout ([discounts.md](discounts.md)) |
 
+The dated log of pages opened, recordings played and so on is kept apart from this: [course-log.md](course-log.md).
+
 ## Where it is stored
 
 With Upstash Redis configured (the same variables as the other Redis features: `KV_REST_API_URL` /
@@ -105,6 +107,7 @@ records), on a branch of its own, **`student-log`**:
 
 ```
 <customer>/user-state/2027-03-14.json     one file a day, for the last 7 days
+<customer>/course-log/2027-03-14.json     the course logs (course-log.md), the same way
 ```
 
 - **It never starts a deploy.** The build clones the branch the source is built from, and the redeploy
@@ -121,6 +124,8 @@ records), on a branch of its own, **`student-log`**:
 
 Until December 2026 the backup was one file, `user-state/backup.json`, on the default branch, and each
 change of it started a deploy. The last one stays there, no longer updated; delete it whenever you like.
+
+Between the two steps the job sets when each course log is deleted ([course-log.md](course-log.md#when-it-is-deleted)).
 
 Each customer's file holds only that customer's part ([`lib/user-state-backup.ts`](../lib/user-state-backup.ts)):
 
@@ -142,6 +147,8 @@ The job's response and logs have counts only. A failed customer (no token, GitHu
 repository) is alerted and retried the next day.
 
 ## Restoring
+
+The day you choose brings back both the student state and the course logs of that day.
 
 To put a backup back into Redis (a new Redis database, or data lost):
 

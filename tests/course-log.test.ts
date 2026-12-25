@@ -1,0 +1,354 @@
+/**
+ * The course log in Redis (lib/course-log.ts), its expiry (lib/course-log-expiry.ts) and its daily
+ * copy (lib/course-log-backup.ts). Everything that runs a script runs on the in-memory stand-in and,
+ * where redis-server is installed, on a real one.
+ */
+import assert from "node:assert/strict";
+import { after, before, beforeEach, describe, it } from "node:test";
+import {
+  courseLogStore,
+  KEEP_SECONDS,
+  logErrorText,
+  logKey,
+  LOGS_SET,
+  MAX_ENTRIES,
+  parseCourseLog,
+  parseLogEntry,
+  parseLogKey,
+  personId,
+  recordArgs,
+  upstashCourseLog,
+  type CourseLogStore,
+  type CourseUse,
+} from "../lib/course-log";
+import { logKeysOf, parseLogCopy, readAllLogs, restoreCourseLogs, serializeLogCopy } from "../lib/course-log-backup";
+import { logExpiry, refreshLogExpiry, UNREADABLE_KEEP_SECONDS, type CourseAccess } from "../lib/course-log-expiry";
+import { MAX_REPORT_SECONDS } from "../lib/watch-time";
+import { FakeUpstash, hasRedisServer, realUpstash } from "./course-log-redis";
+
+const EMAIL = "student@example.com";
+const COURSE = "basics";
+const DAY = 86_400;
+// Noon today: expiry is measured on the server's own clock.
+const NOON = Math.floor(Date.now() / 1000 / DAY) * DAY + DAY / 2;
+const today = new Date(NOON * 1000).toISOString().slice(0, 10);
+const page = (slug: string): CourseUse => ({ kind: "page", page: slug });
+const video = (seconds: number, asset = "rec-1"): CourseUse => ({ kind: "video", asset, seconds });
+
+type Backend = { store: CourseLogStore; ttl: (key: string) => Promise<number>; members: () => Promise<string[]> };
+
+function suite(name: string, open: () => Promise<Backend & { close: () => void; clear: () => Promise<void> }>) {
+  describe(name, () => {
+    let b: Awaited<ReturnType<typeof open>>;
+    before(async () => void (b = await open()));
+    after(() => b.close());
+    beforeEach(() => b.clear());
+    const add = (use: CourseUse, at = NOON, email = EMAIL, course = COURSE) => b.store.record(course, email, use, at * 1000);
+    const log = async (email = EMAIL, course = COURSE) => parseCourseLog(await b.store.read(logKey(course, personId(email))));
+
+    it("keeps one entry per day and item, with the first and last time and how often", async () => {
+      await add(page("intro"), NOON);
+      await add(page("intro"), NOON + 600);
+      await add(page("etfs"), NOON + 60);
+      await add(page("intro"), NOON + DAY);
+      await add({ kind: "done", page: "intro" }, NOON + 700);
+      await add({ kind: "zoom", page: "intro" }, NOON + 800);
+      await add({ kind: "test", page: "intro", id: "0123456789", score: 2, total: 5 }, NOON + 900);
+      await add({ kind: "test", page: "intro", id: "0123456789", score: 5, total: 5 }, NOON + 960);
+      const l = (await log())!;
+      assert.equal(l.email, EMAIL);
+      assert.equal(l.offering, COURSE);
+      assert.equal(l.last, NOON + DAY);
+      const tomorrow = new Date((NOON + DAY) * 1000).toISOString().slice(0, 10);
+      assert.deepEqual(l.entries, [
+        { day: today, kind: "page", item: "intro", first: NOON, last: NOON + 600, n: 2 },
+        { day: today, kind: "page", item: "etfs", first: NOON + 60, last: NOON + 60, n: 1 },
+        { day: today, kind: "done", item: "intro", first: NOON + 700, last: NOON + 700, n: 1 },
+        { day: today, kind: "zoom", item: "intro", first: NOON + 800, last: NOON + 800, n: 1 },
+        { day: today, kind: "test", item: "intro/0123456789", first: NOON + 900, last: NOON + 960, n: 2, score: 5, total: 5 },
+        { day: tomorrow, kind: "page", item: "intro", first: NOON + DAY, last: NOON + DAY, n: 1 },
+      ]);
+    });
+
+    it("loses nothing when many tabs write at once, in any order", async () => {
+      await Promise.all(Array.from({ length: 60 }, (_, i) => add(page(`p${i % 3}`), NOON + ((i * 37) % 60))));
+      const l = (await log())!;
+      assert.deepEqual(l.entries.map((e) => e.n), [20, 20, 20]);
+      assert.equal(Math.min(...l.entries.map((e) => e.first)), NOON);
+      assert.equal(l.last, NOON + 59);
+    });
+
+    it("keeps people and courses apart; the same person by any spelling of their email", async () => {
+      await add(page("intro"));
+      await add(page("intro"), NOON, " Student@Example.com ");
+      await add(page("intro"), NOON, "other@example.com");
+      await add(page("intro"), NOON, EMAIL, "advanced");
+      assert.equal((await log())!.entries[0]!.n, 2);
+      assert.equal((await b.members()).length, 3);
+      assert.ok((await b.members()).every((k) => !k.includes("@")), "no email in a key");
+      assert.equal(await log("nobody@example.com"), null);
+    });
+
+    it("minutes of a recording never run ahead of the clock, over all tabs and recordings", async () => {
+      // An honest player: a report every five minutes.
+      assert.equal(await add(video(60), NOON), 60);
+      for (let i = 1; i <= 6; i++) assert.equal(await add(video(300), NOON + i * 300), 300);
+      assert.equal((await log())!.entries[0]!.n, 1860);
+      assert.equal((await log())!.entries[0]!.first, NOON - 60, "from when it started playing");
+      // The same claim again and again, from several tabs: only the time that passed counts.
+      const at = NOON + 1800;
+      const got = await Promise.all(Array.from({ length: 20 }, () => add(video(300, "rec-2"), at + 100)));
+      const sum = got.reduce((a, x) => a + x, 0);
+      assert.ok(sum <= 100 + MAX_REPORT_SECONDS, String(sum));
+      const played = (await log())!.entries.filter((e) => e.kind === "video").reduce((a, e) => a + e.n, 0);
+      assert.ok(played <= at + 100 - NOON + MAX_REPORT_SECONDS, String(played));
+      // Nothing passed: nothing counts, and no entry is made.
+      assert.equal(await add(video(300, "rec-3"), at + 100), 0);
+      assert.ok(!(await log())!.entries.some((e) => e.item === "rec-3"));
+    });
+
+    it("a report just after midnight stays in its own day", async () => {
+      const midnight = NOON + DAY / 2;
+      await add(video(300), midnight + 60);
+      const [e] = (await log())!.entries;
+      assert.equal(new Date(e!.first * 1000).toISOString().slice(0, 10), e!.day);
+    });
+
+    it("is bounded: the oldest days go first, and it says how many", async () => {
+      const key = logKey(COURSE, personId(EMAIL));
+      const old = Object.fromEntries(Array.from({ length: MAX_ENTRIES }, (_, i) => {
+        const at = NOON - (MAX_ENTRIES - i) * DAY;
+        return [`${new Date(at * 1000).toISOString().slice(0, 10)}|page|intro`, `${at},${at},1`];
+      }));
+      await b.store.restore({ offering: COURSE, email: EMAIL, last: NOON - DAY, expiresAt: NOON + DAY, fields: old });
+      for (const slug of ["a", "b", "c"]) await add(page(slug));
+      await add(page("a"), NOON + 5); // an entry that is there already drops nothing
+      const l = (await log())!;
+      assert.equal(l.entries.length, MAX_ENTRIES);
+      assert.equal(l.dropped, 3);
+      assert.equal(l.entries[0]!.day, new Date((NOON - (MAX_ENTRIES - 3) * DAY) * 1000).toISOString().slice(0, 10));
+      assert.deepEqual(l.entries.slice(-3).map((e) => e.item), ["b", "c", "a"].sort());
+      assert.ok(JSON.stringify(await b.store.read(key)).length < 90_000);
+    });
+
+    it("a write keeps the log for at least a year, and never shortens a longer time", async () => {
+      const key = logKey(COURSE, personId(EMAIL));
+      await add(page("intro"));
+      assert.ok(Math.abs((await b.ttl(key)) - KEEP_SECONDS) < 5);
+      const far = Math.floor(Date.now() / 1000) + 2 * KEEP_SECONDS;
+      assert.equal(await b.store.setExpiry(key, NOON, far), 1);
+      await add(page("intro"), NOON + 1);
+      assert.ok((await b.ttl(key)) > KEEP_SECONDS + 1000);
+    });
+
+    it("the daily job sets the expiry from the access of that day", async () => {
+      const people: Record<string, CourseAccess> = {
+        "no-end@example.com": { state: "no-end" },
+        "until@example.com": { state: "until", day: new Date((NOON + 100 * DAY) * 1000).toISOString().slice(0, 10) },
+        "refunded@example.com": { state: "ended", at: new Date((NOON - 200 * DAY) * 1000).toISOString() },
+        "long-gone@example.com": { state: "until", day: new Date((NOON - 400 * DAY) * 1000).toISOString().slice(0, 10) },
+        "vanished@example.com": { state: "unknown" },
+      };
+      const lastOf: Record<string, number> = { "refunded@example.com": NOON - 210 * DAY, "long-gone@example.com": NOON - 500 * DAY };
+      for (const email of Object.keys(people)) await add(page("intro"), lastOf[email] ?? NOON, email);
+      const run = () => refreshLogExpiry(b.store, { customerOf: () => "acme", lookup: () => (email) => people[email]! });
+      assert.deepEqual(await run(), { logs: 5, changed: 2, deleted: 1, unreadable: [] });
+      // Days from the start of today to the expiry, to a hundredth.
+      const days = async (email: string) => Math.round(((Date.now() / 1000 + (await b.ttl(logKey(COURSE, personId(email)))) - NOON) / DAY + 0.5) * 100) / 100;
+      const aYear = (d: number) => assert.ok(d >= 365 && d <= 366.01, String(d));
+      aYear(await days("no-end@example.com"));
+      assert.equal(await days("until@example.com"), 466);
+      assert.equal(await days("refunded@example.com"), 165.5);
+      aYear(await days("vanished@example.com"));
+      assert.equal(await log("long-gone@example.com"), null);
+      assert.equal((await b.members()).length, 4);
+      // Nothing changed: nothing is written. Extended, then closed: it follows.
+      assert.deepEqual(await run(), { logs: 4, changed: 0, deleted: 0, unreadable: [] });
+      people["until@example.com"] = { state: "until", day: new Date((NOON + 300 * DAY) * 1000).toISOString().slice(0, 10) };
+      await run();
+      assert.equal(await days("until@example.com"), 666);
+      people["until@example.com"] = { state: "ended", at: new Date((NOON + DAY) * 1000).toISOString() };
+      await run();
+      assert.equal(await days("until@example.com"), 366.5);
+      // Not found any more: the time set before stands.
+      people["until@example.com"] = { state: "unknown" };
+      assert.equal((await run()).changed, 0);
+    });
+
+    it("never deletes a log whose access data can't be read", async (t) => {
+      t.mock.method(console, "error", () => undefined);
+      const key = logKey(COURSE, personId(EMAIL));
+      await add(page("intro"), NOON - 380 * DAY);
+      await b.store.setExpiry(key, NOON - 380 * DAY, Math.floor(Date.now() / 1000) + 60);
+      const broken = () =>
+        refreshLogExpiry(b.store, {
+          customerOf: () => "acme",
+          lookup: () => {
+            throw new Error("students.yaml: broken");
+          },
+        });
+      assert.deepEqual(await broken(), { logs: 1, changed: 1, deleted: 0, unreadable: ["acme"] });
+      assert.ok(Math.abs((await b.ttl(key)) - UNREADABLE_KEEP_SECONDS) < 60);
+      // A course the site no longer has: the time that is set stands.
+      assert.deepEqual(await refreshLogExpiry(b.store, { customerOf: () => null }), { logs: 1, changed: 0, deleted: 0, unreadable: [] });
+    });
+
+    it("someone active while the job runs keeps their log", async () => {
+      const key = logKey(COURSE, personId(EMAIL));
+      await add(page("intro"), NOON - 500 * DAY);
+      await add(page("intro"), NOON);
+      assert.equal(await b.store.setExpiry(key, NOON - 500 * DAY, 1), 0);
+      assert.ok(await log());
+    });
+
+    it("a log that is gone leaves the list, one started since stays", async () => {
+      await add(page("intro"));
+      await add(page("intro"), NOON, "other@example.com");
+      const key = logKey(COURSE, personId(EMAIL));
+      await b.store.setExpiry(key, NOON, 1);
+      assert.equal((await b.members()).length, 1);
+      assert.equal((await b.store.metas([key, ...(await b.store.keys())], Date.now())).length, 1);
+    });
+
+    it("copies each customer's logs, and restores only what is missing", async () => {
+      await add(page("intro"), NOON);
+      await add({ kind: "test", page: "intro", id: "0123456789", score: 4, total: 5 }, NOON + 5);
+      await add(page("intro"), NOON, "other@example.com", "theirs");
+      const logs = await readAllLogs(b.store);
+      const text = serializeLogCopy("acme", new Set([COURSE]), logs);
+      assert.ok(!text.includes("other@example.com"));
+      const copy = parseLogCopy(text);
+      assert.equal(copy.logs.length, 1);
+      assert.equal(parseLogCopy(serializeLogCopy("none", new Set(), logs)).logs.length, 0);
+
+      // Into an emptied Redis where they have been active again: that entry stays as it is.
+      await b.clear();
+      await add(page("intro"), NOON + 100);
+      await add(page("etfs"), NOON + 200);
+      assert.deepEqual(await restoreCourseLogs(b.store, copy, { dryRun: true }), { logs: 1, expired: 0, added: 2 });
+      assert.equal((await log())!.entries.length, 2);
+      assert.deepEqual(await restoreCourseLogs(b.store, copy), { logs: 1, expired: 0, added: 1 });
+      const l = (await log())!;
+      assert.deepEqual(l.entries.map((e) => [e.kind, e.item, e.first]), [["test", "intro/0123456789", NOON + 5], ["page", "intro", NOON + 100], ["page", "etfs", NOON + 200]]);
+      assert.equal(l.last, NOON + 200);
+      assert.deepEqual(await restoreCourseLogs(b.store, copy), { logs: 1, expired: 0, added: 0 });
+
+      // Everything gone: the log comes back with the expiry it had. One whose year is over doesn't.
+      await b.clear();
+      const far = { ...copy, logs: [{ ...copy.logs[0]!, expiresAt: NOON + 600 * DAY }, { ...copy.logs[0]!, email: "gone@example.com", expiresAt: NOON - 2 * DAY }] };
+      assert.deepEqual(await restoreCourseLogs(b.store, far), { logs: 1, expired: 1, added: 2 });
+      assert.ok(Math.abs(Date.now() / 1000 + (await b.ttl(logKey(COURSE, personId(EMAIL)))) - (NOON + 600 * DAY)) < 5);
+      assert.equal(await log("gone@example.com"), null);
+      assert.equal((await b.members()).length, 1);
+    });
+
+    it("deletes one person's logs, of all courses or one", async () => {
+      for (const course of [COURSE, "advanced", "third"]) await add(page("intro"), NOON, EMAIL, course);
+      await add(page("intro"), NOON, "other@example.com");
+      assert.deepEqual(await logKeysOf(b.store, personId(EMAIL), "advanced"), [logKey("advanced", personId(EMAIL))]);
+      assert.equal(await b.store.remove(await logKeysOf(b.store, personId(EMAIL), "advanced")), 1);
+      assert.equal(await b.store.remove(await logKeysOf(b.store, personId(EMAIL.toUpperCase()))), 2);
+      assert.equal(await b.store.remove([]), 0);
+      assert.deepEqual(await b.members(), [logKey(COURSE, personId("other@example.com"))]);
+      assert.equal(await log(), null);
+    });
+  });
+}
+
+suite("in memory", async () => {
+  const fake = new FakeUpstash();
+  return {
+    store: upstashCourseLog(fake.client),
+    ttl: async (key) => Math.round((fake.expires.get(key) ?? 0) - Date.now() / 1000),
+    members: async () => [...(fake.sets.get(LOGS_SET) ?? [])],
+    clear: async () => {
+      fake.hashes.clear();
+      fake.sets.clear();
+      fake.expires.clear();
+    },
+    close: () => undefined,
+  };
+});
+
+if (hasRedisServer) {
+  suite("on a real Redis", async () => {
+    const r = await realUpstash();
+    return {
+      store: upstashCourseLog(r.client),
+      ttl: async (key) => Number(await r.run("ttl", key)),
+      members: async () => (await r.run("smembers", LOGS_SET)) as string[],
+      clear: async () => void (await r.run("flushall")),
+      close: r.close,
+    };
+  });
+} else {
+  it("on a real Redis", { skip: "redis-server isn't installed" }, () => undefined);
+}
+
+describe("course log, without a server", () => {
+  it("one use is one command", async () => {
+    const fake = new FakeUpstash();
+    await upstashCourseLog(fake.client).record(COURSE, EMAIL, page("intro"), NOON * 1000);
+    assert.deepEqual(fake.commands, ["eval"]);
+  });
+
+  it("takes only slugs and whole numbers in range", () => {
+    const bad: unknown[] = [
+      page("../x"),
+      page("a|b"),
+      video(0),
+      video(1.5),
+      video(MAX_REPORT_SECONDS + 1),
+      { kind: "video", asset: "Rec", seconds: 5 },
+      { kind: "test", page: "intro", id: "nope", score: 1, total: 2 },
+      { kind: "test", page: "intro", id: "0123456789", score: 1, total: 99 },
+    ];
+    for (const use of bad) assert.throws(() => recordArgs(COURSE, EMAIL, use as CourseUse, NOON * 1000), /bad course log/, JSON.stringify(use));
+    assert.throws(() => logKey("a:b", personId(EMAIL)), /bad course log key/);
+    assert.throws(() => logKey(COURSE, EMAIL), /bad course log key/);
+    assert.deepEqual(parseLogKey(logKey(COURSE, personId(EMAIL))), { offering: COURSE, person: personId(EMAIL) });
+    assert.equal(parseLogKey("ap:user:x"), null);
+  });
+
+  it("reads only entries it knows", () => {
+    assert.equal(parseLogEntry("email", EMAIL), null);
+    assert.equal(parseLogEntry("2027-01-01|click|intro", "1,2,3"), null);
+    assert.equal(parseLogEntry("2027-01-01|page|intro", "1,2"), null);
+    assert.equal(parseLogEntry("2027-01-01|page|intro", "1,2,3,4,5"), null);
+    assert.equal(parseLogEntry("2027-01-01|test|intro/0123456789", "1,2,3"), null);
+    assert.equal(parseCourseLog({}), null);
+  });
+
+  it("the expiry of each kind of access", () => {
+    const at = Date.parse("2027-06-01T10:00:00Z") / 1000;
+    const iso = (s: number | null) => (s === null ? null : new Date(s * 1000).toISOString());
+    assert.equal(iso(logExpiry({ state: "no-end" }, at)), "2028-05-31T10:00:00.000Z");
+    assert.equal(iso(logExpiry({ state: "until", day: "2027-12-31" }, at)), "2028-12-31T00:00:00.000Z");
+    assert.equal(iso(logExpiry({ state: "ended", at: "2027-07-01T00:00:00Z" }, at)), "2028-06-30T00:00:00.000Z");
+    assert.equal(iso(logExpiry({ state: "until", day: "2027-01-01" }, at)), "2028-05-31T10:00:00.000Z", "never before a year after the last entry");
+    assert.equal(logExpiry({ state: "unknown" }, at), null);
+  });
+
+  it("refuses a copy with anything unexpected in it", () => {
+    const l = { email: EMAIL, course: COURSE, last: 5, expiresAt: 6, entries: { "2027-01-01|page|intro": "1,2,3" } };
+    const copy = (over: object, log: object = {}) => JSON.stringify({ version: 1, kind: "course-log", customer: "acme", logs: [{ ...l, ...log }], ...over });
+    assert.equal(parseLogCopy(copy({})).logs.length, 1);
+    assert.throws(() => parseLogCopy(copy({ kind: "user-state" })), /not a course log copy/);
+    assert.throws(() => parseLogCopy(copy({ version: 2 })), /not a course log copy/);
+    assert.throws(() => parseLogCopy(copy({}, { course: "../x" })), /without a person or a course/);
+    assert.throws(() => parseLogCopy(copy({}, { expiresAt: "soon" })), /without its times/);
+    assert.throws(() => parseLogCopy(copy({}, { entries: { email: "x" } })), /unexpected entry/);
+  });
+
+  it("no Redis: no log", () => {
+    assert.equal(courseLogStore({}), null);
+    assert.equal(courseLogStore({ KV_REST_API_URL: "https://x.upstash.io", KV_REST_API_TOKEN: "t", VERCEL_ENV: "preview" }), null, "nor in a preview deployment");
+  });
+
+  it("a failure is logged without the command, which holds the email", () => {
+    const e = new Error('ERR max requests limit exceeded, command was: ["eval","local log",2,"ap:log:x","student@example.com"]');
+    assert.equal(logErrorText(e), "ERR max requests limit exceeded");
+    assert.equal(logErrorText(new Error("no such user a.b@example.com")), "no such user [email]");
+    assert.equal(logErrorText("x"), "failed");
+  });
+});

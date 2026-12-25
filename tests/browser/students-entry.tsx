@@ -18,7 +18,7 @@ const rows: RosterRow[] = [
   row({ email: "hal@example.com", offering: "fall", via: ["manual"], status: "closed" }),
 ];
 // With #actions: rows can be selected and acted on (the actions are stubs, tests/browser/students-action-stubs.ts).
-const actions = window.location.hash === "#actions" ? { currentTitle: "Spring class", currency: "usd", writable: true, relations: [{ value: "spouse", label: "Spouse or partner" }] } : undefined;
+const actions = window.location.hash === "#actions" ? { currentTitle: "Spring class", currency: "usd", writable: true, relations: [{ value: "spouse", label: "Spouse or partner" }], recordIds: { "ann@example.com": "a".repeat(64) } } : undefined;
 createRoot(document.querySelector("#root")!).render(
   <StudentsTable rows={rows} current="spring" titles={{ spring: "Spring class", fall: "Fall class", "past-xl": "Past (XL)" }} initialSearch={window.location.search} actions={actions} />
 );

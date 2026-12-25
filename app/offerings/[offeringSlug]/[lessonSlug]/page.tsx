@@ -10,6 +10,7 @@ import { currentSelfTestResults } from "@/lib/self-test-store";
 import { resultsFor } from "@/lib/self-test-results";
 import { saveSelfTestResultAction } from "@/lib/self-test-actions";
 import { rememberLastPage } from "@/lib/last-page-visit";
+import { logPageOpened } from "@/lib/course-log-visit";
 import { pagesOf } from "@/lib/progress";
 import { currentProgress } from "@/lib/progress-store";
 import { createLessonVideoPlayer } from "@/components/mdx/VideoPlayer";
@@ -149,6 +150,8 @@ export default async function LessonPage({ params }: Props) {
 
   // "Continue" on the course page leads back here (#294).
   await rememberLastPage(offeringSlug, hit);
+  // The dated record of course use (#395). Like the line above, written after the page is sent.
+  await logPageOpened(offeringSlug, hit);
 
   // Calculator values saved in the browser belong to this account (#334), in the live note too.
   const inputsScope = await currentReaderScope();
@@ -180,6 +183,7 @@ export default async function LessonPage({ params }: Props) {
               state={session.state}
               note={liveNote ? <LegacyInputsProvider scope={inputsScope}>{liveNote}</LegacyInputsProvider> : null}
               joinNote={viewerLive?.joinNote}
+              log={{ offering: offeringSlug, lesson: lessonSlug }}
               calendar={{
                 googleUrl: googleCalendarUrl({
                   offeringSlug,

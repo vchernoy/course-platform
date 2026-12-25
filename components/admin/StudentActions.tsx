@@ -26,6 +26,8 @@ export type StudentActionsProps = {
   writable: boolean;
   /** Household relations and their labels; empty when the course has no household places. */
   relations: { value: string; label: string }[];
+  /** The address part of each student's course record page (lib/course-log.ts personId), for this course. */
+  recordIds?: Readonly<Record<string, string>>;
   onClear: () => void;
 };
 
@@ -103,7 +105,7 @@ function DiscountForm({ emails, current, currency, view }: { emails: string[]; c
  * welcome email, a household member, a credit, a personal discount, and their payments in Stripe for
  * a refund. Several: a personal discount for all of them, or their emails as a CSV for a mailing list.
  */
-export function StudentActions({ selected, unsubscribed, rowsByEmail, current, currentTitle, currency, view, writable, relations, onClear }: StudentActionsProps) {
+export function StudentActions({ selected, unsubscribed, rowsByEmail, current, currentTitle, currency, view, writable, relations, recordIds, onClear }: StudentActionsProps) {
   const emails = [...new Set(selected.map((r) => r.email))];
   const one = emails.length === 1 ? emails[0]! : null;
   const theirs = one ? rowsByEmail.get(one) ?? selected : [];
@@ -228,6 +230,16 @@ export function StudentActions({ selected, unsubscribed, rowsByEmail, current, c
           <p className="text-sm text-zinc-600">A personal discount works for at most {BULK_DISCOUNT_MAX} people at once; select fewer, or make a group in discounts.yaml.</p>
         ) : null}
 
+        {one && recordIds && Object.hasOwn(recordIds, one) ? (
+          <Box title="Course record">
+            <a href={`/admin/offerings/${current}/students/${recordIds[one]}`} className="underline underline-offset-2" data-course-record-link>
+              Open the course record
+            </a>
+            <p className="mt-1 text-xs text-zinc-500">
+              Payment, access, a dated list of what they opened in {currentTitle}, self-tests and messages, on one page to print, for example for a payment dispute.
+            </p>
+          </Box>
+        ) : null}
         {one ? (
           <Box title="Refund">
             {sessions.length ? (

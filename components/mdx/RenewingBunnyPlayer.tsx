@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { sendCourseUse } from "@/lib/course-log-client";
 import { requestVideoLink } from "@/lib/video-link-client";
 import { localExpiryMs, renewalPlan, VIDEO_LINK_MESSAGES, withStartTime, type RenewVideoLinkInput } from "@/lib/video-link";
+import { WatchTime } from "@/lib/watch-time";
 
 /**
  * A signed Bunny Stream embed that gets a new signed link from the server before its link expires,
@@ -22,6 +24,9 @@ import { localExpiryMs, renewalPlan, VIDEO_LINK_MESSAGES, withStartTime, type Re
  *   player says what to do if the video doesn't start. Silence has harmless causes as well, and a
  *   silent player may work, so the note accuses nothing, and the player stays as it is above it. It
  *   goes with the first message from the player. Mounted by a client navigation (not the first page load), it also renews at once when a conservative estimate leaves less than `lead`.
+ *
+ * It also counts how long the video has been playing and sends that now and then for the student's
+ * course log (lib/watch-time.ts), which changes nothing about the player.
  *
  * Talks to the player with the player.js postMessage protocol that Bunny's embed implements
  * (JSON messages with context "player.js": methods play, pause, setCurrentTime, addEventListener;
@@ -96,6 +101,7 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
     let timer: ReturnType<typeof setTimeout> | undefined;
     let readyTimer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
+    const watched = new WatchTime((seconds) => sendCourseUse({ offering, lesson, kind: "video", assetId, seconds }));
 
     const playerOrigin = () => new URL(st.src).origin;
     const send = (method: string, value?: unknown, listener?: string) => {
@@ -174,6 +180,7 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
       st.expiresAtMs = localExpiryMs(result.expires, result.serverNowMs, Date.now());
       const resume = { time: st.time, play: play ?? !st.paused };
       st.resume = resume;
+      watched.stop();
       // The new player starts paused; its play event (after the resume below) says when it runs.
       st.paused = true;
       st.alive = false;
@@ -239,11 +246,14 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
         if (seek && Date.now() < seek.untilMs && Math.abs(seconds - seek.time) > 5) return;
         st.seekTarget = null;
         st.time = seconds;
+        watched.tick();
       } else if (event === "play") {
         st.paused = false;
+        watched.play();
         evaluate("play");
       } else if (event === "pause" || event === "ended") {
         st.paused = true;
+        watched.stop();
         evaluate("pause");
       } else if (event === "error") {
         evaluate("error");
@@ -252,12 +262,16 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
 
     const onWake = () => {
       if (document.visibilityState === "visible") evaluate("wake");
+      // The page may be closed next: phones often say no more than this.
+      else watched.flush();
     };
+    const onLeave = () => watched.flush();
 
     window.addEventListener("message", onMessage);
     document.addEventListener("visibilitychange", onWake);
     window.addEventListener("focus", onWake);
     window.addEventListener("pageshow", onWake);
+    window.addEventListener("pagehide", onLeave);
     // The player may have loaded (and sent "ready") before this ran; subscribing again is harmless.
     subscribe();
     onFrameLoad.current = () => watchReady(false);
@@ -276,6 +290,7 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
     else evaluate("timer");
     return () => {
       stopped = true;
+      watched.stop();
       clearTimeout(timer);
       clearTimeout(readyTimer);
       first?.removeEventListener("load", onFirstLoad);
@@ -284,6 +299,7 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
       document.removeEventListener("visibilitychange", onWake);
       window.removeEventListener("focus", onWake);
       window.removeEventListener("pageshow", onWake);
+      window.removeEventListener("pagehide", onLeave);
     };
   }, [offering, lesson, assetId, ttlSeconds]);
 

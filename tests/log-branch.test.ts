@@ -226,5 +226,10 @@ describe("scripts/restore-user-state.ts", () => {
     fs.writeFileSync(path.join(tmp, "backup.json"), backup);
     assert.match(run("backup.json").stderr, /Redis is not configured/);
     assert.match(run("--day", day(1)).stderr, /usage:/);
+    // A copy of the course logs is told apart by its content, and checked the same way.
+    fs.writeFileSync(path.join(tmp, "log.json"), '{"version":1,"kind":"course-log","customer":"acme","logs":[]}');
+    assert.match(run("log.json").stderr, /Redis is not configured/);
+    fs.writeFileSync(path.join(tmp, "log.json"), '{"version":9,"kind":"course-log"}');
+    assert.match(run("log.json").stderr, /not a course log copy/);
   });
 });

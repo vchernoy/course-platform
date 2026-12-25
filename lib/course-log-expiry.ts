@@ -1,0 +1,116 @@
+/**
+ * When a person's course log (lib/course-log.ts) is deleted: a year after their access to the course
+ * ends, or a year after the last entry while their access has no end date (KEEP_SECONDS).
+ *
+ * The whole Redis key carries that expiry, so deleting needs no scan. A write only makes sure of "at
+ * least a year from now" (lib/course-log.ts); the daily job (app/api/cron/user-state-backup) sets the
+ * exact time from the access as it is that day, because access can be extended, closed, refunded or
+ * moved to another email. It errs on the side of keeping:
+ *
+ * - An earlier time is only ever set for a reason on record: an access date, a refund, an owner's
+ *   closure. Someone who isn't found at all (a household place that ended, a row deleted by hand, a
+ *   record that can't be parsed) keeps the time set before.
+ * - While a customer's access data can't be read, nothing of theirs is deleted: their logs are kept
+ *   at least UNREADABLE_KEEP_SECONDS more, every day anew.
+ */
+import { customerOfOffering } from "@/lib/content-roots";
+import { KEEP_SECONDS, type CourseLogStore, type LogMeta } from "@/lib/course-log";
+import { loadAccessChanges, loadAllEnrollmentRecords } from "@/lib/enrollment-records";
+import { loadStudentsForCustomer, normalizeEmail, type StudentEntry } from "@/lib/students";
+
+/**
+ * "no-end": has access, no end date. "until": access up to and including that day, past or to come.
+ * "ended": no access now, and when it ended. "unknown": nothing on record says so.
+ */
+export type CourseAccess = { state: "no-end" } | { state: "until"; day: string } | { state: "ended"; at: string } | { state: "unknown" };
+export type AccessLookup = (email: string, offering: string) => CourseAccess;
+
+export const UNREADABLE_KEEP_SECONDS = 30 * 24 * 3600;
+const DAY = 86_400;
+
+const seconds = (iso: string) => Math.floor(Date.parse(iso) / 1000);
+
+/** The expiry (Unix s) for this access, or null to leave the one that is set. */
+export function logExpiry(access: CourseAccess, last: number): number | null {
+  switch (access.state) {
+    case "no-end":
+      return last + KEEP_SECONDS;
+    case "until":
+      return Math.max(seconds(`${access.day}T00:00:00Z`) + DAY, last) + KEEP_SECONDS;
+    case "ended":
+      return Math.max(seconds(access.at), last) + KEEP_SECONDS;
+    case "unknown":
+      return null;
+  }
+}
+
+/** Everyone's access to a customer's courses now, or when it ended. Throws when it can't be read. */
+export function loadAccessLookup(customer: string): AccessLookup {
+  const rows = new Map<string, StudentEntry>(loadStudentsForCustomer(customer).students.map((s) => [normalizeEmail(s.email), s]));
+  const ended = new Map<string, string>();
+  const note = (email: string, offering: string, at: string) => {
+    const k = `${normalizeEmail(email)}\n${offering}`;
+    const prev = ended.get(k);
+    if (!prev || Date.parse(at) > Date.parse(prev)) ended.set(k, at);
+  };
+  for (const r of loadAllEnrollmentRecords(customer)) if (r.refund) note(r.email, r.offering, r.refund.refundedAt);
+  for (const c of loadAccessChanges(customer)) if (c.action === "end") note(c.email, c.offering, c.at);
+  return (email, offering) => {
+    const e = normalizeEmail(email);
+    const row = rows.get(e);
+    if (row?.offerings.includes(offering)) {
+      const until = row.until?.[offering];
+      return until ? { state: "until", day: until } : { state: "no-end" };
+    }
+    const at = ended.get(`${e}\n${offering}`);
+    return at ? { state: "ended", at } : { state: "unknown" };
+  };
+}
+
+export type ExpiryResult = { logs: number; changed: number; deleted: number; unreadable: string[] };
+
+/** Sets every log's expiry from today's access. Counts and customer ids only. */
+export async function refreshLogExpiry(
+  store: CourseLogStore,
+  deps: { nowMs?: number; customerOf?: (offering: string) => string | null; lookup?: (customer: string) => AccessLookup } = {}
+): Promise<ExpiryResult> {
+  const nowMs = deps.nowMs ?? Date.now();
+  const now = Math.floor(nowMs / 1000);
+  const customerOf = deps.customerOf ?? customerOfOffering;
+  const lookups = new Map<string, AccessLookup | null>();
+  const lookupFor = (customer: string): AccessLookup | null => {
+    if (!lookups.has(customer)) {
+      let lookup: AccessLookup | null = null;
+      try {
+        lookup = (deps.lookup ?? loadAccessLookup)(customer);
+      } catch (e) {
+        console.error(`[course-log] ${customer}: access can't be read, logs are kept: ${e instanceof Error ? e.name : "error"}`);
+      }
+      lookups.set(customer, lookup);
+    }
+    return lookups.get(customer)!;
+  };
+
+  const metas = await store.metas(await store.keys(), nowMs);
+  const result: ExpiryResult = { logs: metas.length, changed: 0, deleted: 0, unreadable: [] };
+  for (const m of metas) {
+    const wanted = wantedExpiry(m, now, customerOf(m.offering), lookupFor);
+    // A day's difference isn't worth a write: an active student's log would get one every day.
+    if (wanted === null || (m.expiresAt !== null && wanted > now && Math.abs(wanted - m.expiresAt) < DAY)) continue;
+    const set = await store.setExpiry(m.key, m.last, wanted);
+    if (set === 1) result.changed++;
+    else if (set === -1) result.deleted++;
+  }
+  result.unreadable = [...lookups].filter(([, l]) => !l).map(([c]) => c);
+  return result;
+}
+
+function wantedExpiry(m: LogMeta, now: number, customer: string | null, lookupFor: (customer: string) => AccessLookup | null): number | null {
+  // Every log has an expiry; should one ever lack it, it gets the shortest it is owed.
+  const unset = m.expiresAt === null ? Math.max(m.last + KEEP_SECONDS, now + UNREADABLE_KEEP_SECONDS) : null;
+  // A course this site no longer has: nothing says when access ended, so the time set before stands.
+  if (!customer) return unset;
+  const lookup = lookupFor(customer);
+  if (!lookup) return m.expiresAt !== null && m.expiresAt >= now + UNREADABLE_KEEP_SECONDS ? null : (unset ?? now + UNREADABLE_KEEP_SECONDS);
+  return logExpiry(lookup(m.email, m.offering), m.last) ?? unset;
+}

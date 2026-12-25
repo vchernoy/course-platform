@@ -108,6 +108,22 @@ Past-student prices, personal codes, public codes with limits and early-bird pri
 - **Extend access:** add a `students.yaml` row with a later `until`. The most generous access wins.
 - **End access early:** change `until` in the record to a past date, or delete the record.
 
+### Answering a dispute
+
+When a buyer tells their bank they don't know the payment or never got the course, Stripe asks for
+evidence. The student's **course record** has it on one page:
+
+1. **Admin → course → Students**, tick the person, **Course record → Open the course record**.
+2. Check that it is the disputed payment (amount, date, Checkout session) and read the messages: print only
+   what you want the bank to see.
+3. **Print or save as PDF**, and attach the file to the dispute in Stripe (Payments → Disputes → the dispute →
+   **Submit evidence**), as the log that shows the customer used the product. Put the main facts in the text
+   too: when they first and last used the course, how many pages they opened, their self-tests.
+4. Stripe takes evidence once per dispute, before the date in the alert.
+
+What the record holds and what counts for less: [course-log.md](course-log.md). It starts at the end of
+December 2026, and goes a year after access ends.
+
 ### Paying twice
 
 - **Before payment:** "Pay & enroll" first asks Stripe whether this account paid for this course in the last 24 hours (and wasn't refunded in full). If so, there's no second checkout: the buyer sees "You've already paid", and access opens with the next deploy. This covers paying again from another device before the record is deployed. If Stripe can't be asked (for example, the key lacks *PaymentIntents: Read* and *Charges: Read*), checkout goes on as usual and the reason is logged.

@@ -98,6 +98,9 @@ test.describe("row actions", () => {
     await expect.poll(() => sent(page)).toHaveLength(2);
     expect((await sent(page))[1]!.fields).toMatchObject({ kind: "add-host", host: "ann@example.com", email: "kid@example.com", relation: "spouse" });
 
+    await panel.getByText("Course record", { exact: true }).click();
+    await expect(panel.locator("[data-course-record-link]")).toHaveAttribute("href", `/admin/offerings/spring/students/${"a".repeat(64)}`);
+
     await panel.getByText("Refund", { exact: true }).click();
     await expect(panel.locator("[data-stripe-link]")).toHaveAttribute("href", "https://dashboard.stripe.com/test/search?query=cs_test_ann1");
   });
