@@ -313,6 +313,10 @@ describe("the list on the page", () => {
     world.videos.set(second, { status: 4 });
     expect(await published()).toEqual({ [VIDEO]: false });
     expect(await published()).toEqual({ [VIDEO]: false });
+
+    // The same when the second one was uploaded here, but added to videos.yaml by hand.
+    await saveRecording(store, "course-a", { ...record(second, 5), publishedAt: undefined });
+    expect(await published()).toEqual({ [VIDEO]: false });
   });
 
   it("an abandoned empty video stays listed until it is deleted in Bunny; nothing here deletes one", async () => {

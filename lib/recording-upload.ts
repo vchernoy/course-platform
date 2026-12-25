@@ -225,13 +225,14 @@ export async function recordingUploads(offeringSlug: unknown): Promise<Answer<Re
   /**
    * Added to videos.yaml a short while ago, and not deployed yet. Not one that was replaced since: by a
    * later upload, or by the video its slot has in this deployment. That one can be missing from
-   * `records`, because a recording is forgotten once it can be watched.
+   * `records`, because a recording is forgotten once it can be watched, or be there without
+   * `publishedAt`, when it was added by hand.
    */
   const waitsForDeploy = (r: (typeof records)[number], current: (typeof videos)[string] | undefined) => {
     if (r.publishedAt === undefined || now - Date.parse(r.publishedAt) >= DEPLOY_WAIT_MS) return false;
     const at = Date.parse(r.publishedAt);
     if (records.some((o) => o.slot === r.slot && o.publishedAt !== undefined && Date.parse(o.publishedAt) > at)) return false;
-    return !current || ("videoId" in current && records.some((o) => o.slot === r.slot && o.videoId === current.videoId));
+    return !current || ("videoId" in current && records.some((o) => o.slot === r.slot && o.videoId === current.videoId && o.publishedAt !== undefined));
   };
 
   const gone: string[] = [];
