@@ -86,7 +86,7 @@ Require a signed-in Clerk user; authorization uses **[`config/admins.yaml`](../c
 - **`/admin/sites`**
 - **`/admin/sites/[siteSlug]`**
 
-See [Admin authoring](./admin-authoring.md) for validation rules and helpers.
+The [README](../README.md#key-urls) lists all of them. See [Admin authoring](./admin-authoring.md) for validation rules and helpers.
 
 ### Authorization matrix (#7)
 
@@ -96,12 +96,12 @@ Every check runs on the server, in the page or server action itself, and is scop
 |---|:-:|:-:|:-:|---|
 | `content.read`: admin pages, preview | ✓ | ✓ | ✓ | `canAdminAccessOffering` |
 | `content.edit`: save and discard drafts | ✓ | ✓ | — | `canAdminMutateOffering` |
-| `content.publish`: publish a draft (local) | ✓ | — | — | `canAdminPublishOffering` |
+| `content.publish`: publish a draft, save the course outline, upload recordings | ✓ | — | — | `canAdminPublishOffering` |
 | `enrollment.read`: enrollments, payments, household, Telegram setup | ✓ | — | — | `canAdminSeeEnrollments` |
 | Help questions inbox and replies, self-test results | ✓ | ✓ | — | `canAdminMutateOffering` |
 | Site contact-form messages (`/admin/sites/<site>/messages`) | ✓ | ✓ | — | `canAdminMutateSite` (a course's team also sees, marks and answers the messages about its course) |
 
-Sites work the same way with `canAdminAccessSite`, `canAdminMutateSite` and `canAdminPublishSite`. A `platform` assignment grants every offering and site of that customer, with its role.
+Sites work the same way with `canAdminAccessSite`, `canAdminMutateSite` and `canAdminPublishSite`; creating, hiding, opening and deleting site pages needs `canAdminPublishSite`. A `platform` assignment grants every offering and site of that customer, with its role.
 
 The table is tested in [`tests/rbac-matrix.test.ts`](../tests/rbac-matrix.test.ts), together with forged slugs, mixed assignments and signed-out callers. The same file reads every server action in `lib/`, `app/` and `components/` (exports of a `"use server"` file, and functions that start with `"use server"`) and fails if one makes no policy check, or calls one and ignores its answer ([`tests/server-action-audit.ts`](../tests/server-action-audit.ts)).
 
