@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import { allCollectionDirs, assertNoCrossSourceLink } from "@/lib/content-roots";
 import type { DraftMutationResult } from "@/lib/draft-action-result";
-import { CONFLICT_MSG, DRAFT_CHANGED_MSG, PUBLISHED_CHANGED_MSG } from "@/lib/drafts/publish-messages";
+import { CONFLICT_MSG, DRAFT_CHANGED_MSG, GIT_SETTINGS_HINT, PUBLISHED_CHANGED_MSG } from "@/lib/drafts/publish-messages";
 import type { DraftDeletion, DraftStored } from "@/lib/drafts/types";
 import { hashPublishedMdxSource } from "@/lib/drafts/source-hash";
 import type { PublishCheckResult } from "@/lib/drafts/publish-check";
@@ -19,8 +19,7 @@ export const NEWER_DRAFT_KEPT_MSG =
 export const GIT_CHANGED_MSG =
   "The file changed in the repository since this version of the site was built (another publish or a commit). Nothing was published. Reload after the next deploy (about 15 minutes) and publish again.";
 export const GIT_FAILED_MSG = "Publishing to the course repository failed; nothing was changed. Try again in a minute.";
-/** Added after a 422: often a branch that is gone or a rule of the repository, which trying again doesn't change. */
-export const GIT_SETTINGS_HINT = "If it keeps failing, check the repository's settings on GitHub: the branch it publishes to, and the rules for that branch.";
+export { GIT_SETTINGS_HINT } from "@/lib/drafts/publish-messages";
 
 export const CHECK_FAILED_MSG = "The content check could not run, so the page was published without it. Open the page once it is live to see that everything shows.";
 

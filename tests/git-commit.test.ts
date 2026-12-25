@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { applyContentChanges, CONTENT_CHANGED_MSG, CONTENT_COMMIT_FAILED_MSG, contentChangesBlockedReason } from "../lib/drafts/content-changes";
 import { planCreateSitePage, planDeleteSitePage, planHideSitePage } from "../lib/admin-site-page-crud";
-import { commitFilesToGitHub } from "../lib/drafts/git-commit";
+import { GIT_SETTINGS_HINT } from "../lib/drafts/publish-messages";
+import { commitFilesToGitHub, GitCommitHttpError } from "../lib/drafts/git-commit";
 import { loadSite } from "../lib/sites";
 import { FakeGitRepo } from "./fake-git-repo";
 
@@ -149,11 +150,11 @@ describe("one commit for several files", () => {
 
   it("a failure at any step leaves the branch as it was", async () => {
     for (const step of ["/git/ref/heads/main", `/contents/${YAML}`, "/git/trees", "/git/commits", "/git/refs/heads/main"]) {
-      for (const status of [403, 500]) {
+      for (const status of [403, 422, 500]) {
         const repo = new FakeGitRepo(START);
         const { head } = repo;
         repo.before = (_method, p) => (p.startsWith(step) ? new Response("{}", { status }) : undefined);
-        await assert.rejects(commit(repo), new RegExp(`HTTP ${status}`), step);
+        await assert.rejects(commit(repo), (error) => error instanceof GitCommitHttpError && error.status === status && error.message.includes(`HTTP ${status}`), step);
         assert.equal(repo.head, head);
       }
     }
@@ -361,6 +362,21 @@ describe("site pages on a source that publishes to GitHub", () => {
     repo.before = () => new Response("secret details", { status: 401 });
     const changes = planned(planDeleteSitePage(root(), "s", "old"));
     assert.deepEqual(await applyContentChanges("sites", "s", changes, "m", { fetch: repo.fetch, env }), { ok: false, error: CONTENT_COMMIT_FAILED_MSG });
+  });
+
+  it("a 422 gives the same branch-settings hint as publishing a draft, without response details", async (t) => {
+    t.mock.method(console, "error", quiet);
+    const changes = planned(planDeleteSitePage(root(), "s", "old"));
+    for (const step of ["/git/trees", "/git/commits", "/git/refs/heads/main"]) {
+      const repo = new FakeGitRepo(repoFiles());
+      const head = repo.head;
+      repo.before = (_method, p) => p === step ? new Response("secret details", { status: 422 }) : undefined;
+      assert.deepEqual(await applyContentChanges("sites", "s", changes, "m", { fetch: repo.fetch, env }), {
+        ok: false, error: `${CONTENT_COMMIT_FAILED_MSG} ${GIT_SETTINGS_HINT}`,
+      });
+      assert.equal(repo.head, head);
+      assert.deepEqual(repo.log, []);
+    }
   });
 
   it("without the token, or without publish: on Vercel, it says why and does nothing", async () => {

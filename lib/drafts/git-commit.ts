@@ -20,6 +20,13 @@ import type { GitPublishDeps, GitPublishTarget } from "@/lib/drafts/git-publish"
  */
 export type RepoFileChange = { path: string; expected: string | null; content: string | null; anyText?: true };
 
+/** Status-only failure; no response text or credentials retained. */
+export class GitCommitHttpError extends Error {
+  constructor(what: string, readonly status: number) {
+    super(`GitHub: ${what} failed (HTTP ${status})`);
+  }
+}
+
 const TIMEOUT_MS = 20_000;
 /** The only folders an edit may touch: one course's or one site's. Never `config/`. */
 const ITEM_FOLDER = /^(?:[^/]+\/)*content\/(?:offerings|sites)\/[a-z0-9-]+$/;
@@ -74,7 +81,7 @@ export async function commitFilesToGitHub(
     });
   /** The text at `at` in GitHub's answer, such as a sha. No response details in the error: status only. */
   const read = async (what: string, res: Response, at: (json: Record<string, Record<string, unknown>>) => unknown): Promise<string> => {
-    if (!res.ok) throw new Error(`GitHub: ${what} failed (HTTP ${res.status})`);
+    if (!res.ok) throw new GitCommitHttpError(what, res.status);
     const value = at((await res.json()) as Record<string, Record<string, unknown>>);
     if (typeof value !== "string" || !value) throw new Error(`GitHub: ${what} gave an unexpected answer`);
     return value;
@@ -85,7 +92,7 @@ export async function commitFilesToGitHub(
   const readFile = async (path: string, commit: string): Promise<string | null> => {
     const res = await send("GET", `/contents/${encodePath(path)}?ref=${commit}`);
     if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`GitHub: reading a file failed (HTTP ${res.status})`);
+    if (!res.ok) throw new GitCommitHttpError("reading a file", res.status);
     const file = (await res.json()) as { type?: unknown; content?: unknown; encoding?: unknown };
     if (file.type !== "file" || typeof file.content !== "string" || file.encoding !== "base64") throw new Error("GitHub returned an unexpected file");
     return Buffer.from(file.content, "base64").toString("utf8");
@@ -119,7 +126,10 @@ export async function commitFilesToGitHub(
     }
     const after = await readHead();
     if (after === commit) return "committed";
-    if (after === head) throw new Error(`GitHub: moving the branch failed (${status === null ? "no answer" : `HTTP ${status}`})`);
+    if (after === head) {
+      if (status !== null) throw new GitCommitHttpError("moving the branch", status);
+      throw new Error("GitHub: moving the branch failed (no answer)");
+    }
     // Someone else's commit came first (or, without an answer, on top of ours): look again.
   }
   return "changed";
