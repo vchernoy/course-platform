@@ -13,6 +13,7 @@ import { publicSitePath } from "@/lib/site-mount";
  * to EMAIL_DAILY_LIMIT, so the per-email daily limit holds in the files too. No email in any path or commit message.
  */
 import yaml from "yaml";
+import { cleanName } from "@/lib/account-name";
 import { assignmentGrantsSiteSlug, type AdminsConfig } from "@/lib/admins";
 import { cleanMessage, isQuestionId, isQuestionStatus, MAX_MESSAGE, questionId, type QuestionStatus } from "@/lib/questions";
 import { MAX_EMAIL, MAX_NAME } from "@/lib/contact-shared";
@@ -80,13 +81,12 @@ export function cleanContactEmail(raw: unknown): string | null {
   return e.length <= MAX_EMAIL && isStrictEmail(e) ? e : null;
 }
 
-/** The optional name: one line, control characters removed. */
+/** The optional name, made safe to show (lib/account-name.ts cleanName): none when nothing readable is left, or when it is an address or a link. */
 export function cleanContactName(raw: unknown): { name?: string } | { error: "long" } {
   if (typeof raw !== "string") return {};
-  const name = raw.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
-  if (!name) return {};
-  if (name.length > MAX_NAME) return { error: "long" };
-  return { name };
+  if (raw.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().length > MAX_NAME) return { error: "long" };
+  const name = cleanName(raw);
+  return name ? { name } : {};
 }
 
 /**
@@ -126,12 +126,14 @@ export function validateContactMessage(raw: unknown): ContactMessage {
   if (typeof o.verified !== "boolean") throw new Error("bad verified");
   if (typeof o.message !== "string" || !o.message.trim() || o.message.length > MAX_MESSAGE) throw new Error("bad message");
   if (typeof o.at !== "string" || Number.isNaN(Date.parse(o.at))) throw new Error("bad time");
+  // Messages stored before names were cleaned: an unusable name is left out, the message stays.
+  const name = cleanName(o.name);
   return {
     id: o.id,
     site: o.site,
     page: o.page,
     ...(o.offering ? { offering: o.offering as string } : {}),
-    ...(o.name ? { name: o.name as string } : {}),
+    ...(name ? { name } : {}),
     email: o.email,
     verified: o.verified,
     message: o.message,
@@ -213,7 +215,8 @@ function escapeHtml(s: string): string {
 
 /**
  * The email to the team. Reply-to is the visitor (set by the caller); this only holds the message.
- * An address the visitor typed is marked unverified, so nobody mistakes it for an account.
+ * An address the visitor typed is marked unverified, so nobody mistakes it for an account; the name is
+ * cleaned, so its characters can't reorder or hide that note.
  */
 export function composeContactEmail(
   m: ContactMessage,
@@ -223,8 +226,9 @@ export function composeContactEmail(
   const subject = `[${ctx.offeringTitle ?? ctx.siteTitle}] Contact form: ${firstLine}${m.message.length > firstLine.length ? "…" : ""}`;
   const inbox = contactAdminUrl(ctx.siteOrigin, m);
   const pageUrl = `${ctx.siteOrigin}${publicSitePath(m.site, m.page)}`;
+  const name = cleanName(m.name);
   const head = [
-    `From: ${m.name ? `${m.name} <${m.email}>` : m.email}`,
+    `From: ${name ? `${name} <${m.email}>` : m.email}`,
     m.verified ? "Email: verified (signed in)" : "Email: typed by the visitor, not verified",
     `Page: ${ctx.pageTitle ?? m.page} (${pageUrl})`,
     ...(ctx.offeringTitle ? [`Course: ${ctx.offeringTitle}`] : []),

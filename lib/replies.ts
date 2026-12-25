@@ -14,6 +14,7 @@
  * No email in any path or commit message.
  */
 import yaml from "yaml";
+import { cleanName } from "@/lib/account-name";
 import { isStrictEmail } from "@/lib/email-address";
 import { isQuestionId, MAX_MESSAGE, TOPIC_LABEL, type Question } from "@/lib/questions";
 import { contactAdminUrl, type ContactMessage } from "@/lib/contact";
@@ -36,6 +37,11 @@ export type Reply = {
   from: "team" | "student";
   /** The admin who wrote a team reply; none for a student's. */
   by?: string;
+  /**
+   * A student's or visitor's name with this reply: on the site the one on their account, by email the
+   * one their mail program put in the From line (their own words: shown as such, never matched).
+   */
+  name?: string;
   message: string;
   /** ISO time it was written. */
   at: string;
@@ -106,12 +112,15 @@ export function validateReply(raw: unknown): Reply {
   if (typeof o.at !== "string" || Number.isNaN(Date.parse(o.at))) throw new Error("bad time");
   if (!o.id.startsWith(`${compactTime(o.at)}-`)) throw new Error("reply id doesn't match its time");
   if (o.via !== undefined && o.via !== "email") throw new Error("bad via");
+  // An unusable name is left out; the reply stays.
+  const name = o.from === "student" ? cleanName(o.name) : undefined;
   return {
     id: o.id,
     parent: o.parent,
     scope: o.scope,
     from: o.from,
     ...(o.from === "team" ? { by: o.by as string } : {}),
+    ...(name ? { name } : {}),
     message: o.message,
     at: o.at,
     ...(o.via ? { via: o.via } : {}),
@@ -199,14 +208,14 @@ export function composeContactReplyEmail(
 
 /** To the team, when a student answered back on the Help page (reply-to the student, like a question). */
 export function composeStudentReplyEmail(
-  q: Pick<Question, "id" | "offering" | "topic" | "email">,
+  q: Pick<Question, "id" | "offering" | "topic" | "email" | "name">,
   reply: Pick<Reply, "message">,
   ctx: { offeringTitle: string; siteOrigin: string }
 ): { subject: string; text: string; html: string } {
   const firstLine = reply.message.split("\n")[0]!.slice(0, 60);
   const subject = `[${ctx.offeringTitle}] Follow-up: ${firstLine}${reply.message.length > firstLine.length ? "…" : ""}`;
   const thread = `${ctx.siteOrigin}/admin/offerings/${q.offering}/questions?show=all#q-${q.id}`;
-  const head = [`From: ${q.email}`, `Topic: ${TOPIC_LABEL[q.topic]}`, "A follow-up on an earlier question."];
+  const head = [`From: ${q.name ? `${q.name} <${q.email}>` : q.email}`, `Topic: ${TOPIC_LABEL[q.topic]}`, "A follow-up on an earlier question."];
   const text = `${head.join("\n")}\n\n${reply.message}\n\n—\nThe whole conversation, and a reply the student sees in the course: ${thread}\n`;
   const html =
     `<p style="color:#52525b;font-size:13px">${head.map(escapeHtml).join("<br>")}</p>` +

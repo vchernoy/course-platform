@@ -1,4 +1,5 @@
 import { clerkClient } from "@clerk/nextjs/server";
+import { accountName } from "@/lib/account-name";
 import { sendAlert } from "@/lib/alerts";
 import { customerOfOffering } from "@/lib/content-roots";
 import { listOfferingSlugs, loadOffering, offeringReleased } from "@/lib/offerings";
@@ -6,7 +7,7 @@ import { telegramChatOwner } from "@/lib/sources";
 import { emailHasOfferingAccess } from "@/lib/students";
 import { parseTelegramLink, TelegramApi, telegramLinkSecret, type TelegramConfig } from "@/lib/telegram";
 import { assignedElsewhere, pausedChats, type BotDeps, type BotUser, type GroupOffering } from "@/lib/telegram-bot";
-import { everyonesState, metaField, patchState, readState, userStateStore, type Person, type StateValues } from "@/lib/user-state";
+import { allClerkUsers, everyonesState, metaField, patchState, readState, userStateStore, type Person, type StateValues } from "@/lib/user-state";
 import { verifiedAccountEmail } from "@/lib/verified-email";
 
 type ClerkUser = Awaited<ReturnType<Awaited<ReturnType<typeof clerkClient>>["users"]["getUser"]>>;
@@ -132,10 +133,21 @@ export async function botDeps(config: TelegramConfig): Promise<BotDeps> {
   };
 }
 
-/** Everyone with a linked Telegram account (lib/user-state.ts everyonesState; enough for a course platform's size). */
-export async function linkedUsers(max = 5000, opts: Omit<Parameters<typeof everyonesState>[1], "max"> = {}): Promise<BotUser[]> {
-  const out: BotUser[] = [];
-  for (const p of await everyonesState(["telegram"], { ...opts, max })) {
+/** Everyone with a linked Telegram account (lib/user-state.ts everyonesState; enough for a course platform's size), with the name on their account when it has one. */
+export async function linkedUsers(max = 5000, opts: Omit<NonNullable<Parameters<typeof everyonesState>[1]>, "max"> = {}): Promise<(BotUser & { name?: string })[]> {
+  const out: (BotUser & { name?: string })[] = [];
+  // The accounts are listed anyway: their names are read on the way (the stored state has none).
+  const names = new Map<string, string>();
+  const users = async () => {
+    const list = await (opts.users ?? (() => allClerkUsers(max)))();
+    for (const u of list) {
+      // ClerkLike names only what the stored state needs; the listed accounts are whole.
+      const name = accountName(u as Parameters<typeof accountName>[0]);
+      if (name) names.set(u.id, name);
+    }
+    return list;
+  };
+  for (const p of await everyonesState(["telegram"], { ...opts, max, users })) {
     const telegram = parseTelegramLink(p.values.telegram);
     if (!telegram) continue;
     // A Redis person is listed by their unique Redis key (one Clerk id can sit on two people after an
@@ -143,7 +155,8 @@ export async function linkedUsers(max = 5000, opts: Omit<Parameters<typeof every
     const id = p.key ?? p.clerkId;
     if (!id) continue;
     if (p.email && p.key) listedPeople.set(id, { email: p.email, clerkId: p.clerkId ?? "" });
-    out.push({ id, ...(p.email ? { email: p.email } : {}), telegram });
+    const name = p.clerkId ? names.get(p.clerkId) : undefined;
+    out.push({ id, ...(p.email ? { email: p.email } : {}), ...(name ? { name } : {}), telegram });
   }
   return out;
 }

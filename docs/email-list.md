@@ -23,9 +23,16 @@ They still get the welcome email and class emails from the platform; they can jo
   purchases, the import and the form: Kit's API can't reactivate a subscriber, so the form tells them
   so instead of pretending, and the owner can restore them in Kit by hand if they ask.
 - **A copy stays with you:** each sign-up by a **signed-in** visitor is also written to the users
-  repository as `config/subscribers/<topic>/<hash>.yaml` (email, topic, page, time), so the list
+  repository as `config/subscribers/<topic>/<hash>.yaml` (email, the account's name if it has one, topic, page, time), so the list
   doesn't depend on Kit alone. Anonymous sign-ups are in Kit only: the form is open to anyone, and a
   script posting it in a loop must not use up the GitHub token that records payments (#89).
+- **Names:** signed out, the form has an optional name. Its first word becomes the subscriber's first name
+  in Kit, only for an address Kit doesn't have yet, that has no account and that isn't in your records here
+  (a payment, a credit, access given by hand, a household, a past purchase): anyone can
+  type anyone's email, so a typed name never changes a known person's. If Clerk fails or takes longer
+  than 2.5 seconds, the sign-up goes on without the name. Signed in, or enrolling with a credit, the
+  name from their checkout or account only fills an empty first name in Kit. Only the name given at a
+  paid checkout replaces the one there.
 
 ## Sending an announcement
 

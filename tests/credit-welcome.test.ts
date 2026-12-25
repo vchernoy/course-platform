@@ -62,6 +62,13 @@ describe("welcome after a credit enrollment (lib/credit-welcome.ts)", () => {
     assert.equal(calls.welcome.length, 1);
   });
 
+  it("the account's name greets them, and in Kit only fills an empty first name", async () => {
+    const { calls, deps } = fakes();
+    await welcomeCreditEnrollment({ ...input, newsOptIn: true, name: "Annie Lee" }, deps);
+    assert.deepEqual(calls.kit[0]![3], { firstNameIfNone: "Annie" });
+    assert.equal((calls.welcome[0]![1] as { record: { name?: string } }).record.name, "Annie Lee");
+  });
+
   it("one failing doesn't skip the other, and nothing throws", async () => {
     let { calls, deps } = fakes({ kitFails: true });
     await welcomeCreditEnrollment({ ...input, newsOptIn: true }, deps);

@@ -5,6 +5,7 @@ import type { ContactWithStatus } from "@/lib/contact";
 import { setContactStatusAction } from "@/lib/contact-actions";
 import { QUESTION_STATUSES, type QuestionStatus } from "@/lib/questions";
 import { inboundConfig } from "@/lib/inbound-email";
+import { nameOf, type PersonNames } from "@/lib/person-names";
 import type { Reply } from "@/lib/replies";
 import { replyToContactAction, resendContactReplyAction, type ReplyState } from "@/lib/reply-actions";
 
@@ -19,21 +20,25 @@ const BADGE: Record<QuestionStatus, string> = {
  * Visitors' messages from site contact forms (lib/contact.ts), for the site's Messages page and a
  * course's Questions page (`offering`: the status buttons and replies come back there). Under each
  * message: its conversation (`replies`, keyed `<site>/<id>`) and a reply box; the reply is emailed to
- * the visitor's address. `result`: the outcome of the last reply, shown at message `to`.
+ * the visitor's address. `names`: known names, used only for a signed-in sender's message; someone
+ * signed out shows by the name they typed, marked so. `result`: the outcome of the last reply, shown at message `to`.
  */
 export function ContactMessageList({
   messages,
   offering,
   replies,
+  names = new Map(),
   result,
 }: {
   messages: readonly ContactWithStatus[];
   offering?: string;
   replies?: ReadonlyMap<string, readonly Reply[]>;
+  names?: PersonNames;
   result?: { to: string; state: ReplyState };
 }) {
   // With replies by email set up (lib/inbound-email.ts), the visitor's answer comes back here.
   const repliesLand = inboundConfig() ? "if they answer it, their reply shows up here." : "replies to it come to your support address.";
+  const nameFor = (m: ContactWithStatus) => (m.verified ? nameOf(names, m.email) : undefined) ?? m.name;
   return (
     <ul className="mt-6 space-y-4" data-admin-contact-messages>
       {messages.map((m) => (
@@ -52,9 +57,9 @@ export function ContactMessageList({
             {m.offering ? <span>· {m.offering}</span> : null}
           </div>
           <p className="mt-2 font-medium text-zinc-900">
-            {m.name ? `${m.name} · ` : ""}
+            {nameFor(m) ? `${nameFor(m)} · ` : ""}
             <MailtoLink email={m.email} className="underline-offset-2 hover:underline" />{" "}
-            <span className="text-xs font-normal text-zinc-500">{m.verified ? "(signed in)" : "(not verified)"}</span>
+            <span className="text-xs font-normal text-zinc-500">{m.verified ? "(signed in)" : m.name ? "(name and email typed by the visitor, not verified)" : "(not verified)"}</span>
           </p>
           <p className="mt-2 whitespace-pre-wrap text-zinc-800">{m.message}</p>
           {m.statusBy ? <p className="mt-2 text-xs text-zinc-500">Marked {LABEL[m.status].toLowerCase()} by {m.statusBy}</p> : null}

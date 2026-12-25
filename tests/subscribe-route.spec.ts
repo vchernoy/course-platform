@@ -1,6 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ email: undefined as string | undefined, kit: "ok" as string, throws: false, calls: [] as unknown[], copies: [] as unknown[] }));
+const state = vi.hoisted(() => ({
+  name: undefined as string | undefined,
+  /** Addresses with an account in Clerk; "down": Clerk fails; "hangs": it never answers. */
+  accounts: [] as string[] | "down" | "hangs",
+  /** What was looked up for a typed name, in order. */
+  looked: [] as string[],
+  manual: [] as { email: string }[],
+  household: [] as { email: string }[],
+  records: [] as { email: string; name?: string; paidAt: string }[],
+  past: [] as { email: string; name?: string }[],
+  email: undefined as string | undefined, kit: "ok" as string, throws: false, calls: [] as unknown[], copies: [] as unknown[],
+}));
 const redis = vi.hoisted(() => {
   const counts = new Map<string, number>();
   return {
@@ -20,7 +31,29 @@ vi.mock("@/lib/contact-throttle", async (orig) => ({
   throttleStore: () => redis.store,
 }));
 
-vi.mock("@/lib/authz", () => ({ getCurrentUserEmail: async () => state.email }));
+vi.mock("@/lib/authz", () => ({ getCurrentPerson: async () => ({ email: state.email, emails: state.email ? [state.email] : [], name: state.name }) }));
+vi.mock("@clerk/nextjs/server", () => ({
+  clerkClient: async () => ({
+    users: {
+      getUserList: async ({ emailAddress }: { emailAddress: string[] }) => {
+        state.looked.push("account");
+        if (state.accounts === "hangs") return new Promise(() => {});
+        if (state.accounts === "down") throw new Error("Clerk down");
+        return { data: state.accounts.filter((a) => emailAddress.includes(a)).map((id) => ({ id })) };
+      },
+    },
+  }),
+}));
+vi.mock("@/lib/enrollment-records", () => ({
+  loadAllEnrollmentRecords: () => state.records,
+  loadCreditEnrollments: () => [],
+  loadCredits: () => [],
+  loadAccessChanges: () => [],
+  loadHouseholdEvents: () => state.household,
+  loadAccountNames: () => [],
+}));
+vi.mock("@/lib/students", () => ({ normalizeEmail: (e: string) => e.trim().toLowerCase(), loadStudentFileRows: () => (state.looked.push("records"), state.manual) }));
+vi.mock("@/lib/past-students", () => ({ loadPastStudents: () => state.past }));
 vi.mock("@/lib/content-roots", () => ({
   customerOfOffering: (s: string) => (s === "course" ? "acme" : null),
   customerOfSite: (s: string) => (s === "promo" ? "acme" : null),
@@ -52,7 +85,7 @@ const req = (fields: Record<string, string>, origin = "https://site.test") => {
 const loc = (r: Response) => r.headers.get("location")?.replace("https://site.test", "");
 
 beforeEach(() => {
-  Object.assign(state, { email: undefined, kit: "ok", throws: false, calls: [], copies: [] });
+  Object.assign(state, { name: undefined, accounts: [], looked: [], manual: [], household: [], records: [], past: [], email: undefined, kit: "ok", throws: false, calls: [], copies: [] });
   redis.counts.clear();
 });
 
@@ -61,7 +94,7 @@ describe("POST /api/subscribe", () => {
     const r = await POST(req({ email: "a@x.com", offering: "course", topic: "all", return: "/p/course" }));
     expect(r.status).toBe(303);
     expect(loc(r)).toBe("/p/course?subscribed=ok");
-    expect(state.calls).toEqual([["acme", "a@x.com", ["interested: all"]]]);
+    expect(state.calls).toEqual([["acme", "a@x.com", ["interested: all"], {}]]);
     expect(state.copies).toHaveLength(0);
   });
 
@@ -106,5 +139,89 @@ describe("POST /api/subscribe", () => {
     state.throws = true;
     expect(loc(await POST(req({ email: "a@x.com", offering: "course", return: "/p/course" })))).toBe("/p/course?subscribed=error");
     expect(state.copies).toHaveLength(0);
+  });
+});
+
+describe("names with a sign-up (#400)", () => {
+  const visitor = (name: string, email = "a@x.com") => POST(req({ email, name, offering: "course", return: "/p/course" }));
+  const opts = () => (state.calls.at(-1) as unknown[])[3];
+
+  it("a name typed by someone signed out goes to Kit as a first name for a new address only, never into our records", async () => {
+    expect(loc(await visitor("  Pat \n Lee "))).toBe("/p/course?subscribed=ok");
+    expect(opts()).toEqual({ newFirstName: "Pat" });
+    expect(opts()).not.toHaveProperty("firstName");
+    expect(state.copies).toHaveLength(0);
+  });
+
+  it("no typed name for an address with an account or in the customer's records; the answer is the same", async () => {
+    state.accounts = ["ann@x.com"];
+    state.records = [{ email: "Bob@x.com", paidAt: "2027-01-01T00:00:00.000Z" }];
+    state.past = [{ email: "kim@x.com" }];
+    state.manual = [{ email: "Dan@x.com" }];
+    state.household = [{ email: "eve@x.com" }];
+    for (const email of ["Ann@X.com", "bob@x.com", "kim@x.com", "dan@x.com", "eve@x.com"]) {
+      expect(loc(await visitor("Mallory", email)), email).toBe("/p/course?subscribed=ok");
+      expect(opts(), email).toEqual({});
+    }
+  });
+
+  it("Clerk doesn't answer: subscribed, without the name", async () => {
+    state.accounts = "down";
+    expect(loc(await visitor("Pat"))).toBe("/p/course?subscribed=ok");
+    expect(opts()).toEqual({});
+  });
+
+  it("Clerk hangs: subscribed without the name after 2.5 seconds", async () => {
+    state.accounts = "hangs";
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let done: string | null | undefined;
+      const answer = visitor("Pat").then((r) => (done = loc(r)));
+      while (!state.looked.includes("account")) await new Promise((r) => setImmediate(r));
+      await vi.advanceTimersByTimeAsync(2_400);
+      expect(done).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(200);
+      await new Promise((r) => setImmediate(r));
+      expect(done).toBe("/p/course?subscribed=ok");
+      await answer;
+      expect(opts()).toEqual({});
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("looks up both the account and the records for every address, so the time doesn't tell which one knows it", async () => {
+    state.accounts = ["ann@x.com"];
+    state.manual = [{ email: "dan@x.com" }];
+    for (const email of ["ann@x.com", "dan@x.com", "new@x.com"]) {
+      state.looked = [];
+      await visitor("Pat", email);
+      expect([...state.looked].sort(), email).toEqual(["account", "records"]);
+    }
+  });
+
+  it("links, addresses and template tags typed as a name are dropped; a very long name doesn't stop the sign-up", async () => {
+    for (const bad of ["https://evil.example", "evil.example", "a@evil.example", "{{x}}", "<b>Pat</b>", "\u0000\u202e", " "]) {
+      expect(loc(await visitor(bad)), bad).toBe("/p/course?subscribed=ok");
+      expect(opts(), bad).toEqual({});
+      redis.counts.clear();
+    }
+    await visitor("x".repeat(5000));
+    expect(opts()).toEqual({ newFirstName: "x".repeat(100) });
+  });
+
+  it("signed in: the account's name goes into our record and Kit, not the form's; a checkout name comes first, and either only fills an empty one in Kit", async () => {
+    Object.assign(state, { email: "me@verified.com", name: "Ann Lee" });
+    await visitor("Mallory");
+    expect(opts()).toEqual({ firstNameIfNone: "Ann" });
+    expect((state.copies[0] as unknown[])[1]).toMatchObject({ email: "me@verified.com", name: "Ann Lee" });
+    state.records = [{ email: "me@verified.com", name: "Anna Lee", paidAt: "2027-01-01T00:00:00.000Z" }];
+    await visitor("Mallory");
+    expect(opts()).toEqual({ firstNameIfNone: "Anna" });
+    Object.assign(state, { name: undefined, records: [] });
+    await visitor("Mallory");
+    expect(opts()).toEqual({});
+    expect((state.copies.at(-1) as unknown[])[1]).not.toHaveProperty("name");
   });
 });

@@ -197,6 +197,9 @@ describe("user state", () => {
     const users = await linkedUsers(10, { store, users: async () => [] });
     assert.equal(users.length, 2);
     assert.deepEqual(users.map((u) => u.id).sort(), [personKey("new@example.com"), personKey("old@example.com")].sort());
+    // The name on the listed account comes along (#400); an account without one has none.
+    const account = { ...clerkUser(A, "new@example.com", {}), firstName: "Ann", lastName: "Lee" };
+    assert.deepEqual((await linkedUsers(10, { store, users: async () => [account] })).map((u) => u.name), ["Ann Lee", "Ann Lee"]);
   });
 
   it("a migration that lost the race never replays stale Clerk metadata over a later change", async () => {
