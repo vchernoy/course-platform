@@ -24,7 +24,8 @@ import { accessPausedByDispute, pausedAccessContact } from "@/lib/paused-access"
 import { platformPaymentsReady } from "@/lib/payments-ready";
 import { modulesForLanding } from "@/lib/offering-release";
 import { parseCodesInput } from "@/lib/discounts";
-import { quoteForBuyer } from "@/lib/discounts-load";
+import { liveUses } from "@/lib/discount-live-uses";
+import { NO_LIVE_USES, quoteForBuyer } from "@/lib/discounts-load";
 import { creditPeek, quoteWithFreeCredit } from "@/lib/credit-reserve";
 import { isCreditId } from "@/lib/credits";
 import { formatMoney, type OfferingMeta } from "@/lib/offerings";
@@ -82,10 +83,11 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
     const entered = parseCodesInput(codeInput);
     const codeLimit = !(await mayTryCodes(userId, entered));
     const codes = codeLimit ? [] : entered;
+    const live = customer ? await liveUses(customer, offeringSlug, codes) : NO_LIVE_USES;
     const peek = creditPeek();
     // A credit held by another of this buyer's checkouts is shown as the next best one (as checkout does).
     const { quote: q } = await quoteWithFreeCredit(
-      (excluded) => quoteForBuyer(offeringSlug, offering, email ?? null, codes, now, referral ? [referral] : [], excluded),
+      (excluded) => quoteForBuyer(offeringSlug, offering, email ?? null, codes, now, referral ? [referral] : [], excluded, live),
       isCreditId,
       async (id) => !peek || !(await peek(id, `${userId}|${offeringSlug}`).catch(() => false))
     );
@@ -99,6 +101,7 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
       price = {
         list: money(q.listMinor),
         total: money(q.totalMinor),
+        totalMinor: q.totalMinor,
         lines: q.applied.map((a) => ({ label: a.label, saved: money(a.savedMinor) })),
         codes: q.applied.flatMap((a) => (a.code ? [a.code] : [])),
         invalidCodes: q.invalidCodes,

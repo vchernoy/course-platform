@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { canAccessOfferingNow, getCurrentUserEmail, viewAsFor } from "@/lib/authz";
 import { buildCheckoutSessionParams, recentPaymentFor } from "@/lib/checkout";
 import { parseCodesInput } from "@/lib/discounts";
+import { liveUses, markUse } from "@/lib/discount-live-uses";
 import { quoteForBuyer } from "@/lib/discounts-load";
 import { customerOfOffering } from "@/lib/content-roots";
 import { isPublicOfferingLanding, loadOffering, type OfferingMeta } from "@/lib/offerings";
@@ -80,9 +81,17 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   }
 
   // The price is computed here, on the server, from the private discount rules and the codes the
-  // buyer entered; nothing from the form decides the amount.
+  // buyer entered; nothing from the form decides the amount. The price the page showed is only
+  // compared with it: a buyer is never sent to pay more than they saw.
   const form = await request.formData().catch(() => null);
   const codes = parseCodesInput(form?.getAll("codes") ?? []);
+  const shownField = form?.get("shown");
+  const shown = typeof shownField === "string" && /^\d{1,12}$/.test(shownField) ? Number(shownField) : null;
+  // Back to the page with the codes that still work applied, so it shows the price as it is now.
+  const backWithCodes = (reason: string, working: readonly string[]) => {
+    const query = new URLSearchParams([["checkout", reason], ...working.map((c) => ["code", c]), ...(working.length ? [["via", "apply"]] : [])]);
+    return NextResponse.redirect(new URL(`/p/${offeringSlug}?${query}`, origin), 303);
+  };
   // The buyer's own unticked-by-default box: consent to the mailing list. Nothing else adds them to it.
   const newsOptIn = form?.get("news") === "1";
   // The referrer first: a referred buyer gets the referral discount (rewards.referred), under the
@@ -94,16 +103,17 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   let quote;
   try {
     const referral = referredBy ? referralDiscountRule(loadReferralSettings(customer), offeringSlug) : null;
-    const now = Date.now();
-    const quoteFor = (excluded: ReadonlySet<string>) => quoteForBuyer(offeringSlug, offering, email, codes, now, referral ? [referral] : [], excluded);
     // Codes first: a mistyped code sends the buyer back without holding their credit. Too many codes
     // that didn't work in the last hour: not checked at all (lib/code-throttle.ts).
     if (!(await mayTryCodes(userId, codes))) return back("code-limit");
+    const now = Date.now();
+    const live = await liveUses(customer, offeringSlug, codes);
+    const quoteFor = (excluded: ReadonlySet<string>) => quoteForBuyer(offeringSlug, offering, email, codes, now, referral ? [referral] : [], excluded, live);
     const invalid = quoteFor(new Set())?.invalidCodes ?? [];
     await codesWorked(userId, codes.filter((c) => !invalid.includes(c)));
     if (invalid.length) {
       await noteWrongCodes(offeringSlug, userId, invalid);
-      return back("code");
+      return backWithCodes("code-ended", codes.filter((c) => !invalid.includes(c)));
     }
     const reserve = creditReserver();
     const held = await quoteWithFreeCredit(quoteFor, isCreditId, async (id) => !reserve || (await reserve(id, `${userId}|${offeringSlug}`)));
@@ -117,11 +127,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   }
   // No checkout came of it: the credit's hold ends, so another checkout of theirs can use it.
   const heldCredit = quote?.applied.map((a) => a.id).find(isCreditId);
-  const failed = async (reason: string) => {
+  const failed = async (reason: string, response = back(reason)) => {
     if (heldCredit) await releaseCredit(heldCredit, `${userId}|${offeringSlug}`);
-    return back(reason);
+    return response;
   };
   if (quote?.invalidCodes.length) return failed("code");
+  // An automatic discount or a credit the page showed is gone: say so first, whatever the reason.
+  if (quote && shown !== null && quote.totalMinor > shown) return failed("price-changed", backWithCodes("price-changed", codes));
   // A credit covers the whole price: no payment, the credit's redemption is the enrollment.
   if (quote && quote.totalMinor === 0) return enrollWithCredit(request, { customer, offeringSlug, offering, userId, email, quote, newsOptIn });
 
@@ -200,6 +212,8 @@ async function enrollWithCredit(
     return back("unavailable");
   }
   if (written === "exists") return back("credit-used");
+  // Their limits count this enrollment from now on; the credit's id names it, as its record does.
+  await markUse(customer, { checkout: creditId, email, discounts: quote.applied.map((a) => a.id) });
   // Like a paid checkout's webhook: the new enrollment stands against an earlier refund's Zoom block
   // at once, before the credit enrollment file deploys (#68). Best effort: access itself is granted.
   await recordZoomPayment(userId, offeringSlug, "paid", creditId).catch((e) =>

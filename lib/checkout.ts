@@ -162,6 +162,10 @@ export type WebhookDeps = {
   writeRecord(customer: string, record: EnrollmentRecord): Promise<"created" | "exists">;
   /** The checkout session that created a payment intent (for refunds), or null when there is none. */
   findCheckoutSession?(paymentIntent: string): Promise<Pick<Stripe.Checkout.Session, "id" | "metadata"> | null>;
+  /** Counts the discounts of a recorded payment at once, before its record is deployed (new or a retry). Best effort. */
+  markUse?(customer: string, use: { checkout: string; email: string; discounts?: string[] }): Promise<void>;
+  /** Gives them back once a full refund is recorded (new or a retry). Best effort. */
+  markUseBack?(customer: string, use: { checkout: string; email: string; discounts?: string[] }): Promise<void>;
   writeRefund?(customer: string, refund: RefundRecord): Promise<"created" | "exists">;
   /** The refunds of a payment intent (to tell a referral cashback from a refund of the course). */
   listRefunds?(paymentIntent: string): Promise<Pick<Stripe.Refund, "amount" | "created" | "metadata" | "status">[]>;
@@ -184,6 +188,11 @@ export type WebhookDeps = {
 export type WebhookOutcome =
   | { result: "ignored"; reason: string }
   | { result: "recorded" | "already-recorded" | "refunded" | "already-refunded" | "dispute-alerted" | "dispute-followed"; customer: string; offering: string; session: string };
+
+/** A step that must neither fail the webhook nor make Stripe retry: the next deploy does the same. */
+async function bestEffort(what: string, step: Promise<void> | undefined): Promise<void> {
+  await step?.catch((e: unknown) => console.error(`[stripe] ${what}: ${e instanceof Error ? e.name : "error"}`));
+}
 
 /**
  * Turns a verified Stripe event into an enrollment record. Throws when a paid checkout of ours can't
@@ -232,6 +241,8 @@ export async function handleStripeEvent(event: Stripe.Event, deps: WebhookDeps):
   }
 
   const written = await deps.writeRecord(meta.customer, record);
+  // On every delivery, so a retry makes up for a mark that got lost; the checkout id keeps it one use.
+  await bestEffort(`discount use of ${session.id}`, deps.markUse?.(meta.customer, { checkout: session.id, email: meta.email, discounts: meta.discounts }));
   if (written === "created" && deps.afterRecorded) {
     try {
       await deps.afterRecorded(meta.customer, record);
@@ -253,8 +264,8 @@ export async function handleStripeEvent(event: Stripe.Event, deps: WebhookDeps):
 
 /**
  * A refunded charge: when it is fully refunded and was paid through one of our checkouts, record the
- * refund (the enrollment then stops granting access and counting as a discount use, after the next
- * deploy). Partial refunds keep access: the buyer still paid for the class. Throws when a full refund
+ * refund (the enrollment then stops granting access after the next deploy, and counting as a discount
+ * use at once when Redis is set up). Partial refunds keep access: the buyer still paid for the class. Throws when a full refund
  * of ours can't be recorded, so Stripe retries.
  */
 async function handleRefund(event: Stripe.Event, deps: WebhookDeps): Promise<WebhookOutcome> {
@@ -294,6 +305,7 @@ async function handleRefund(event: Stripe.Event, deps: WebhookDeps): Promise<Web
   };
   if (charge.currency) refund.currency = charge.currency;
   const written = await deps.writeRefund(meta.customer, refund);
+  await bestEffort(`discount use of ${session.id}`, deps.markUseBack?.(meta.customer, { checkout: session.id, email: meta.email, discounts: meta.discounts }));
   // Revoking what the refund ends (e.g. the Zoom registration) must not be lost to a transient
   // failure: it runs on every delivery, also when the refund was already recorded, and a failure
   // fails the webhook so Stripe retries. Each step is idempotent.

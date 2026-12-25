@@ -2,6 +2,7 @@ import type Stripe from "stripe";
 import { alertChannels, sendAlert } from "@/lib/alerts";
 import { handleStripeEvent } from "@/lib/checkout";
 import { customerOfOffering } from "@/lib/content-roots";
+import { markUse, markUseBack } from "@/lib/discount-live-uses";
 import { disputeAlert } from "@/lib/dispute-alert";
 import { disputeInSource, recordDispute, writeEnrollmentRecord, writeRefundRecord } from "@/lib/enrollment-writer";
 import { kitSubscribe, kitTags } from "@/lib/kit";
@@ -71,6 +72,9 @@ export async function POST(request: Request) {
         written.what = "Refund";
         return result;
       },
+      // Limits of discounts count this payment, or its refund, from now on, not from the next deploy.
+      markUse,
+      markUseBack,
       // A new purchase stands against an earlier refund's Zoom block at once (#68). Retried by Stripe
       // on failure only for a course with Zoom registration.
       afterPaid: async (_customer, record) => {

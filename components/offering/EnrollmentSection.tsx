@@ -10,6 +10,8 @@ const muted = `${button} bg-zinc-100 text-zinc-600 ring-1 ring-zinc-200`;
 export type ViewerPrice = {
   list: string;
   total: string;
+  /** `total` in minor units: sent with the form, so checkout never asks for more than the page showed. */
+  totalMinor?: number;
   lines: { label: string; saved: string }[];
   /** Codes that applied, carried to checkout. */
   codes: string[];
@@ -48,6 +50,8 @@ const PROBLEMS: Record<string, string> = {
   "no-email": "Your account has no verified email address. Add one in your profile, then try again.",
   preview: "You're previewing as a visitor, so payments are turned off. Switch back to the editor view to pay for real.",
   code: "That discount code isn't valid for your account or this class. Please check it and try again.",
+  "code-ended": "A discount code stopped working after you opened this page: it may have ended or been used up. Nothing was charged. The price below is up to date.",
+  "price-changed": "The price changed after you opened this page: a discount may have ended or been used up. Nothing was charged. The price below is up to date.",
   "code-limit": "Too many discount codes that didn't work. Please try again in an hour.",
   "rate-limit": "Too many checkout attempts in a short time. Please wait a few minutes and try again.",
   "credit-used": "That credit has already been used. If you think this is a mistake, contact us.",
@@ -132,6 +136,7 @@ export function EnrollmentSection({
       action = (
         <form action={`/p/${offeringSlug}/checkout`} method="post">
           {price?.codes.map((c) => <input key={c} type="hidden" name="codes" value={c} />)}
+          {price?.totalMinor !== undefined ? <input type="hidden" name="shown" value={price.totalMinor} /> : null}
           <button type="submit" className={primary}>
             {price?.free ? "Enroll with your credit" : price ? `Pay & enroll · ${price.total}` : label}
           </button>

@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import fs from "fs";
 import path from "path";
 import yaml from "yaml";
@@ -12,7 +13,7 @@ import {
   type Quote,
 } from "@/lib/discounts";
 import { activeDiscountCodes, type LoadedDiscountCode } from "@/lib/discount-codes";
-import { loadCreditEnrollments, loadCredits, loadDiscountCodes, loadPaidUses, usedCreditIds } from "@/lib/enrollment-records";
+import { loadAllEnrollmentRecords, loadCreditEnrollments, loadCredits, loadDiscountCodes, usedCreditIds } from "@/lib/enrollment-records";
 import { bestCredit } from "@/lib/credits";
 import { creditReserver } from "@/lib/credit-reserve";
 import type { OfferingMeta } from "@/lib/offerings";
@@ -78,17 +79,53 @@ export function groupsForEmail(customer: string, email: string, loaded: LoadedDi
   return out;
 }
 
-/** Paid uses of each discount (from enrollment records), in total and per buyer. */
-export function discountUses(customer: string): { usesById: Map<string, number>; usesByIdAndEmail: Map<string, number> } {
+/**
+ * Uses since the last deploy (lib/discount-live-uses.ts), by checkout (its session id, or the credit's
+ * id): `paid` with the buyer's hash and the discounts, and the checkouts refunded in full (`back`).
+ */
+export type LiveUses = { paid: ReadonlyMap<string, { buyer: string; discounts: readonly string[] }>; back: ReadonlySet<string> };
+export const NO_LIVE_USES: LiveUses = { paid: new Map(), back: new Set() };
+
+/** How a buyer is named in a live use. */
+export function buyerHash(email: string): string {
+  return createHash("sha256").update(`ap-use:${normalizeEmail(email)}`).digest("base64url").slice(0, 22);
+}
+
+/**
+ * Paid uses of each discount, in total and per buyer: from the deployed enrollment records, all but the
+ * refunded (a payment with an open dispute keeps its uses: nobody else may take them while it may still
+ * be won), plus the `live` ones whose record isn't deployed yet. A live mark has no email, so the
+ * per-buyer count includes the live uses of `buyerEmail` only.
+ */
+export function discountUses(
+  customer: string,
+  live: LiveUses = NO_LIVE_USES,
+  buyerEmail?: string | null
+): { usesById: Map<string, number>; usesByIdAndEmail: Map<string, number> } {
   const usesById = new Map<string, number>();
   const usesByIdAndEmail = new Map<string, number>();
-  const uses = [...loadPaidUses(customer), ...loadCreditEnrollments(customer)];
-  for (const r of uses) {
-    for (const id of r.discounts ?? []) {
+  const count = (discounts: readonly string[] | undefined, email: string | null) => {
+    for (const id of discounts ?? []) {
       usesById.set(id, (usesById.get(id) ?? 0) + 1);
-      const k = `${id}|${normalizeEmail(r.email)}`;
+      if (email === null) continue;
+      const k = `${id}|${normalizeEmail(email)}`;
       usesByIdAndEmail.set(k, (usesByIdAndEmail.get(k) ?? 0) + 1);
     }
+  };
+  // Every checkout with a deployed record, a refunded one too: its live mark is old news.
+  const deployed = new Set<string>();
+  for (const r of loadAllEnrollmentRecords(customer)) {
+    deployed.add(r.stripeSession);
+    if (!r.refund && !live.back.has(r.stripeSession)) count(r.discounts, r.email);
+  }
+  for (const e of loadCreditEnrollments(customer)) {
+    deployed.add(e.creditId);
+    count(e.discounts, e.email);
+  }
+  const buyer = buyerEmail && live.paid.size ? buyerHash(buyerEmail) : null;
+  for (const [checkout, use] of live.paid) {
+    if (deployed.has(checkout) || live.back.has(checkout)) continue;
+    count(use.discounts, buyer === use.buyer ? buyerEmail! : null);
   }
   return { usesById, usesByIdAndEmail };
 }
@@ -107,7 +144,9 @@ export function quoteForBuyer(
   /** Discounts decided elsewhere for this buyer (the referral discount), combined with the rules under the same limits. */
   extra: readonly DiscountRule[] = [],
   /** Credits not to use: held by another of this buyer's checkouts (lib/credit-reserve.ts). */
-  excludeCredits: ReadonlySet<string> = new Set()
+  excludeCredits: ReadonlySet<string> = new Set(),
+  /** Discount uses paid since the last deploy (lib/discount-live-uses.ts). */
+  live: LiveUses = NO_LIVE_USES
 ): Quote | null {
   const amount = offering.enrollment?.amount;
   if (amount === undefined) return null;
@@ -124,7 +163,7 @@ export function quoteForBuyer(
         groups: email ? groupsForEmail(customer, email, loaded) : new Set(),
         codes,
         nowMs,
-        ...discountUses(customer),
+        ...discountUses(customer, live, email),
       })
     : { listMinor, totalMinor: listMinor, discountMinor: 0, applied: [], invalidCodes: [...codes] };
   return email ? withCredit(base, customer, offeringSlug, offering.enrollment?.currency ?? "usd", email, nowMs, excludeCredits) : base;
