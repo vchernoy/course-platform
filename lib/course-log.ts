@@ -167,15 +167,41 @@ return -1
 
 /**
  * KEYS: the log, LOGS_SET. ARGV: email, course, last, expiry (Unix s), since when there was no access
- * (or ''), then field, value, … Adds only fields that aren't there, and never shortens how long the log
- * is kept. A log that is there already knows better whether there is access. Returns how many it added.
+ * (or ''), MAX_ENTRIES, then field, value, … (all of them in one call). Adds only fields that aren't
+ * there, and never shortens how long the log is kept. A log that is there already knows better whether
+ * there is access. Over MAX_ENTRIES the oldest go, as when recording; an old copy brings back entries
+ * that went earlier and were counted in \`dropped\` then, so those only raise it when it is lower.
+ * Returns how many of the copy's entries it added and kept.
  */
 export const RESTORE_SCRIPT = `
 local added = 0
 if ARGV[5] ~= '' and redis.call('EXISTS', KEYS[1]) == 0 then redis.call('HSET', KEYS[1], 'ended', ARGV[5]) end
-for i = 6, #ARGV, 2 do added = added + redis.call('HSETNX', KEYS[1], ARGV[i], ARGV[i + 1]) end
+local new = {}
+for i = 7, #ARGV, 2 do
+  if redis.call('HSETNX', KEYS[1], ARGV[i], ARGV[i + 1]) == 1 then
+    added = added + 1
+    new[ARGV[i]] = true
+  end
+end
 redis.call('HSETNX', KEYS[1], 'email', ARGV[1])
 redis.call('HSETNX', KEYS[1], 'course', ARGV[2])
+if added > 0 and redis.call('HLEN', KEYS[1]) > tonumber(ARGV[6]) then
+  local e = {}
+  for _, k in ipairs(redis.call('HKEYS', KEYS[1])) do
+    if string.find(k, '|', 1, true) then e[#e + 1] = k end
+  end
+  table.sort(e)
+  local back, gone = 0, 0
+  for i = 1, #e - tonumber(ARGV[6]) do
+    redis.call('HDEL', KEYS[1], e[i])
+    if new[e[i]] then back = back + 1 else gone = gone + 1 end
+  end
+  added = added - back
+  if back + gone > 0 then
+    local dropped = math.max(tonumber(redis.call('HGET', KEYS[1], 'dropped') or '0'), back) + gone
+    redis.call('HSET', KEYS[1], 'dropped', string.format('%d', dropped))
+  end
+end
 if tonumber(ARGV[3]) > tonumber(redis.call('HGET', KEYS[1], 'last') or '0') then redis.call('HSET', KEYS[1], 'last', ARGV[3]) end
 if redis.call('TTL', KEYS[1]) < tonumber(ARGV[4]) - tonumber(redis.call('TIME')[1]) then redis.call('EXPIREAT', KEYS[1], ARGV[4]) end
 redis.call('SADD', KEYS[2], KEYS[1])
@@ -284,11 +310,8 @@ export function upstashCourseLog(redis: UpstashLike): CourseLogStore {
     },
     setExpiry: async (key, last, expiresAt, endedAt = null) => Number(await redis.eval(EXPIRE_SCRIPT, [key, LOGS_SET], [String(last), String(expiresAt), endedAt === null ? "" : String(endedAt)])),
     restore: async ({ offering, email, last, expiresAt, endedAt, fields }) => {
-      let added = 0;
-      for (const some of chunks(Object.entries(fields), 200)) {
-        added += Number(await redis.eval(RESTORE_SCRIPT, [logKey(offering, personId(email)), LOGS_SET], [normalizeEmail(email), offering, String(last), String(expiresAt), String(endedAt ?? ""), ...some.flat()]));
-      }
-      return added;
+      const args = [normalizeEmail(email), offering, String(last), String(expiresAt), String(endedAt ?? ""), String(MAX_ENTRIES)];
+      return Number(await redis.eval(RESTORE_SCRIPT, [logKey(offering, personId(email)), LOGS_SET], [...args, ...Object.entries(fields).flat()]));
     },
     remove: async (keys) => {
       if (!keys.length) return 0;

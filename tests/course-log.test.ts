@@ -227,6 +227,37 @@ function suite(name: string, open: () => Promise<Backend & { close: () => void; 
       assert.equal((await b.store.metas([key, ...(await b.store.keys())], Date.now())).length, 1);
     });
 
+    it("a restore keeps the limit too: an older copy brings nothing back into a full log", async () => {
+      const day = (i: number) => {
+        const at = NOON - (MAX_ENTRIES - i) * DAY;
+        return [`${new Date(at * 1000).toISOString().slice(0, 10)}|page|intro`, `${at},${at},1`] as const;
+      };
+      const copy = Object.fromEntries(Array.from({ length: MAX_ENTRIES }, (_, i) => day(i)));
+      const restore = (fields: Record<string, string>) => b.store.restore({ offering: COURSE, email: EMAIL, last: NOON - DAY, expiresAt: NOON + DAY, fields });
+      assert.equal(await restore(copy), MAX_ENTRIES);
+      await add(page("new"));
+      const before = (await log())!;
+      assert.equal(before.dropped, 1);
+      assert.equal(await restore(copy), 0);
+      assert.deepEqual(await log(), before, "the entry that went stays gone and is counted once");
+
+      // Into a log started anew after a loss: the newest of both stay, and it says what didn't fit.
+      await b.clear();
+      await add(page("new"));
+      await add(page("newer"), NOON + 5);
+      assert.equal(await restore(copy), MAX_ENTRIES - 2);
+      let l = (await log())!;
+      assert.deepEqual([l.entries.length, l.dropped, l.entries[0]!.day], [MAX_ENTRIES, 2, day(2)[0].slice(0, 10)]);
+      assert.deepEqual(l.entries.slice(-2).map((e) => e.item), ["new", "newer"]);
+
+      // A copy newer than what is there: the older live entries go, and are counted.
+      await b.clear();
+      await restore(Object.fromEntries([day(0), day(1), day(2)]));
+      assert.equal(await restore(Object.fromEntries(Array.from({ length: MAX_ENTRIES - 1 }, (_, i) => day(i + 3)))), MAX_ENTRIES - 1);
+      l = (await log())!;
+      assert.deepEqual([l.entries.length, l.dropped, l.entries[0]!.day], [MAX_ENTRIES, 2, day(2)[0].slice(0, 10)]);
+    });
+
     it("copies each customer's logs, and restores only what is missing", async () => {
       await add(page("intro"), NOON);
       await add({ kind: "test", page: "intro", id: "0123456789", score: 4, total: 5 }, NOON + 5);
