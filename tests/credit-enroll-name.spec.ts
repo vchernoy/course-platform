@@ -18,6 +18,7 @@ vi.mock("@/lib/authz", () => ({
 }));
 vi.mock("@/lib/checkout", () => ({ buildCheckoutSessionParams: () => ({}), recentPaymentFor: async () => false }));
 vi.mock("@/lib/discounts-load", () => ({ quoteForBuyer: () => ({ totalMinor: 0, applied: [{ id: "credit-abcdefghijkl" }], invalidCodes: [] }) }));
+vi.mock("@/lib/discount-live-uses", () => ({ liveUses: async () => undefined, markUse: async () => undefined }));
 vi.mock("@/lib/content-roots", () => ({ customerOfOffering: () => "acme" }));
 vi.mock("@/lib/offerings", () => ({ isPublicOfferingLanding: () => true, loadOffering: () => ({ title: "Course", enrollment: { status: "open", amount: 48 } }) }));
 vi.mock("@/lib/enrollment-writer", () => ({

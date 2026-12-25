@@ -19,6 +19,14 @@ type Env = Record<string, string | undefined>;
 
 const clients = new Map<string, Redis>();
 
+/** The most one call of a client made with QUICK_REDIS may take, retry included. */
+export const QUICK_REDIS_MS = 1500;
+/**
+ * Client options for a call a buyer waits for: one quick retry and a time limit, after which the call
+ * throws (the default retries for about 4 s and waits for a silent server without end).
+ */
+export const QUICK_REDIS = { retry: { retries: 1, backoff: () => 100 }, signal: () => AbortSignal.timeout(QUICK_REDIS_MS) };
+
 function hostOf(url: string): string {
   try {
     return new URL(url).hostname.toLowerCase();

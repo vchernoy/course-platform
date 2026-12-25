@@ -99,7 +99,12 @@ A group is only a way to say *who*; the benefits come from the discounts that na
 
 ## Use limits and timing
 
-`maxUses` and `maxUsesPerUser` count paid enrollments **that are already live**. A fully refunded purchase doesn't count, so the use is given back. A purchase becomes visible to the count after the next deploy, about 15 minutes. Several people buying with the same last-use code within those minutes could go over the limit by a few. For a hard cap, use a lower limit or a code per person.
+`maxUses` and `maxUsesPerUser` count paid enrollments, by anyone and per buyer email. **A use counts as soon as Stripe reports the payment** (usually within seconds), for the price on the page, at checkout and in the admin list. A full refund gives the use back as soon as Stripe reports it. While a card dispute is open the use still counts; if it is lost, the use is given back with the next deploy.
+
+- **Starting a checkout uses nothing up.** So two people who are both on Stripe's page before either has paid can both get the last use: a checkout keeps its price until it is paid or expires, within an hour. For a hard cap, set the limit a little lower or make a code per person.
+- **The code runs out between the page and "Pay & enroll":** the buyer comes back to the course page with a note that the code stopped working and the price without it. The same when an automatic discount runs out: nobody is sent to Stripe to pay more than the page showed. The price on that page is the one checkout has: a referral click that couldn't be saved doesn't lower it. If they had ticked "Email me about future classes", it stays ticked.
+- **How it works:** the webhook records the enrollment first, then marks the use in Upstash Redis under the checkout's id ([`lib/discount-live-uses.ts`](../lib/discount-live-uses.ts)), so a repeated event, or the record once it is deployed, never counts twice. An enrollment paid with a credit marks its other discounts the same way. Only discounts with a limit are marked and looked up. A mark holds the checkout and discount ids and a hash of the email, and counts for 3 days; by then the deployed record has taken over. If you delete an enrollment or refund file by hand within those days, the count follows only after them.
+- **Without Redis,** or while it fails, only deployed enrollments count: a purchase or a refund shows in the count after the next deploy, about 15 minutes.
 
 ## What the buyer sees
 
@@ -114,7 +119,7 @@ On `/p/<course>`, signed in and not yet enrolled:
 
 ## Making discounts in the admin
 
-Owners can also make a discount without editing files: **Admin → the course → Enrollments → Promo codes and discounts**. The section lists every discount that can apply to the course, from `discounts.yaml` and from the admin, with its uses, limits, dates and status (active, not started yet, ended, used up, stopped).
+Owners can also make a discount without editing files: **Admin → the course → Enrollments → Promo codes and discounts**. The section lists every discount that can apply to the course, from `discounts.yaml` and from the admin, with its uses (for one with a limit, payments since the last deploy too), limits, dates and status (active, not started yet, ended, used up, stopped).
 
 - **Promo code** (optional): what buyers type or get in a link, `/p/<course>?code=CODE`. Empty: no code; the discount applies by itself, so it must be limited to listed emails. A new code that anyone can use needs at least **8 characters** (**Generate** fills in a random one); limited to listed emails, 4 are enough. Codes made before this rule, and codes in `discounts.yaml`, keep working at any length from 4.
 - **Discount:** a percent or an amount in the course's currency.
@@ -140,7 +145,7 @@ Instead of a refund (a student missed the class, something happened), the owner 
 - **For which courses:** listed ones (you must own each), or any course of this site, future ones too (only an owner of every course, `offerings: ["*"]` in admins.yaml); optionally until a last day.
 - **At checkout** it comes off that student's price automatically, once, after the other discounts and their limits (it's money they already paid). One credit per purchase, the one worth the most.
 - **Covers the whole price:** the button says **Enroll with your credit**; they enroll without Stripe and can open the class right away. Their enrollment is `config/credit-enrollments/<credit>.yaml` (with the name on their account, if it has one), written once per credit, so a credit is never used twice. Delete it to revoke access.
-- **Covers part:** they pay the rest with Stripe; the credit is recorded in that payment's `discounts`. While they pay, the credit is held for that student and course for a day (Upstash Redis), so it can't go to a second checkout before the payment is deployed. Without Redis, credits apply only when they cover the whole price.
+- **Covers part:** they pay the rest with Stripe; the credit is recorded in that payment's `discounts`. While they pay, the credit is held for that student and course for a day (Upstash Redis), so it can't go to a second checkout before the payment is deployed. If the first try ends without a Stripe page, the hold ends at once; after a second try it stays for the day, because a Stripe page of an earlier try may still be open. If Redis doesn't answer in time, checkout asks them to try again later: a credit is never used without a hold. Without Redis, credits apply only when they cover the whole price.
 - Each credit is a file, `config/credits/<id>.yaml`, in the private enrollments source. Delete an unused one to take it back. The ids `credit-…` are reserved in discounts.yaml.
 - A credit isn't a refund: a referral reward for the original purchase stays.
 - A referral reward can be paid as a credit too (**Pay as credit for a later class**, see [Rewards](#rewards)): the same kind of credit, for the referrer's email and the reward's amount.
