@@ -13,7 +13,7 @@ import { discountUses } from "../lib/discounts-load";
 import { disputeHolds, disputeRecordPath, disputeStateOf, serializeDisputeRecord, validateDisputeRecord, type DisputeRecord, type DisputeState } from "../lib/disputes";
 import { rewardsFor, validateReferralSettings } from "../lib/referral-settings";
 import { loadAllEnrollmentRecords, loadEnrollmentRecords, loadHouseholds, usedCreditIds } from "../lib/enrollment-records";
-import { disputesWon, writeDisputeRecord, writeEnrollmentRecord, writeHouseholdEvent, writeRefundRecord } from "../lib/enrollment-writer";
+import { recordDispute, writeDisputeRecord, writeEnrollmentRecord, writeHouseholdEvent, writeRefundRecord } from "../lib/enrollment-writer";
 import { enrollmentReport, paidRowsCsv } from "../lib/enrollments-report";
 import { grantRevoked, GRANT_TTL_SECONDS } from "../lib/paid-access-grant";
 import { accessPausedByDispute } from "../lib/paused-access";
@@ -35,13 +35,19 @@ const rec = (state: DisputeState, over: Partial<DisputeRecord> = {}): DisputeRec
 
 describe("a dispute's state", () => {
   it("only a formal dispute pauses; inquiries and prevented ones don't", () => {
-    for (const s of ["needs_response", "under_review", "appeal_needs_response", "something_new"]) assert.equal(disputeStateOf(s, false), "open", s);
-    for (const s of ["warning_needs_response", "warning_under_review", "warning_closed", "prevented"]) assert.equal(disputeStateOf(s, false), null, s);
-    assert.equal(disputeStateOf("lost", false), "lost");
-    assert.equal(disputeStateOf("lost", true), "lost");
-    assert.equal(disputeStateOf("won", true), "won");
-    assert.equal(disputeStateOf("prevented", true), "won");
-    assert.equal(disputeStateOf("warning_closed", true), null);
+    for (const s of ["needs_response", "under_review", "appeal_needs_response", "something_new"]) assert.equal(disputeStateOf(s, "created"), "open", s);
+    for (const s of ["warning_needs_response", "warning_under_review", "warning_closed", "prevented"]) assert.equal(disputeStateOf(s, "created"), null, s);
+    assert.equal(disputeStateOf("lost", "created"), "lost");
+    assert.equal(disputeStateOf("lost", "closed"), "lost");
+    assert.equal(disputeStateOf("won", "closed"), "won");
+    assert.equal(disputeStateOf("prevented", "closed"), "lift");
+    assert.equal(disputeStateOf("warning_closed", "closed"), "lift");
+    assert.equal(disputeStateOf("under_review", "closed"), null);
+  });
+
+  it("money taken makes a dispute of an inquiry; a decision comes with its own event", () => {
+    for (const s of ["needs_response", "under_review", "warning_needs_response", "warning_under_review"]) assert.equal(disputeStateOf(s, "funds_withdrawn"), "open", s);
+    for (const s of ["won", "lost", "prevented"]) assert.equal(disputeStateOf(s, "funds_withdrawn"), null, s);
   });
 
   it("is the same whatever the order of its events; the later of two decisions counts", () => {
@@ -52,6 +58,11 @@ describe("a dispute's state", () => {
     assert.deepEqual(holds(rec("lost"), rec("won", { at: late })), [undefined, undefined]);
     assert.deepEqual(holds(rec("won"), rec("lost", { at: late })), ["lost", "lost"]);
     assert.deepEqual(holds(rec("won"), rec("lost")), ["lost", "lost"]);
+    // Decided again and again: the last one stands, in any order.
+    const again = [rec("open"), rec("won", { at: "2027-04-01T00:00:00.000Z" }), rec("lost", { at: "2027-04-02T00:00:00.000Z" }), rec("won", { at: "2027-04-03T00:00:00.000Z" })];
+    assert.deepEqual(holds(...again), [undefined, undefined]);
+    assert.deepEqual(holds(again[3]!, again[0]!, again[2]!, again[1]!), [undefined, undefined]);
+    assert.deepEqual(holds(...again, rec("lost", { at: "2027-04-04T00:00:00.000Z" })), ["lost", "lost"]);
     // Two disputes of one payment.
     assert.deepEqual(holds(rec("won"), rec("open", { dispute: "dp_2" })), ["open", "open"]);
     assert.deepEqual(holds(rec("lost"), rec("open", { dispute: "dp_2" })), ["lost", "lost"]);
@@ -59,7 +70,9 @@ describe("a dispute's state", () => {
 
   it("round-trips through its file; a malformed one is refused, and its path can't leave the folder", () => {
     assert.equal(disputeRecordPath(rec("open")), `config/disputes/${S1}/dp_1-open.yaml`);
-    for (const bad of [null, [], "x", {}, { ...rec("open"), state: "maybe" }, { ...rec("open"), at: "soon" }, { ...rec("open"), stripeSession: "../x" }, { ...rec("open"), dispute: "../x" }, { ...rec("open"), source: "me" }, { ...rec("open"), amount: -1 }])
+    assert.equal(disputeRecordPath(rec("won", { at: "2027-05-10T10:00:01.000Z" })), `config/disputes/${S1}/dp_1-won-20270510T100001Z.yaml`);
+    assert.deepEqual(validateDisputeRecord({ ...rec("lost"), event: "evt_1" }), rec("lost", { event: "evt_1" }));
+    for (const bad of [null, [], "x", {}, { ...rec("open"), state: "maybe" }, { ...rec("open"), at: "soon" }, { ...rec("open"), stripeSession: "../x" }, { ...rec("open"), dispute: "../x" }, { ...rec("open"), source: "me" }, { ...rec("open"), amount: -1 }, { ...rec("open"), event: "../x" }])
       assert.throws(() => validateDisputeRecord(bad));
     assert.throws(() => disputeRecordPath(rec("open", { dispute: "dp_/../x" })));
     assert.match(serializeDisputeRecord(rec("lost")), /^# .*Delete this file/);
@@ -183,19 +196,44 @@ describe("records of a disputed payment", () => {
     assert.ok(errors.length >= 2 && errors.every((e) => e.startsWith("[disputes] skipped ")));
   });
 
-  it("whether every dispute was won is read from the files as they are now", async () => {
-    assert.equal(await disputesWon("acme", S1), false);
-    await writeDisputeRecord("acme", rec("open"));
-    assert.equal(await disputesWon("acme", S1), false);
-    await writeDisputeRecord("acme", rec("won"));
-    assert.equal(await disputesWon("acme", S1), true);
-    await writeDisputeRecord("acme", rec("open", { dispute: "dp_2" }));
-    assert.equal(await disputesWon("acme", S1), false);
-    put(`acme/config/disputes/${S2}/dp_1-won.yaml`, "state: won\n");
+  it("recording an event says what stands by the files as they are now, and which event wrote its file", async () => {
+    const at = (day: number) => `2027-05-0${day}T00:00:00.000Z`;
+    const step = async (state: DisputeState, day: number, event: string, opts?: { lift: boolean }) => {
+      const r = await recordDispute("acme", rec(state, { at: at(day), event }), opts);
+      return [r.standing?.state, r.writtenBy, r.nothingToLift ?? false];
+    };
+    // Closed without a decision, with nothing paused: nothing is written.
+    assert.deepEqual(await step("won", 1, "evt_0", { lift: true }), [undefined, undefined, true]);
+    assert.equal(fs.existsSync(path.join(tmp, "acme/config/disputes")), false);
+    assert.deepEqual(await step("open", 1, "evt_1"), ["open", "evt_1", false]);
+    assert.deepEqual(await step("open", 1, "evt_2"), ["open", "evt_1", false]);
+    assert.deepEqual(await step("open", 1, "evt_1"), ["open", "evt_1", false]);
+    // Over a pause it is the end of it, on its retry too; not another time.
+    assert.deepEqual(await step("won", 2, "evt_3", { lift: true }), ["won", "evt_3", false]);
+    assert.deepEqual(await step("won", 2, "evt_3", { lift: true }), ["won", "evt_3", false]);
+    assert.deepEqual(await step("won", 3, "evt_4", { lift: true }), ["won", undefined, true]);
+    assert.deepEqual(await step("open", 4, "evt_1"), ["won", "evt_1", false]);
+    // Won, lost, won again, and a late retry of the loss.
+    assert.deepEqual(await step("lost", 5, "evt_5"), ["lost", "evt_5", false]);
+    assert.deepEqual(access(), [false, false]);
+    assert.deepEqual(await step("won", 6, "evt_6"), ["won", "evt_6", false]);
+    assert.deepEqual(await step("lost", 5, "evt_5"), ["won", "evt_5", false]);
+    assert.deepEqual(access(), [true, true]);
+    // Another dispute of the payment is not this one's business.
+    assert.equal((await recordDispute("acme", rec("open", { dispute: "dp_2" }))).standing!.state, "open");
+    assert.deepEqual(access(), [false, false]);
+  });
+
+  it("a file that can't be read is no pause and no win", async () => {
+    put(`acme/config/disputes/${S1}/dp_1-open.yaml`, "state: [");
     const real = console.error;
     console.error = () => undefined;
-    assert.equal(await disputesWon("acme", S2), false);
-    console.error = real;
+    try {
+      assert.equal((await recordDispute("acme", rec("won"), { lift: true })).nothingToLift, true);
+      assert.deepEqual(await recordDispute("acme", rec("open", { event: "evt_1" })), { standing: rec("open", { event: "evt_1" }), writtenBy: undefined });
+    } finally {
+      console.error = real;
+    }
   });
 });
 

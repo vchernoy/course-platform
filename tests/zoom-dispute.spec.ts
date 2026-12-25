@@ -140,19 +140,20 @@ const open = (id: string, email: string) => {
   clearZoomCache();
   return liveForViewer("c", live, { email, isTeam: false });
 };
-type Kind = "created" | "closed" | "refunded";
+type Kind = "created" | "funds_withdrawn" | "closed" | "refunded";
 /** Stripe's event as the webhook gets it. `at`: when it happened (seconds after a fixed start). */
-async function event(kind: Kind, status: string, over: Record<string, unknown> = {}, at = kind === "created" ? 0 : 1000): Promise<number> {
+async function event(kind: Kind, status: string, over: Record<string, unknown> = {}, at = kind === "closed" || kind === "refunded" ? 1000 : 0): Promise<number> {
   const type = kind === "refunded" ? "charge.refunded" : `charge.dispute.${kind}`;
   const object =
     kind === "refunded"
       ? { id: "ch_1", amount: 30000, amount_refunded: 30000, refunded: true, currency: "usd", payment_intent: "pi_1" }
       : { id: "dp_1", amount: 30000, currency: "usd", reason: "fraudulent", status, payment_intent: "pi_1", evidence_details: { due_by: 1_800_500_000 }, ...over };
-  const payload = JSON.stringify({ id: "evt_1", object: "event", type, created: 1_800_000_000 + at, livemode: true, data: { object } });
+  const payload = JSON.stringify({ id: `evt_${kind}_${object.id}_${at}`, object: "event", type, created: 1_800_000_000 + at, livemode: true, data: { object } });
   const signature = new Stripe("sk_test_placeholder").webhooks.generateTestHeaderString({ payload, secret: SECRET });
   return (await POST(new Request("https://example.test/api/stripe/webhook", { method: "POST", body: payload, headers: { "stripe-signature": signature } }))).status;
 }
 const opened = (over: Record<string, unknown> = {}) => event("created", "needs_response", over);
+const withdrawn = (status = "needs_response", over: Record<string, unknown> = {}, at = 0) => event("funds_withdrawn", status, over, at);
 const won = (over: Record<string, unknown> = {}) => event("closed", "won", over);
 const lost = (over: Record<string, unknown> = {}) => event("closed", "lost", over);
 /** What the deployed site says: the files are read as they are, so writing one deploys it here. */
@@ -232,7 +233,7 @@ describe.each(["Redis", "account metadata"])("a card dispute, state in %s", (whe
       expect(state.alerts[0]!.details!["What happens"]).toContain("paused");
       expect(state.alerts[1]!.details!["What happens"]).toContain("given back");
       expect(JSON.stringify(state.alerts)).not.toContain("@");
-      expect(files()).toEqual([`${S1}/dp_1-open.yaml`, `${S1}/dp_1-won.yaml`]);
+      expect(files()).toEqual([`${S1}/dp_1-open.yaml`, `${S1}/dp_1-won-20270115T081640Z.yaml`]);
     });
   }
 
@@ -246,7 +247,7 @@ describe.each(["Redis", "account metadata"])("a card dispute, state in %s", (whe
     expect((await open("user_kid", KID)).joinNote).toBe("unavailable");
     // The files still say "open" (the win isn't deployed): the live state is ahead of them.
     await won();
-    fs.rmSync(path.join(tmp, `acme-users/config/disputes/${S1}/dp_1-won.yaml`));
+    fs.rmSync(path.join(tmp, `acme-users/config/disputes/${S1}/dp_1-won-20270115T081640Z.yaml`));
     await opened();
     expect(files()).toEqual([`${S1}/dp_1-open.yaml`]);
     expect(await pass()).toBe(true);
@@ -270,9 +271,107 @@ describe.each(["Redis", "account metadata"])("a card dispute, state in %s", (whe
     expect(await event("created", "warning_needs_response")).toBe(200);
     expect(await event("closed", "warning_closed")).toBe(200);
     expect(await event("created", "prevented")).toBe(200);
+    expect(await withdrawn("prevented")).toBe(200);
+    expect(await event("closed", "prevented")).toBe(200);
     expect([access(PAYER), await pass(), z.calls, files()]).toEqual([true, true, [], []]);
-    expect(state.alerts).toHaveLength(3);
+    expect(state.alerts).toHaveLength(4);
     for (const a of state.alerts) expect(a.details!["What happens"]).toContain("The platform changed nothing");
+  });
+
+  for (const status of ["needs_response", "warning_needs_response"])
+    it(`an inquiry that turns into a dispute without a new "created" pauses when the money is taken (status ${status}), and the owner hears once`, async () => {
+      await addMember(KID, S1);
+      const z = zoomWith([PAYER, KID], { cancelledAreDenied: true });
+      expect(await event("created", "warning_needs_response")).toBe(200);
+      expect([access(PAYER), files()]).toEqual([true, []]);
+      expect(await withdrawn(status, {}, 500)).toBe(200);
+      expect([access(PAYER), access(KID), await pass(), statuses(z)]).toEqual([false, false, false, { [PAYER]: "denied", [KID]: "denied" }]);
+      expect(state.alerts.map((a) => a.title)).toEqual(["Payment inquiry opened", "Payment dispute opened"]);
+      expect(state.alerts[1]!.details!["Answer by"]).toBeDefined();
+      expect(state.alerts[1]!.details!["What happens"]).toContain("paused");
+      // Closed without a decision after all: the pause ends.
+      expect(await event("closed", status === "needs_response" ? "won" : "warning_closed")).toBe(200);
+      expect([access(PAYER), access(KID), await pass()]).toEqual([true, true, true]);
+      expect(state.alerts.at(-1)!.details!["What happens"]).toContain("given back");
+    });
+
+  it("an ordinary dispute sends both events, in any order: one pause, one alert; the first one's retry still sends it", async () => {
+    zoomWith([PAYER]);
+    await opened();
+    await withdrawn();
+    await withdrawn();
+    expect(state.alerts.map((a) => a.title)).toEqual(["Payment dispute opened"]);
+    state.alerts = [];
+    state.delivered = false;
+    expect(await withdrawn("needs_response", { id: "dp_2" })).toBe(500);
+    state.alerts = [];
+    state.delivered = true;
+    expect(await opened({ id: "dp_2" })).toBe(200);
+    expect(state.alerts).toEqual([]);
+    expect(await withdrawn("needs_response", { id: "dp_2" })).toBe(200);
+    expect(state.alerts.map((a) => a.title)).toEqual(["Payment dispute opened"]);
+    expect(files()).toEqual([`${S1}/dp_1-open.yaml`, `${S1}/dp_2-open.yaml`]);
+  });
+
+  it("money taken, heard after the decision, changes nothing and tells nobody", async () => {
+    const z = zoomWith([PAYER]);
+    await won();
+    state.alerts = [];
+    for (const status of ["needs_response", "won", "lost", "prevented"]) expect(await withdrawn(status, {}, 2000)).toBe(200);
+    expect(await opened()).toBe(200);
+    expect([access(PAYER), await pass(), statuses(z)[PAYER], state.alerts]).toEqual([true, true, "approved", []]);
+  });
+
+  it("won, lost and won again: the last decision stands, also when an earlier event is sent again", async () => {
+    await addMember(KID, S1);
+    zoomWith([PAYER, KID], { cancelledAreDenied: true });
+    await opened();
+    await won();
+    await event("closed", "lost", {}, 2000);
+    expect([access(PAYER), access(KID), await pass()]).toEqual([false, false, false]);
+    await event("closed", "won", {}, 3000);
+    await event("closed", "lost", {}, 2000);
+    await won();
+    expect([access(PAYER), access(KID), await pass()]).toEqual([true, true, true]);
+    expect(files()).toHaveLength(4);
+    expect(loadAllEnrollmentRecords("acme")[0]!.refund).toBeUndefined();
+    undeploy();
+    expect(await pass()).toBe(true);
+    expect((await open("user_payer", PAYER)).live.zoom).toBeDefined();
+    expect((await open("user_kid", KID)).live.zoom).toBeDefined();
+  });
+
+  it("'opened' heard after a win that isn't deployed: a household member who was never paused keeps the link", async () => {
+    await addMember(KID, S1);
+    const z = zoomWith([PAYER, KID], { cancelledAreDenied: true });
+    await won();
+    // The deployed files lack the win; the buyer's live state has it, the member's has nothing.
+    undeploy();
+    const calls = z.calls.length;
+    expect(await opened()).toBe(200);
+    expect([statuses(z), z.calls.length]).toEqual([{ [PAYER]: "approved", [KID]: "approved" }, calls]);
+    expect((await open("user_kid", KID)).live.zoom).toBeDefined();
+  });
+
+  it("prevented after a pause ends it", async () => {
+    zoomWith([PAYER], { cancelledAreDenied: true });
+    await opened();
+    expect(await event("closed", "prevented")).toBe(200);
+    expect([access(PAYER), await pass()]).toEqual([true, true]);
+    expect(state.alerts.at(-1)).toMatchObject({ title: "Payment dispute prevented" });
+    expect(state.alerts.at(-1)!.details!["What happens"]).toContain("given back");
+  });
+
+  it("access moved to another email or extended by hand stays, and the alert says so", async () => {
+    zoomWith([PAYER]);
+    await writeAccessChange("acme", { id: newAccessChangeId(), offering: "c", email: PAYER, action: "grant", at: "2026-03-03T10:00:00.000Z", by: "o@x.com", source: "platform", reason: "extended" });
+    for (const send of [opened, lost]) {
+      await send();
+      expect(access(PAYER)).toBe(true);
+      expect(state.alerts.at(-1)!.details!["What happens"]).toContain("extended by hand stays open");
+    }
+    await event("closed", "won", {}, 5000);
+    expect(state.alerts.at(-1)!.details!["What happens"]).not.toContain("extended by hand");
   });
 
   it("lost: closed for good; opened as lost, or an inquiry closed as lost, is the same", async () => {

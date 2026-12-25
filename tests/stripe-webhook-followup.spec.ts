@@ -51,9 +51,10 @@ vi.mock("@/lib/enrollment-writer", () => ({
     state.written.push("enrollment");
     return state.written.length > 1 ? "exists" : "created";
   },
-  writeDisputeRecord: async (_customer: string, d: { state: string }) => {
+  recordDispute: async (_customer: string, d: { state: string; event: string }, opts: { lift: boolean }) => {
+    if (opts.lift) return { nothingToLift: true };
     state.written.push(`dispute ${d.state}`);
-    return "created";
+    return { standing: d, writtenBy: d.event };
   },
   writeRefundRecord: async () => {
     state.written.push("refund");
@@ -181,8 +182,8 @@ describe("a card dispute", () => {
       expect(state.alerts.map((a) => a.title)).toEqual([title]);
       expect(Boolean(state.alerts[0]!.details?.["Answer by"])).toBe(title === "Payment inquiry opened");
     }
-    // Inquiries record nothing.
-    expect(state.written).toEqual(["dispute lost", "dispute won", "dispute lost", "dispute won"]);
+    // Inquiries and prevented disputes record nothing.
+    expect(state.written).toEqual(["dispute lost", "dispute won", "dispute lost"]);
   });
 
   it("of a payment that isn't ours: ignored", async () => {

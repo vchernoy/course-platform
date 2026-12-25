@@ -3,7 +3,7 @@ import { alertChannels, sendAlert } from "@/lib/alerts";
 import { handleStripeEvent } from "@/lib/checkout";
 import { customerOfOffering } from "@/lib/content-roots";
 import { disputeAlert } from "@/lib/dispute-alert";
-import { writeDisputeRecord, writeEnrollmentRecord, writeRefundRecord } from "@/lib/enrollment-writer";
+import { recordDispute, writeEnrollmentRecord, writeRefundRecord } from "@/lib/enrollment-writer";
 import { kitSubscribe, kitTags } from "@/lib/kit";
 import { loadOffering } from "@/lib/offerings";
 import { loadWelcomeIntro, sendWelcomeEmail } from "@/lib/welcome-email";
@@ -101,13 +101,14 @@ export async function POST(request: Request) {
         // Durable at once (the deployed records lag); the link is cancelled only if access ended (#68).
         await zoomAfterRefund(customer, refund.offering, loadOffering(refund.offering), buyer);
       },
-      writeDispute: async (customer, dispute) => {
+      writeDispute: async (customer, dispute, opts) => {
         disputed.access = "failing";
-        const result = await writeDisputeRecord(customer, dispute);
-        disputed.access = "recorded";
+        const result = await recordDispute(customer, dispute, opts);
+        // Nothing to lift: access is as it should be, only the alert is left.
+        disputed.access = result.nothingToLift ? "done" : "recorded";
         return result;
       },
-      // The pause, or its end, at once (the deployed records lag), as after a refund.
+      // `dispute`: what stands, not the event at hand. The pause, or its end, at once (the deployed records lag), as after a refund.
       afterDispute: async (customer, dispute, buyer) => {
         await zoomAfterDispute(customer, dispute.offering, loadOffering(dispute.offering), buyer, dispute);
         disputed.access = "done";

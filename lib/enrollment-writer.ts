@@ -12,7 +12,7 @@ import {
   type EnrollmentRecord,
   type RefundRecord,
 } from "@/lib/enrollment-records";
-import { disputeHolds, disputeRecordPath, serializeDisputeRecord, validateDisputeRecord, type DisputeRecord } from "@/lib/disputes";
+import { disputeRecordPath, disputeStanding, serializeDisputeRecord, validateDisputeRecord, type DisputeRecord } from "@/lib/disputes";
 import { HOUSEHOLD_DIR, isHostKey, householdEventPath, householdEventSeq, serializeHouseholdEvent, validateHouseholdEvent, type HouseholdEvent } from "@/lib/household";
 import {
   DAILY_LIMIT,
@@ -86,27 +86,49 @@ export async function writeRefundRecord(customer: string, refund: RefundRecord, 
   return writeNewFile(customer, refundRecordPath(refund), serializeRefundRecord(refund), `Refund ${refund.offering} (Stripe ${refund.stripeSession})`, deps);
 }
 
-/** Records one state of a card dispute (lib/disputes.ts) next to the refunds; never overwrites, so a Stripe retry is "exists". */
+/** Writes one event of a card dispute (lib/disputes.ts) next to the refunds; never overwrites, so a Stripe retry is "exists". */
 export async function writeDisputeRecord(customer: string, d: DisputeRecord, deps: WriteDeps = {}): Promise<"created" | "exists"> {
   validateDisputeRecord(d);
   return writeNewFile(customer, disputeRecordPath(d), serializeDisputeRecord(d), `Dispute ${d.state} for ${d.offering} (Stripe ${d.stripeSession})`, deps);
 }
 
+/** What recording a dispute event came to. */
+export type DisputeRecorded = {
+  /** What stands of this dispute now, this event included; undefined when nothing is recorded of it. */
+  standing?: DisputeRecord;
+  /** The Stripe event that wrote this event's file: this one (also on its retry) or an earlier one that said the same. */
+  writtenBy?: string;
+  /** The event only closes a pause, and there was none: nothing was written. */
+  nothingToLift?: true;
+};
+
 /**
- * Whether this payment was disputed and every dispute of it was decided in the business's favour, by
- * the files as they are stored now (the deployed copy lags). A file that can't be read as a dispute
- * is no such proof: false.
+ * Records one dispute event and says what stands, by the files as they are stored now (the deployed
+ * copy lags). `lift` (lib/disputes.ts): `d` says "won", and is written only over a pause.
  */
-export async function disputesWon(customer: string, stripeSession: string, deps: WriteDeps = {}): Promise<boolean> {
-  if (!/^cs_(test|live)_[A-Za-z0-9]{10,200}$/.test(stripeSession)) return false;
-  const files = await readFilesNow(customer, `config/disputes/${stripeSession}`, (name) => /\.ya?ml$/.test(name), "dispute record", deps);
-  try {
-    const marks = files.map((f) => validateDisputeRecord(yaml.parse(f.text)));
-    return marks.some((m) => m.stripeSession === stripeSession) && !disputeHolds(marks).has(stripeSession);
-  } catch (e) {
-    console.error(`[disputes] ${stripeSession}: ${e instanceof Error ? e.message : String(e)}`);
-    return false;
+export async function recordDispute(customer: string, d: DisputeRecord, opts: { lift?: boolean } = {}, deps: WriteDeps = {}): Promise<DisputeRecorded> {
+  const file = disputeRecordPath(d);
+  const holder = (records: readonly DisputeRecord[]) => records.find((r) => disputeRecordPath(r) === file);
+  let known = await readDisputesNow(customer, d, deps);
+  if (opts.lift && !holder(known) && disputeStanding(known)?.state !== "open") return { standing: disputeStanding(known), nothingToLift: true };
+  const written = await writeDisputeRecord(customer, d, deps);
+  // Another event wrote it between the read and the write.
+  if (written === "exists" && !holder(known)) known = await readDisputesNow(customer, d, deps);
+  return { standing: disputeStanding([...known, d]), writtenBy: written === "created" ? d.event : holder(known)?.event };
+}
+
+/** The recorded events of one dispute as they are stored now. A malformed file is skipped, as by the loader. */
+async function readDisputesNow(customer: string, d: DisputeRecord, deps: WriteDeps): Promise<DisputeRecord[]> {
+  const out: DisputeRecord[] = [];
+  for (const f of await readFilesNow(customer, `config/disputes/${d.stripeSession}`, (name) => name.startsWith(`${d.dispute}-`) && /\.ya?ml$/.test(name), "dispute record", deps)) {
+    try {
+      const r = validateDisputeRecord(yaml.parse(f.text));
+      if (r.stripeSession === d.stripeSession && r.dispute === d.dispute) out.push(r);
+    } catch (e) {
+      console.error(`[disputes] skipped ${d.stripeSession}/${f.name}: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
+  return out;
 }
 
 /** The accepted files of one small folder of the enrollments source as they are stored now (none for a missing folder). */

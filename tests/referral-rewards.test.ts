@@ -581,13 +581,39 @@ describe("cashback", () => {
       const got = await orig(pi);
       return pi === "pi_REFERRED0002" || pi === "pi_REFERRED0001" ? { ...got, latest_charge: { ...got.latest_charge, disputed: true } } : got;
     };
+    // Stripe marks a disputed charge for good, so it is asked for every dispute of that payment; one
+    // that never reached us counts like any other.
     const asked: string[] = [];
-    const disputesWon = (won: boolean) => async (_c: string, session: string) => (asked.push(session), won);
-    assert.deepEqual(await payRewardAsCredit("c", r2.stripeSession, ADMIN, { ...d2, disputesWon: disputesWon(false) }), { result: "not-due" });
+    let disputes: string[] = [];
+    let error: unknown = null;
+    Object.assign(stripe, {
+      disputes: {
+        list: ({ payment_intent }: { payment_intent: string }) => ({
+          autoPagingToArray: async () => {
+            asked.push(payment_intent);
+            if (error) throw error;
+            return disputes.map((status) => ({ status }));
+          },
+        }),
+      },
+    });
+    for (disputes of [[], ["needs_response"], ["won", "needs_response"], ["won", "lost"], ["won", "warning_under_review"], ["something_new"]]) {
+      assert.deepEqual(await payRewardAsCredit("c", r2.stripeSession, ADMIN, d2), { result: "not-due" }, disputes.join());
+      assert.deepEqual(await markRewardPaidManually("c", r2.stripeSession, d2), { result: "not-due" }, disputes.join());
+      assert.equal((await payRewardAsCashback("c", r2.stripeSession, ADMIN, d2)).result, "not-due", disputes.join());
+    }
+    // It can't be asked: nothing is paid either, and the owner reads what the key lacks.
+    disputes = ["won"];
+    error = Object.assign(new Error("no permission"), { type: "StripePermissionError" });
+    const refused = await payRewardAsCredit("c", r2.stripeSession, ADMIN, d2);
+    assert.ok(refused.result === "unavailable" && refused.reason.includes("read access to disputes"));
+    error = new Error("Stripe is down");
+    await assert.rejects(payRewardAsCredit("c", r2.stripeSession, ADMIN, d2), /Stripe is down/);
     assert.equal(c2.length, 0);
-    // Stripe marks a disputed charge for good: once our records say every dispute was won, the reward is paid.
-    assert.deepEqual(await payRewardAsCredit("c", r2.stripeSession, ADMIN, { ...d2, disputesWon: disputesWon(true) }), { result: "paid", method: "credit" });
-    assert.deepEqual(asked, [r2.stripeSession, r2.stripeSession]);
+    error = null;
+    disputes = ["won", "won", "warning_closed"];
+    assert.deepEqual(await payRewardAsCredit("c", r2.stripeSession, ADMIN, d2), { result: "paid", method: "credit" });
+    assert.deepEqual([...new Set(asked)].length, 1);
   });
   it("no double payout across kinds: a cashback, a credit and a mark by hand of one reward", async () => {
     // Cashback first: a credit after it is "already paid" and gives nothing.

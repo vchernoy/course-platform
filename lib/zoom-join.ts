@@ -409,8 +409,9 @@ export function disputePatch(stored: unknown, offeringSlug: string, mark: Disput
  *   Each cancellation is remembered first (or not made), so after a win the platform registers and
  *   approves them again by itself when they next open the lesson, without the host;
  * - won: their marks say so.
- * Events may come twice or out of order: the state that stands decides, not the event at hand. Any
- * failure is thrown at the end, so Stripe retries, and every step can repeat.
+ * Events may come twice or out of order: the state that stands decides, not the event at hand, and for
+ * the household it is the buyer's that counts (a member whose access was never paused has none of
+ * their own, and the deployed files may still say "open"). Any failure is thrown at the end, so Stripe retries, and every step can repeat.
  */
 export async function zoomAfterDispute(
   customer: string,
@@ -421,11 +422,11 @@ export async function zoomAfterDispute(
 ): Promise<void> {
   const seen = new Date().toISOString();
   const session = mark.stripeSession;
-  /** The state with `patch` in; the dispute at hand counts as just seen, however late Stripe's retry is. */
-  const stateWith = (stored: unknown, patch: Record<string, unknown> | null): ZoomPayments => {
+  /** The state with `patch` in; the dispute (`m` if it isn't there) counts as just seen, however late Stripe's retry is. */
+  const stateWith = (stored: unknown, patch: Record<string, unknown> | null, m: DisputeMark): ZoomPayments => {
     const state = zoomPayments({ zoomPayments: patch ? mergePatch(stored, patch) : stored }, offeringSlug);
-    const known = state.disputes?.[mark.dispute] ?? { session, state: mark.state, at: mark.at, seen };
-    return { ...state, disputes: { ...state.disputes, [mark.dispute]: { ...known, seen } } };
+    const known = state.disputes?.[m.dispute] ?? { session, state: m.state, at: m.at, seen };
+    return { ...state, disputes: { ...state.disputes, [m.dispute]: { ...known, seen } } };
   };
   const over = (state: ZoomPayments) => state.disputes![mark.dispute]!.state === "won";
 
@@ -436,6 +437,9 @@ export async function zoomAfterDispute(
   });
   const saved = account ? (await patchState(account, "zoomPayments", (stored) => disputePatch(stored, offeringSlug, mark, seen), { alert: "payment" })).after : undefined;
   if (!registrationMeetings(offering).length) return;
+  const state = stateWith(saved, null, mark);
+  const { state: stands, at } = state.disputes![mark.dispute]!;
+  const standing: DisputeMark = { ...mark, state: stands, at };
 
   const failed = new Map<string, unknown>();
   const step = async <T>(run: () => Promise<T>, otherwise: T): Promise<T> => {
@@ -451,8 +455,8 @@ export async function zoomAfterDispute(
     // Decided inside the compare-and-set, as in endAfterRefund.
     const patch = (stored: unknown) => {
       const known = zoomPayments({ zoomPayments: stored }, offeringSlug).disputes;
-      const wanted = disputePatch(stored, offeringSlug, mark, seen);
-      const after = stateWith(stored, wanted);
+      const wanted = disputePatch(stored, offeringSlug, standing, seen);
+      const after = stateWith(stored, wanted, standing);
       ended = !over(after) && refundBlocks(customer, offeringSlug, email, after);
       // Nothing to say to someone whose access never depended on this payment, or who never had the mark.
       return ended || (known && Object.hasOwn(known, mark.dispute)) ? wanted : null;
@@ -462,7 +466,6 @@ export async function zoomAfterDispute(
     if (ended) await cancelZoomForRefund(customer, offeringSlug, offering, email, { mustRemember: true });
   };
 
-  const state = stateWith(saved, null);
   const paidWith = normalizeEmail(buyer.email);
   // The buyer's own access stands (say, a second purchase): their registrations stay, whatever the address.
   const addresses: string[] = [];
