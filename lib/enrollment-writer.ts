@@ -572,7 +572,8 @@ async function writeToGitHub(
 /**
  * Creates or replaces one file in the customer's enrollments source (the private users repository
  * or folder), unless it already holds exactly `body` ("unchanged": no commit). Unlike the records
- * above, this file is rewritten (the daily state backup, lib/user-state-backup.ts). A GitHub
+ * above, this file is rewritten (the daily copies in a folder source, lib/log-branch.ts; in a GitHub
+ * source those go to a branch of their own, since each commit here starts a deploy). A GitHub
  * repository must be private: anything else is refused before writing, so student data can never
  * land in a public repository.
  */

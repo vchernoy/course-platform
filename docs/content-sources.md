@@ -246,6 +246,8 @@ One scheduled workflow in **this** repository covers every customer's sources: [
 2. fetches `/build-info.json` from the live site, the same fingerprint written by [`scripts/sync-sources.ts`](../scripts/sync-sources.ts) for the commits that build actually used. It holds only a hash: no repository names or commits;
 3. calls the Vercel deploy hook only when the two differ, at most once per 20 minutes for the same state.
 
+A commit on any other branch of a source changes nothing here. The platform uses that for the daily copy of student state, on the branch `student-log` of the users repository ([user-state.md](user-state.md#daily-backup)); don't use that name as a source's `ref:`.
+
 The live site is the source of truth. A failed deploy is retried on a later run, and a manual redeploy is noticed. Source repositories need no workflow or secrets of their own.
 
 **Setup** (this repository, Settings → Secrets and variables → Actions):

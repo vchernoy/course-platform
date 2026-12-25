@@ -99,10 +99,28 @@ even when Stripe delivers the same event twice at the same moment.
 
 `/api/cron/user-state-backup` runs every day at 03:45 UTC ([`vercel.json`](../vercel.json); needs
 `CRON_SECRET`, like the other schedules). It first migrates anyone not yet in Redis, then writes one
-file per customer, `user-state/backup.json`, into that customer's **private** users repository (the
-source with `enrollments:` in [`config/sources.yaml`](../config/sources.yaml), with the same token as
-enrollment records). Before writing, it checks on GitHub that the repository is private and refuses
-otherwise. When the file is already the same, nothing is committed.
+dated file per customer into that customer's **private** users repository (the source with
+`enrollments:` in [`config/sources.yaml`](../config/sources.yaml), with the same token as enrollment
+records), on a branch of its own, **`student-log`**:
+
+```
+<customer>/user-state/2027-03-14.json     one file a day, for the last 7 days
+```
+
+- **It never starts a deploy.** The build clones the branch the source is built from, and the redeploy
+  check compares only that branch's head ([content-sources.md](content-sources.md#batched-deploys-enrollments-students-content)).
+- **The branch has one commit, replaced each day.** What is deleted from Redis leaves the branch within
+  7 days and stays in no history. GitHub can keep a replaced commit for some time, reachable only by its
+  exact id.
+- **Seven days, not one,** so an emptied Redis can't overwrite the only good copy. A copy that is much
+  smaller than one still kept is alerted ([alerts.md](alerts.md)), every day until the larger one is dropped.
+- **What it refuses** ([`lib/log-branch.ts`](../lib/log-branch.ts)): a repository that isn't private, a
+  `student-log` that is the default branch or the `ref:` of any source, and a branch that holds any
+  other file. Nothing is written then and the owner gets an alert. Don't put anything else on that branch.
+- A `dir:` source gets the same files in its `student-log/` folder.
+
+Until December 2026 the backup was one file, `user-state/backup.json`, on the default branch, and each
+change of it started a deploy. The last one stays there, no longer updated; delete it whenever you like.
 
 Each customer's file holds only that customer's part ([`lib/user-state-backup.ts`](../lib/user-state-backup.ts)):
 
@@ -127,14 +145,18 @@ repository) is alerted and retried the next day.
 
 To put a backup back into Redis (a new Redis database, or data lost):
 
-1. Download `user-state/backup.json` from the customer's users repository (any past version from
-   its git history works too).
-2. With the Redis variables of the target database in your shell (never commit them):
+1. In your shell (never commit them): the Redis variables of the target database, and the token that
+   `enrollments: tokenEnv` names for this customer.
+2. List the copies on the branch, choose a day from before the loss, and restore it:
 
    ```sh
-   npx tsx scripts/restore-user-state.ts backup.json --dry-run
-   npx tsx scripts/restore-user-state.ts backup.json
+   npx tsx scripts/restore-user-state.ts --customer acme
+   npx tsx scripts/restore-user-state.ts --customer acme --day 2027-03-14 --dry-run
+   npx tsx scripts/restore-user-state.ts --customer acme --day 2027-03-14
    ```
+
+A downloaded file works too, also an old `user-state/backup.json` (any version from the default
+branch's history): `npx tsx scripts/restore-user-state.ts backup.json`.
 
 Restoring never overwrites what Redis has (same merge as the migration), so it can be run twice or
 for each customer's file in turn. Each entry also lists `migratedClerkIds`, the Clerk accounts
