@@ -41,6 +41,7 @@ import {
   saveLocalNames,
 } from "../lib/source-freeze";
 import { sendAlert } from "../lib/alerts";
+import { freshSourceProof, writeFreshSourceProofs, type FreshSourceProof } from "../lib/source-provenance";
 
 const projectRoot = process.cwd();
 // Load .env, .env.local, .env.production[.local] the same way `next build` does, so tokens and
@@ -66,6 +67,9 @@ const problems = new Map<string, string[]>();
 const localProblems: string[] = [];
 /** Commits of each customer's GitHub sources ("owner/repo@ref=sha"), for their good copy. */
 const commitsOf = new Map<string, string[]>();
+/** Successful clone/prune/root checks, pending customer-wide validation and settlement below. */
+const materialized = new Map<string, FreshSourceProof[]>();
+const incompleteLocal = new Set<string>();
 
 /** Commit each cloned repository/branch was at, for the build fingerprint (see lib/source-fingerprint.ts). */
 const cloned: { repo: string; ref?: string; sha: string | null }[] = [];
@@ -117,6 +121,7 @@ for (const customer of config.customers) {
   for (const source of customer.sources) {
     const label = `${customer.id}/${source.id}`;
     try {
+      let commit: string | undefined;
       if (source.type === "github") {
         const token = source.tokenEnv ? process.env[source.tokenEnv]?.trim() : undefined;
         if (source.tokenEnv && !token) {
@@ -125,6 +130,7 @@ for (const customer of config.customers) {
         const target = githubCloneDir(projectRoot, customer.id, source.id);
         fs.mkdirSync(path.dirname(target), { recursive: true });
         const sha = clone(source.repo, source.ref, token, target);
+        commit = sha;
         cloned.push({ repo: source.repo, ref: source.ref, sha });
         // The layout too (id and path), so a good copy is replaced when only sources.yaml changed.
         commitsOf.set(customer.id, [...(commitsOf.get(customer.id) ?? []), `${source.id}:${sourceKey(source.repo, source.ref)}=${sha}:${source.path ?? ""}`]);
@@ -144,6 +150,10 @@ for (const customer of config.customers) {
       }
       const where = source.type === "github" ? `${source.repo}${source.ref ? `@${source.ref}` : ""}` : source.type;
       log(`${label} (${where}${source.path ? `, path ${source.path}` : ""}): ${describe(root)}`);
+      if (source.type === "github" && commit) {
+        const proof = freshSourceProof(customer.id, source, commit);
+        if (proof) materialized.set(customer.id, [...(materialized.get(customer.id) ?? []), proof]);
+      }
     } catch (e) {
       // A source that couldn't be fetched counts as "missing" in the fingerprint, so this build never
       // looks up to date (the scheduled check keeps retrying until a build has every source).
@@ -152,7 +162,7 @@ for (const customer of config.customers) {
       }
       const msg = `${label}: ${e instanceof Error ? e.message : String(e)}`;
       if (source.type === "github") problems.set(customer.id, [...(problems.get(customer.id) ?? []), msg]);
-      else localProblems.push(msg);
+      else { localProblems.push(msg); incompleteLocal.add(customer.id); }
       console[strict ? "error" : "warn"](`[content-sources] ${strict ? "ERROR" : "skipping"} ${msg}`);
     }
   }
@@ -313,6 +323,11 @@ if (!fatal.length) {
       console.warn(`[content-sources] ${c.id}: could not keep a good copy of the sources: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
+  // This manifest is outside cloned/customer snapshot input and only identifies fresh
+  // validated bytes. Never give an optional trusted-source capability to frozen,
+  // left-out or partially fetched customers, even when their configured tuple matches.
+  writeFreshSourceProofs(projectRoot, config.customers.flatMap(c =>
+    standing.get(c.id) === "fresh" && !problems.has(c.id) && !incompleteLocal.has(c.id) ? materialized.get(c.id) ?? [] : []));
 }
 
 // Publish which commits this build used (no repository names: only a hash), for the scheduled

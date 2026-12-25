@@ -1,6 +1,7 @@
 "use server";
 
-import { canAdminAccessSite } from "@/lib/admin-auth";
+import { approvedPythonSite } from "@/lib/site-python-trust";
+import { canAdminAccessSite, canAdminMutateSite } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { notAllowedMessage } from "@/lib/drafts/publish-messages";
 import type { SiteMdxPreviewSerialization } from "@/lib/mdx-site-preview-serialize";
@@ -11,7 +12,8 @@ import { isSafeSlug } from "@/lib/slug";
 export async function previewSiteMdxAction(
   siteSlug: string,
   pageSlug: string,
-  mdx: string
+  mdx: string,
+  highlightPython = false
 ): Promise<SiteMdxPreviewSerialization> {
   const email = await getCurrentUserEmail();
   if (!email || !canAdminAccessSite(email, siteSlug)) {
@@ -36,5 +38,5 @@ export async function previewSiteMdxAction(
     return { ok: false, error: "Page not found on disk." };
   }
 
-  return serializeSiteMdxPreviewHtml({ siteSlug, source: mdx });
+  return serializeSiteMdxPreviewHtml({ siteSlug, source: mdx, highlightPython: highlightPython === true && canAdminMutateSite(email, siteSlug) && approvedPythonSite(siteSlug) });
 }

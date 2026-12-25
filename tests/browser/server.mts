@@ -1,6 +1,13 @@
 // Test-only isolated host: no Clerk, learner routes, private config or production data.
 import { createServer } from "node:http";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { compile, run } from "@mdx-js/mdx";
+import * as jsxRuntime from "react/jsx-runtime";
+import { buildPythonHighlight } from "../../scripts/build-python-highlight.mts";
+import { PYTHON_ASSET_PATH } from "../../lib/site-python-assets";
+import { remarkPythonFences } from "../../lib/mdx-python-fences";
 import { build } from "esbuild";
 import postcss from "postcss";
 import tailwind from "@tailwindcss/postcss";
@@ -271,7 +278,41 @@ const embeds = [
 ].map(video => renderToStaticMarkup(createElement(VideoPlayer, video))).join("");
 const formula = katex.renderToString("\\sum_{i=1}^{n} \\frac{C}{(1+r)^i}", { displayMode: true });
 const fakePlayer = readFileSync(new URL("./fake-bunny-player.html", import.meta.url), "utf8");
+// Synthetic approved reader/preview only; no real site configuration is enabled here.
+const pythonDirectory = mkdtempSync(join(tmpdir(), "ap-python-highlight-"));
+process.on("exit", () => rmSync(pythonDirectory, { recursive: true, force: true }));
+await buildPythonHighlight(pythonDirectory);
+const pythonBundle = await build({ entryPoints: ["tests/browser/python-highlight-entry.tsx"], bundle: true,
+  write: false, format: "esm", splitting: true, outdir: join(pythonDirectory, "js"), jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' } });
+const pythonFiles = new Map(pythonBundle.outputFiles.map(f => ["/python-fixture-js/" + f.path.split("/").pop(), f.text]));
+const { PythonHighlightApp } = createRequire(import.meta.url)("./python-highlight-app.tsx");
+const pythonSource = '```python\ndef greet(name):\n    # <script>alert(1)</script> {{x}} 😀\n    return name\n```\n\n```py\nprint(2)\n```';
+async function pythonMdx(marked: boolean, source: string) {
+  const compiled = await compile(source, { outputFormat: "function-body", remarkPlugins: marked ? [() => remarkPythonFences()] : [] });
+  const { default: Content } = await run(compiled, jsxRuntime);
+  return renderToStaticMarkup(createElement(Content));
+}
+const pythonHtml = await pythonMdx(true, pythonSource);
+const plainPythonHtml = await pythonMdx(false, pythonSource);
+const nextPythonHtml = await pythonMdx(true, '```python\ndef next_page():\n    return 7\n```');
 createServer((req, res) => {
+  if (req.url && pythonFiles.has(req.url)) {
+    res.setHeader("Content-Type", "text/javascript"); res.end(pythonFiles.get(req.url)); return;
+  }
+  for (const [name, type] of [["worker.js", "text/javascript"], ["highlight.css", "text/css"], ["notices.txt", "text/plain"]]) {
+    if (req.url === `${PYTHON_ASSET_PATH}/${name}`) {
+      res.setHeader("Content-Type", type); res.end(readFileSync(join(pythonDirectory, PYTHON_ASSET_PATH, name))); return;
+    }
+  }
+  if (req.url?.startsWith("/python-highlight")) {
+    const mode = req.url === "/python-highlight?plain" ? "plain" : req.url === "/python-highlight?preview" ? "preview" : "reader";
+    const props = { html: (mode === "plain" ? plainPythonHtml : pythonHtml) + (mode === "preview" ? formattedInputs : ""), nextHtml: nextPythonHtml, mode };
+    const payload = JSON.stringify(props).replace(/</g, "\\u003c");
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; worker-src 'self'");
+    res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>' + siteCss + '</style><div id="root">' + renderToStaticMarkup(createElement(PythonHighlightApp, props)) + '</div><script type="application/json" id="python-payload">' + payload + '</script><script type="module" src="/python-fixture-js/python-highlight-entry.js"></script>');
+    return;
+  }
   // Some browser builds ask for a favicon; answer it so their console stays free of 404s.
   if (req.url === "/favicon.ico") { res.writeHead(204); res.end(); return; }
   // The same pages with the site's report-only policy (csp.pw.ts).
