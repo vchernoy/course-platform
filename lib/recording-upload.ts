@@ -222,12 +222,25 @@ export async function recordingUploads(offeringSlug: unknown): Promise<Answer<Re
     return refuse(502, "The uploads started from here couldn't be read. Try again in a moment.", true);
   }
 
+  /**
+   * Added to videos.yaml a short while ago, and not deployed yet. Not one that was replaced since: by a
+   * later upload, or by the video its slot has in this deployment. That one can be missing from
+   * `records`, because a recording is forgotten once it can be watched, or be there without
+   * `publishedAt`, when it was added by hand.
+   */
+  const waitsForDeploy = (r: (typeof records)[number], current: (typeof videos)[string] | undefined) => {
+    if (r.publishedAt === undefined || now - Date.parse(r.publishedAt) >= DEPLOY_WAIT_MS) return false;
+    const at = Date.parse(r.publishedAt);
+    if (records.some((o) => o.slot === r.slot && o.publishedAt !== undefined && Date.parse(o.publishedAt) > at)) return false;
+    return !current || ("videoId" in current && records.some((o) => o.slot === r.slot && o.videoId === current.videoId && o.publishedAt !== undefined));
+  };
+
   const gone: string[] = [];
   const all = await Promise.all(
     records.map(async (r): Promise<RecordingInfo | null> => {
       const current = has(videos, r.slot) ? videos[r.slot] : undefined;
       const live = current?.provider === "bunny" && current.videoId === r.videoId;
-      const published = live || (r.publishedAt !== undefined && now - Date.parse(r.publishedAt) < DEPLOY_WAIT_MS);
+      const published = live || waitsForDeploy(r, current);
       const apiKey = bunnyApiKey(r.libraryId);
       let status: Awaited<ReturnType<typeof bunnyVideoStatus>> | { state: "unknown"; progress: number };
       try {

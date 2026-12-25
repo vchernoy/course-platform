@@ -49,6 +49,7 @@ vi.mock("@/lib/admins", async (orig) => {
 import { POST } from "@/app/api/recording-upload/route";
 import { bunnyUploadSignature } from "@/lib/bunny-upload";
 import { finishRecordingUpload, recordingSlots, recordingUploads, recordingUploadSetup, startRecordingUpload } from "@/lib/recording-upload";
+import { saveRecording } from "@/lib/recording-store";
 import { signRecordingTicket } from "@/lib/recording-ticket";
 import { NextRequest } from "next/server";
 
@@ -285,6 +286,37 @@ describe("the list on the page", () => {
     world.videos.set(VIDEO, { status: 4 });
     expect(await list()).toEqual([]);
     expect(await list()).toEqual([]);
+  });
+
+  it("a published recording that was replaced is no longer called published", async () => {
+    const second = "1a2b3c4d-4b5a-6978-8a9b-acbdcedf0456";
+    const deployed = (videoId: string) => ({ [SLOT]: { provider: "bunny", libraryId: "111", videoId } });
+    const now = Date.now();
+    const record = (videoId: string, minutesAgo: number) => {
+      const at = new Date(now - minutesAgo * 60_000).toISOString();
+      return { videoId, libraryId: "111", slot: SLOT, title: "Lesson 1", createdAt: at, publishedAt: at };
+    };
+    const store = state.redis as Parameters<typeof saveRecording>[0];
+    await saveRecording(store, "course-a", record(VIDEO, 60));
+    await saveRecording(store, "course-a", record(second, 5));
+    world.videos.set(VIDEO, { status: 5 }); // Bunny couldn't encode it
+    world.videos.set(second, { status: 3, encodeProgress: 40 });
+    const published = async () => Object.fromEntries((await list()).map((r) => [r.videoId, r.published]));
+
+    // The second one waits for the deploy, with the slot empty or still holding the first one.
+    expect(await published()).toEqual({ [VIDEO]: false, [second]: true });
+    state.deployed = deployed(VIDEO);
+    expect(await published()).toEqual({ [VIDEO]: true, [second]: true });
+    // Live, then ready: the list forgets it, and the first one doesn't take its place.
+    state.deployed = deployed(second);
+    expect(await published()).toEqual({ [VIDEO]: false, [second]: true });
+    world.videos.set(second, { status: 4 });
+    expect(await published()).toEqual({ [VIDEO]: false });
+    expect(await published()).toEqual({ [VIDEO]: false });
+
+    // The same when the second one was uploaded here, but added to videos.yaml by hand.
+    await saveRecording(store, "course-a", { ...record(second, 5), publishedAt: undefined });
+    expect(await published()).toEqual({ [VIDEO]: false });
   });
 
   it("an abandoned empty video stays listed until it is deleted in Bunny; nothing here deletes one", async () => {
