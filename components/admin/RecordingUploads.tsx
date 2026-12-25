@@ -149,6 +149,7 @@ function SlotUpload({ offering, slot, title, onVideo, onChange, onActive }: Slot
     if (gone.current) return;
     if (!tus || !answer?.ok) {
       setPhase({ at: "confirm", file, error: answer && !answer.ok ? answer.error : "The upload couldn't be started. Reload the page and try again." });
+      if (answer && !answer.ok) onChange(); // The slot may have been filled since this page loaded.
       return;
     }
     started.current = answer;
@@ -303,7 +304,7 @@ function Problem({ children }: { children: React.ReactNode }) {
 function publishedText(r: RecordingInfo): string {
   const where = r.live ? "" : "Published; it appears after the next deploy. ";
   if (r.state === "ready") return `${where}Ready to watch.`;
-  if (r.state === "failed") return `Bunny couldn't encode this file, so students can't watch it. Remove "${r.slot}" from the course's videos.yaml, then upload the recording again.`;
+  if (r.state === "failed") return `Bunny couldn't encode this file, so students can't watch it. Check that "${r.slot}" in the course's videos.yaml still refers to Bunny video ${r.videoId}. If it does, remove that entry, wait for the deploy, then reload this page before uploading again.`;
   if (r.state === "unknown") return `${where}Bunny gave no encoding status.`;
   return `${where}Bunny is encoding it${r.progress ? ` (${r.progress}%)` : ""}. Until that ends, the video may not start for students.`;
 }
@@ -322,7 +323,7 @@ function Unfinished({ r, replaced, onAdd }: { r: RecordingInfo; replaced: boolea
           : `The upload of ${day(r.createdAt)} isn't used in the course, which has another recording there.`}{" "}
         <span className="text-xs text-zinc-500">Bunny video {r.videoId}</span>
       </p>
-      {r.ticket ? (
+      {r.ticket && !replaced ? (
         <button
           type="button"
           className={buttonClass}
@@ -342,6 +343,7 @@ function Unfinished({ r, replaced, onAdd }: { r: RecordingInfo; replaced: boolea
 
 export function RecordingUploads({ offering, emptySlots }: { offering: string; emptySlots: { slot: string; title: string }[] }) {
   const [recordings, setRecordings] = useState<RecordingInfo[]>([]);
+  const [latestEmptySlots, setLatestEmptySlots] = useState<typeof emptySlots | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [addError, setAddError] = useState<{ videoId: string; error: string } | null>(null);
   /** Slot → the video this page is uploading or has just published: not listed as unfinished. */
@@ -351,7 +353,10 @@ export function RecordingUploads({ offering, emptySlots }: { offering: string; e
 
   const refresh = useCallback(async () => {
     const answer = await recordingRequest({ op: "list", offering });
-    if (answer.ok) setRecordings(answer.recordings);
+    if (answer.ok) {
+      setRecordings(answer.recordings);
+      if (answer.emptySlots !== undefined) setLatestEmptySlots(answer.emptySlots);
+    }
     setListError(answer.ok ? null : answer.error);
   }, [offering]);
 
@@ -382,8 +387,9 @@ export function RecordingUploads({ offering, emptySlots }: { offering: string; e
   const onActive = useCallback((slot: string, on: boolean) => setActive((a) => (Boolean(a[slot]) === on ? a : { ...a, [slot]: on })), []);
 
   // Recordings uploaded here whose slot is filled in this deployment are listed until they can be watched.
-  const others = recordings.filter((r) => !emptySlots.some((s) => s.slot === r.slot));
-  const rows = [...emptySlots, ...[...new Map(others.map((r) => [r.slot, { slot: r.slot, title: r.title }])).values()]];
+  const currentEmptySlots = latestEmptySlots ?? emptySlots;
+  const others = recordings.filter((r) => !currentEmptySlots.some((s) => s.slot === r.slot));
+  const rows = [...currentEmptySlots, ...[...new Map(others.map((r) => [r.slot, { slot: r.slot, title: r.title }])).values()]];
   if (!rows.length) return <p className="mt-2 text-sm text-zinc-600">Every module with a recording slot has its recording.</p>;
   return (
     <>
@@ -393,10 +399,10 @@ export function RecordingUploads({ offering, emptySlots }: { offering: string; e
         {rows.map(({ slot, title }) => {
           const all = recordings.filter((r) => r.slot === slot && (r.published || r.videoId !== mine[slot]));
           const published = all.find((r) => r.published);
-          const empty = emptySlots.some((s) => s.slot === slot);
+          const empty = currentEmptySlots.some((s) => s.slot === slot);
           const uploadingHere = Boolean(mine[slot]) && mine[slot] !== published?.videoId;
           // Once the recording is live and ready, the list leaves it out; its slot is no longer empty then.
-          const replaced = uploadingHere || (published ? published.state !== "failed" : !empty);
+          const replaced = uploadingHere || Boolean(published) || !empty;
           return (
             <li key={slot} data-recording-slot={slot} className="space-y-3 rounded-xl border border-zinc-200 bg-white p-4 shadow-sm">
               <div>
@@ -404,7 +410,7 @@ export function RecordingUploads({ offering, emptySlots }: { offering: string; e
                 <p className="text-xs text-zinc-500">{slot}</p>
               </div>
               {published ? <p role="status" className="text-sm text-zinc-700">{publishedText(published)}</p> : null}
-              {empty && (!published || published.state === "failed") ? <SlotUpload offering={offering} slot={slot} title={title} onVideo={onVideo} onChange={refresh} onActive={onActive} /> : null}
+              {empty && !published ? <SlotUpload offering={offering} slot={slot} title={title} onVideo={onVideo} onChange={refresh} onActive={onActive} /> : null}
               {all.filter((r) => !r.published).map((r) => (
                 <div key={r.videoId} className="border-t border-zinc-100 pt-3">
                   <Unfinished r={r} replaced={replaced} onAdd={add} />

@@ -215,9 +215,11 @@ export async function recordingUploads(offeringSlug: unknown): Promise<Answer<Re
   const now = Date.now();
   let records;
   let videos: ReturnType<typeof loadOfferingVideos>;
+  let emptySlots: ReturnType<typeof recordingSlots>;
   try {
     records = (await listRecordings(redis, offeringSlug)).filter((r) => owned.includes(r.libraryId)).slice(0, LIST_MAX);
     videos = loadOfferingVideos(offeringSlug);
+    emptySlots = recordingSlots(loadOffering(offeringSlug)).filter(s => !has(videos, s.slot));
   } catch {
     return refuse(502, "The uploads started from here couldn't be read. Try again in a moment.", true);
   }
@@ -271,5 +273,5 @@ export async function recordingUploads(offeringSlug: unknown): Promise<Answer<Re
     })
   );
   await forgetRecordings(redis, offeringSlug, gone).catch(() => {});
-  return { status: 200, result: { ok: true, recordings: all.filter((r): r is RecordingInfo => r !== null) } };
+  return { status: 200, result: { ok: true, recordings: all.filter((r): r is RecordingInfo => r !== null), emptySlots } };
 }

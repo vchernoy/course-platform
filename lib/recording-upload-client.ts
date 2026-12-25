@@ -41,7 +41,12 @@ export type RecordingInfo = {
   /** The file is complete but isn't in the course: it can be added with this. */
   ticket?: string;
 };
-export type RecordingList = { ok: true; recordings: RecordingInfo[] };
+export type RecordingList = {
+  ok: true;
+  recordings: RecordingInfo[];
+  /** Slots empty in the current deployment; optional for a browser talking to an older build. */
+  emptySlots?: { slot: string; title: string }[];
+};
 
 export type RecordingAnswer<R extends RecordingRequest> = R extends { op: "start" } ? StartedUpload : R extends { op: "finish" } ? FinishedUpload : RecordingList;
 
