@@ -13,7 +13,7 @@ const PAID_MESSAGES: Record<string, string> = {
   offset: "Nothing to send: the whole reward went against an earlier refunded referral. Recorded.",
   already: "That reward was already paid; its record is in place.",
   pending: "Stripe is still processing that cashback; it is recorded once it succeeds. Try again in a few minutes.",
-  "not-due": "That reward isn't due (still in the hold, refunded, or not found).",
+  "not-due": "That reward isn't due (still in the hold, refunded, disputed, or not found).",
   "no-cashback": "Couldn't pay it as cashback",
   "no-lock":
     "Cashback and credit payouts need Upstash Redis (KV_REST_API_URL / KV_REST_API_TOKEN), so two payouts can't run at once and pay twice. Nothing was paid. Connect Redis, or pay by hand: check the reward first, then send the money, then mark it paid.",
@@ -203,7 +203,7 @@ export function ReferralRewardsSection(props: {
                       <td className="py-2 pr-4">
                         {r.status === "void" && r.sameHousehold ? "No reward: same household" : STATUS_LABEL[r.status]}
                         {r.status === "holding" ? (
-                          <span className="text-xs text-zinc-500">{r.dueAtMs === null ? " (waits for the course start date)" : ` until ${day(r.dueAtMs)}`}</span>
+                          <span className="text-xs text-zinc-500">{r.disputed ? " (the referred payment is disputed)" : r.dueAtMs === null ? " (waits for the course start date)" : ` until ${day(r.dueAtMs)}`}</span>
                         ) : null}
                         {r.payout ? (
                           <span className="text-xs text-zinc-500">

@@ -117,4 +117,12 @@ describe("EnrollmentSection", () => {
     assert.match(html(undefined), /Enrollment opens soon/);
     assert.doesNotMatch(html(undefined), /<a href="https/);
   });
+
+  it("access paused by a payment dispute: a note with who to write to, no second Pay button", () => {
+    const viewer = { signedIn: true, enrolled: false, paymentsReady: true, pausedContact: "help@example.com" };
+    const h = renderToStaticMarkup(createElement(EnrollmentSection, { offeringSlug: "spring-2027", enrollment: { status: "open", amount: 480, price: "$480" }, viewer }));
+    assert.match(h, /Access to this course is paused/);
+    assert.match(h, /help@example\.com/);
+    assert.doesNotMatch(h, /<form|Pay &amp; enroll/);
+  });
 });

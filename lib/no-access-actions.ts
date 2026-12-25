@@ -6,6 +6,7 @@ import { PLATFORM_SUPPORT_EMAIL } from "@/lib/brand";
 import { customerOfOffering, customerOfSite } from "@/lib/content-roots";
 import { offeringNextStepWithSalesPage, type OfferingNextStep } from "@/lib/no-access";
 import { loadOffering, type OfferingSalesPage } from "@/lib/offerings";
+import { accessPausedByDispute, pausedAccessContact } from "@/lib/paused-access";
 import { platformPaymentsReady } from "@/lib/payments-ready";
 import { fallbackRecipient } from "@/lib/question-email";
 import { loadSitePageForViewer, sitePageSourceOrNull } from "@/lib/site-page-load";
@@ -16,13 +17,16 @@ export type NoAccessHelp = {
   nextStep: OfferingNextStep | null;
   /** Where to write for help: the course's support address when its page is open, else the platform's. */
   contact: string;
+  /** Their payment is disputed (lib/paused-access.ts): the page says so instead of offering to buy. */
+  paused?: true;
 };
 
 /**
  * For the 403 page of a course (app/forbidden.tsx, which gets no route params): the next step it
  * may offer the signed-in viewer. Says only what the course's public page (`/p/<slug>`) already
  * shows anyone, or a site page (`salesPage`) the viewer may read anyway; for a missing, private, draft or not-yet-open course, the same answer as for none.
- * Signed-in viewers who can't open the course only.
+ * Signed-in viewers who can't open the course only. Someone whose own access is paused by a payment
+ * dispute is told that instead.
  */
 export async function offeringNoAccessHelp(offeringSlug: unknown): Promise<NoAccessHelp> {
   const none: NoAccessHelp = { nextStep: null, contact: PLATFORM_SUPPORT_EMAIL };
@@ -30,7 +34,9 @@ export async function offeringNoAccessHelp(offeringSlug: unknown): Promise<NoAcc
   const { userId } = await auth();
   if (!userId) return none;
   // Only for people the course is closed to; anyone who can open it needs no way in.
-  if (await canViewOffering(await getCurrentUserEmail(), offeringSlug)) return none;
+  const email = await getCurrentUserEmail();
+  if (await canViewOffering(email, offeringSlug)) return none;
+  if (pausedFor(email, offeringSlug)) return { nextStep: null, contact: pausedAccessContact(offeringSlug), paused: true };
   let nextStep: OfferingNextStep | null;
   try {
     nextStep = await offeringNextStepWithSalesPage(
@@ -51,6 +57,14 @@ export async function offeringNoAccessHelp(offeringSlug: unknown): Promise<NoAcc
     contact = PLATFORM_SUPPORT_EMAIL;
   }
   return { nextStep, contact };
+}
+
+function pausedFor(email: string | undefined, offeringSlug: string): boolean {
+  try {
+    return accessPausedByDispute(email, offeringSlug);
+  } catch {
+    return false;
+  }
 }
 
 /**

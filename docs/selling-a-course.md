@@ -84,8 +84,8 @@ Example: the course ends 2027-04-26 with `recordings: 4 months`. Someone who joi
 
 | What | Where |
 | --- | --- |
-| `STRIPE_SECRET_KEY` | A Stripe **restricted key** with *Checkout Sessions: Write* (which includes reading sessions, used to match refunds), *PaymentIntents: Read* and *Charges: Read* (to find an earlier payment before a second checkout, see [Paying twice](#paying-twice)), and everything else *None*. To pay referral rewards (see [Discounts](./discounts.md#rewards)) also *Refunds: Read* (*Refunds: Write* for cashback). Use the sandbox key (`rk_test_…`) for testing. |
-| `STRIPE_WEBHOOK_SECRET` | The signing secret (`whsec_…`) of the Stripe webhook endpoint `https://<site>/api/stripe/webhook`, listening to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `charge.refunded`, `charge.dispute.created` and `charge.dispute.closed` |
+| `STRIPE_SECRET_KEY` | A Stripe **restricted key** with *Checkout Sessions: Write* (which includes reading sessions, used to match refunds), *PaymentIntents: Read* and *Charges: Read* (to find an earlier payment before a second checkout, see [Paying twice](#paying-twice)), and everything else *None*. To pay referral rewards (see [Discounts](./discounts.md#rewards)) also *Refunds: Read* (*Refunds: Write* for cashback), and *Disputes: Read* if the reward of a purchase you won a dispute for should be payable. Use the sandbox key (`rk_test_…`) for testing. |
+| `STRIPE_WEBHOOK_SECRET` | The signing secret (`whsec_…`) of the Stripe webhook endpoint `https://<site>/api/stripe/webhook`, listening to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.funds_withdrawn` and `charge.dispute.closed` |
 | Users repository | In `config/sources.yaml`, mark the customer's **private** users repo with `enrollments: { tokenEnv: GITHUB_TOKEN_ENROLLMENTS_<CUSTOMER> }`. See [Content sources](./content-sources.md#paid-enrollments). |
 | `GITHUB_TOKEN_ENROLLMENTS_<CUSTOMER>` | A fine-grained GitHub token with **Contents: Read and write** on that one repository |
 
@@ -103,8 +103,18 @@ Past-student prices, personal codes, public codes with limits and early-bird pri
   - The enrollment file stays, so the history is complete.
   - To give access back, delete the refund file.
   - A **partial** refund keeps access.
-  - The buyer's 6-hour post-payment pass, if still valid, isn't cut short.
-- **Dispute (chargeback):** when a buyer disputes the payment with their bank, and when the bank decides, the owner gets an alert with the amount, the reason and the date to answer by ([alerts.md](alerts.md)). Answer in the Stripe dashboard. The platform changes nothing: access and the enrollment record stay as they are.
+  - The buyer's 6-hour post-payment pass, if still valid, ends at once, and so do their personal Zoom links.
+  - **Access moved to another email or extended by hand** (Student access on the enrollments page) no longer depends on the payment, so it stays open, after a refund, during a dispute and after a lost one. If it should end too, choose "Close access now" there for that email.
+- **Dispute (chargeback):** when a buyer disputes the payment with their bank, and when the bank decides, the owner gets an alert with the amount, the reason and the date to answer by ([alerts.md](alerts.md)). You accept or answer it in the Stripe dashboard; the platform never accepts a dispute, refunds it or sends evidence. Access follows the dispute by itself:
+  - **Opened:** access from that payment is paused, for the buyer and the household members on it. Someone with another way in (a second payment, access given by hand, a credit, another household) keeps it. The buyer sees "Access to this course is paused" with your contact address instead of a Pay button; the Students table and the enrollments page show "Payment disputed".
+  - **Won:** access comes back by itself, for the household too. Personal Zoom links come back when they next open the lesson; you don't have to approve anyone in Zoom.
+  - **Lost:** access stays closed and the payment counts as refunded in full: in the reports, for discount uses and for [referral rewards](./discounts.md#rewards). While a dispute is open its discount uses still count and its referral reward waits.
+  - **When:** course pages follow with the next deploy (about 15 minutes), as with a refund. The 6-hour pass and personal Zoom links follow at once.
+  - **What counts:** any formal dispute, also of a part of the amount. An inquiry (a question from the bank, no money taken) and a dispute Stripe prevented only send the alert (a prevented one also leaves a "won" file, so that nothing heard late pauses access). With several disputes on one payment, access returns when all of them are won. A refund stays a refund, even if the dispute is won afterwards.
+  - **An inquiry that turns into a dispute** pauses access when Stripe takes the money (`charge.dispute.funds_withdrawn`), and you get the "Payment dispute opened" alert then. An ordinary dispute sends that event too, right with `charge.dispute.created`; you still get one alert.
+  - **Money taken again after a win** (a new round at the bank): you get the alert "Payment dispute: money withdrawn again". Access stays as decided; it closes if the dispute is then lost.
+  - **To let someone in meanwhile,** give them access by hand; it stays whatever the bank decides.
+  - **Files:** `config/disputes/<checkout>/<dispute>-open.yaml` and, for each decision, `<dispute>-<won|lost>-<time>.yaml`, next to the refunds, written once and never changed. The latest decision counts, however often it changes: if a lost dispute is overturned later, a new "won" event from Stripe reopens access. If none comes, give access by hand, or delete that dispute's files.
 - **Extend access:** add a `students.yaml` row with a later `until`. The most generous access wins.
 - **End access early:** change `until` in the record to a past date, or delete the record.
 

@@ -13,7 +13,7 @@ The rows are built on the server, and the browser filters them. That is fine for
 - **Filter chips** come in rows: Course (this, other courses, all), How, Status, Only (discount or code, has household members, is a household member, paid twice), plus a search by email, name or the household's main student. Chips in one row combine with OR; rows combine with AND.
 - **The page address keeps the filters**, so you can share a view or bookmark it.
 - **Download CSV** exports exactly the rows shown.
-- **Status:** active (has access now); closed (an owner closed it); refunded (the only way in was a refunded payment); expired (otherwise).
+- **Status:** active (has access now); closed (an owner closed it); payment disputed (the payment that covers them has an open card dispute, so access is paused; [more](selling-a-course.md#refunds-and-changes)); refunded (the only way in was a refunded payment, or one whose dispute was lost); expired (otherwise).
 - **Data is as of the last deploy**, like the rest of the admin.
 
 ## Past students (previous platform)

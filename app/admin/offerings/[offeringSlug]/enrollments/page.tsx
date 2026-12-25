@@ -37,6 +37,7 @@ const STATUS: Record<EnrollmentStatus, { label: string; className: string }> = {
   active: { label: "Active", className: "bg-emerald-50 text-emerald-900 border-emerald-200" },
   expired: { label: "Expired", className: "bg-zinc-100 text-zinc-700 border-zinc-200" },
   refunded: { label: "Refunded", className: "bg-amber-50 text-amber-900 border-amber-200" },
+  disputed: { label: "Payment disputed", className: "bg-red-50 text-red-900 border-red-200" },
 };
 
 function Badge({ status }: { status: EnrollmentStatus }) {
@@ -87,7 +88,7 @@ function discountRowsFor(customer: string, offeringSlug: string): { rows: Discou
  */
 function rewardsEndedByRequests(customer: string, offering: string, admin: string | undefined, paid: readonly PaidRow[], payments: ReturnType<typeof loadAllEnrollmentRecords>): Map<string, Map<string, EndedRewardNote[]>> {
   const out = new Map<string, Map<string, EndedRewardNote[]>>();
-  const asked = paid.filter((r) => r.status !== "refunded" && r.household.pending.length);
+  const asked = paid.filter((r) => r.status !== "refunded" && r.status !== "disputed" && r.household.pending.length);
   if (!asked.length) return out;
   try {
     const rewards = loadReferralRewards(customer);
@@ -198,6 +199,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
           ["Paid, active", report.counts.active],
           ["Paid, expired", report.counts.expired],
           ["Refunded", report.counts.refunded],
+          ...(report.counts.disputed ? [["Payment disputed, access paused", report.counts.disputed]] : []),
           ["Added by hand", report.counts.manualActive],
           ["Household members", report.counts.householdMembers + hostedMembers],
           ["Participants (paid + household)", report.counts.participants],
@@ -222,6 +224,13 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
             </a>
           ) : null}
         </div>
+        {report.counts.disputed ? (
+          <p className="mt-3 max-w-3xl rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-disputed-payments>
+            {report.counts.disputed === 1 ? "One payment is" : `${report.counts.disputed} payments are`} disputed (marked below): the buyer asked their bank for the money
+            back. Access from it is paused, for its household too, and comes back by itself if you win. Answer or accept the dispute in
+            Stripe. To let the buyer in meanwhile, give them access by hand below.
+          </p>
+        ) : null}
         {report.repeatBuyers ? (
           <p className="mt-3 max-w-3xl rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-repeat-payments>
             {report.repeatBuyers === 1 ? "One buyer has" : `${report.repeatBuyers} buyers have`} paid for this course more than once
@@ -268,6 +277,13 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
                         <div className="mt-1 text-xs font-medium text-amber-800">Paid {r.paidTimes === 2 ? "twice" : `${r.paidTimes} times`}</div>
                       ) : null}
                       {r.refundedAt ? <div className="mt-1 text-xs">{r.refundedAt.slice(0, 10)}</div> : null}
+                      {r.dispute ? (
+                        <div className="mt-1 text-xs" data-dispute>
+                          {r.status === "disputed" ? `Access paused since ${r.dispute.since.slice(0, 10)}` : "Dispute lost"}
+                          <br />
+                          {r.dispute.id}
+                        </div>
+                      ) : null}
                       {(() => {
                         const c = accessChangeFor(latestChanges, r.email, offeringSlug);
                         return c && c.at > r.paidAt ? (
@@ -290,7 +306,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
         {resultText ? <p role="status" className="mt-2 rounded-lg bg-zinc-100 px-3 py-2 text-sm text-zinc-800">{resultText}</p> : null}
         <p className="mt-2 max-w-3xl text-sm text-zinc-600">
           {seats > 0
-            ? `One payment covers ${seats === 1 ? "one household member" : `${seats} household members`} (householdSeats in offering.yaml). Payers ask on the course page; approve or add them under each payment above. Members get the payer's access and lose it with a refund.`
+            ? `One payment covers ${seats === 1 ? "one household member" : `${seats} household members`} (householdSeats in offering.yaml). Payers ask on the course page; approve or add them under each payment above. Members get the payer's access and lose it with a refund, or while the payment is disputed.`
             : "Household members are off for this offering (householdSeats: 0)."}
         </p>
         <table className="mt-3 text-sm" data-household-stats>

@@ -29,6 +29,7 @@ import { foldHousehold, HOUSEHOLD_DIR, validateHouseholdEvent, type Household, t
 import { CREDIT_ENROLLMENTS_DIR, CREDITS_DIR, validateCredit, validateCreditEnrollment, type Credit, type CreditEnrollment } from "@/lib/credits";
 import { DISCOUNT_CODE_STOPS_DIR, DISCOUNT_CODES_DIR, validateDiscountCode, validateDiscountCodeStop, type AdminDiscountCode, type DiscountCodeStop } from "@/lib/discount-codes";
 import { ACCESS_CHANGES_DIR, validateAccessChange, type AccessChange } from "@/lib/access-changes";
+import { disputeHolds, DISPUTES_DIR, validateDisputeRecord, type DisputeHold, type DisputeMark, type DisputeRecord } from "@/lib/disputes";
 import { REFERRAL_PAYOUTS_DIR, validateReferralPayout, type ReferralPayout } from "@/lib/referral-rewards";
 
 /**
@@ -82,7 +83,15 @@ export type RefundRecord = {
   amount?: number;
   currency?: string;
   source: "stripe";
+  /** Never in a refund file: the lost dispute (lib/disputes.ts) this refund stands for. */
+  dispute?: string;
 };
+
+/**
+ * A paid record as loaded: `refund` when it was refunded in full or its dispute was lost, else
+ * `dispute` while a card dispute of it is open. With either, it gives no access.
+ */
+export type LoadedEnrollmentRecord = EnrollmentRecord & { refund?: RefundRecord; dispute?: DisputeHold };
 
 const SESSION_RE = /^cs_(test|live)_[A-Za-z0-9]{10,200}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -232,9 +241,31 @@ export function loadRefunds(customer: string): Map<string, RefundRecord> {
   return new Map(loadValidated(customer, REFUNDS_DIR, validateRefundRecord, "refunds").map((r) => [r.stripeSession, r]));
 }
 
-/** Every paid record, refunded ones included and marked (for reports such as the admin page). */
-export function loadAllEnrollmentRecords(customer: string): (EnrollmentRecord & { refund?: RefundRecord })[] {
+/** Every recorded event of the customer's card disputes (lib/disputes.ts). */
+export function loadDisputes(customer: string): DisputeRecord[] {
+  return loadValidated(customer, DISPUTES_DIR, validateDisputeRecord, "disputes");
+}
+
+/** A lost dispute as the full refund it amounts to: the bank gave the buyer the money back. */
+function lostAsRefund(record: EnrollmentRecord, hold: DisputeHold): RefundRecord {
+  return {
+    stripeSession: record.stripeSession,
+    offering: record.offering,
+    refundedAt: hold.at,
+    ...(hold.amount !== undefined ? { amount: hold.amount } : {}),
+    ...(hold.currency ? { currency: hold.currency } : {}),
+    source: "stripe",
+    dispute: hold.dispute,
+  };
+}
+
+/**
+ * Every paid record, refunded and disputed ones included and marked (for reports such as the admin
+ * page). `live`: disputes a person's live state knows of, which the deployed files may not have yet.
+ */
+export function loadAllEnrollmentRecords(customer: string, live: readonly DisputeMark[] = []): LoadedEnrollmentRecord[] {
   const refunds = loadRefunds(customer);
+  const holds = disputeHolds([...loadDisputes(customer), ...live]);
   // One record per checkout: a copy of a file (say, moved to another month's folder) never counts twice.
   const seen = new Set<string>();
   const records = loadValidated(customer, ENROLLMENTS_DIR, validateEnrollmentRecord, "enrollments").filter((r) => {
@@ -243,21 +274,32 @@ export function loadAllEnrollmentRecords(customer: string): (EnrollmentRecord & 
     return false;
   });
   return records.map((r) => {
-    const refund = refunds.get(r.stripeSession);
-    return refund ? { ...r, refund } : r;
+    const hold = holds.get(r.stripeSession);
+    const refund = refunds.get(r.stripeSession) ?? (hold?.state === "lost" ? lostAsRefund(r, hold) : undefined);
+    return refund ? { ...r, refund } : hold ? { ...r, dispute: hold } : r;
   });
 }
 
 /**
- * Every valid enrollment record in the customer's sources that still counts: refunded checkouts are
- * left out (no access, not a discount use). A file that does not parse is logged and skipped, so one
+ * Every valid enrollment record in the customer's sources that gives access: refunded checkouts and
+ * ones with an open dispute are left out. A file that does not parse is logged and skipped, so one
  * bad file never locks other students out; records are written by the platform and validated before
  * writing, so this should not happen in practice.
  */
-export function loadEnrollmentRecords(customer: string): EnrollmentRecord[] {
+export function loadEnrollmentRecords(customer: string, live: readonly DisputeMark[] = []): EnrollmentRecord[] {
+  return loadAllEnrollmentRecords(customer, live)
+    .filter((r) => !r.refund && !r.dispute)
+    .map(({ refund: _refund, dispute: _dispute, ...r }) => r);
+}
+
+/**
+ * The records whose discounts and credits count as used: all but the refunded. A payment with an open
+ * dispute keeps its uses: nobody else may take them while it may still be won.
+ */
+export function loadPaidUses(customer: string): EnrollmentRecord[] {
   return loadAllEnrollmentRecords(customer)
     .filter((r) => !r.refund)
-    .map(({ refund: _refund, ...r }) => r);
+    .map(({ refund: _refund, dispute: _dispute, ...r }) => r);
 }
 
 /** Household events (#96) of the customer, as written; see lib/household.ts. */
@@ -287,10 +329,10 @@ export function householdAccessRows(records: readonly EnrollmentRecord[], househ
 }
 /**
  * A place in another buyer's household (#96) for this offering, from a purchase that isn't refunded
- * and whose access hasn't ended (`today`, YYYY-MM-DD). Emails compare trimmed and lowercased.
+ * or held by a dispute, and whose access hasn't ended (`today`, YYYY-MM-DD). Emails compare trimmed and lowercased.
  */
 export function hasHouseholdAccess(
-  records: readonly (EnrollmentRecord & { refund?: unknown })[],
+  records: readonly (EnrollmentRecord & { refund?: unknown; dispute?: unknown })[],
   households: ReadonlyMap<string, Household>,
   email: string,
   offering: string,
@@ -298,7 +340,7 @@ export function hasHouseholdAccess(
 ): boolean {
   const norm = (s: string) => s.trim().toLowerCase();
   const e = norm(email);
-  return householdAccessRows(records.filter((r) => !r.refund), households).some(
+  return householdAccessRows(records.filter((r) => !r.refund && !r.dispute), households).some(
     (m) => m.offering === offering && norm(m.email) === e && norm(m.payer) !== e && (!m.until || m.until >= today)
   );
 }
@@ -333,7 +375,7 @@ export function loadDiscountCodes(customer: string): { codes: AdminDiscountCode[
 /** Credits already used: towards a paid checkout (its `discounts`) or for a free enrollment. */
 export function usedCreditIds(customer: string): Set<string> {
   const out = new Set<string>(loadCreditEnrollments(customer).map((e) => e.creditId));
-  for (const r of loadEnrollmentRecords(customer)) for (const id of r.discounts ?? []) if (id.startsWith("credit-")) out.add(id);
+  for (const r of loadPaidUses(customer)) for (const id of r.discounts ?? []) if (id.startsWith("credit-")) out.add(id);
   return out;
 }
 

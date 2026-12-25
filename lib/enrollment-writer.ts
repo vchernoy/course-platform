@@ -12,6 +12,7 @@ import {
   type EnrollmentRecord,
   type RefundRecord,
 } from "@/lib/enrollment-records";
+import { disputeRecordPath, disputeStanding, serializeDisputeRecord, validateDisputeRecord, type DisputeRecord, type DisputeState } from "@/lib/disputes";
 import { HOUSEHOLD_DIR, isHostKey, householdEventPath, householdEventSeq, serializeHouseholdEvent, validateHouseholdEvent, type HouseholdEvent } from "@/lib/household";
 import {
   DAILY_LIMIT,
@@ -85,20 +86,69 @@ export async function writeRefundRecord(customer: string, refund: RefundRecord, 
   return writeNewFile(customer, refundRecordPath(refund), serializeRefundRecord(refund), `Refund ${refund.offering} (Stripe ${refund.stripeSession})`, deps);
 }
 
+/** Writes one event of a card dispute (lib/disputes.ts) next to the refunds; never overwrites, so a Stripe retry is "exists". */
+export async function writeDisputeRecord(customer: string, d: DisputeRecord, deps: WriteDeps = {}): Promise<"created" | "exists"> {
+  validateDisputeRecord(d);
+  return writeNewFile(customer, disputeRecordPath(d), serializeDisputeRecord(d), `Dispute ${d.state} for ${d.offering} (Stripe ${d.stripeSession})`, deps);
+}
+
+/** What recording a dispute event came to. */
+export type DisputeRecorded = {
+  /** What stands of this dispute now, this event included; undefined when nothing is recorded of it. */
+  standing?: DisputeRecord;
+  /** The Stripe event that wrote this event's file: this one (also on its retry) or an earlier one that said the same. */
+  writtenBy?: string;
+  /** The event only closes a pause, and there was none: nothing was written. */
+  nothingToLift?: true;
+  /** What stood of this dispute before this event, if anything; the same on this event's retry. */
+  before?: DisputeState;
+  /** This event had written its file already: Stripe sent it again. */
+  retried?: true;
+};
+
 /**
- * The household events of one payment (or of a host's household, lib/household.ts) as they are stored now (not as of the last deploy), and the
- * number the next event takes. Read from the same source writes go to: the folder, or GitHub.
+ * Records one dispute event and says what stands, by the files as they are stored now (the deployed
+ * copy lags). `lift` (lib/disputes.ts): `d` says "won", and is written only over a pause, or, when the
+ * dispute was `prevented`, also when nothing is known of it: that is final, so "opened", heard after it,
+ * must not pause. An inquiry that closes may still become a dispute, so it leaves nothing behind.
  */
-export async function readHouseholdEvents(
-  customer: string,
-  stripeSession: string,
-  deps: WriteDeps = {}
-): Promise<{ events: HouseholdEvent[]; nextSeq: number }> {
-  if (!/^cs_(test|live)_[A-Za-z0-9]{10,200}$/.test(stripeSession) && !isHostKey(stripeSession)) throw new Error("not a checkout session id or household host key");
+export async function recordDispute(customer: string, d: DisputeRecord, opts: { lift?: boolean; prevented?: boolean } = {}, deps: WriteDeps = {}): Promise<DisputeRecorded> {
+  const file = disputeRecordPath(d);
+  const holder = (records: readonly DisputeRecord[]) => records.find((r) => disputeRecordPath(r) === file);
+  let known = await readDisputesNow(customer, d, deps);
+  const retried = d.event !== undefined && holder(known)?.event === d.event;
+  const before = disputeStanding(known.filter((r) => !retried || r.event !== d.event))?.state;
+  if (opts.lift && !holder(known) && before !== "open" && (before || !opts.prevented)) return { standing: disputeStanding(known), nothingToLift: true };
+  const written = await writeDisputeRecord(customer, d, deps);
+  // Another event wrote it between the read and the write.
+  if (written === "exists" && !holder(known)) known = await readDisputesNow(customer, d, deps);
+  return { standing: disputeStanding([...known, d]), writtenBy: written === "created" ? d.event : holder(known)?.event, ...(before ? { before } : {}), ...(retried ? { retried } : {}) };
+}
+
+/** What stands of one dispute, by the files as they are stored now; undefined when nothing is recorded of it. */
+export async function disputeInSource(customer: string, d: Pick<DisputeRecord, "stripeSession" | "dispute">, deps: WriteDeps = {}): Promise<DisputeRecord | undefined> {
+  return disputeStanding(await readDisputesNow(customer, d, deps));
+}
+
+/** The recorded events of one dispute as they are stored now. A malformed file is skipped, as by the loader. */
+async function readDisputesNow(customer: string, d: Pick<DisputeRecord, "stripeSession" | "dispute">, deps: WriteDeps): Promise<DisputeRecord[]> {
+  const out: DisputeRecord[] = [];
+  for (const f of await readFilesNow(customer, `config/disputes/${d.stripeSession}`, (name) => name.startsWith(`${d.dispute}-`) && /\.ya?ml$/.test(name), "dispute record", deps)) {
+    try {
+      const r = validateDisputeRecord(yaml.parse(f.text));
+      if (r.stripeSession === d.stripeSession && r.dispute === d.dispute) out.push(r);
+    } catch (e) {
+      console.error(`[disputes] skipped ${d.stripeSession}/${f.name}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  return out;
+}
+
+/** The accepted files of one small folder of the enrollments source as they are stored now (none for a missing folder). */
+async function readFilesNow(customer: string, dir: string, accept: (name: string) => boolean, what: string, deps: WriteDeps): Promise<{ name: string; text: string }[]> {
   const projectRoot = deps.projectRoot ?? process.cwd();
   const source = enrollmentsSource(customer, projectRoot);
   if (!source) throw new Error(`customer ${customer} has no source with "enrollments:" in sources.yaml`);
-  const dir = `${HOUSEHOLD_DIR}/${stripeSession}`;
   const files: { name: string; text: string }[] = [];
   if (source.type === "dir") {
     const full = path.join(/*turbopackIgnore: true*/ sourceRootDir(projectRoot, customer, source), dir);
@@ -109,7 +159,7 @@ export async function readHouseholdEvents(
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
     }
     for (const name of names) {
-      if (householdEventSeq(name) === null) continue;
+      if (!accept(name)) continue;
       const file = path.join(/*turbopackIgnore: true*/ full, name);
       if (!fs.lstatSync(/*turbopackIgnore: true*/ file).isFile()) continue;
       files.push({ name, text: fs.readFileSync(/*turbopackIgnore: true*/ file, "utf8") });
@@ -126,16 +176,30 @@ export async function readHouseholdEvents(
     const headers = { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "course-platform" };
     const list = await fetchImpl(`${base}${ref}`, { headers, cache: "no-store" });
     if (list.status !== 404) {
-      if (!list.ok) throw new Error(`GitHub listing of household events failed (HTTP ${list.status})`);
+      if (!list.ok) throw new Error(`GitHub listing of ${what}s failed (HTTP ${list.status})`);
       const entries = (await list.json()) as { name?: string; type?: string }[];
       for (const entry of Array.isArray(entries) ? entries : []) {
-        if (entry.type !== "file" || !entry.name || householdEventSeq(entry.name) === null) continue;
+        if (entry.type !== "file" || !entry.name || !accept(entry.name)) continue;
         const res = await fetchImpl(`${base}/${encodeURIComponent(entry.name)}${ref}`, { headers: { ...headers, accept: "application/vnd.github.raw" }, cache: "no-store" });
-        if (!res.ok) throw new Error(`GitHub read of a household event failed (HTTP ${res.status})`);
+        if (!res.ok) throw new Error(`GitHub read of a ${what} failed (HTTP ${res.status})`);
         files.push({ name: entry.name, text: await res.text() });
       }
     }
   }
+  return files;
+}
+
+/**
+ * The household events of one payment (or of a host's household, lib/household.ts) as they are stored now (not as of the last deploy), and the
+ * number the next event takes. Read from the same source writes go to: the folder, or GitHub.
+ */
+export async function readHouseholdEvents(
+  customer: string,
+  stripeSession: string,
+  deps: WriteDeps = {}
+): Promise<{ events: HouseholdEvent[]; nextSeq: number }> {
+  if (!/^cs_(test|live)_[A-Za-z0-9]{10,200}$/.test(stripeSession) && !isHostKey(stripeSession)) throw new Error("not a checkout session id or household host key");
+  const files = await readFilesNow(customer, `${HOUSEHOLD_DIR}/${stripeSession}`, (name) => householdEventSeq(name) !== null, "household event", deps);
   const events: HouseholdEvent[] = [];
   let maxSeq = 0;
   for (const f of files) {
@@ -530,6 +594,12 @@ function writeToFolder(projectRoot: string, customer: string, source: SourceSpec
   return "created";
 }
 
+/**
+ * GitHub answers 409 to one of two commits made to a branch at the same moment, whatever files they
+ * touch: how long to wait (ms, on average) before each new try.
+ */
+const CONFLICT_WAITS = [200, 500];
+
 async function writeToGitHub(
   source: Extract<SourceSpec, { type: "github" }>,
   relative: string,
@@ -543,30 +613,38 @@ async function writeToGitHub(
   if (!token) throw new Error(`enrollments token ${tokenEnv ?? "(none)"} is not set`);
   const repoPath = source.path ? `${source.path}/${relative}` : relative;
   const url = `https://api.github.com/repos/${source.repo}/contents/${repoPath.split("/").map(encodeURIComponent).join("/")}`;
-  const res = await fetchImpl(url, {
-    method: "PUT",
-    headers: {
-      authorization: `Bearer ${token}`,
-      accept: "application/vnd.github+json",
-      "x-github-api-version": "2022-11-28",
-      "content-type": "application/json",
-      "user-agent": "course-platform",
-    },
-    body: JSON.stringify({
-      message,
-      content: Buffer.from(body, "utf8").toString("base64"),
-      ...(source.ref ? { branch: source.ref } : {}),
-    }),
-  });
-  if (res.status === 201) return "created";
-  // Creating a file that already exists (no sha given) is refused with 422: a retry of the same checkout.
-  if (res.status === 422) {
-    const exists = await fetchImpl(`${url}${source.ref ? `?ref=${encodeURIComponent(source.ref)}` : ""}`, {
-      headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "course-platform" },
+  for (let attempt = 0; ; attempt++) {
+    // Never with a sha, so no try can replace a file.
+    const res = await fetchImpl(url, {
+      method: "PUT",
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28",
+        "content-type": "application/json",
+        "user-agent": "course-platform",
+      },
+      body: JSON.stringify({
+        message,
+        content: Buffer.from(body, "utf8").toString("base64"),
+        ...(source.ref ? { branch: source.ref } : {}),
+      }),
     });
-    if (exists.status === 200) return "exists";
+    if (res.status === 201) return "created";
+    // Creating a file that already exists (no sha given) is refused with 422: a retry of the same checkout.
+    // After a 409 the other commit may have been this very file.
+    if (res.status === 422 || res.status === 409) {
+      const exists = await fetchImpl(`${url}${source.ref ? `?ref=${encodeURIComponent(source.ref)}` : ""}`, {
+        headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "course-platform" },
+        cache: "no-store",
+      });
+      if (exists.status === 200) return "exists";
+    }
+    const wait = res.status === 409 ? CONFLICT_WAITS[attempt] : undefined;
+    if (wait === undefined) throw new Error(`GitHub refused the record for ${source.repo} (HTTP ${res.status})`);
+    // Half to one and a half of it, so the two don't meet again.
+    await new Promise((resolve) => setTimeout(resolve, wait * (0.5 + Math.random())));
   }
-  throw new Error(`GitHub refused the record for ${source.repo} (HTTP ${res.status})`);
 }
 
 /**
