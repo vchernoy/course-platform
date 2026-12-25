@@ -285,6 +285,11 @@ describe("the list on the page", () => {
     expect(await list()).toMatchObject([{ published: true, live: true }]);
     world.videos.set(VIDEO, { status: 4 });
     expect(await list()).toEqual([]);
+    // A browser opened on the earlier deployment still has the old empty-slot props.
+    // Even after the ready record is forgotten, the current list reports only truly empty slots.
+    expect((await recordingUploads("course-a")).result).toMatchObject({
+      ok: true, recordings: [], emptySlots: [{ slot: "lesson-02-recording", title: "Lesson 2" }],
+    });
     expect(await list()).toEqual([]);
   });
 
