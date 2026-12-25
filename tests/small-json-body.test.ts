@@ -1,7 +1,7 @@
 /** The body of a small JSON POST (lib/small-json-body.ts): its bytes are counted while it is read. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { readSmallJson } from "../lib/small-json-body";
+import { readSmallJson, readSmallText } from "../lib/small-json-body";
 
 /** A request whose body arrives in these pieces, without a Content-Length unless one is given; counts what is read. */
 function request(pieces: (string | Uint8Array | Error)[], headers: Record<string, string> = {}) {
@@ -50,5 +50,18 @@ describe("reading a small JSON body", () => {
   it("no body, no JSON or a connection that broke: null, for the route to refuse", async () => {
     assert.deepEqual(await readSmallJson(new Request("https://site.test/", { method: "POST" }), 12), { tooLarge: false, body: null });
     for (const pieces of [[], ["{not json"], ['{"a":1}', new Error("reset")]]) assert.deepEqual(await readSmallJson(request(pieces).request, 12), { tooLarge: false, body: null });
+  });
+});
+
+describe("reading small signed text", () => {
+  it("preserves exact whitespace and multibyte characters across chunks, including non-JSON text", async () => {
+    const raw = '  {"a":"Ж"}\n';
+    const bytes = new TextEncoder().encode(raw);
+    assert.deepEqual(await readSmallText(request([bytes.slice(0, 9), bytes.slice(9)]).request, bytes.length), { tooLarge: false, text: raw });
+    assert.deepEqual(await readSmallText(request(["not json  "]).request, 20), { tooLarge: false, text: "not json  " });
+  });
+  it("distinguishes an empty body from an interrupted stream", async () => {
+    assert.deepEqual(await readSmallText(request([]).request, 12), { tooLarge: false, text: "" });
+    assert.deepEqual(await readSmallText(request(["partial", new Error("reset")]).request, 12), { tooLarge: false, text: null });
   });
 });

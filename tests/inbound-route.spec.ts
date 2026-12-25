@@ -281,6 +281,58 @@ describe("the webhook itself", () => {
     expect(state.redis.size).toBe(0);
   });
 
+
+  it("rejects a real oversized UTF-8 body even without an honest Content-Length and cancels reading", async () => {
+    const MAX = 256 * 1024;
+    const raw = '{"type":"unknown","text":"' + "Ж".repeat(MAX / 2) + '"}';
+    const bytes = new TextEncoder().encode(raw);
+    expect(raw.length).toBeLessThan(MAX);
+    expect(bytes.length).toBeGreaterThan(MAX);
+    for (const declared of [undefined, "1"]) {
+      const seen = { reads: 0, cancelled: false };
+      const parts = [bytes.slice(0, MAX), bytes.slice(MAX), new Uint8Array(10)];
+      const stream = new ReadableStream<Uint8Array>({
+        pull(c) {
+          const next = parts.shift();
+          if (!next) return c.close();
+          seen.reads++;
+          c.enqueue(next);
+        },
+        cancel() { seen.cancelled = true; },
+      }, { highWaterMark: 0 });
+      const headers = declared === undefined ? {} : { "content-length": declared };
+      const req = new Request("https://site.example/api/inbound-email", { method: "POST", body: stream, headers, duplex: "half" } as RequestInit);
+      expect((await post(req)).status).toBe(413);
+      expect(seen).toEqual({ reads: 2, cancelled: true });
+    }
+    expect(state.replies).toEqual([]);
+    expect(state.sent).toEqual([]);
+  });
+
+  it("verifies a signed chunked body against the exact text, including whitespace and split UTF-8", async () => {
+    const body = ' {"type":"unknown","text":"Ж"} ';
+    const ts = String(Math.floor(Date.now() / 1000));
+    const id = "msg_multibyte";
+    const sig = createHmac("sha256", WEBHOOK_KEY).update(id + "." + ts + "." + body).digest("base64");
+    const bytes = new TextEncoder().encode(body);
+    const split = bytes.findIndex(b => b === 0xd0) + 1;
+    const parts = [bytes.slice(0, split), bytes.slice(split)];
+    const stream = new ReadableStream<Uint8Array>({ pull(c) { const next = parts.shift(); if (next) c.enqueue(next); else c.close(); } });
+    const headers = { "svix-id": id, "svix-timestamp": ts, "svix-signature": "v1," + sig, "content-type": "application/json" };
+    const req = new Request("https://site.example/api/inbound-email", { method: "POST", body: stream, headers, duplex: "half" } as RequestInit);
+    expect(await post(req)).toEqual({ status: 200, result: "ignored" });
+  });
+
+  it("an interrupted body asks Resend to retry without processing a partial event", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) { c.error(new Error("connection reset")); },
+    }, { highWaterMark: 0 });
+    const req = new Request("https://site.example/api/inbound-email", { method: "POST", body, duplex: "half" } as RequestInit);
+    expect((await post(req)).status).toBe(503);
+    expect(state.replies).toEqual([]);
+    expect(state.sent).toEqual([]);
+  });
+
   it("other events are ignored", async () => {
     expect(await post(webhook(email({}), { type: "email.delivered" }))).toEqual({ status: 200, result: "ignored" });
   });
