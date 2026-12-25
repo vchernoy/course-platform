@@ -316,6 +316,14 @@ describe("POST /api/recording-upload", () => {
     expect((await post({ op: "delete" })).status).toBe(400);
     expect((await post(null)).status).toBe(400);
   });
+  it("bounds the small JSON request before the recording operation", async () => {
+    // Actual bytes matter even when Content-Length is absent or too small.
+    const large = { op: "start", offering: "course-a", slot: SLOT, padding: "😀".repeat(1200) };
+    expect((await post(large)).status).toBe(413);
+    expect((await post(large, { "content-length": "1" })).status).toBe(413);
+    expect((await post({ op: "list", offering: "course-a" }, { "content-length": "4097" })).status).toBe(413);
+    expect(world.calls).toEqual([]);
+  });
   it("refuses other sites and other content types", async () => {
     expect((await post({}, { origin: "https://evil.example" })).status).toBe(403);
     expect((await post({}, { "sec-fetch-site": "cross-site" })).status).toBe(403);

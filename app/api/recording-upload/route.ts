@@ -1,5 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { readSmallJson } from "@/lib/small-json-body";
 import { finishRecordingUpload, recordingUploads, startRecordingUpload } from "@/lib/recording-upload";
+
+/** A ticket is at most 2,000 ASCII characters (lib/recording-ticket.ts); slugs are shorter. */
+const MAX_BODY_BYTES = 4 * 1024;
 
 /**
  * POST { op: "start" | "finish" | "list", … }: uploading a recording from the course's admin page
@@ -15,7 +19,9 @@ export async function POST(request: NextRequest) {
   if (!(request.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) {
     return new NextResponse("Unsupported Media Type", { status: 415 });
   }
-  const body = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+  const sent = await readSmallJson(request, MAX_BODY_BYTES);
+  if (sent.tooLarge) return new NextResponse("Payload too large", { status: 413 });
+  const body = (sent.body ?? {}) as Record<string, unknown>;
   const answer =
     body.op === "start" ? await startRecordingUpload(body.offering, body.slot)
     : body.op === "finish" ? await finishRecordingUpload(body.ticket)
