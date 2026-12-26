@@ -32,6 +32,42 @@ function siteProject() {
 }
 
 describe("ActiveMD on site pages", () => {
+  it("opts out only for explicitly named site calculators and rejects malformed or lesson opt-outs", async () => {
+    const project = siteProject();
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+    const doc = "```calc\ninput n = 3\n```\n\n:edit{input=n}";
+    const fence = (meta: string) => "````active-md " + meta + "\n" + doc + "\n````";
+    const opt = 'scenario="temporary" persist="false"';
+    try {
+      for (const language of ["en", "ru"] as const) {
+        for (const source of [fence(opt), '<ActiveDocument source="../assets/savings.md" persist="false" scenario="temporary" />']) {
+          const page = renderToStaticMarkup(await compileSitePageMdx({ siteSlug: "blog", source, language, signedOut: true }));
+          expect(page).toContain('data-active-memory-only=""');
+          expect(page).toContain('data-scenario-id="temporary"');
+          expect(page).not.toMatch(/data-active-persist|data-scenario-revision/);
+        }
+      }
+      for (const source of [
+        fence('persist="false"'), fence('scenario="temporary" persist="true"'), fence('persist="false" scenario="temporary"'),
+        fence(opt + ' persist="false"'), '<ActiveDocument source="../assets/savings.md" scenario="temporary" persist={false} />',
+        '<ActiveDocument source="../assets/savings.md" scenario="temporary" {...{persist:"false"}} />',
+        '<ActiveDocumentInline content="hello" scenario="temporary" persist="false" />',
+      ]) {
+        const page = renderToStaticMarkup(await compileSitePageMdx({ siteSlug: "blog", source }));
+        expect(page).toContain('data-content-error="ActiveDocument"');
+        expect(page).not.toMatch(/data-active-persist|data-active-memory-only|data-active-calc/);
+      }
+      for (const source of [fence(opt), '<ActiveDocument source="../assets/lesson.md" scenario="temporary" persist="false" />']) {
+        const lesson = renderToStaticMarkup(await compileLessonMdxContent({ offeringSlug: "course", source, videos: {}, resources: {} }));
+        expect(lesson).toContain('data-content-error="ActiveDocument"');
+        expect(lesson).not.toMatch(/data-active-persist|data-active-memory-only|data-active-calc/);
+      }
+    } finally {
+      cwd.mockRestore();
+      fs.rmSync(project, { recursive: true, force: true });
+    }
+  });
+
   it("renders fenced active-md blocks on public pages and in admin preview", async () => {
     const active = "```calc\ninput x = 2\ny = x * 3\n```\n\n:edit{input=x}\n\n:value[y]";
     const source = "Intro\n\n````active-md\n" + active + "\n````\n\n```calc\nexample = 123\n```";

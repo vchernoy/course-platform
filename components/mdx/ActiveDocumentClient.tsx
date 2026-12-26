@@ -14,6 +14,7 @@ import { scenarioButton, shareControls, type ShareBlock } from "./scenario-contr
 const SAVE_DELAY_MS = 500;
 /** Roots whose blocks remember reader inputs; their order on the page numbers the blocks. */
 const PERSIST_ATTR = "data-active-persist";
+const MEMORY_ATTR = "data-active-memory-only";
 
 function storage(): Storage | null {
   try {
@@ -70,6 +71,36 @@ function authoredDefaults(doc: HTMLElement) {
   } finally {
     probe.destroy();
   }
+}
+
+/** A completely separate path: authored defaults and an ephemeral Reset, no storage or sharing. */
+function ephemeral(doc: HTMLElement, language?: "en" | "ru"): () => void {
+  const live = mount(doc, { locale: "en-US" });
+  const defaults = live.session.allInputValues();
+  if (!defaults.size) return () => live.destroy();
+  // No host persistence or sharing: distinguish this mode from remembered blocks.
+  const notice = document.createElement("small");
+  notice.textContent = language === "ru"
+    ? "Этот калькулятор не сохраняет и не передаёт введённые значения."
+    : "This calculator does not save or share entered values.";
+  doc.after(notice);
+  const reset = scenarioButton(language === "ru" ? "Сбросить значения" : "Reset values");
+  reset.setAttribute("data-active-reset", "");
+  placeReset(doc, reset);
+  const sync = () => { reset.hidden = sameInputs(live.session.allInputValues(), defaults); };
+  const clear = () => { live.resetInputs(); sync(); };
+  sync();
+  const unsubscribe = live.session.subscribe(sync);
+  reset.addEventListener("click", clear);
+  window.addEventListener("pagehide", clear);
+  return () => {
+    unsubscribe();
+    reset.removeEventListener("click", clear);
+    window.removeEventListener("pagehide", clear);
+    reset.remove();
+    notice.remove();
+    live.destroy();
+  };
 }
 
 /**
@@ -352,8 +383,8 @@ function carryOver(all: HTMLElement[], scope?: string) {
 function activate(element: HTMLElement, legacyPath?: string, page?: SharePage, revision?: string, scenario?: string, scope?: string,
   carry?: boolean) {
   const docs = [...element.querySelectorAll<HTMLElement>(".active-doc")];
-  const all = [...document.querySelectorAll<HTMLElement>(`[${PERSIST_ATTR}] .active-doc`)];
-  if (carry) carryOver(all, scope);
+  const all = [...document.querySelectorAll<HTMLElement>(`[${PERSIST_ATTR}] .active-doc, [${MEMORY_ATTR}] .active-doc`)];
+  if (carry) carryOver(all.filter(doc => doc.closest(`[${PERSIST_ATTR}]`)), scope);
   const blocks = [...document.querySelectorAll<HTMLElement>("[data-scenario-revision]")];
   const incoming = page && location.hash.startsWith("#state=") ? readScenario(page.path, location.hash) : null;
   // v2 never falls back to a revision, DOM position, or an input-name similarity match.
@@ -362,10 +393,18 @@ function activate(element: HTMLElement, legacyPath?: string, page?: SharePage, r
     blocks.filter(b => (named ? b.dataset.scenarioId : b.dataset.scenarioRevision) === id).length === 1;
   const ambiguous = scenario && (docs.length !== 1 ||
     [...document.querySelectorAll<HTMLElement>("[data-scenario-id]")].filter(b => b.dataset.scenarioId === scenario).length !== 1);
-  const share = page && revision && !ambiguous && docs.length === 1 && unique(scenario ?? revision, !!scenario)
+  // Old positional links must not land in a different, still-shareable block with
+  // the same document revision as an opted-out block. Keep that revision inert.
+  const reservedRevision = (value: string) => [...document.querySelectorAll<HTMLElement>("[data-memory-revision]")]
+    .some(b => b.dataset.memoryRevision === value);
+  // An unnamed block can offer only a v1 link; don't offer a link that the
+  // receiver will refuse. A uniquely named v2 block can still share safely.
+  const share = page && revision && !ambiguous && docs.length === 1 &&
+    unique(scenario ?? revision, !!scenario) && (scenario || !reservedRevision(revision))
     ? { ...page, revision, scenario } : undefined;
   const target = incoming?.target?.scenario;
-  const known = incoming && unique(target ?? incoming.revision, !!target);
+  const reserved = incoming && !target && reservedRevision(incoming.revision);
+  const known = incoming && !reserved && unique(target ?? incoming.revision, !!target);
   let invalid = page && location.hash.startsWith("#state=") && blocks[0] === element && !known;
   const cleanups = docs.map((doc) => {
     if (ambiguous) {
@@ -394,8 +433,10 @@ function activate(element: HTMLElement, legacyPath?: string, page?: SharePage, r
 }
 
 /** Only a server-selected public article can enable sharing. */
-export function ActiveDocumentClient({ html, className = "active-document", persist = false, revision, scenario, carryOver = false, highlightPython = false }: {
+export function ActiveDocumentClient({ html, className = "active-document", persist = false, revision, scenario, carryOver = false, highlightPython = false, memoryOnly = false, language }: {
   html: string; className?: string; persist?: boolean; revision?: string; scenario?: string;
+  /** Site-only opt-out, distinct from passive/editor rendering. */
+  memoryOnly?: boolean; language?: "en" | "ru";
   /** Values saved by position may move to a new scenario ID: lessons only (lib/active-carry-over.ts). */
   carryOver?: boolean;
   /** Only a server-approved, explicitly requested site preview may set this. */
@@ -407,7 +448,8 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
   // When another person signs in without a full reload, the page refreshes with their scope: the
   // effect below saves pending edits under the previous key, then starts again from the author's HTML.
   const scope = useContext(InputsScope);
-  const enabled = persist && revision && page ? page : undefined;
+  const remembering = persist && !memoryOnly;
+  const enabled = remembering && revision && page ? page : undefined;
   useEffect(() => {
     const element = root.current;
     if (!element) return;
@@ -415,15 +457,16 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
     function restart(host: HTMLElement) {
       cleanups.forEach(done => done());
       host.innerHTML = html;
-      cleanups = persist ? activate(host, legacyPath, enabled, revision, scenario, scope, carryOver)
+      cleanups = remembering ? activate(host, legacyPath, enabled, revision, scenario, scope, carryOver)
         : [...host.querySelectorAll<HTMLElement>(".active-doc")].map(doc => {
+          if (memoryOnly) return ephemeral(doc, language);
           const live = mount(doc, { locale: "en-US" });
           return () => live.destroy();
         });
       if (highlightPython && !persist) cleanups.push(enhanceSitePython(host));
     }
     restart(element);
-    let previous = location.hash;
+    let previous = enabled ? location.hash : "";
     const onHash = () => {
       if (previous.startsWith("#state=") || location.hash.startsWith("#state=")) restart(element);
       previous = location.hash;
@@ -434,7 +477,7 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
       cleanups.forEach(done => done());
       element.innerHTML = html;
     };
-  }, [html, persist, legacyPath, enabled, revision, scenario, scope, carryOver, highlightPython]);
-  return <div className={className} ref={root} {...(persist ? { [PERSIST_ATTR]: "" } : {})}
-    data-scenario-revision={enabled ? revision : undefined} data-scenario-id={persist ? scenario : undefined} dangerouslySetInnerHTML={{ __html: html }} />;
+  }, [html, persist, remembering, legacyPath, enabled, revision, scenario, scope, carryOver, highlightPython, memoryOnly, language]);
+  return <div className={className} ref={root} {...(remembering ? { [PERSIST_ATTR]: "" } : memoryOnly ? { [MEMORY_ATTR]: "" } : {})}
+    data-scenario-revision={enabled ? revision : undefined} data-memory-revision={memoryOnly ? revision : undefined} data-scenario-id={remembering || memoryOnly ? scenario : undefined} dangerouslySetInnerHTML={{ __html: html }} />;
 }
