@@ -721,8 +721,8 @@ Nothing is sent to the server. Admin previews never save reader inputs.
 
 **Give a calculator an ID, so its saved values follow it.** Without one, values are saved by the
 calculator's position on the page: moving, adding or removing a calculator above it loses or mixes
-them. With an ID they stay with it. The attribute is the same in lessons and on site pages, last on
-the first line of a block (after `data` or `shared`), or on `<ActiveDocument>`:
+them. With an ID they stay with it. The attribute is the same in lessons and on site pages, on
+the first line of a block (after `data` or `shared`, before the optional memory-only option), or on `<ActiveDocument>`:
 
 `````mdx
 ````active-md scenario="loan-payment"
@@ -750,6 +750,31 @@ input amount = 5000 in 0..100000
   numbers. So publish new IDs first, and move, delete or edit the calculators in a later change. Site pages don't carry old values over.
 - In lessons an ID only names saved values. Shareable links and named copies stay on
   [public articles](content-sources.md#sharing-a-calculator-scenario).
+
+**Memory-only site calculators.** For any sensitive named calculator, add the literal
+`persist="false"` after its scenario ID on the opening fence, or on the asset component:
+
+`````mdx
+````active-md scenario="temporary-example" persist="false"
+```calc
+input amount = 5000
+```
+:edit[Amount]{input=amount}
+````
+
+<ActiveDocument source="../assets/example.md" scenario="temporary-example" persist="false" />
+`````
+
+This calculator always starts from authored defaults. Edits and Reset affect only the
+current page's memory; reload/navigation restores defaults. It never reads, saves,
+clears or migrates browser snapshots, follows another tab, opens shared values,
+or offers scenario sharing/named copies, including on an otherwise shareable
+article. Use a unique ID as usual; ordinary neighbors retain their positional
+storage slots. Lessons do not support this option; invalid or nonliteral
+options fail closed with a rendering error. Admin previews remain passive.
+This does not erase previously saved snapshots, old shared links, or browser history,
+and it is not a secure-deletion facility. Do not re-enable persistence for
+sensitive values.
 
 Existing numeric snapshots stay readable. Nested numbers use version 2. Text inputs
 and records or arrays containing text use version 3. All versions share the same browser

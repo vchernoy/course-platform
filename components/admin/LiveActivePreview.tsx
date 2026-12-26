@@ -138,7 +138,7 @@ function notHere(block: Exclude<ActiveBlockAt, PlainBlock | ServerBlock>): strin
     case "file":
       return "This calculator is in a file of its own. Press Preview to see it.";
     case "invalid":
-      return `Page line ${block.line}: after active-md, use only data="name" or shared="name", and scenario="name".`;
+      return `Page line ${block.line}: after active-md, use only data="name" or shared="name", scenario="name", and optional literal persist="false" for named site calculators.`;
   }
 }
 

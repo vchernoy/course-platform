@@ -149,9 +149,13 @@ export function inspectPage(
     if (!options) {
       findings.push({
         level: "error",
-        message: `${at}: expected a single data="name" or shared="name" on a calculator, and at most one scenario="name"`,
-        fix: "a scenario is a lowercase letter, then lowercase letters, digits or hyphens; in a block's first line it comes last",
+        message: `${at}: expected a single data="name" or shared="name" on a calculator, and at most one scenario="name", optionally followed by persist="false"`,
+        fix: "a scenario is a lowercase letter, then lowercase letters, digits or hyphens; in a block's first line it follows any data/shared option; only named site scenarios may add literal persist=false",
       });
+      return;
+    }
+    if (options.memoryOnly && owner.collection !== "sites") {
+      findings.push({ level: "error", message: `${at}: memory-only calculators are only available on site pages` });
       return;
     }
     const data = options.selection;
@@ -204,7 +208,7 @@ export function inspectPage(
     } else if (node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") {
       if (stats.components && node.name && line !== undefined && !stats.components.has(node.name)) stats.components.set(node.name, line);
       if (node.name === "ActiveDocumentInline" && activeJsxOptions(node) === null) {
-        findings.push({ level: "error", message: `ActiveDocumentInline at line ${line ?? "?"}: use a fenced active-md block for datasets and scenarios` });
+        findings.push({ level: "error", message: `ActiveDocumentInline at line ${line ?? "?"}: use a fenced active-md block for datasets, scenarios and memory-only options` });
       }
       if (node.name !== "ActiveDocument") return;
       stats.calculators++;
