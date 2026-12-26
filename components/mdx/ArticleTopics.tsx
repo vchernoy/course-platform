@@ -1,5 +1,6 @@
 "use client";
 
+import { ARTICLE_TAXONOMY_LIMITS, articleTopicMembership, matchesArticleTopics, type ArticleTaxonomy, type TopicMatch } from "@/lib/article-taxonomy";
 import { Fragment, useCallback, useContext, useState } from "react";
 import { InputsScope } from "./LegacyInputsProvider";
 import { ReaderShelf } from "./ReaderShelf";
@@ -23,7 +24,7 @@ function topicLinks(el: Element | null, ids: Set<string>): HTMLElement | null {
 }
 
 /** Enhance only the ArticleRows already admitted by the server, under their existing h2s. */
-export function ArticleTopics({ language }: { language: "en" | "ru" }) {
+export function ArticleTopics({ language, taxonomy }: { language: "en" | "ru"; taxonomy?: ArticleTaxonomy }) {
   const ru = language === "ru";
   // The `key` below starts both lists again when another person signs in without a full reload.
   const scope = useContext(InputsScope);
@@ -31,10 +32,12 @@ export function ArticleTopics({ language }: { language: "en" | "ru" }) {
   const [paths, setPaths] = useState<ReturnType<typeof readingPaths>>([]);
   const [topics, setTopics] = useState<Topic[]>([]);
   const [selected, setSelected] = useState("");
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [matchMode, setMatchMode] = useState<TopicMatch>("all");
   const attach = useCallback((marker: HTMLDivElement | null) => {
     const search = marker?.querySelector<HTMLInputElement>("input[type=search]");
     const status = marker?.querySelector("output");
-    const reset = marker?.querySelector("button");
+    const reset = marker?.querySelector<HTMLButtonElement>("[data-clear-filters]");
     const guides = marker?.querySelector<HTMLElement>("[data-guides]");
     const container = marker?.parentElement;
     if (!marker || !container || !status || !search || !reset || !guides) return;
@@ -48,6 +51,8 @@ export function ArticleTopics({ language }: { language: "en" | "ru" }) {
     const filled = groups.filter(group => group.rows.length);
     if (!filled.length) return;
     const cards = filled.flatMap(group => group.rows);
+    const memberships = articleTopicMembership(taxonomy);
+    const knownTags = new Set(taxonomy?.concepts.map(concept => concept.id));
     setPaths(readingPaths(cards));
     setPages(cards.flatMap(card => {
       const href = card.getAttribute("href");
@@ -66,15 +71,22 @@ export function ArticleTopics({ language }: { language: "en" | "ru" }) {
     if (jumps) jumps.style.display = "none";
     marker.hidden = false;
     let topic = "";
+    let tags: string[] = [];
+    let mode: TopicMatch = "all";
 
     const filter = () => {
       const words = normalize(search.value).split(" ").filter(Boolean);
       let count = 0;
+      const seen = new Set<string>();
       for (const { heading, rows } of groups) {
         let hits = 0;
         for (const row of rows) {
+          const href = row.getAttribute("href") ?? "";
           const show = (!topic || heading.id === topic) &&
-            words.every(word => index.get(row)?.includes(word));
+            words.every(word => index.get(row)?.includes(word)) &&
+            matchesArticleTopics(memberships.get(href), tags, mode) &&
+            (!tags.length || !seen.has(href));
+          if (show && tags.length) seen.add(href);
           // The article grid can override the native hidden attribute.
           row.style.display = show ? "" : "none";
           if (show) hits++;
@@ -83,7 +95,7 @@ export function ArticleTopics({ language }: { language: "en" | "ru" }) {
         heading.dataset.count = String(hits);
         count += hits;
       }
-      const filtered = !!topic || !!search.value;
+      const filtered = !!topic || !!search.value || tags.length > 0;
       reset.hidden = !filtered;
       guides.hidden = filtered;
       status.textContent = !filtered ? "" : count
@@ -101,14 +113,30 @@ export function ArticleTopics({ language }: { language: "en" | "ru" }) {
     const clear = () => {
       search.value = "";
       topic = "";
+      tags = [];
+      mode = "all";
       setSelected(topic);
+      setSelectedTags(tags);
+      setMatchMode(mode);
       filter();
     };
     const pick = (event: MouseEvent) => {
-      const button = event.target instanceof Element && event.target.closest<HTMLElement>("button[data-topic]");
-      if (!button) return;
-      topic = button.dataset.topic ?? "";
-      setSelected(topic);
+      const button = event.target instanceof Element && event.target.closest<HTMLButtonElement>("button[data-topic],button[data-taxonomy-tag],button[data-taxonomy-mode]");
+      if (!button || button.disabled) return;
+      const tag = button.dataset.taxonomyTag;
+      const newMode = button.dataset.taxonomyMode;
+      if (tag !== undefined && knownTags.has(tag)) {
+        if (tags.includes(tag)) tags = tags.filter(id => id !== tag);
+        else if (tags.length < ARTICLE_TAXONOMY_LIMITS.selection) tags = [...tags, tag];
+        else return;
+        setSelectedTags(tags);
+      } else if (newMode === "all" || newMode === "any") {
+        mode = newMode;
+        setMatchMode(mode);
+      } else if (button.dataset.topic !== undefined) {
+        topic = button.dataset.topic;
+        setSelected(topic);
+      } else return;
       change();
     };
     const reveal = (hash: string) => {
@@ -143,7 +171,7 @@ export function ArticleTopics({ language }: { language: "en" | "ru" }) {
       if (jumps) jumps.style.display = "";
       marker.hidden = true;
     };
-  }, [ru]);
+  }, [ru, taxonomy]);
 
   const searchLabel = ru ? "Поиск по статьям" : "Search articles";
   return (
@@ -159,8 +187,25 @@ export function ArticleTopics({ language }: { language: "en" | "ru" }) {
           </button>
         ))}
       </div>
+      {taxonomy && <div data-site-taxonomy="" className="my-3 min-w-0 rounded-lg border border-zinc-200 p-3">
+        <div className="text-sm font-semibold">{ru ? "Темы статей" : "Article tags"}</div>
+        <div className="text-xs text-zinc-600">{ru ? "Включая подтемы. Числа: все статьи индекса по теме." : "Includes subtopics. Counts: all index articles per tag."}</div>
+        <div role="group" aria-label={ru ? "Совпадение тем" : "Tag matching"} className="my-2 flex flex-wrap gap-2">
+          {(["all", "any"] as const).map(mode => <button key={mode} type="button" data-taxonomy-mode={mode}
+            aria-pressed={matchMode === mode} className="min-h-10 rounded-lg border border-zinc-300 px-3 py-1 text-sm aria-pressed:border-blue-700 aria-pressed:bg-blue-700 aria-pressed:text-white">
+            {mode === "all" ? (ru ? "Все выбранные" : "All selected") : (ru ? "Любая выбранная" : "Any selected")}
+          </button>)}
+        </div>
+        <div role="group" aria-label={ru ? "Темы статей" : "Article tags"} className="flex min-w-0 flex-wrap gap-2">
+          {taxonomy.concepts.map(({ id, label, count }) => <button key={id} type="button" data-taxonomy-tag={id}
+            aria-pressed={selectedTags.includes(id)} disabled={selectedTags.length >= ARTICLE_TAXONOMY_LIMITS.selection && !selectedTags.includes(id)}
+            className="min-h-10 max-w-full wrap-break-word rounded-full border border-zinc-300 px-3 py-1 text-sm aria-pressed:border-blue-700 aria-pressed:bg-blue-700 aria-pressed:text-white disabled:opacity-50">
+            {label} <span className="opacity-75">{count}</span>
+          </button>)}
+        </div>
+      </div>}
       <output className="mr-3 text-sm" />
-      <button type="button" hidden className="text-sm underline">{ru ? "Сбросить фильтры" : "Clear filters"}</button>
+      <button type="button" data-clear-filters="" hidden className="text-sm underline">{ru ? "Сбросить фильтры" : "Clear filters"}</button>
       <div data-guides="">
         <Fragment key={scope ?? ""}>
           {paths.length > 0 && <ReadingPaths paths={paths} ru={ru} scope={scope} />}

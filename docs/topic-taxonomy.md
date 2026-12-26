@@ -81,10 +81,8 @@ by ArticleRow, confirms source presence, declared article scope, same site, no e
 and explicit EN/RU locale, then deduplicates canonical rows. It emits only direct tags of eligible
 rows and concepts with at least one eligible descendant (or own member); no private/empty/related-
 only concepts, private counts, other-locale metadata, stale cache fallback, or raw graph. A failure
-returns null and optional server-only value-free diagnostics. The isolated projection is tested
-but **not exposed by any HTTP route or client bundle** in this release; the future integration must
-select candidates from the actual server-rendered index and retain the existing request/cache
-invalidation contract.
+returns null and optional server-only value-free diagnostics. The engine slice originally exposed no HTTP/client payload. #422 adds the opt-in public
+article-index integration described below, using the existing request/cache invalidation contract.
 
 All/Any are set intersection/union; empty selection is the admitted universe for both. Exact is
 direct assignment only; inclusive expands ancestors. Unknown and absent-from-universe selection
@@ -95,6 +93,46 @@ not a public route or alias oracle.
 Deploy this tolerant engine before adding tags to content. To roll back to an older version that
 does not recognize `topics`, first remove/revert authored `topics` in all affected site.yaml files
 (or roll back to a version supporting the optional metadata); otherwise an older page-settings
-validator rejects the new key. No content is migrated here, so a rollback now does not require any
-content changes. Future pilot: review a small curated bilingual sample, then separately wire a
-responsive discovery UI and visibility/cache tests of its real published HTTP payload.
+validator rejects the new key. No content is migrated here, so rollback now does not require content changes.
+
+## Opt-in article index (#422)
+
+After a site owner reviews a small vocabulary and article assignments, add **`taxonomy: true`**
+under its existing `articleNavigation` in `site.yaml`, for example:
+
+```yaml
+articleNavigation:
+  index: articles
+  pages: [retirement, roth-ira, emergency-fund]
+  taxonomy: true
+```
+
+The existing declared canonical, indexable article index must contain exactly one top-level
+`<ArticleTopics />` marker and literal `<ArticleRow page="..."/>` siblings under Markdown h2 headings.
+Transparent top-level JSX fragments/expressions after the marker are unsupported: their DOM
+siblings cannot be safely inferred from this literal index contract, so the whole semantic filter
+is disabled instead of sending incomplete counts. Genuinely wrapped notes/details are excluded
+from the projection. Unsupported layouts, missing/invalid taxonomy or no eligible tags leave
+ordinary search intact.
+The switch is default-off; malformed values disable discovery without breaking other pages.
+Preview, non-public/external-canonical index pages, other host routes and unrelated sites do not
+receive taxonomy data. Each translated/mounted site opts in separately using its own local
+metadata; canonical links are resolved via the existing public-site path map.
+
+The server sends only the used concept labels/parents/inclusive counts and canonical hrefs
+with direct topic IDs from that same public same-locale index. UI additionally limits the
+source to 1 MiB, candidate rows to 5,000, projected concepts to 256 and serialized payload
+to 512 KiB. No raw graph, hidden or retired labels, aliases, private counts or outside rows.
+Counts are distinct canonical articles across the eligible index, not text-dependent facet
+counts. Existing heading topic and text search intersect with semantic filters. All selected
+is intersection, Any selected is union, both include descendants, no tags returns the old
+list (including untagged articles, other links and old ordering); selected tags deduplicate
+canonical links in original index order. Keyboard-accessible chips are limited to 32. Clear
+filters resets all selections and search; existing heading hash jumps remain native. Nothing
+is written to storage or sent to the server on selection; no new filter URLs or topic
+routes, canonical/hreflang/sitemap or cache changes. Invalid data does not reuse a previous
+graph; existing signed-out route revalidation and deployment invalidation apply.
+
+Only synthetic fixtures are added here. Review a small curated EN/RU content pilot before
+enabling the switch in an actual site; no bulk tagging, topic pages or related recommendations.
+To disable or roll back UI, set the switch false/remove it; retain engine support for authored topics.

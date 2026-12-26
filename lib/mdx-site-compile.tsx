@@ -15,6 +15,7 @@ import remarkDirective from "remark-directive";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { Anchor } from "@/components/mdx/Anchor";
+import type { ArticleTaxonomy } from "@/lib/article-taxonomy";
 import { ArticleTopics } from "@/components/mdx/ArticleTopics";
 import { CalculatorCatalog } from "@/components/mdx/CalculatorCatalog";
 import { createInlineActiveDocument, createSiteActiveDocument } from "@/components/mdx/ActiveDocument";
@@ -50,6 +51,8 @@ export type CompileSitePageMdxParams = {
   signedOut?: boolean;
   /** Host-only opt-in, independently checked against the canonical site source. */
   highlightPython?: boolean;
+  /** Server-projected data, only for an opted-in public article index. */
+  articleTaxonomy?: ArticleTaxonomy;
 };
 
 /**
@@ -93,7 +96,7 @@ function siteMdxOptions(onPythonMarked?: () => void): NonNullable<MDXRemoteProps
   };
 }
 
-type SitePageContext = { pageSlug?: string; language?: "en" | "ru"; signedOut?: boolean; cards?: boolean };
+type SitePageContext = { pageSlug?: string; language?: "en" | "ru"; signedOut?: boolean; cards?: boolean; articleTaxonomy?: ArticleTaxonomy };
 
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 
@@ -106,7 +109,7 @@ function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageCon
       preview ? (
         <p className="rounded-md border border-dashed border-zinc-300 p-3 text-sm text-zinc-500">[Article search and topics]</p>
       ) : (
-        <ArticleTopics language={page.language ?? "en"} />
+        <ArticleTopics language={page.language ?? "en"} taxonomy={page.articleTaxonomy} />
       ),
     // A standalone site-page marker opts into the wide two-column calculator index.
     CalculatorCatalog: () => preview ? <div data-calculator-catalog="" hidden /> : <CalculatorCatalog language={page.language ?? "en"} />,
@@ -183,7 +186,7 @@ export async function compileSitePageMdx(params: CompileSitePageMdxParams): Prom
   const { content } = await compileMDX({
     source: mdxSource,
     options: siteMdxOptions(approved ? () => { marked = true; } : undefined),
-    components: siteMdxComponents(siteSlug, preview, { pageSlug, language, signedOut, cards: /^\s*<ArticleTopics\b/m.test(source) }) as ComponentProps<typeof MDXProvider>["components"],
+    components: siteMdxComponents(siteSlug, preview, { pageSlug, language, signedOut, articleTaxonomy: params.articleTaxonomy, cards: /^\s*<ArticleTopics\b/m.test(source) }) as ComponentProps<typeof MDXProvider>["components"],
   });
   return marked && !preview ? <>{content}<SitePythonHighlight revision={createHash("sha256").update(source).digest("hex")} language={language} /></> : content;
 }

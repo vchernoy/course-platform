@@ -3,6 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import yaml from "yaml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fromHtml } from "hast-util-from-html";
+import { visit } from "unist-util-visit";
+import { prerender } from "react-dom/static";
+import SiteIndex, { generateMetadata } from "../app/s-anon/[siteSlug]/page";
 import { renderToStaticMarkup } from "react-dom/server";
 import { compileSitePageMdx } from "../lib/mdx-site-compile";
 import { checkContent } from "../lib/content-check";
@@ -12,6 +16,7 @@ import { referralLinkHref, salesPageClickCounts } from "../lib/referral-sales-pa
 import { loadSitePageForViewer } from "../lib/site-page-load";
 import { loadSite, listSiteSlugs, loadSitePageSource } from "../lib/sites";
 import { emailHasOfferingAccess } from "../lib/students";
+import { loadArticleIndexTaxonomy } from "../lib/site-article-taxonomy";
 import { loadPublicSiteTopics, loadSiteTaxonomy } from "../lib/site-taxonomy";
 import { TOPIC_LIMITS } from "../lib/topic-taxonomy";
 
@@ -219,5 +224,132 @@ describe("nonblocking site-local taxonomy integration", () => {
     expect(bad.counts.offerings).toBe(1);
     expect(bad.counts.lessons).toBe(1);
     expect(loadSite("blog").title).toBe("Blog");
+  });
+});
+
+describe("public opt-in article index integration (#422)", () => {
+  const indexSource = "# Library\n\n<ArticleTopics />\n\n## First\n\n" + rowSource;
+  const unusedConcept = concept("unused-visible");
+  const writeIndex = (flag: unknown, language: "en" | "ru" = "en", source = indexSource) => {
+    const meta = settings({ post: { language: "en" }, plain: { language: "en" } });
+    put(`${blog}/site.yaml`, yaml.stringify({
+      ...meta,
+      language,
+      articleNavigation: {
+        ...meta.articleNavigation, taxonomy: flag, pages: [...meta.articleNavigation.pages, "unused-visible"],
+      },
+      pages: { ...meta.pages, "unused-visible": { topics: ["unused-visible"] } },
+    }));
+    put(`${blog}/pages/index.mdx`, source);
+    put(`${blog}/pages/unused-visible.mdx`, "# Not a listed card");
+    put(`${blog}/taxonomy.yaml`, yaml.stringify({ ...taxonomy, concepts: [...taxonomy.concepts, unusedConcept] }));
+  };
+  const route = async () => new Response((await prerender(await SiteIndex({ params: Promise.resolve({ siteSlug: "blog" }) }))).prelude).text();
+  const projection = (source = indexSource) => loadArticleIndexTaxonomy("blog", loadSite("blog"), "index", source, NOW);
+
+  it("only exposes the canonical enabled index's public same-locale payload; preserves old HTML when disabled/invalid", async () => {
+    writeIndex(false);
+    const baseline = await route();
+    expect(baseline).not.toContain("data-site-taxonomy");
+    expect(projection()).toBeUndefined();
+    writeIndex(true);
+    expect(projection()).toEqual({
+      concepts: [
+        { id: "root", label: "English root", parents: [], count: 1 },
+        { id: "topic", label: "English topic", parents: ["root"], count: 1 },
+      ],
+      rows: [{ href: "/s/blog/post", topics: ["topic"] }],
+    });
+    const enabled = await route();
+    expect(enabled).toContain('data-site-taxonomy=""');
+    expect(enabled).toContain("English root");
+    expect(enabled).toContain("All selected");
+    expect(enabled).toContain("Search articles");
+    expect(enabled).toContain("Article plain");
+    expect(enabled).not.toMatch(/Hidden alias|English secret-|English unused-visible|English russian-only|other-topic/);
+    expect(await generateMetadata({ params: Promise.resolve({ siteSlug: "blog" }) })).toMatchObject({ alternates: { canonical: "/s/blog" } });
+
+    // Current file removal/invalid settings must not reuse previous public tags.
+    put(`${blog}/taxonomy.yaml`, "invalid: true");
+    expect(projection()).toBeUndefined();
+    expect(await route()).toBe(baseline);
+    writeIndex("yes");
+    expect(loadSiteTaxonomy("blog").kind).toBe("invalid");
+    expect(await route()).toBe(baseline);
+  });
+
+  it("uses the index language and never exposes concepts from absent cards or a hidden/external index", async () => {
+    writeIndex(true, "ru", indexSource);
+    const data = projection();
+    expect(data).toEqual({
+      concepts: [{ id: "russian-only", label: "Russian russian-only", parents: [], count: 1 }],
+      rows: [{ href: "/s/blog/russian", topics: ["russian-only"] }],
+    });
+    const ruHtml = await route();
+    expect(ruHtml).toContain("Темы статей");
+    expect(ruHtml).toContain("Все выбранные");
+    expect(ruHtml).not.toContain("English topic");
+    writeIndex(true, "en", '# Library\n\n<ArticleRow page="unused-visible" />\n\n<ArticleTopics />\n\n## First\n\n<ArticleRow page="post" />');
+    expect(projection(loadSitePageSource("blog","index"))?.concepts.map(c => c.id)).toEqual(["root", "topic"]);
+    expect(loadArticleIndexTaxonomy("blog", loadSite("blog"), "post", indexSource, NOW)).toBeUndefined();
+    const site = loadSite("blog");
+    expect(loadArticleIndexTaxonomy("blog", { ...site, pages: { ...site.pages, index: { visibility: "unlisted" } } }, "index", indexSource, NOW)).toBeUndefined();
+    expect(loadArticleIndexTaxonomy("blog", { ...site, pages: { ...site.pages, index: { canonical: "https://example.org/index" } } }, "index", indexSource, NOW)).toBeUndefined();
+    expect(projection(indexSource + "\n\n<ArticleTopics />")).toBeUndefined();
+    expect(projection(indexSource + '\n\n:::details[Hidden]\n<ArticleTopics />\n:::\n')).toBeUndefined();
+    expect(projection(indexSource + '\n\n:::ru\n<ArticleRow page="unused-visible" />\n:::\n')?.concepts.map(c => c.id)).toEqual(["root", "topic"]);
+    expect(projection('# Library\n\n<ArticleTopics />\n\n## First\n\n<ArticleRow page={"post"} />')).toBeUndefined();
+  });
+
+  it("fails closed for transparent fragment siblings instead of silently omitting a tagged card", async () => {
+    const prefix = '# Library\n\n<ArticleTopics />\n\n## First\n\n<ArticleRow page="post" />\n\n';
+    const tagged = (flag: boolean, source: string) => {
+      writeIndex(flag, "en", source);
+      const meta = yaml.parse(fs.readFileSync(path.join(project, blog, "site.yaml"), "utf8"));
+      meta.pages.plain.topics = ["topic"];
+      put(`${blog}/site.yaml`, yaml.stringify(meta));
+    };
+    // A nonwrapped sibling is projected with both articles and their shared inclusive count.
+    tagged(true, prefix + '<ArticleRow page="plain" />');
+    expect(projection(loadSitePageSource("blog", "index"))?.rows.map(row => row.href)).toEqual(["/s/blog/post", "/s/blog/plain"]);
+    expect(projection(loadSitePageSource("blog", "index"))?.concepts.every(concept => concept.count === 2)).toBe(true);
+    for (const wrapper of ['<>\n  <ArticleRow page="plain" />\n</>', '<><ArticleRow page="plain" /></>']) {
+      const source = prefix + wrapper;
+      tagged(true, source);
+      expect(projection(source)).toBeUndefined();
+      const html = await route();
+      expect(html).not.toContain("data-site-taxonomy");
+      const siblings: string[] = [];
+      visit(fromHtml(html, { fragment: true }), "element", node => {
+        if (node.tagName !== "article") return;
+        for (const child of node.children) {
+          if (child.type === "element" && Object.hasOwn(child.properties, "dataSiteArticleRow")) {
+            siblings.push(String(child.properties.href));
+          }
+        }
+      });
+      expect(siblings).toEqual(["/s/blog/post", "/s/blog/plain"]);
+      // The actual signed-out rendered legacy index, including both cards, is unchanged.
+      tagged(false, source);
+      expect(await route()).toBe(html);
+    }
+    // A fragment inside a genuinely nontransparent note cannot become a direct sibling;
+    // the note's article remains out of the public semantic projection.
+    tagged(true, prefix + ':::ru\n<>\n  <ArticleRow page="plain" />\n</>\n:::\n');
+    expect(projection(loadSitePageSource("blog", "index"))?.rows.map(row => row.href)).toEqual(["/s/blog/post"]);
+    expect(projection(loadSitePageSource("blog", "index"))?.concepts.every(concept => concept.count === 1)).toBe(true);
+  });
+
+  it("falls back when a previously tagged article becomes private without reusing old counts", async () => {
+    writeIndex(true);
+    expect((await route())).toContain('data-taxonomy-tag="topic"');
+    const meta = yaml.parse(fs.readFileSync(path.join(project, blog, "site.yaml"), "utf8"));
+    meta.pages.post.visibility = "private";
+    put(`${blog}/site.yaml`, yaml.stringify(meta));
+    expect(projection()).toBeUndefined();
+    const html = await route();
+    expect(html).not.toContain("data-site-taxonomy");
+    expect(html).not.toContain("Article post");
+    expect(html).toContain("Article plain");
   });
 });

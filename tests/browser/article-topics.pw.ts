@@ -266,3 +266,120 @@ test("each signed-in reader has their own bookmarks, recent articles and marks, 
   await expect(bookmarks).toHaveAccessibleName("Remove · two");
   await expect(recent).toBeChecked();
 });
+
+test("semantic tags are opt-in, inclusive, localized and combine with existing search and headings", async ({ page }) => {
+  const bundle = await build({
+    stdin: {
+      contents: `
+        import { createRoot } from "react-dom/client";
+        import { ArticleTopics } from "./components/mdx/ArticleTopics";
+        const ru = location.pathname.includes("/ru/");
+        const concepts = [
+          { id: "root", label: ru ? "Сбережения" : "Savings", parents: [], count: 3 },
+          { id: "tax", label: ru ? "Налоги" : "Taxes", parents: ["root"], count: 2 },
+          { id: "retirement", label: ru ? "Пенсия" : "Retirement", parents: ["root"], count: 2 },
+          { id: "roth", label: ru ? "Рот" : "Roth", parents: ["tax", "retirement"], count: 1 },
+        ];
+        const base = ru ? "/s/demo/ru/" : "/s/demo/";
+        const rows = [{ href: base+"roth", topics:["roth"] }, { href: base+"tax", topics:["tax"] },
+          { href: base+"retire", topics:["retirement"] }];
+        createRoot(document.getElementById("root")).render(<article className="lesson-mdx">
+          <a href="#other">Jump</a>
+          <ArticleTopics language={ru ? "ru" : "en"} taxonomy={{ concepts, rows }} />
+          <h2 id="money">Money</h2>
+          <a data-site-article-row="" href={base+"roth"}>Roth example</a>
+          <a data-site-article-row="" href={base+"tax"}>Tax example</a>
+          <h2 id="other">Other</h2>
+          <a data-site-article-row="" href={base+"retire"}>Retirement guide</a>
+          <a data-site-article-row="" href={base+"roth"}>Duplicate link</a>
+          <a data-site-article-row="" href={base+"plain"}>Untagged guide</a>
+          <a data-site-article-row="" href="/s/elsewhere/roth">Elsewhere</a>
+        </article>);
+      `, resolveDir: process.cwd(), loader: "tsx",
+    }, jsx: "automatic", bundle: true, write: false,
+  });
+  const { readFileSync } = await import("node:fs");
+  const postcss = (await import("postcss")).default;
+  const tailwind = (await import("@tailwindcss/postcss")).default;
+  const css = (await postcss([tailwind()]).process(readFileSync("app/globals.css", "utf8"), { from: "app/globals.css" })).css;
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.route("https://taxonomy-fixture.test/**", route => route.fulfill({
+    contentType: "text/html", body: '<!doctype html><meta name="viewport" content="width=device-width"><style>' + css +
+      '</style><main style="padding:16px" id="root"></main>',
+  }));
+  for (const ru of [false, true]) {
+    const url = "https://taxonomy-fixture.test/s/demo/" + (ru ? "ru/" : "") + "articles";
+    await page.goto(url);
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    const rows = page.locator("[data-site-article-row]:visible");
+    const tags = page.getByRole("group", { name: ru ? "Темы статей" : "Article tags", exact: true }).getByRole("button");
+    await expect(tags).toHaveText(ru ? ["Сбережения 3", "Налоги 2", "Пенсия 2", "Рот 1"] : ["Savings 3", "Taxes 2", "Retirement 2", "Roth 1"]);
+    await expect(rows).toHaveCount(6);
+    await tags.nth(0).focus();
+    await tags.nth(0).press("Space");
+    await expect(tags.nth(0)).toHaveAttribute("aria-pressed", "true");
+    await expect(rows).toHaveText(["Roth example", "Tax example", "Retirement guide"]);
+    // Parent + child intersection = child; parent + child union = parent.
+    await tags.nth(1).click();
+    await expect(rows).toHaveText(["Roth example", "Tax example"]);
+    await page.locator('[data-taxonomy-mode="any"]').click();
+    await expect(rows).toHaveCount(3);
+    await tags.nth(0).click();
+    await tags.nth(2).click();
+    await expect(rows).toHaveCount(3);
+    await page.locator('[data-taxonomy-mode="all"]').click();
+    await expect(rows).toHaveText(["Roth example"]);
+    await page.getByRole("searchbox").fill("Tax");
+    await expect(rows).toHaveCount(0);
+    await expect(page.locator("output")).toHaveText(ru ? "Ничего не найдено" : "No articles found");
+    await page.getByRole("searchbox").fill("example");
+    await page.getByRole("button", { name: "Other 4" }).click();
+    await expect(rows).toHaveCount(0);
+    await page.getByRole("button", { name: ru ? "Сбросить фильтры" : "Clear filters" }).click();
+    await expect(rows).toHaveCount(6);
+    await expect(page.getByRole("searchbox")).toHaveValue("");
+    await expect(page.locator('[data-taxonomy-tag][aria-pressed="true"]')).toHaveCount(0);
+    await expect(page.locator('[data-taxonomy-mode="all"]')).toHaveAttribute("aria-pressed", "true");
+    expect(page.url()).toBe(url);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    // Existing jump is still a native anchor; reveal clears other filters.
+    await tags.nth(1).click();
+    await page.getByRole("button", { name: "Money 2" }).click();
+    await page.getByText("Jump", { exact: true }).click();
+    await expect(rows).toHaveCount(6);
+    await expect(page).toHaveURL(url + "#other");
+  }
+});
+
+test("fallback for a transparent MDX fragment preserves the whole searchable legacy index", async ({ page }) => {
+  // The server-route regression checks the real compiled MDX's explicit opt-in falls
+  // back to no taxonomy. Reproduce that DOM shape with a real React fragment sibling.
+  const bundle = await build({
+    stdin: {
+      contents: `
+        import { createRoot } from "react-dom/client";
+        import { ArticleTopics } from "./components/mdx/ArticleTopics";
+        createRoot(document.getElementById("root")).render(<article>
+          <ArticleTopics language="en" />
+          <h2 id="first">First</h2>
+          <a data-site-article-row="" href="/s/blog/post">Article post</a>
+          <><a data-site-article-row="" href="/s/blog/plain">Article plain</a></>
+          <h2 id="other">Other</h2>
+          <a data-site-article-row="" href="/s/blog/unrelated">Unrelated</a>
+        </article>);
+      `, resolveDir: process.cwd(), loader: "tsx",
+    }, jsx: "automatic", bundle: true, write: false,
+  });
+  await page.setContent('<div id="root"></div>');
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await expect(page.getByRole("searchbox")).toBeVisible();
+  await expect(page.locator("[data-site-taxonomy]")).toHaveCount(0);
+  const rows = page.locator("article > [data-site-article-row]:visible");
+  await page.getByRole("button", { name: "First 2" }).click();
+  await expect(rows).toHaveText(["Article post", "Article plain"]);
+  await page.getByRole("searchbox").fill("plain");
+  await expect(rows).toHaveText(["Article plain"]);
+  await expect(page.locator("output")).toHaveText("Articles found 1");
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(rows).toHaveText(["Article post", "Article plain", "Unrelated"]);
+});
