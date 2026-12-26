@@ -296,6 +296,13 @@ async function pythonMdx(marked: boolean, source: string) {
 const pythonHtml = await pythonMdx(true, pythonSource);
 const plainPythonHtml = await pythonMdx(false, pythonSource);
 const nextPythonHtml = await pythonMdx(true, '```python\ndef next_page():\n    return 7\n```');
+const spacedPython = (count: number) => Array.from({ length: count }, (_, i) => [
+  "## Example " + i, '```python\ndef example_' + i + '():\n    return ' + i + '\n```',
+  ...Array.from({ length: 4 }, () => "A paragraph separates this example from the next one."),
+].join("\n\n")).join("\n\n") + "\n\n```python active\nprint(99)\n```\n\n```python\n" + "x".repeat(193) + "\n```";
+const pythonChapters = new Map(await Promise.all([4, 11, 140].map(async count => [count, {
+  marked: await pythonMdx(true, spacedPython(count)), plain: await pythonMdx(false, spacedPython(count)),
+}] as const)));
 createServer((req, res) => {
   if (req.url && pythonFiles.has(req.url)) {
     res.setHeader("Content-Type", "text/javascript"); res.end(pythonFiles.get(req.url)); return;
@@ -306,8 +313,11 @@ createServer((req, res) => {
     }
   }
   if (req.url?.startsWith("/python-highlight")) {
-    const mode = req.url === "/python-highlight?plain" ? "plain" : req.url === "/python-highlight?preview" ? "preview" : "reader";
-    const props = { html: (mode === "plain" ? plainPythonHtml : pythonHtml) + (mode === "preview" ? formattedInputs : ""), nextHtml: nextPythonHtml, mode };
+    const query = new URL(req.url, "http://127.0.0.1").searchParams;
+    const mode = query.has("plain") ? "plain" : query.has("preview") ? "preview" : "reader";
+    const chapter = pythonChapters.get(Number(query.get("chapter")));
+    const html = chapter ? (mode === "plain" ? chapter.plain : chapter.marked) : (mode === "plain" ? plainPythonHtml : pythonHtml);
+    const props = { html: html + (mode === "preview" ? formattedInputs : ""), nextHtml: nextPythonHtml, mode };
     const payload = JSON.stringify(props).replace(/</g, "\\u003c");
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; worker-src 'self'");
