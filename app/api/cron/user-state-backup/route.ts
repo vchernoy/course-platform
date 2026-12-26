@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "crypto";
 import { sendAlert } from "@/lib/alerts";
 import { LOG_BRANCH } from "@/lib/log-branch";
+import { logErrorText } from "@/lib/log-error";
 import { allClerkUsers, sweepClerkUsers, userStateStore } from "@/lib/user-state";
 import { backupUserState } from "@/lib/user-state-backup";
 
@@ -32,7 +33,7 @@ export async function GET(request: Request) {
     const s = await sweepClerkUsers(store, await allClerkUsers());
     sweep = { migrated: s.migrated, failed: s.failed, clerkOnly: s.clerkOnly.length };
   } catch (e) {
-    sweep = { error: (e instanceof Error ? e.message : String(e)).slice(0, 200) };
+    sweep = { error: logErrorText(e) };
   }
   console.info(`[user-state-backup] sweep ${JSON.stringify(sweep)}`);
 
@@ -40,7 +41,7 @@ export async function GET(request: Request) {
   try {
     customers = await backupUserState(store);
   } catch (e) {
-    const error = (e instanceof Error ? e.message : String(e)).slice(0, 200);
+    const error = logErrorText(e);
     await sendAlert({ title: "Student state backup failed", details: { Error: error } });
     return Response.json({ ok: false, sweep, error });
   }

@@ -24,6 +24,7 @@ import { createHash } from "node:crypto";
 import { clerkClient } from "@clerk/nextjs/server";
 import type { Redis } from "@upstash/redis";
 import { sendAlert } from "@/lib/alerts";
+import { logErrorText } from "@/lib/log-error";
 import { redisFromEnv } from "@/lib/redis-env";
 import { normalizeEmail } from "@/lib/students";
 import { verifiedAccountEmail } from "@/lib/verified-email";
@@ -462,7 +463,7 @@ const lastAlert = new Map<string, number>();
 
 /** Alerts the owner about a Redis problem, at most once an hour per kind on this server. Never throws. */
 export function alertUserState(kind: "read" | "write" | "payment" | "zoom mark" | "zoom closure" | "migration" | "backup", error: unknown, nowMs: number = Date.now()): void {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = logErrorText(error);
   console.error(`[user-state] ${kind} failed: ${message}`);
   const last = lastAlert.get(kind);
   if (last !== undefined && nowMs - last < 3_600_000) return;
@@ -483,7 +484,7 @@ export function alertUserState(kind: "read" | "write" | "payment" | "zoom mark" 
       "A list of all students (for self-test results or Telegram) could not copy the state of some accounts from Clerk to Redis, so it may lack them. No student saw an error and nothing was lost: the next such list or the daily backup tries again.",
     backup: "The daily backup of student state to the users repositories did not complete.",
   }[kind];
-  void sendAlert({ title: `Student state (Redis): ${kind} failed`, details: { "What happened": what, Error: message.slice(0, 300) } }).catch(() => undefined);
+  void sendAlert({ title: `Student state (Redis): ${kind} failed`, details: { "What happened": what, Error: message } }).catch(() => undefined);
 }
 
 /** For tests. */

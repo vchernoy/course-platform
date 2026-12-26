@@ -1,3 +1,4 @@
+import { logErrorText } from "@/lib/log-error";
 import type Stripe from "stripe";
 import { addDuration, parseDuration } from "./dates";
 import type { Quote } from "@/lib/discounts";
@@ -248,7 +249,7 @@ export async function handleStripeEvent(event: Stripe.Event, deps: WebhookDeps):
       await deps.afterRecorded(meta.customer, record);
     } catch (e) {
       // The payment is recorded; a side effect failing must not make Stripe retry it.
-      console.error(`[stripe] after-record step for ${session.id} failed: ${e instanceof Error ? e.message : String(e)}`);
+      console.error(`[stripe] after-record step for ${session.id} failed: ${logErrorText(e)}`);
     }
   }
   // After the one-time steps (so a failure here can't skip them on the retry): runs on every

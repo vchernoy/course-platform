@@ -5,6 +5,7 @@ import { hasHouseholdAccess, loadAccessChanges, loadAllEnrollmentRecords, loadHo
 import { disputeSupersedes, type DisputeMark } from "@/lib/disputes";
 import { readHouseholdEvents } from "@/lib/enrollment-writer";
 import { foldHousehold, householdHostKey } from "@/lib/household";
+import { logErrorText } from "@/lib/log-error";
 import { hasHostedHouseholdAccess, loadManualStudentsForCustomer, loadStudentsForCustomer, normalizeEmail, studentAllowsOffering, studentsWithoutPayments, todayUtc } from "@/lib/students";
 import { formatMeetingId, type LiveSession } from "@/lib/live-sessions";
 import { mergePatch, metaField, patchState, personKey, personOf, readState, stateBackend, userStateStore } from "@/lib/user-state";
@@ -81,13 +82,13 @@ export async function liveForViewer(
     // host's. Best effort: the next view tries again.
     for (const c of user ? cancelled : []) {
       await patchState(user!, "zoomPayments", (stored) => cancelledOverPatch(stored, c.offering, reg.meetingId, c.at), { alert: "zoom mark" }).catch((e) =>
-        console.error(`[zoom] ${offeringSlug}: cancellation mark not cleared: ${e instanceof Error ? e.message : String(e)}`)
+        console.error(`[zoom] ${offeringSlug}: cancellation mark not cleared: ${logErrorText(e)}`)
       );
     }
     return { live: { ...rest, zoom: { url, meetingId: formatMeetingId(reg.meetingId) } } };
   } catch (e) {
     // Status and path only (lib/zoom.ts errors carry no email).
-    console.error(`[zoom] ${offeringSlug}: personal link failed: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`[zoom] ${offeringSlug}: personal link failed: ${logErrorText(e)}`);
     return { live: rest, joinNote: "unavailable" };
   }
 }
@@ -137,7 +138,7 @@ async function cancelAndRemember(api: ZoomClient, offeringSlug: string, meetingI
   await cancelRegistration(api, meetingId, email, (ids) =>
     patchStateByEmail(email, (stored) => cancelledPatch(stored, offeringSlug, meetingId, ids, new Date().toISOString()), { alert: "zoom mark", verifiedOnly: true }).catch((e) => {
       if (mustRemember) throw e;
-      console.error(`[zoom] ${offeringSlug}: cancellation mark not saved: ${e instanceof Error ? e.message : String(e)}`);
+      console.error(`[zoom] ${offeringSlug}: cancellation mark not saved: ${logErrorText(e)}`);
     })
   );
 }
@@ -157,7 +158,7 @@ export async function cancelZoomForRefund(customer: string, offeringSlug: string
   for (const id of meetings) {
     await cancelAndRemember(api, offeringSlug, id, email, opts.mustRemember).catch((e) => errors.set(e instanceof Error ? e.message : String(e), e));
   }
-  if (errors.size > 1) throw new Error([...errors.keys()].join("; "));
+  if (errors.size > 1) throw new Error([...errors.values()].map(logErrorText).join("; "));
   if (errors.size) throw [...errors.values()][0];
 }
 
@@ -286,7 +287,7 @@ export async function zoomAfterPaid(userId: string, offeringSlug: string, offeri
     await recordZoomPayment(userId, offeringSlug, "paid", session);
   } catch (e) {
     if (registrationMeetings(offering).length) throw e;
-    console.error(`[stripe] ${offeringSlug} ${session}: paid mark not saved (no Zoom registration, not retried): ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`[stripe] ${offeringSlug} ${session}: paid mark not saved (no Zoom registration, not retried): ${logErrorText(e)}`);
   }
 }
 
@@ -390,7 +391,7 @@ export async function zoomAfterRefund(
   }
 
   const errors = [...failed.values()];
-  if (errors.length > 1) throw new Error([...failed.keys()].join("; "));
+  if (errors.length > 1) throw new Error(errors.map(logErrorText).join("; "));
   if (errors.length) throw errors[0];
 }
 
@@ -483,6 +484,6 @@ export async function zoomAfterDispute(
   for (const email of new Set([...addresses, ...members])) await step(() => follow(email), undefined);
 
   const errors = [...failed.values()];
-  if (errors.length > 1) throw new Error([...failed.keys()].join("; "));
+  if (errors.length > 1) throw new Error(errors.map(logErrorText).join("; "));
   if (errors.length) throw errors[0];
 }

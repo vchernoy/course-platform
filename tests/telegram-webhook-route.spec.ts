@@ -82,6 +82,20 @@ describe("Telegram webhook request body limit", () => {
     expect(state.handleUpdate).toHaveBeenCalledExactlyOnceWith({ text: "Ж" }, { test: true });
   });
 
+  it("keeps acknowledging an update when handling fails without logging the failed command", async () => {
+    const failure = Object.assign(new Error('ERR max requests limit exceeded, command was: ["set","student@example.com","private-state"]'), { name: "UpstashError" });
+    state.handleUpdate.mockRejectedValue(failure);
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const response = await POST(request([new TextEncoder().encode("{}")]).request);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true });
+      expect(log.mock.calls).toEqual([["[telegram] update failed: UpstashError: ERR max requests limit exceeded"]]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("acknowledges malformed or empty JSON without invoking bot dependencies", async () => {
     for (const text of ["{", "null", ""]) {
       const input = request(text ? [new TextEncoder().encode(text)] : []);

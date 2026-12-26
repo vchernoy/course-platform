@@ -264,7 +264,7 @@ describe("remembering the last page (#294)", () => {
     };
     setUserStateStoreForTests(store);
     await open("lesson-1");
-    expect(log).toHaveBeenCalledWith("[last-page] course-a: write refused");
+    expect(log).toHaveBeenCalledWith("[last-page] course-a: Error: write refused");
     expect(state.alerts).toBe(0);
     log.mockRestore();
   });

@@ -41,6 +41,7 @@
  * Alerts (lib/alerts.ts, Slack and email): once a day when sent + received reach W, once when the
  * sent emails reach the limit or Resend refuses for quota. No addresses in alerts or logs: counts only.
  */
+import { logErrorText } from "@/lib/log-error";
 import { createHash } from "node:crypto";
 import { Redis } from "@upstash/redis";
 import { redisCredentials } from "@/lib/redis-env";
@@ -157,7 +158,7 @@ async function idemRecord(ctx: Ctx, key: string, nowMs: number): Promise<void> {
 }
 
 function logRedis(e: unknown): void {
-  console.error(`[email-budget] Redis unavailable, counting on this instance only: ${e instanceof Error ? e.message : "error"}`);
+  console.error(`[email-budget] Redis unavailable, counting on this instance only: ${logErrorText(e)}`);
 }
 
 /**

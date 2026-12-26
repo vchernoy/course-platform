@@ -18,6 +18,7 @@
  */
 import type { Redis } from "@upstash/redis";
 import { sendAlert } from "@/lib/alerts";
+import { logErrorText } from "@/lib/log-error";
 import { redisFromEnv } from "@/lib/redis-env";
 
 export const DISTINCT_CODES_PER_HOUR = 20;
@@ -98,6 +99,6 @@ export async function noteWrongCodes(
       },
     });
   } catch (e) {
-    console.error(`[discounts] ${offeringSlug}: codes that didn't work not counted: ${e instanceof Error ? e.message : "error"}`);
+    console.error(`[discounts] ${offeringSlug}: codes that didn't work not counted: ${logErrorText(e)}`);
   }
 }

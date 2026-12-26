@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { adminBack } from "@/lib/admin-return";
 import { welcomeAccessGrant } from "@/lib/access-welcome";
 import { PLATFORM_URL } from "@/lib/brand";
+import { logErrorText } from "@/lib/log-error";
 import { requestOrigin } from "@/lib/request-origin";
 import { canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
@@ -81,7 +82,7 @@ export async function changeAccessAction(formData: FormData): Promise<void> {
     try {
       await recordZoomClosure(c.email, slug, c.action === "end");
     } catch (e) {
-      console.error(`[access] ${slug}: zoom state: ${e instanceof Error ? e.message : String(e)}`);
+      console.error(`[access] ${slug}: zoom state: ${logErrorText(e)}`);
     }
     if (c.action !== "end") continue;
     try {
@@ -101,11 +102,11 @@ export async function changeAccessAction(formData: FormData): Promise<void> {
       changes.map((c) => c.email)
     );
     for (const email of flips.ended) {
-      await recordZoomClosure(email, slug, true).catch((e) => console.error(`[access] ${slug}: household zoom state: ${e instanceof Error ? e.message : String(e)}`));
+      await recordZoomClosure(email, slug, true).catch((e) => console.error(`[access] ${slug}: household zoom state: ${logErrorText(e)}`));
       await cancelZoomForRefund(customer, slug, loadOffering(slug), email).catch((e) => console.error(`[access] ${slug}: household zoom: ${e instanceof Error ? e.message : String(e)}`));
     }
     for (const email of flips.reopened) {
-      await recordZoomClosure(email, slug, false).catch((e) => console.error(`[access] ${slug}: household zoom state: ${e instanceof Error ? e.message : String(e)}`));
+      await recordZoomClosure(email, slug, false).catch((e) => console.error(`[access] ${slug}: household zoom state: ${logErrorText(e)}`));
     }
   } catch (e) {
     console.error(`[access] ${slug}: household zoom: ${e instanceof Error ? e.message : String(e)}`);

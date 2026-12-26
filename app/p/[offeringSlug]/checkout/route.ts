@@ -6,6 +6,7 @@ import { parseCodesInput } from "@/lib/discounts";
 import { liveUses, markUse } from "@/lib/discount-live-uses";
 import { quoteForBuyer } from "@/lib/discounts-load";
 import { customerOfOffering } from "@/lib/content-roots";
+import { logErrorText } from "@/lib/log-error";
 import { isPublicOfferingLanding, loadOffering, type OfferingMeta } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
@@ -132,7 +133,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     // Without Redis, quoteForBuyer only uses a credit that covers the whole price (write-once below).
     if (!reserve && quote?.applied.some((a) => isCreditId(a.id)) && quote.totalMinor > 0) return back("unavailable");
   } catch (e) {
-    console.error(`[checkout] ${offeringSlug}: discounts: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`[checkout] ${offeringSlug}: discounts: ${logErrorText(e)}`);
     return back("unavailable");
   }
   // No checkout came of it: the credit's hold ends, so another checkout of theirs can use it. Not when
@@ -229,7 +230,7 @@ async function enrollWithCredit(
   // Like a paid checkout's webhook: the new enrollment stands against an earlier refund's Zoom block
   // at once, before the credit enrollment file deploys (#68). Best effort: access itself is granted.
   await recordZoomPayment(userId, offeringSlug, "paid", creditId).catch((e) =>
-    console.error(`[checkout] ${offeringSlug}: zoom state: ${e instanceof Error ? e.message : String(e)}`)
+    console.error(`[checkout] ${offeringSlug}: zoom state: ${logErrorText(e)}`)
   );
   // As for a paid buyer: the welcome email, and the mailing list only if they asked (best effort).
   await welcomeCreditEnrollment({

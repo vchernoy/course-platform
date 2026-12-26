@@ -22,6 +22,7 @@ import {
   VERIFIED_CUSTOMER_DAILY_LIMIT,
   VERIFIED_SITE_DAILY_LIMIT,
 } from "@/lib/contact";
+import { logErrorText } from "@/lib/log-error";
 import { throttleStore, type ThrottleStore } from "@/lib/question-throttle";
 import { referralSecret } from "@/lib/referral-attribution";
 import { normalizeEmail } from "@/lib/students";
@@ -106,7 +107,7 @@ export async function takeThrottleSlots(slots: readonly { key: string; limit: nu
       // Every time, not only after the first INCR: a lost EXPIRE must not keep the key forever.
       await store.expire(key, TTL);
     } catch (e) {
-      console.error(`[${label}] throttle unavailable: ${e instanceof Error ? e.message : "error"}`);
+      console.error(`[${label}] throttle unavailable: ${logErrorText(e)}`);
       await giveBack(store, taken);
       return "error";
     }
