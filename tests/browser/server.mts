@@ -222,6 +222,18 @@ const paritySamples = JSON.stringify(Object.entries(ACTIVE_SAMPLES as Record<str
 // The site's real stylesheet, in the order app/layout.tsx imports it, for the editor's own layout.
 const siteCss = (await postcss([tailwind()]).process(readFileSync("app/globals.css", "utf8"), { from: "app/globals.css" })).css
   + "\n" + readFileSync("node_modules/@vchernoy/active-runtime/style.css", "utf8") + "\n" + readFileSync("app/styles.css", "utf8");
+// Standalone toggles have no browser-independent space between the native input and its text.
+// Use the full site stylesheet (including Tailwind preflight), not just ActiveMD's CSS.
+const toggleSpacing = renderActive([
+  "```calc", "input inline = 0", "input compact = 0", "input grouped = 0",
+  "input selections = [1]", "input choice = 1", "```", "",
+  ":checkbox[Inline preference]{input=inline}", "",
+  ":::controls[Compact controls]", "::checkbox[Длинная подпись для флажка, которая переносится на следующую строку]{input=compact}", ":::", "",
+  ":::checkboxes[Grouped preferences]", "::checkbox[Grouped preference]{input=grouped}", ":::", "",
+  ":::checkbox[Array choices]{input=selections}", "::option[First array choice]{value=1}", "::option[Second array choice]{value=2}", ":::", "",
+  ":::radio[Radio choices]{input=choice}", "::option[First radio choice]{value=1}", "::option[Second radio choice]{value=2}", ":::",
+].join("\n"), { locale: "en-US" });
+if (toggleSpacing.messages.length) throw new Error(JSON.stringify(toggleSpacing.messages));
 // Test the calculator grid with the real ESM renderer and compiled site CSS.
 function catalogCard(title: string, label: string) {
   const source = [
@@ -410,6 +422,12 @@ createServer((req, res) => {
     return;
   }
   if (req.url === "/catalog-search.js") { res.setHeader("Content-Type", "text/javascript"); res.end(catalogBundle.outputFiles[0].text); return; }
+  if (req.url === "/checkbox-spacing") {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>' + siteCss + '</style>'
+      + '<article class="lesson-mdx" style="padding: 1rem"><section data-active-document-block=""><div class="active-document">' + toggleSpacing.html + '</div></section></article>');
+    return;
+  }
   if (req.url === "/calculator-catalog-search" || req.url === "/calculator-catalog-search?ru") {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>' + siteCss + '</style><div id="root"></div><script type="application/json" id="payload">' + JSON.stringify(catalogPayload).replace(/</g, "\\u003c") + '</script><script type="module" src="/catalog-search.js"></script>');
