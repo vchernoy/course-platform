@@ -226,5 +226,8 @@ describe("scripts/restore-user-state.ts", () => {
     fs.writeFileSync(path.join(tmp, "backup.json"), backup);
     assert.match(run("backup.json").stderr, /Redis is not configured/);
     assert.match(run("--day", day(1)).stderr, /usage:/);
+    // A file that doesn't parse is never quoted (#408).
+    fs.writeFileSync(path.join(tmp, "broken.json"), "student@example.com {");
+    assert.equal(run("broken.json").stderr, "restore-user-state: the file is not JSON\n");
   });
 });

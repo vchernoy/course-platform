@@ -4,7 +4,7 @@
  * fine; a script posting the form over and over is stopped.
  *
  * Upstash Redis (lib/redis-env.ts). Without Redis there is no limit, as for the other throttles; when
- * Redis is configured but fails, the answer is "error" (the checkout is not started, like the contact
+ * Redis is configured but fails (or doesn't answer within QUICK_REDIS_MS), the answer is "error" (the checkout is not started, like the contact
  * form's throttle in lib/contact-throttle.ts). A checkout that wasn't created gives its slot back.
  *
  * Each window has its own key (the user and the window's number), and a slot is given back to the
@@ -21,7 +21,7 @@ export const CHECKOUT_WINDOW_SECONDS = 10 * 60;
 export type CheckoutThrottleStore = Pick<Redis, "eval">;
 
 export function checkoutThrottleStore(): CheckoutThrottleStore | null {
-  return redisFromEnv();
+  return redisFromEnv(process.env, { quick: true });
 }
 
 const keyOf = (userId: string, nowMs: number) => `ap:checkouts:${userId}:${Math.floor(nowMs / (CHECKOUT_WINDOW_SECONDS * 1000))}`;

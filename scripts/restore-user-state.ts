@@ -14,6 +14,7 @@
  */
 import fs from "node:fs";
 import { listDailyCopies, readDailyCopy } from "../lib/log-branch";
+import { logErrorText } from "../lib/log-error";
 import { parseBackup, restoreUserState } from "../lib/user-state-backup";
 import { userStateStore } from "../lib/user-state";
 
@@ -59,6 +60,8 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(`restore-user-state: ${e instanceof Error ? e.message : String(e)}`);
+  // A parse error quotes the file, which holds students' data: not printed.
+  const why = e instanceof SyntaxError ? "the file is not JSON" : e instanceof Error && e.message === USAGE ? USAGE : logErrorText(e);
+  console.error(`restore-user-state: ${why}`);
   process.exit(1);
 });
