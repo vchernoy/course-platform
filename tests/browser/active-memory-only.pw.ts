@@ -97,3 +97,35 @@ test("duplicate IDs cannot restore or share and memory-only works without storag
   await root.locator("[data-active-reset]").click();
   await expect(input).toHaveValue("10,000");
 });
+
+
+test("unnamed equal-revision block cannot offer a refused v1 link but still remembers values", async ({ page }) => {
+  const path = "/persist-memory";
+  const url = path + "?unnamed-collision";
+  const legacy = scenarioLink("http://127.0.0.1:4317", path, "f".repeat(32),
+    new Map([["amount", 98765], ["years", 30]]))!;
+  await page.goto(url + new URL(legacy).hash);
+  await page.locator("body[data-started]").waitFor();
+  const before = page.getByTestId("before");
+  const memory = page.getByTestId("memory");
+  const named = page.getByTestId("named");
+  // There is just one remembering block with this revision; the memory-only
+  // reservation alone must prevent the broken v1 share affordance.
+  await expect(before.locator('[data-scenario-revision]')).toHaveAttribute("data-scenario-revision", "f".repeat(32));
+  await expect(memory.locator('[data-memory-revision]')).toHaveAttribute("data-memory-revision", "f".repeat(32));
+  await expect(page.locator('[data-scenario-revision="' + "f".repeat(32) + '"]')).toHaveCount(1);
+  await expect(before.locator(".active-share")).toHaveCount(0);
+  await expect(named.locator(".active-share")).toHaveCount(1);
+  const input = before.locator('[data-active-input="amount"]');
+  await expect(input).toHaveValue("10,000");
+  await input.fill("23456");
+  await input.blur();
+  await expect(input).toHaveValue("23,456");
+  await expect.poll(() => page.evaluate(key => localStorage.getItem(key), inputsKey(path, 0))).toContain("23456");
+  await page.reload();
+  await expect(input).toHaveValue("23,456");
+  await expect(before.locator(".active-share")).toHaveCount(0);
+  await before.locator("[data-active-reset]").click();
+  await expect(input).toHaveValue("10,000");
+  await expect.poll(() => page.evaluate(key => localStorage.getItem(key), inputsKey(path, 0))).toBeNull();
+});

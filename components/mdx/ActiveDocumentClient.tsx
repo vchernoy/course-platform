@@ -393,13 +393,17 @@ function activate(element: HTMLElement, legacyPath?: string, page?: SharePage, r
     blocks.filter(b => (named ? b.dataset.scenarioId : b.dataset.scenarioRevision) === id).length === 1;
   const ambiguous = scenario && (docs.length !== 1 ||
     [...document.querySelectorAll<HTMLElement>("[data-scenario-id]")].filter(b => b.dataset.scenarioId === scenario).length !== 1);
-  const share = page && revision && !ambiguous && docs.length === 1 && unique(scenario ?? revision, !!scenario)
-    ? { ...page, revision, scenario } : undefined;
-  const target = incoming?.target?.scenario;
   // Old positional links must not land in a different, still-shareable block with
   // the same document revision as an opted-out block. Keep that revision inert.
-  const reserved = incoming && !target && [...document.querySelectorAll<HTMLElement>("[data-memory-revision]")]
-    .some(b => b.dataset.memoryRevision === incoming.revision);
+  const reservedRevision = (value: string) => [...document.querySelectorAll<HTMLElement>("[data-memory-revision]")]
+    .some(b => b.dataset.memoryRevision === value);
+  // An unnamed block can offer only a v1 link; don't offer a link that the
+  // receiver will refuse. A uniquely named v2 block can still share safely.
+  const share = page && revision && !ambiguous && docs.length === 1 &&
+    unique(scenario ?? revision, !!scenario) && (scenario || !reservedRevision(revision))
+    ? { ...page, revision, scenario } : undefined;
+  const target = incoming?.target?.scenario;
+  const reserved = incoming && !target && reservedRevision(incoming.revision);
   const known = incoming && !reserved && unique(target ?? incoming.revision, !!target);
   let invalid = page && location.hash.startsWith("#state=") && blocks[0] === element && !known;
   const cleanups = docs.map((doc) => {

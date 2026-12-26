@@ -9,10 +9,10 @@ const updated = query.has("updated");
 const memory = location.pathname.startsWith("/persist-memory");
 const share = location.pathname === "/persist-share" || memory ? { path: location.pathname, language: query.has("ru") ? "ru" as const : "en" as const, article: (query.has("edited") ? "e" : "d").repeat(32) } : undefined;
 const mixed = memory ? [
-  <div key="before" data-testid="before"><ActiveDocumentClient html={html.neighbor} persist /></div>,
+  <div key="before" data-testid="before"><ActiveDocumentClient html={html.neighbor} revision={query.has("unnamed-collision") ? "f".repeat(32) : undefined} persist /></div>,
   <div key="memory" data-testid="memory"><ActiveDocumentClient scenario="temporary" revision={"f".repeat(32)} html={html.memory} persist memoryOnly language={share?.language} /></div>,
   <div key="after" data-testid="after"><ActiveDocumentClient html={html.neighbor} persist /></div>,
-  <div key="named" data-testid="named"><ActiveDocumentClient scenario={query.has("duplicate") ? "temporary" : "ordinary"} revision={"f".repeat(32)} html={html.neighbor} persist /></div>,
+  <div key="named" data-testid="named"><ActiveDocumentClient scenario={query.has("duplicate") ? "temporary" : "ordinary"} revision={(query.has("unnamed-collision") ? "a" : "f").repeat(32)} html={html.neighbor} persist /></div>,
 ] : undefined;
 const first = <div key="a" data-testid="a"><ActiveDocumentClient scenario={share && "savings"} revision={"a".repeat(32)} html={html} persist /></div>;
 const second = <div key="b" data-testid="b"><ActiveDocumentClient scenario={share && (query.has("duplicate") ? "savings" : "retire")}
