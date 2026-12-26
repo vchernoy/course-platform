@@ -12,7 +12,7 @@ vi.mock("@/lib/checkout", () => ({
     return { result: "ignored", reason: "test" };
   },
 }));
-vi.mock("@/lib/alerts", () => ({ sendAlert: async () => undefined }));
+vi.mock("@/lib/alerts", async (orig) => ({ ...(await orig<typeof import("@/lib/alerts")>()), sendAlert: async () => undefined }));
 
 const SECRET = "whsec_test_secret_for_mode_checks";
 

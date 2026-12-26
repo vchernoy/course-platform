@@ -112,6 +112,8 @@ export function StudentsTable({
     return pastChosen && n.status.length && !n.status.includes("past") ? { ...n, status: [...n.status, "past"] } : n;
   };
   const shown = useMemo(() => filterRoster(rows, f), [rows, f]);
+  // Nobody shown: people whom only the status chips hide, e.g. someone searched for whose payment is disputed.
+  const hiddenByStatus = useMemo(() => (shown.length || !f.status.length ? 0 : new Set(filterRoster(rows, { ...f, status: [] }).map((r) => r.email)).size), [rows, f, shown]);
   const offerings = useMemo(() => [...new Set([current, ...rows.map((r) => r.offering)])], [rows, current]);
   const manyCourses = f.course === "all" || f.course.length > 1;
   // Only rows still shown count as selected (also guards the moment between a filter change and the untick).
@@ -299,6 +301,14 @@ export function StudentsTable({
               <tr>
                 <td colSpan={cols} className="px-3 py-6 text-center text-sm text-zinc-500">
                   No one matches these filters.
+                  {hiddenByStatus ? (
+                    <div className="mt-1" data-hidden-by-status>
+                      {hiddenByStatus === 1 ? "1 person matches" : `${hiddenByStatus} people match`} with another status.{" "}
+                      <button type="button" onClick={() => setFilters({ ...f, status: [] })} className="font-medium text-zinc-900 underline underline-offset-2">
+                        Show all statuses
+                      </button>
+                    </div>
+                  ) : null}
                 </td>
               </tr>
             ) : null}

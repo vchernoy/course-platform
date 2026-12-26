@@ -68,6 +68,7 @@ Portal chrome: [`PortalHeader`](components/portal/PortalHeader.tsx), [`PortalBre
 | `/api/view-as` (POST) | Owners and editors of the offering, same-site form |
 | `/api/contact` (POST) | Anyone, same-site form; "Write to us" on site pages ([help questions](docs/help-questions.md#site-contact-form-write-to-us)) |
 | `/api/video-link` (POST) | Same-site; renews a signed recording link for someone who may see that lesson ([Bunny](docs/video-bunny.md)) |
+| `/api/course-log` (POST) | Same-site; minutes of a recording played and the Zoom link opened, for the signed-in student's own course log ([course log](docs/course-log.md)) |
 | `/api/recording-upload` (POST) | Owners of the offering, same-site ([uploading recordings](docs/video-bunny.md#uploading-from-the-admin)) |
 | `/api/admin-active-preview` (POST) | The team of the offering or site, same-site; the editor's live calculator preview |
 | `/api/inbound-email` (POST) | Resend, verified by the webhook signature; replies by email ([help questions](docs/help-questions.md#replies-by-email)) |
@@ -110,6 +111,7 @@ Open [http://localhost:3000](http://localhost:3000). In dev, offering footers ma
 | [docs/help-questions.md](docs/help-questions.md) | Help page, students' questions and replies; the site contact form |
 | [docs/alerts.md](docs/alerts.md) | Alerts: hear about problems before students do |
 | [docs/students-table.md](docs/students-table.md) | The admin's Students table |
+| [docs/course-log.md](docs/course-log.md) | The dated log of course use, the printable course record for payment disputes, deletion |
 | [docs/user-state.md](docs/user-state.md) | Student state in Redis (keyed by email), migration from Clerk metadata, daily backup and restore |
 | [docs/e2e-stripe.md](docs/e2e-stripe.md) | End-to-end checkout test (Stripe sandbox) |
 

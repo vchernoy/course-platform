@@ -93,6 +93,21 @@ describe("authorization matrix (#7)", () => {
   }
 });
 
+describe("pages with students' personal data check for an owner first", () => {
+  const base = "app/admin/offerings/[offeringSlug]";
+  for (const [page, load] of [
+    ["enrollments/page.tsx", "loadAllEnrollmentRecords(customer)"],
+    ["students/page.tsx", "loadRoster(customer"],
+    ["students/[person]/page.tsx", "loadCourseRecord(customer"],
+  ] as const) {
+    it(page, () => {
+      const src = fs.readFileSync(path.join(process.cwd(), base, page), "utf8");
+      const guard = src.search(/if \(!canAdminSeeEnrollments\(\w+, offeringSlug\)\) forbidden\(\);/);
+      assert.ok(guard > 0 && guard < src.indexOf(load), "canAdminSeeEnrollments must refuse before anything is loaded");
+    });
+  }
+});
+
 /**
  * Every server action checks who is calling, on the server: it must call one of the policy checks
  * and act on the result (tests/server-action-audit.ts says exactly what counts). A new action

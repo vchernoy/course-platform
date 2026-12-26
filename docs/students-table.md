@@ -9,7 +9,7 @@
 
 The rows are built on the server, and the browser filters them. That is fine for hundreds of people.
 
-- **Default:** this course, active students.
+- **Default:** this course, active students. When nobody with the chosen status matches, but someone with another status does, the table says so, with a button that shows all statuses.
 - **Filter chips** come in rows: Course (this, other courses, all), How, Status, Only (discount or code, has household members, is a household member, paid twice), plus a search by email, name or the household's main student. Chips in one row combine with OR; rows combine with AND.
 - **The page address keeps the filters**, so you can share a view or bookmark it.
 - **Download CSV** exports exactly the rows shown.
@@ -56,6 +56,7 @@ For one person:
 - **Add a household member**: for a student with access who isn't someone's member themselves. A payer's member goes to their payment, as on Enrollments.
 - **Give a credit** for a later class.
 - **Personal discount**: no code; it applies by itself when they buy while signed in with that email, once.
+- **Course record**: opens one printable page with their payment, access, what they used in this course and when, self-tests and messages ([course-log.md](course-log.md)).
 - **Refund**: a link that opens each of their payments in Stripe (search by the Checkout session). Refund there; the platform closes their access when Stripe reports the refund. To close access without a refund, use Enrollments.
 
 For several people:

@@ -5,6 +5,7 @@ import { canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import { customerOfOffering } from "@/lib/content-roots";
 import { studentsResultText } from "@/lib/admin-messages";
+import { personId } from "@/lib/course-log";
 import { enrollmentsWritable } from "@/lib/enrollment-writer";
 import { householdSeats, RELATION_LABEL, RELATIONS } from "@/lib/household";
 import { loadOffering } from "@/lib/offerings";
@@ -38,6 +39,7 @@ export default async function AdminStudentsPage({ params, searchParams }: Props)
   if (!customer) notFound();
   const { rows, titles } = loadRoster(customer, viewer);
   const relations = householdSeats(offering) > 0 ? RELATIONS.map((r) => ({ value: r, label: RELATION_LABEL[r] })) : [];
+  const recordIds = Object.fromEntries(rows.filter((r) => r.offering === offeringSlug).map((r) => [r.email, personId(r.email)]));
 
   return (
     <main>
@@ -70,7 +72,7 @@ export default async function AdminStudentsPage({ params, searchParams }: Props)
           current={offeringSlug}
           titles={titles}
           initialSearch={query.toString()}
-          actions={{ currentTitle: offering.title, currency: offering.enrollment?.currency ?? "usd", writable: enrollmentsWritable(customer), relations }}
+          actions={{ currentTitle: offering.title, currency: offering.enrollment?.currency ?? "usd", writable: enrollmentsWritable(customer), relations, recordIds }}
         />
       </div>
     </main>

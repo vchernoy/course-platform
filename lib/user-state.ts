@@ -560,6 +560,13 @@ export async function allClerkUsers(max = 5000): Promise<ClerkLike[]> {
   return out;
 }
 
+/** One person's saved state in Clerk by the verified email of their account, for a site without Redis. {} without an account. */
+export async function clerkStateOf(email: string, fields: readonly StateField[]): Promise<StateValues> {
+  const { data } = await (await clerkClient()).users.getUserList({ emailAddress: [normalizeEmail(email)], limit: 10 });
+  const user = data.find((u) => normalizeEmail(verifiedAccountEmail(u) ?? "") === normalizeEmail(email));
+  return user ? fromMeta(user.privateMetadata, fields) : {};
+}
+
 /**
  * Everyone's state for a report: the Redis people (after migrating every Clerk user not yet in) plus
  * Clerk-only users (no verified email). Without Redis: every Clerk user's metadata, as before.

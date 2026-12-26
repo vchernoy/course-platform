@@ -2,9 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** The daily backup job (app/api/cron/user-state-backup): what it alerts about. */
 const { sendAlert, backupUserState } = vi.hoisted(() => ({ sendAlert: vi.fn(), backupUserState: vi.fn() }));
-vi.mock("@/lib/alerts", () => ({ sendAlert }));
+const { refreshLogExpiry, courseLogStore } = vi.hoisted(() => ({ refreshLogExpiry: vi.fn(), courseLogStore: vi.fn() }));
+vi.mock("@/lib/alerts", async (orig) => ({ ...(await orig<typeof import("@/lib/alerts")>()), sendAlert }));
 vi.mock("@/lib/user-state", () => ({ userStateStore: () => ({}), allClerkUsers: async () => [], sweepClerkUsers: async () => ({ migrated: 0, failed: 0, clerkOnly: [] }) }));
 vi.mock("@/lib/user-state-backup", () => ({ backupUserState }));
+vi.mock("@/lib/course-log", () => ({ courseLogStore }));
+vi.mock("@/lib/course-log-expiry", () => ({ refreshLogExpiry }));
 
 import { GET } from "@/app/api/cron/user-state-backup/route";
 
@@ -15,6 +18,8 @@ beforeEach(() => {
   vi.spyOn(console, "info").mockImplementation(() => undefined);
   sendAlert.mockReset();
   backupUserState.mockReset();
+  courseLogStore.mockReset().mockReturnValue({ log: true });
+  refreshLogExpiry.mockReset().mockResolvedValue({ logs: 2, changed: 1, deleted: 1, unreadable: [] });
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -41,6 +46,26 @@ describe("the daily backup job", () => {
     expect(title).toBe("Student state backup is much smaller than before");
     expect(details.Customers).toBe("acme: user-state");
     expect(details["What to do"]).toContain("student-log");
+    expect(details["What to do"]).toContain("at most 30 days");
+  });
+
+  it("sets when the course logs are deleted before it copies them", async () => {
+    backupUserState.mockResolvedValue([{ customer: "acme", people: 3, logs: 1, result: "replaced" }]);
+    expect(await (await call()).json()).toMatchObject({ ok: true, courseLog: { logs: 2, deleted: 1 } });
+    expect(refreshLogExpiry.mock.invocationCallOrder[0]).toBeLessThan(backupUserState.mock.invocationCallOrder[0]!);
+    expect(backupUserState).toHaveBeenCalledWith(expect.anything(), { courseLog: { log: true } });
+    expect(sendAlert).not.toHaveBeenCalled();
+  });
+
+  it("alerts when the access data can't be read or the expiry fails, and still copies", async () => {
+    backupUserState.mockResolvedValue([{ customer: "acme", people: 3, result: "replaced" }]);
+    refreshLogExpiry.mockResolvedValue({ logs: 2, changed: 0, deleted: 0, unreadable: ["acme"] });
+    expect(await (await call()).json()).toMatchObject({ ok: false });
+    expect(sendAlert.mock.calls[0]![0].details["Course log"]).toMatch(/access data of acme can't be read/);
+    refreshLogExpiry.mockRejectedValue(new Error("down"));
+    expect(await (await call()).json()).toMatchObject({ ok: false, courseLog: { error: "Error: down" } });
+    expect(sendAlert.mock.calls[1]![0].details["Course log"]).toBe("Error: down");
+    expect(backupUserState).toHaveBeenCalledTimes(2);
   });
 
   it("returns and alerts only safe diagnostic text when Redis cannot provide a backup", async () => {

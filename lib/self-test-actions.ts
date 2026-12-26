@@ -3,6 +3,7 @@
 import { auth } from "@clerk/nextjs/server";
 import { canViewOffering, getCurrentUserEmail, loadOfferingForViewer } from "@/lib/authz";
 import type { PluggableList } from "unified";
+import { logCourseUse } from "@/lib/course-log-visit";
 import { logErrorText } from "@/lib/log-error";
 import { lessonRemarkPlugins, prepareLessonMdxSource } from "@/lib/mdx-lesson-compile";
 import { selfTestsInSource } from "@/lib/mdx-self-test-blocks";
@@ -29,6 +30,7 @@ export async function saveSelfTestResultAction(input: { offering: string; page: 
     const test = selfTestsInSource(prepareLessonMdxSource(loadLessonSource(offering, mod.slug, page), offering), [...lessonRemarkPlugins()] as PluggableList).find((t) => t.id === id);
     if (!test || test.questions !== total) return false;
     await saveSelfTestResult(userId, offering, id, { score, total, day: dayNumber(Date.now()) });
+    await logCourseUse(offering, { kind: "test", page, id, score, total });
     return true;
   } catch (e) {
     console.error(`[selftest] ${offering}: ${logErrorText(e)}`);
