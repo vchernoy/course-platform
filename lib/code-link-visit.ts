@@ -10,6 +10,7 @@ import { configuredCodes, countableCodes, recordCodeVisit } from "@/lib/code-lin
 import { customerOfOffering } from "@/lib/content-roots";
 import { parseCodesInput } from "@/lib/discounts";
 import { loadDiscountsForCustomer } from "@/lib/discounts-load";
+import { logErrorText } from "@/lib/log-error";
 import { isBot, sourceHost } from "@/lib/referral-attribution";
 import { statsStore } from "@/lib/referral-stats";
 import { CODE_VIA_APPLY, isCodeLinkOpen } from "@/lib/code-link-via";
@@ -38,7 +39,7 @@ export async function trackCodeLinkVisit(offering: string, codeParam: unknown, v
       try {
         for (const code of codes) await recordCodeVisit(store, offering, code, visit);
       } catch (e) {
-        console.error(`[code-links] ${offering}: ${e instanceof Error ? e.message : String(e)}`);
+        console.error(`[code-links] ${offering}: ${logErrorText(e)}`);
       }
     });
   } catch {

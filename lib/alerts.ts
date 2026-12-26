@@ -14,6 +14,8 @@
  */
 import { PLATFORM_DOMAIN, PLATFORM_NAME } from "@/lib/brand";
 import { sendViaResend, type BudgetStore, type EmailPriority } from "@/lib/email-budget";
+import { maskEmails } from "@/lib/log-error";
+export { maskEmails } from "@/lib/log-error";
 
 type Env = Record<string, string | undefined>;
 type Fetch = typeof fetch;
@@ -28,11 +30,6 @@ export type Alert = {
 export type AlertChannel = "slack" | "email";
 
 const TIMEOUT_MS = 4000;
-const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
-
-export function maskEmails(s: string): string {
-  return s.replace(EMAIL, "[email]");
-}
 
 function slackUrl(env: Env): string | null {
   const raw = env.ALERTS_SLACK_WEBHOOK_URL?.trim();

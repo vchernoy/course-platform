@@ -1,3 +1,4 @@
+import { logErrorText } from "@/lib/log-error";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { EnrollmentSection } from "@/components/offering/EnrollmentSection";
@@ -114,7 +115,7 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
       };
     }
   } catch (e) {
-    console.error(`[discounts] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`[discounts] ${offeringSlug}: ${logErrorText(e)}`);
   }
   // The "email me about future classes" box, only when this customer has a mailing list (Kit).
   const newsletter = Boolean(customer && kitApiKey(customer));

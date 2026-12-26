@@ -17,6 +17,7 @@
  */
 import { createHash } from "node:crypto";
 import type { Redis } from "@upstash/redis";
+import { logErrorText } from "@/lib/log-error";
 import { DAILY_LIMIT } from "@/lib/questions";
 import { normalizeEmail } from "@/lib/students";
 import { redisFromEnv } from "@/lib/redis-env";
@@ -74,7 +75,7 @@ export async function questionThrottleState(
     // Every time, not only after the first INCR: a lost EXPIRE must not keep the key forever.
     await store.expire(k, 2 * 24 * 3600);
   } catch (e) {
-    console.error(`[help] question throttle unavailable: ${e instanceof Error ? e.message : "error"}`);
+    console.error(`[help] question throttle unavailable: ${logErrorText(e)}`);
     return "unavailable";
   }
   if (count > DAILY_LIMIT) {
@@ -99,6 +100,6 @@ export async function releaseQuestionThrottle(offering: string, email: string, a
     // A DECR on a key that expired meanwhile would go negative: undo it.
     if ((await store.decr(k)) < 0) await store.incr(k);
   } catch (e) {
-    console.error(`[help] question throttle not released: ${e instanceof Error ? e.message : "error"}`);
+    console.error(`[help] question throttle not released: ${logErrorText(e)}`);
   }
 }

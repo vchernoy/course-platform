@@ -43,6 +43,13 @@ describe("the daily backup job", () => {
     expect(details["What to do"]).toContain("student-log");
   });
 
+  it("returns and alerts only safe diagnostic text when Redis cannot provide a backup", async () => {
+    backupUserState.mockRejectedValue(Object.assign(new Error("Unable to parse response body: student@example.com private-state"), { name: "UpstashJSONParseError" }));
+    const response = await call();
+    expect(await response.json()).toMatchObject({ ok: false, error: "UpstashJSONParseError: Unable to parse response body" });
+    expect(sendAlert.mock.calls[0]![0]).toEqual({ title: "Student state backup failed", details: { Error: "UpstashJSONParseError: Unable to parse response body" } });
+  });
+
   it("alerts about a failed customer", async () => {
     backupUserState.mockResolvedValue([{ customer: "acme", people: 3, error: "GitHub: replacing the branch failed for acme/users (HTTP 403)" }]);
     expect(await (await call()).json()).toMatchObject({ ok: false });

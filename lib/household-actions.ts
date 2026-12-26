@@ -11,6 +11,7 @@ import { loadEnrollmentRecords } from "@/lib/enrollment-records";
 import { readHouseholdEvents, writeHouseholdEvent } from "@/lib/enrollment-writer";
 import { foldHousehold, householdHostKey, householdProblemCode, householdSeats, isEmail, isHostKey, normalize, type HouseholdEvent, type Relation } from "@/lib/household";
 import { payerRecord } from "@/lib/household-payer";
+import { logErrorText } from "@/lib/log-error";
 import { loadOffering } from "@/lib/offerings";
 import { requestOrigin } from "@/lib/request-origin";
 import { isSafeSlug } from "@/lib/slug";
@@ -207,7 +208,7 @@ export async function decideHouseholdAction(formData: FormData): Promise<void> {
     // Access an owner closed earlier is back through this household place: lift the hold on a new
     // personal Zoom registration (lib/access-actions.ts). Best effort.
     await recordZoomClosure(email, offering, false).catch((e) =>
-      console.error(`[household] ${offering}: zoom state: ${e instanceof Error ? e.message : "error"}`)
+      console.error(`[household] ${offering}: zoom state: ${logErrorText(e)}`)
     );
     const siteOrigin = process.env.VERCEL_ENV === "production" ? PLATFORM_URL : await requestOrigin();
     // Only the welcome email: the member never agreed to the mailing list (the payer gave their
