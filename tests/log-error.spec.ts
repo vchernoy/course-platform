@@ -56,6 +56,8 @@ describe("logErrorText", () => {
   it("does not trust arbitrary Redis error prefixes or error names", () => {
     const e = Object.assign(new Error('ERR student@example.com {"progress":"private-page"}, command was: ["set"]'), { name: "UpstashError" });
     expect(logErrorText(e)).toBe("UpstashError: Redis command failed");
+    expect(logErrorText(new Error("Zoom HTTP 502; Command failed: ERR student@example.com private-page"))).toBe("Error: Redis command failed");
+    expect(logErrorText(new Error("Zoom HTTP 502; COMMAND   FAILED : ERR private-page"))).toBe("Error: Redis command failed");
     expect(logErrorText(Object.assign(new Error("secret value"), { name: "user@example.com" }))).toBe("Error: secret value");
     expect(logErrorText(new Error("student@example.com\nfailed"))).toBe("Error: [email] failed");
     expect(logErrorText(Object.assign(new Error("https://user:password@example.org"), { name: "UrlError" }))).toBe("UrlError: Invalid Redis URL");

@@ -7,13 +7,13 @@ export function maskEmails(s: string): string {
 
 const COMMAND = /,?\s*command\s+was\s*:/i;
 const PARSE_RESPONSE = /unable\s+to\s+parse\s+response\s+body\s*:/i;
-const PIPELINE = /^command failed:\s*/i;
+const PIPELINE = /\bcommand\s+failed\s*:/i;
 
 /** Only known, fixed Redis reasons are safe to retain verbatim. The remote error prefix itself can
  * echo values, even before the SDK's appended command, and pipeline errors have no command suffix.
  */
 function redisReason(message: string): string {
-  const reason = message.split(COMMAND)[0]!.replace(PIPELINE, "").trim();
+  const reason = message.split(COMMAND)[0]!.replace(/^command\s+failed\s*:\s*/i, "").trim();
   for (const fixed of [
     "ERR max requests limit exceeded",
     "ERR busy",

@@ -23,6 +23,7 @@
 import { Redis } from "@upstash/redis";
 import { normalizeCode, type DiscountRule } from "@/lib/discounts";
 import { buyerHash, loadDiscountsForCustomer, NO_LIVE_USES, type LiveUses } from "@/lib/discounts-load";
+import { logErrorText } from "@/lib/log-error";
 import { QUICK_REDIS, QUICK_REDIS_MS, redisCredentials } from "@/lib/redis-env";
 import { stripeKeyMode } from "@/lib/stripe";
 
@@ -66,9 +67,6 @@ async function inTime<T>(call: Promise<T>): Promise<T> {
   }
 }
 
-// The client's errors may repeat the whole command.
-const reason = (e: unknown) => (e instanceof Error ? e.message.split(", command was")[0] : "error");
-
 // Test and live payments never share a count (lib/stripe.ts eventMatchesKeyMode).
 const keyOf = (customer: string) => `ap:uses:${stripeKeyMode() ?? "any"}:${customer}`;
 
@@ -101,7 +99,7 @@ async function mark(kind: "paid" | "back", customer: string, use: DiscountUse, o
   try {
     await inTime(store.eval(MARK, [keyOf(customer)], [String(now), `${kind} ${use.checkout} ${buyerHash(use.email)} ${ids.join(",")}`, String(now - MARK_SECONDS * 1000), String(MARK_SECONDS)]));
   } catch (e) {
-    console.error(`[discount-uses] ${use.checkout}: not marked, it counts after the next deploy: ${reason(e)}`);
+    console.error(`[discount-uses] ${use.checkout}: not marked, it counts after the next deploy: ${logErrorText(e)}`);
   }
 }
 
@@ -134,7 +132,7 @@ export async function liveUses(customer: string, offeringSlug: string, codes?: r
   try {
     return parseMarks(await inTime(store.zrange(keyOf(customer), now - MARK_SECONDS * 1000, "+inf", { byScore: true })));
   } catch (e) {
-    console.error(`[discount-uses] ${customer}: not readable, counting deployed records only: ${reason(e)}`);
+    console.error(`[discount-uses] ${customer}: not readable, counting deployed records only: ${logErrorText(e)}`);
     return NO_LIVE_USES;
   }
 }
