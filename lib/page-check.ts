@@ -149,13 +149,13 @@ export function inspectPage(
     if (!options) {
       findings.push({
         level: "error",
-        message: `${at}: expected a single data="name" or shared="name" on a calculator, and at most one scenario="name", optionally followed by persist="false"`,
-        fix: "a scenario is a lowercase letter, then lowercase letters, digits or hyphens; in a block's first line it follows any data/shared option; only named site scenarios may add literal persist=false",
+        message: `${at}: expected a single data="name" or shared="name" on a calculator, and at most one scenario="name", optionally followed by persist="false" or persist="opt-in"`,
+        fix: "a scenario is a lowercase letter, then lowercase letters, digits or hyphens; in a block's first line it follows any data/shared option; only named site scenarios may add a literal persist option",
       });
       return;
     }
     if (options.memoryOnly && owner.collection !== "sites") {
-      findings.push({ level: "error", message: `${at}: memory-only calculators are only available on site pages` });
+      findings.push({ level: "error", message: `${at}: memory-only and opt-in calculators are only available on site pages` });
       return;
     }
     const data = options.selection;

@@ -1,0 +1,195 @@
+import { expect, test } from "@playwright/test";
+import { inputsKey, serializeSnapshot } from "../../lib/active-inputs";
+import { optInKey } from "../../lib/active-opt-in";
+import { scenarioLink } from "../../lib/active-scenario";
+
+for (const compact of [false, true]) {
+  test(`local opt-in ${compact ? "compact Russian" : "full English"} defaults off, remembers only by consent, revokes across tabs`, async ({ page, context }) => {
+    const path = compact ? "/persist-memory-compact" : "/persist-memory";
+    const url = path + "?opt-in" + (compact ? "&ru" : "");
+    const field = compact ? "principal" : "amount";
+    const oldKeys = [inputsKey(path, "temporary"), inputsKey("/persist-old-memory", "temporary"),
+      `active-scenarios:v1:${path}:temporary`, "active-scenarios:v1:/persist-old-memory:temporary"];
+    const positional = inputsKey(path, 1);
+    const neighbor = inputsKey(path, 2);
+    const key = optInKey(path, "temporary");
+    const snapshot = serializeSnapshot(new Map([[field, 87654]]))!;
+    await page.goto(url);
+    await page.locator("body[data-started]").waitFor();
+    await page.evaluate(({ oldKeys, positional, neighbor, snapshot }) => {
+      for (const k of [...oldKeys, positional]) localStorage.setItem(k, snapshot);
+      localStorage.setItem(neighbor, JSON.stringify({version: 1, values: [["amount", 54545]]}));
+    }, { oldKeys, positional, neighbor, snapshot });
+    await page.addInitScript(() => {
+      const calls: { method: string; key: string }[] = [];
+      Object.assign(window, { optInStorageCalls: calls });
+      for (const method of ["getItem", "setItem", "removeItem"] as const) {
+        const original = Storage.prototype[method];
+        Object.defineProperty(Storage.prototype, method, { value: function (key: string, value?: string) {
+          calls.push({ method, key });
+          return Reflect.apply(original, this, method === "setItem" ? [key, value] : [key]);
+        } });
+      }
+    });
+    const shared = scenarioLink("http://127.0.0.1:4317", path, "f".repeat(32), new Map([[field, 98765]]),
+      { scenario: "temporary", article: "d".repeat(32) })!;
+    await page.goto(url + new URL(shared).hash);
+    await page.reload();
+    await page.locator("body[data-started]").waitFor();
+    const outgoing: string[] = [];
+    page.on("request", r => outgoing.push(r.url() + (r.postData() ?? "")));
+    const memory = page.getByTestId("memory");
+    const input = memory.locator(`[data-active-input="${field}"]`);
+    const remember = memory.getByRole("checkbox", { name: compact ? "Запоминать мои значения на этом устройстве" : "Remember my inputs on this device" });
+    const reset = memory.locator("[data-active-reset]");
+    const get = () => page.evaluate(key => localStorage.getItem(key), key);
+    const fill = async (value: string) => { await input.fill(value); await input.blur(); };
+    await expect(remember).toBeEnabled();
+    await expect(remember).not.toBeChecked();
+    await expect(input).toHaveValue(/^(10,?000)$/);
+    await expect(page.getByTestId("after").locator('[data-active-input="amount"]')).toHaveValue(/^(54,?545)$/);
+    await fill("43210");
+    await expect(input).toHaveValue(/^(43,?210)$/);
+    await page.waitForTimeout(600);
+    expect(await get()).toBeNull();
+    await page.reload();
+    await expect(input).toHaveValue(/^(10,?000)$/);
+    await fill("43210");
+    await remember.check();
+    await expect.poll(get).toContain("43210");
+    await expect(memory.locator(".active-share, .active-saved, [data-scenario-revision], [data-active-persist]")).toHaveCount(0);
+    expect(page.url()).not.toContain("43210");
+    await page.reload();
+    await expect(remember).toBeChecked();
+    await expect(input).toHaveValue(/^(43,?210)$/);
+    await reset.click();
+    await expect(input).toHaveValue(/^(10,?000)$/);
+    await expect.poll(get).toContain('"snapshot":null');
+    await fill("12345");
+    await expect.poll(get).toContain("12345");
+    const other = await context.newPage();
+    await other.goto(url);
+    const otherMemory = other.getByTestId("memory");
+    const otherRemember = otherMemory.locator("[data-active-local-remember]");
+    const otherInput = otherMemory.locator(`[data-active-input="${field}"]`);
+    await expect(otherRemember).toBeChecked();
+    await expect(otherInput).toHaveValue(/^(12,?345)$/);
+
+    // Force a stale write behind revocation to exercise the actual lock and grant check.
+    await page.evaluate(key => {
+      void navigator.locks.request(key, () => new Promise<void>(resolve => {
+        Object.assign(window, { unlockLocalOptInTest: resolve });
+      }));
+    }, key);
+    await expect.poll(() => page.evaluate(() => typeof (window as unknown as { unlockLocalOptInTest?: unknown }).unlockLocalOptInTest)).toBe("function");
+    await remember.uncheck();
+    await otherInput.fill("67890");
+    await otherInput.blur();
+    await page.evaluate(() => (window as unknown as { unlockLocalOptInTest: () => void }).unlockLocalOptInTest());
+    await expect.poll(get).toBeNull();
+    await expect(otherRemember).not.toBeChecked();
+    await expect(otherInput).toHaveValue(/^(67,?890)$/);
+    await otherInput.fill("78901");
+    await otherInput.blur();
+    await other.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+    await expect(otherInput).toHaveValue(/^(10,?000)$/);
+    expect(await get()).toBeNull();
+    await other.close();
+    await page.reload();
+    await expect(remember).not.toBeChecked();
+    await expect(input).toHaveValue(/^(10,?000)$/);
+    const calls = await page.evaluate(() => (window as unknown as { optInStorageCalls: { method: string; key: string }[] }).optInStorageCalls);
+    expect(calls.filter(c => oldKeys.includes(c.key) || c.key === positional)).toEqual([]);
+    expect(outgoing.filter(v => ["43210", "12345", "67890", "78901"].some(n => v.includes(n)))).toEqual([]);
+    const prior = await page.evaluate(keys => keys.map(k => localStorage.getItem(k)), oldKeys);
+    expect(prior).toEqual(oldKeys.map(() => snapshot));
+    page.once("dialog", d => d.accept());
+    await memory.locator("[data-active-local-clear-old]").click();
+    expect(await page.evaluate(keys => keys.map(k => localStorage.getItem(k)), oldKeys)).toEqual(oldKeys.map(() => null));
+    expect(await page.evaluate(k => localStorage.getItem(k), positional)).toBe(snapshot);
+    expect(await page.evaluate(k => localStorage.getItem(k), neighbor)).toContain("54545");
+  });
+}
+
+test("reader scope, malformed or incompatible snapshots, duplicate IDs and blocked storage fail closed", async ({ page }) => {
+  const path = "/persist-memory";
+  const key = optInKey(path, "temporary");
+  const url = path + "?opt-in";
+  await page.goto(url);
+  const memory = page.getByTestId("memory");
+  const remember = memory.locator("[data-active-local-remember]");
+  const input = memory.locator('[data-active-input="amount"]');
+  await input.fill("54321");
+  await input.blur();
+  await remember.check();
+  await expect.poll(() => page.evaluate(k => localStorage.getItem(k), key)).toContain("54321");
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("test-user", {detail: "other-reader"})));
+  await expect(remember).not.toBeChecked();
+  await expect(input).toHaveValue("10,000");
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("test-user", {detail: null})));
+  await expect(remember).toBeChecked();
+  await expect(input).toHaveValue("54,321");
+  await page.evaluate(k => localStorage.setItem(k, JSON.stringify({version: 1, grant: crypto.randomUUID(),
+    snapshot: JSON.stringify({version: 1, values: [["amount", 87654], ["unknown", 3]]})})), key);
+  await page.reload();
+  await expect(input).toHaveValue("10,000");
+  await expect(memory.locator(".active-local-inputs [role=status]")).toContainText("no longer fit");
+  await page.evaluate(k => localStorage.setItem(k, JSON.stringify({version: 1, grant: "bad", snapshot: null})), key);
+  await page.reload();
+  await expect(remember).not.toBeChecked();
+  await page.goto(url + "&duplicate");
+  await expect(remember).toHaveCount(0);
+  await expect(input).toHaveValue("10,000");
+  await page.addInitScript(() => Object.defineProperty(window, "localStorage", {get() { throw new Error("denied"); }}));
+  await page.goto(url);
+  await input.fill("98765");
+  await input.blur();
+  await remember.click();
+  await expect(remember).not.toBeChecked();
+  await expect(memory.locator(".active-local-inputs [role=status]")).toContainText("Could not save");
+  await expect(input).toHaveValue("98,765");
+  await memory.locator("[data-active-reset]").click();
+  await expect(input).toHaveValue("10,000");
+});
+
+test("no Web Locks or failed explicit deletion cannot silently enable persistence", async ({ page, context }) => {
+  const path = "/persist-memory";
+  const key = optInKey(path, "temporary");
+  const url = path + "?opt-in";
+  await page.goto(url);
+  const memory = page.getByTestId("memory");
+  const remember = memory.locator("[data-active-local-remember]");
+  const input = memory.locator('[data-active-input="amount"]');
+  await input.fill("13579");
+  await input.blur();
+  await remember.check();
+  await expect.poll(() => page.evaluate(k => localStorage.getItem(k), key)).toContain("13579");
+  const other = await context.newPage();
+  await other.addInitScript(() => Object.defineProperty(navigator, "locks", { value: undefined }));
+  await other.goto(url);
+  const otherMemory = other.getByTestId("memory");
+  const otherInput = otherMemory.locator('[data-active-input="amount"]');
+  await expect(otherMemory.locator("[data-active-local-remember]")).toBeDisabled();
+  await expect(otherMemory.locator(".active-local-inputs [role=status]")).toContainText("unavailable");
+  await expect(otherInput).toHaveValue("10,000");
+  await otherInput.fill("24680");
+  await otherInput.blur();
+  await expect(otherInput).toHaveValue("24,680");
+  await otherMemory.locator("[data-active-reset]").click();
+  await expect(otherInput).toHaveValue("10,000");
+  await other.close();
+  await page.evaluate(key => {
+    const original = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function (name) {
+      if (name === key) throw Error("synthetic denial");
+      return original.call(this, name);
+    };
+  }, key);
+  await remember.uncheck();
+  await expect(memory.locator(".active-local-inputs [role=status]")).toContainText("Could not confirm removal");
+  await expect(remember).not.toBeChecked();
+  await input.fill("98765");
+  await input.blur();
+  await page.waitForTimeout(600);
+  expect(await page.evaluate(k => localStorage.getItem(k), key)).toContain("13579");
+});

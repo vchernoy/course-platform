@@ -10,9 +10,10 @@ type Selection = { data?: string; shared?: string; scenario?: string; persist?: 
 type Language = "en" | "ru";
 
 function renderDocument(source: string, preview: boolean, { data, shared, scenario, persist }: Selection, owner: DocumentOwner, language?: Language) {
-  const memoryOnly = persist === "false";
+  const localOptIn = persist === "opt-in";
+  const memoryOnly = persist === "false" || localOptIn;
   if (persist !== undefined && (!memoryOnly || !scenario || !SCENARIO_ID.test(scenario) || owner.collection !== "sites")) {
-    return <aside role="alert" data-content-error="ActiveDocument">Memory-only calculators require a named scenario on a site page and literal persist=&quot;false&quot;.</aside>;
+    return <aside role="alert" data-content-error="ActiveDocument">Memory-only calculators require a named scenario on a site page and literal persist=&quot;false&quot; or persist=&quot;opt-in&quot;.</aside>;
   }
   // Shared with the content check (lib/content-check.ts), so it reports exactly what the page shows.
   if (data !== undefined && (owner.collection !== "sites" || shared !== undefined)) {
@@ -31,7 +32,7 @@ function renderDocument(source: string, preview: boolean, { data, shared, scenar
   const revision = owner.collection === "sites" ? createHash("sha256")
     .update(dependencies["@vchernoy/active-runtime"]).update(rendered.html).digest("hex").slice(0, 32) : undefined;
   return <section aria-label="Interactive document" data-active-document-block=""><ActiveDocumentClient html={rendered.html} revision={revision} scenario={scenario}
-    carryOver={owner.collection === "offerings"} persist={!memoryOnly} memoryOnly={memoryOnly} language={language} /></section>;
+    carryOver={owner.collection === "offerings"} persist={!memoryOnly} memoryOnly={memoryOnly} localOptIn={localOptIn} language={language} /></section>;
 }
 
 export function createActiveDocument(offeringSlug: string, preview = false) {

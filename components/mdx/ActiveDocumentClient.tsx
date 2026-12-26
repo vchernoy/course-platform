@@ -4,8 +4,9 @@ import { enhanceSitePython } from "@/lib/site-python-client";
 import { useContext, useEffect, useRef } from "react";
 import { InputsScope, LegacyInputsPath, ScenarioPage } from "./LegacyInputsProvider";
 import { mount, type Mounted } from "@vchernoy/active-runtime";
-import { inputsKey, parseSnapshot, sameInputs, sameValue, serializeSnapshot, type InputMap, type InputValue } from "../../lib/active-inputs";
+import { inputsKey, parseSnapshot, readerKeyPart, sameInputs, sameValue, serializeSnapshot, type InputMap, type InputValue } from "../../lib/active-inputs";
 
+import { optInKey, parseOptIn, serializeOptIn } from "../../lib/active-opt-in";
 import { carryOverOldValues } from "../../lib/active-carry-over";
 import { readScenario, type Scenario, type SharePage } from "../../lib/active-scenario";
 import { namedScenarios } from "./named-scenarios";
@@ -99,6 +100,208 @@ function ephemeral(doc: HTMLElement, language?: "en" | "ru"): () => void {
     window.removeEventListener("pagehide", clear);
     reset.remove();
     notice.remove();
+    live.destroy();
+  };
+}
+
+/**
+ * Explicit local consent for a sensitive named block. The normal persistence,
+ * migration and sharing code paths are never entered, even after consent.
+ * One storage record holds both consent and values. Serialize updates under a
+ * per-key Web Lock so a stale tab cannot re-create data after consent is revoked.
+ */
+function rememberOnDevice(doc: HTMLElement, scenario: string, language?: "en" | "ru", scope?: string,
+  legacyPath?: string, sharePath?: string): () => void {
+  const ru = language === "ru";
+  const key = optInKey(location.pathname, scenario, scope);
+  const available = (() => {
+    try { return typeof navigator.locks?.request === "function" && typeof crypto.randomUUID === "function"; }
+    catch { return false; }
+  })();
+  const load = () => {
+    try { return available ? parseOptIn(storage()?.getItem(key) ?? null) : null; }
+    catch { return null; }
+  };
+  const saved = load();
+  let grant = saved?.grant;
+  // Read the explicit record only, and never accept a partial restore.
+  const restore = saved?.values && accepts(doc, saved.values) ? saved.values : null;
+  const defaults = authoredDefaults(doc);
+  let disposed = false;
+  type RuntimeInputs = ReturnType<Mounted["session"]["allInputValues"]>;
+  const live = mount(doc, { locale: "en-US", ...(restore ? { initialInputs: restore as RuntimeInputs } : {}) });
+  if (!defaults.size) return () => live.destroy();
+
+  const panel = document.createElement("div");
+  panel.className = "active-local-inputs";
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.autocomplete = "off";
+  checkbox.setAttribute("data-active-local-remember", "");
+  checkbox.checked = !!grant;
+  checkbox.disabled = !available;
+  const label = document.createElement("label");
+  label.append(checkbox, ru ? " Запоминать мои значения на этом устройстве" : " Remember my inputs on this device");
+  const help = document.createElement("small");
+  help.style.display = "block";
+  help.textContent = ru
+    ? "По умолчанию значения не сохраняются. При включении они хранятся только в этом браузере; другие пользователи устройства могут их увидеть. Не передаются через калькулятор."
+    : "Inputs are not saved by default. If enabled, they stay in this browser; others using this device may see them. The calculator does not share or upload them.";
+  const forgetOld = scenarioButton(ru ? "Удалить ранее сохранённые значения" : "Clear previously saved values");
+  forgetOld.setAttribute("data-active-local-clear-old", "");
+  const status = document.createElement("small");
+  status.setAttribute("role", "status");
+  status.style.display = "block";
+  if (!available) status.textContent = ru ? "Безопасное согласование вкладок недоступно; сохранение отключено."
+    : "This browser cannot coordinate consent across tabs; remembering is unavailable.";
+  else if (saved?.values && !restore) status.textContent = ru ? "Сохранённые значения несовместимы. Использованы исходные значения."
+    : "Saved values no longer fit this calculator. Started from defaults.";
+  panel.append(label, help, forgetOld, status);
+  doc.after(panel);
+
+  const reset = scenarioButton(ru ? "Сбросить значения" : "Reset values");
+  reset.setAttribute("data-active-reset", "");
+  placeReset(doc, reset);
+  const current = () => live.session.allInputValues();
+  const sync = () => { reset.hidden = sameInputs(current(), defaults); };
+  const stopRemembering = () => {
+    grant = undefined;
+    checkbox.checked = false;
+    status.textContent = ru ? "Сохранение отключено в другой вкладке; текущие изменения временные."
+      : "Remembering changed in another tab; current edits are temporary.";
+  };
+  const failedSave = () => {
+    status.textContent = ru ? "Не удалось сохранить значения; при перезагрузке изменения могут пропасть."
+      : "Could not save inputs; changes may be lost on reload.";
+  };
+  // No asynchronous read-modify-write outside this origin's exclusive lock.
+  const locked = async (operation: (s: Storage) => void) => navigator.locks.request(key, () => {
+    const s = storage();
+    if (!s) throw new Error("Storage unavailable");
+    operation(s);
+  });
+  let pending = false;
+  let queued: { grant: string; text: string } | undefined;
+  function drain() {
+    if (pending || !queued) return;
+    pending = true;
+    void locked(s => {
+      // Capture the latest accepted edit, not the (possibly unmounted) runtime.
+      const job = queued;
+      queued = undefined;
+      if (!job || grant !== job.grant) return;
+      if (parseOptIn(s.getItem(key))?.grant !== job.grant) {
+        stopRemembering();
+        return;
+      }
+      s.setItem(key, job.text);
+      if (!disposed) status.textContent = "";
+    }).catch(() => {
+      queued = undefined;
+      if (!disposed && grant) failedSave();
+    }).finally(() => {
+      pending = false;
+      drain();
+    });
+  }
+  function save() {
+    if (!grant || disposed) return;
+    if (ownId(doc) !== scenario) {
+      stopRemembering();
+      return;
+    }
+    const text = serializeOptIn(grant, current(), defaults);
+    if (text === null) {
+      failedSave();
+      return;
+    }
+    queued = { grant, text };
+    drain();
+  }
+  function changeConsent() {
+    checkbox.disabled = true;
+    if (checkbox.checked) {
+      void locked(s => {
+        if (disposed) return;
+        if (ownId(doc) !== scenario) throw new Error("Ambiguous calculator ID");
+        const next = crypto.randomUUID();
+        const text = serializeOptIn(next, current(), defaults);
+        if (text === null) throw new Error("Snapshot too large");
+        // A new grant always uses this page's current inputs, never previous data.
+        s.setItem(key, text);
+        grant = next;
+        status.textContent = "";
+      }).catch(() => {
+        grant = undefined;
+        checkbox.checked = false;
+        failedSave();
+      }).finally(() => { if (!disposed) checkbox.disabled = !available; });
+    } else {
+      const previous = grant;
+      grant = undefined; // Stop local writes immediately, even before the lock is acquired.
+      queued = undefined;
+      void locked(s => {
+        // Do not revoke a new, independent grant made by another tab since this view loaded.
+        const raw = s.getItem(key);
+        const currentGrant = parseOptIn(raw)?.grant;
+        if (currentGrant && currentGrant !== previous) {
+          status.textContent = ru ? "Сохранение в этой вкладке отключено. В другой вкладке включено новое согласие; перезагрузите страницу для управления им."
+            : "Remembering is off in this tab. Another tab enabled a new consent; reload to manage it.";
+          return;
+        }
+        if (raw !== null) s.removeItem(key);
+        status.textContent = ru ? "Сохранение отключено; сохранённые значения этого режима удалены."
+          : "Remembering is off; saved inputs for this consent have been removed.";
+      }).catch(() => {
+        status.textContent = ru ? "Не удалось подтвердить удаление. Сохранённые данные могут остаться; очистите данные сайта в браузере."
+          : "Could not confirm removal. Saved data may remain; clear site data in your browser.";
+      }).finally(() => { if (!disposed) checkbox.disabled = !available; });
+    }
+  }
+  const clearEarlier = () => {
+    if (ownId(doc) !== scenario) return;
+    if (!window.confirm(ru ? "Удалить старые сохранённые значения и копии только этого калькулятора?"
+      : "Remove older saved inputs and copies of this calculator only?")) return;
+    // Never inspect values or delete by prefix/old position. Only exact named
+    // keys under this reader's current path and server-validated legacy path.
+    const keys = new Set([location.pathname, legacyPath, sharePath].filter((path): path is string => !!path)
+      .flatMap(path => [inputsKey(path, scenario, scope), "active-scenarios:v1:" + readerKeyPart(scope) + path + ":" + scenario]));
+    try {
+      const s = storage();
+      if (!s) throw new Error("Storage unavailable");
+      for (const old of keys) s.removeItem(old);
+      status.textContent = ru ? "Ранее сохранённые именованные значения этого калькулятора удалены."
+        : "Older named saved values for this calculator have been removed.";
+    } catch {
+      status.textContent = ru ? "Не удалось подтвердить удаление всех старых значений."
+        : "Could not confirm removal of all older saved values.";
+    }
+  };
+  const reconcile = () => { if (grant && load()?.grant !== grant) stopRemembering(); };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === key || event.key === null) reconcile();
+  };
+  const clear = () => { live.resetInputs(); sync(); };
+  const onPageHide = () => { if (!grant) clear(); };
+  sync();
+  const unsubscribe = live.session.subscribe(() => { sync(); save(); });
+  reset.addEventListener("click", clear);
+  checkbox.addEventListener("change", changeConsent);
+  forgetOld.addEventListener("click", clearEarlier);
+  window.addEventListener("storage", onStorage);
+  window.addEventListener("pagehide", onPageHide);
+  window.addEventListener("pageshow", reconcile);
+  return () => {
+    disposed = true;
+    unsubscribe();
+    reset.removeEventListener("click", clear);
+    checkbox.removeEventListener("change", changeConsent);
+    forgetOld.removeEventListener("click", clearEarlier);
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener("pagehide", onPageHide);
+    window.removeEventListener("pageshow", reconcile);
+    reset.remove();
+    panel.remove();
     live.destroy();
   };
 }
@@ -433,10 +636,10 @@ function activate(element: HTMLElement, legacyPath?: string, page?: SharePage, r
 }
 
 /** Only a server-selected public article can enable sharing. */
-export function ActiveDocumentClient({ html, className = "active-document", persist = false, revision, scenario, carryOver = false, highlightPython = false, memoryOnly = false, language }: {
+export function ActiveDocumentClient({ html, className = "active-document", persist = false, revision, scenario, carryOver = false, highlightPython = false, memoryOnly = false, localOptIn = false, language }: {
   html: string; className?: string; persist?: boolean; revision?: string; scenario?: string;
   /** Site-only opt-out, distinct from passive/editor rendering. */
-  memoryOnly?: boolean; language?: "en" | "ru";
+  memoryOnly?: boolean; localOptIn?: boolean; language?: "en" | "ru";
   /** Values saved by position may move to a new scenario ID: lessons only (lib/active-carry-over.ts). */
   carryOver?: boolean;
   /** Only a server-approved, explicitly requested site preview may set this. */
@@ -450,6 +653,7 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
   const scope = useContext(InputsScope);
   const remembering = persist && !memoryOnly;
   const enabled = remembering && revision && page ? page : undefined;
+  const localSharePath = localOptIn ? page?.path : undefined;
   useEffect(() => {
     const element = root.current;
     if (!element) return;
@@ -459,7 +663,9 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
       host.innerHTML = html;
       cleanups = remembering ? activate(host, legacyPath, enabled, revision, scenario, scope, carryOver)
         : [...host.querySelectorAll<HTMLElement>(".active-doc")].map(doc => {
-          if (memoryOnly) return ephemeral(doc, language);
+          if (memoryOnly) return localOptIn && scenario && ownId(doc) === scenario
+            ? rememberOnDevice(doc, scenario, language, scope, legacyPath, localSharePath)
+            : ephemeral(doc, language);
           const live = mount(doc, { locale: "en-US" });
           return () => live.destroy();
         });
@@ -477,7 +683,7 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
       cleanups.forEach(done => done());
       element.innerHTML = html;
     };
-  }, [html, persist, remembering, legacyPath, enabled, revision, scenario, scope, carryOver, highlightPython, memoryOnly, language]);
+  }, [html, persist, remembering, legacyPath, enabled, revision, scenario, scope, carryOver, highlightPython, memoryOnly, localOptIn, language, localSharePath]);
   return <div className={className} ref={root} {...(remembering ? { [PERSIST_ATTR]: "" } : memoryOnly ? { [MEMORY_ATTR]: "" } : {})}
-    data-scenario-revision={enabled ? revision : undefined} data-memory-revision={memoryOnly ? revision : undefined} data-scenario-id={remembering || memoryOnly ? scenario : undefined} dangerouslySetInnerHTML={{ __html: html }} />;
+    data-active-opt-in={memoryOnly && localOptIn ? "" : undefined} data-scenario-revision={enabled ? revision : undefined} data-memory-revision={memoryOnly ? revision : undefined} data-scenario-id={remembering || memoryOnly ? scenario : undefined} dangerouslySetInnerHTML={{ __html: html }} />;
 }

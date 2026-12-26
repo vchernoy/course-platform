@@ -722,7 +722,7 @@ Nothing is sent to the server. Admin previews never save reader inputs.
 **Give a calculator an ID, so its saved values follow it.** Without one, values are saved by the
 calculator's position on the page: moving, adding or removing a calculator above it loses or mixes
 them. With an ID they stay with it. The attribute is the same in lessons and on site pages, on
-the first line of a block (after `data` or `shared`, before the optional memory-only option), or on `<ActiveDocument>`:
+the first line of a block (after `data` or `shared`, before the optional persistence option), or on `<ActiveDocument>`:
 
 `````mdx
 ````active-md scenario="loan-payment"
@@ -773,8 +773,37 @@ article. Use a unique ID as usual; ordinary neighbors retain their positional
 storage slots. Lessons do not support this option; invalid or nonliteral
 options fail closed with a rendering error. Admin previews remain passive.
 This does not erase previously saved snapshots, old shared links, or browser history,
-and it is not a secure-deletion facility. Do not re-enable persistence for
-sensitive values.
+and it is not a secure-deletion facility.
+
+**Reader-controlled local remembering.** When appropriate for a sensitive site
+calculator, use `persist="opt-in"` in place of `persist="false"`. It starts
+from the same temporary mode; the reader may explicitly check **Remember my
+inputs on this device** to save only this calculator in this browser. That
+choice and current inputs share a separate bounded localStorage record, scoped
+to the current reader, page path and unique calculator ID. No previously saved
+ordinary inputs are restored or migrated. The checkbox and Reset remain local;
+nothing is submitted to the server, no scenario link or named copy can be made,
+and values are not synchronized between devices. Reset keeps the preference but
+clears saved edits. Unchecking removes this consent and its record, even when
+another tab has queued updates: cross-tab writes require the browser's Web Locks
+API. Open tabs do not acquire consent automatically; if consent is withdrawn
+elsewhere they stop remembering without overwriting the reader's current
+temporary edits. Reload acquires the persisted preference when present. Edits
+are queued on accepted input updates; a tab closed before its write finishes may
+lose the last edit. If storage is blocked or unavailable or
+the browser cannot coordinate tabs, calculation remains usable without saving.
+Snapshot size/shape validation still applies; a model that no longer accepts the
+entire saved snapshot starts from authored defaults.
+
+The explicit **Clear previously saved values** action removes only old named
+input and named-scenario keys for this calculator in the current reader scope
+and current/server-validated legacy paths. It never reads values, removes
+old positional keys, clears the whole browser, or changes other calculators.
+It is separate from revoking the new opt-in consent; neither action promises
+secure deletion from device backups/history. Shared-browser users may still
+access stored information, so local remembering is deliberately off by default.
+As with memory-only calculators, admin previews are passive and lessons reject
+this option.
 
 Existing numeric snapshots stay readable. Nested numbers use version 2. Text inputs
 and records or arrays containing text use version 3. All versions share the same browser
