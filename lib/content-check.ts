@@ -43,6 +43,7 @@ import { getLessonFilePath, loadLessonSource, loadOffering, type OfferingMeta } 
 import { checkPage, cleanMessage, inspectPage, liveNotePages, repeatedIdMessage, withoutTitleHeading, type PageRenderer, type PageStats, type ProblemLevel } from "@/lib/page-check";
 import { listSitePageSlugs, loadSite, loadSitePageSource, sitePageFilePath, sitePageLanguage, type SiteMeta } from "@/lib/sites";
 import { isSafeSlug } from "@/lib/slug";
+import { loadSiteTaxonomy } from "@/lib/site-taxonomy";
 import { platformSymlinks } from "@/lib/source-prune";
 import { loadSourcesConfig, sourceRootDir } from "@/lib/sources";
 
@@ -322,6 +323,8 @@ async function checkSite(customer: string, slug: string, nowMs: number, out: Col
     out.add("error", customer, slug, "site.yaml", e);
     return;
   }
+  // Optional taxonomy problems are strict content diagnostics, never a normal loadSite failure.
+  for (const d of loadSiteTaxonomy(slug, site).diagnostics) out.add(d.level, customer, slug, d.file, d.message);
   for (const [page, settings] of Object.entries(site.pages ?? {})) {
     if (settings.date && !site.articleNavigation?.pages.includes(page)) {
       out.add("warning", customer, slug, "site.yaml", `pages.${page}.date: ${page} is not listed in articleNavigation.pages, so the page doesn't show its date and the RSS feed leaves it out`);
