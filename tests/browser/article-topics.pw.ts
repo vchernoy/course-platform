@@ -350,3 +350,36 @@ test("semantic tags are opt-in, inclusive, localized and combine with existing s
     await expect(page).toHaveURL(url + "#other");
   }
 });
+
+test("fallback for a transparent MDX fragment preserves the whole searchable legacy index", async ({ page }) => {
+  // The server-route regression checks the real compiled MDX's explicit opt-in falls
+  // back to no taxonomy. Reproduce that DOM shape with a real React fragment sibling.
+  const bundle = await build({
+    stdin: {
+      contents: `
+        import { createRoot } from "react-dom/client";
+        import { ArticleTopics } from "./components/mdx/ArticleTopics";
+        createRoot(document.getElementById("root")).render(<article>
+          <ArticleTopics language="en" />
+          <h2 id="first">First</h2>
+          <a data-site-article-row="" href="/s/blog/post">Article post</a>
+          <><a data-site-article-row="" href="/s/blog/plain">Article plain</a></>
+          <h2 id="other">Other</h2>
+          <a data-site-article-row="" href="/s/blog/unrelated">Unrelated</a>
+        </article>);
+      `, resolveDir: process.cwd(), loader: "tsx",
+    }, jsx: "automatic", bundle: true, write: false,
+  });
+  await page.setContent('<div id="root"></div>');
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await expect(page.getByRole("searchbox")).toBeVisible();
+  await expect(page.locator("[data-site-taxonomy]")).toHaveCount(0);
+  const rows = page.locator("article > [data-site-article-row]:visible");
+  await page.getByRole("button", { name: "First 2" }).click();
+  await expect(rows).toHaveText(["Article post", "Article plain"]);
+  await page.getByRole("searchbox").fill("plain");
+  await expect(rows).toHaveText(["Article plain"]);
+  await expect(page.locator("output")).toHaveText("Articles found 1");
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(rows).toHaveText(["Article post", "Article plain", "Unrelated"]);
+});

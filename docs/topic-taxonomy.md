@@ -109,7 +109,11 @@ articleNavigation:
 
 The existing declared canonical, indexable article index must contain exactly one top-level
 `<ArticleTopics />` marker and literal `<ArticleRow page="..."/>` siblings under Markdown h2 headings.
-Unsupported layouts, missing/invalid taxonomy or no eligible tags leave ordinary search intact.
+Transparent top-level JSX fragments/expressions after the marker are unsupported: their DOM
+siblings cannot be safely inferred from this literal index contract, so the whole semantic filter
+is disabled instead of sending incomplete counts. Genuinely wrapped notes/details are excluded
+from the projection. Unsupported layouts, missing/invalid taxonomy or no eligible tags leave
+ordinary search intact.
 The switch is default-off; malformed values disable discovery without breaking other pages.
 Preview, non-public/external-canonical index pages, other host routes and unrelated sites do not
 receive taxonomy data. Each translated/mounted site opts in separately using its own local

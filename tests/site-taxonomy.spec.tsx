@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import yaml from "yaml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fromHtml } from "hast-util-from-html";
+import { visit } from "unist-util-visit";
 import { prerender } from "react-dom/static";
 import SiteIndex, { generateMetadata } from "../app/s-anon/[siteSlug]/page";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -297,6 +299,45 @@ describe("public opt-in article index integration (#422)", () => {
     expect(projection(indexSource + '\n\n:::details[Hidden]\n<ArticleTopics />\n:::\n')).toBeUndefined();
     expect(projection(indexSource + '\n\n:::ru\n<ArticleRow page="unused-visible" />\n:::\n')?.concepts.map(c => c.id)).toEqual(["root", "topic"]);
     expect(projection('# Library\n\n<ArticleTopics />\n\n## First\n\n<ArticleRow page={"post"} />')).toBeUndefined();
+  });
+
+  it("fails closed for transparent fragment siblings instead of silently omitting a tagged card", async () => {
+    const prefix = '# Library\n\n<ArticleTopics />\n\n## First\n\n<ArticleRow page="post" />\n\n';
+    const tagged = (flag: boolean, source: string) => {
+      writeIndex(flag, "en", source);
+      const meta = yaml.parse(fs.readFileSync(path.join(project, blog, "site.yaml"), "utf8"));
+      meta.pages.plain.topics = ["topic"];
+      put(`${blog}/site.yaml`, yaml.stringify(meta));
+    };
+    // A nonwrapped sibling is projected with both articles and their shared inclusive count.
+    tagged(true, prefix + '<ArticleRow page="plain" />');
+    expect(projection(loadSitePageSource("blog", "index"))?.rows.map(row => row.href)).toEqual(["/s/blog/post", "/s/blog/plain"]);
+    expect(projection(loadSitePageSource("blog", "index"))?.concepts.every(concept => concept.count === 2)).toBe(true);
+    for (const wrapper of ['<>\n  <ArticleRow page="plain" />\n</>', '<><ArticleRow page="plain" /></>']) {
+      const source = prefix + wrapper;
+      tagged(true, source);
+      expect(projection(source)).toBeUndefined();
+      const html = await route();
+      expect(html).not.toContain("data-site-taxonomy");
+      const siblings: string[] = [];
+      visit(fromHtml(html, { fragment: true }), "element", node => {
+        if (node.tagName !== "article") return;
+        for (const child of node.children) {
+          if (child.type === "element" && Object.hasOwn(child.properties, "dataSiteArticleRow")) {
+            siblings.push(String(child.properties.href));
+          }
+        }
+      });
+      expect(siblings).toEqual(["/s/blog/post", "/s/blog/plain"]);
+      // The actual signed-out rendered legacy index, including both cards, is unchanged.
+      tagged(false, source);
+      expect(await route()).toBe(html);
+    }
+    // A fragment inside a genuinely nontransparent note cannot become a direct sibling;
+    // the note's article remains out of the public semantic projection.
+    tagged(true, prefix + ':::ru\n<>\n  <ArticleRow page="plain" />\n</>\n:::\n');
+    expect(projection(loadSitePageSource("blog", "index"))?.rows.map(row => row.href)).toEqual(["/s/blog/post"]);
+    expect(projection(loadSitePageSource("blog", "index"))?.concepts.every(concept => concept.count === 1)).toBe(true);
   });
 
   it("falls back when a previously tagged article becomes private without reusing old counts", async () => {

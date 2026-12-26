@@ -32,6 +32,12 @@ function indexCardPages(source: string): string[] | null {
     if (node.type === "mdxJsxFlowElement" && node.name === "ArticleTopics") {
       if (active) return null;
       active = true;
+    } else if (active && (node.type === "mdxFlowExpression" ||
+        (node.type === "mdxJsxFlowElement" && node.name === null))) {
+      // React fragments have no DOM wrapper, so their children may become direct card
+      // siblings (or headings). Never offer a partial projection for these layouts.
+      // Ordinary wrapped notes/details are not transparent and still stay excluded.
+      return null;
     } else if (active && node.type === "heading" && node.depth === 2) {
       grouped = true;
     } else if (active && grouped && node.type === "mdxJsxFlowElement" && node.name === "ArticleRow") {
