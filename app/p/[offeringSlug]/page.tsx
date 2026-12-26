@@ -86,8 +86,8 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
     // Too many codes that didn't work in the last hour: codes aren't checked (lib/code-throttle.ts).
     // An editor previewing as a visitor is limited like any visitor.
     const entered = parseCodesInput(codeInput);
-    const codeLimit = !(await mayTryCodes(userId, entered));
-    const codes = codeLimit ? [] : entered;
+    const may = await mayTryCodes(userId, entered);
+    const codes = may ? entered : [];
     const live = customer ? await liveUses(customer, offeringSlug, codes) : NO_LIVE_USES;
     const peek = creditPeek();
     // A credit held by another of this buyer's checkouts is shown as the next best one (as checkout does).
@@ -96,7 +96,7 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
       isCreditId,
       async (id) => !peek || !(await peek(id, `${userId}|${offeringSlug}`).catch(() => false))
     );
-    if (q && !codeLimit) {
+    if (q && may) {
       await codesWorked(userId, codes.filter((c) => !q.invalidCodes.includes(c)));
       await noteWrongCodes(offeringSlug, userId, q.invalidCodes);
     }
@@ -110,7 +110,8 @@ async function enrollmentViewer(offeringSlug: string, offering: OfferingMeta, en
         lines: q.applied.map((a) => ({ label: a.label, saved: money(a.savedMinor) })),
         codes: q.applied.flatMap((a) => (a.code ? [a.code] : [])),
         invalidCodes: q.invalidCodes,
-        ...(codeLimit ? { codeLimit: true } : {}),
+        ...(may === false ? { codeLimit: true } : {}),
+        ...(may === null ? { codesUnchecked: true } : {}),
         ...(q.totalMinor === 0 ? { free: true } : {}),
       };
     }

@@ -57,7 +57,8 @@ describe("discount code tries per user (lib/code-throttle.ts)", () => {
     assert.equal(await mayTryCodes("user_a", codes(DISTINCT_CODES_PER_HOUR + 1), store), false);
   });
 
-  it("allows codes without Redis or without codes; refuses them when Redis is configured but fails", async () => {
+  it("allows codes without Redis or without codes; refuses them when Redis is configured but fails", async (t) => {
+    t.mock.method(console, "error", () => {});
     assert.equal(await mayTryCodes("user_a", ["X"], null), true);
     const { store, sets } = fakeStore();
     assert.equal(await mayTryCodes("user_a", [], store), true);
@@ -70,7 +71,7 @@ describe("discount code tries per user (lib/code-throttle.ts)", () => {
         throw new Error("down");
       },
     } as unknown as CodeThrottleStore;
-    assert.equal(await mayTryCodes("user_a", ["X"], failing), false);
+    assert.equal(await mayTryCodes("user_a", ["X"], failing), null);
     assert.equal(await mayTryCodes("user_a", [], failing), true);
     await codesWorked("user_a", ["X"], failing);
     await codesWorked("user_a", ["X"], null);
@@ -82,10 +83,11 @@ describe("many codes that don't work for one course in an hour", () => {
   // call of the hour that reaches it (SET NX of the second key), 2 for one that reaches it later.
   function counter() {
     const sets = new Map<string, Set<string>>();
-    const alerted = new Set<string>();
+    const alerted = new Map<string, string>();
     const ttl = new Map<string, number>();
     const store = {
-      eval: async (_script: string, [key, alertedKey]: string[], [limit, seconds, ...tries]: string[]) => {
+      eval: async (_script: string, [key, alertedKey]: string[], [limit, seconds, call, ...tries]: string[]) => {
+        if (alerted.get(alertedKey!) === call) return 1;
         const set = sets.get(key!) ?? new Set<string>();
         sets.set(key!, set);
         if (set.size >= Number(limit)) return 0;
@@ -93,7 +95,7 @@ describe("many codes that don't work for one course in an hour", () => {
         ttl.set(key!, Number(seconds));
         if (set.size < Number(limit)) return 0;
         if (alerted.has(alertedKey!)) return 2;
-        alerted.add(alertedKey!);
+        alerted.set(alertedKey!, call!);
         return 1;
       },
     } as unknown as CodeThrottleStore;
@@ -145,7 +147,27 @@ describe("many codes that don't work for one course in an hour", () => {
     assert.deepEqual(c.alerts.map((a) => a.details?.Offering), ["course-a", "course-b"]);
   });
 
-  it("never gets in the buyer's way: no codes, no Redis, a failing Redis or a failing alert", async () => {
+  it("still alerts when the answer to the call that reached the number is lost", async () => {
+    const c = counter();
+    let lose = true;
+    const run = c.store.eval.bind(c.store) as (...a: unknown[]) => Promise<unknown>;
+    const flaky = {
+      eval: async (...a: unknown[]) => {
+        const reply = await run(...a);
+        if (reply === 1 && lose) {
+          lose = false;
+          throw new Error("no answer in time");
+        }
+        return reply;
+      },
+    } as unknown as CodeThrottleStore;
+    await noteWrongCodes("course-a", "user_a", codes(WRONG_CODES_ALERT), { store: flaky, alert: c.alert });
+    assert.equal(lose, false);
+    assert.equal(c.alerts.length, 1);
+  });
+
+  it("never gets in the buyer's way: no codes, no Redis, a failing Redis or a failing alert", async (t) => {
+    t.mock.method(console, "error", () => {});
     const c = counter();
     await noteWrongCodes("course-a", "user_a", [], { store: c.store, alert: c.alert });
     assert.equal(c.sets.size, 0);

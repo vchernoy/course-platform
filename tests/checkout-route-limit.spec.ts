@@ -6,7 +6,7 @@ import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
-  counts: new Map<string, number>(),
+  tries: new Map<string, Set<string>>(),
   redisFails: false,
   stripeFails: false,
   created: 0,
@@ -55,13 +55,11 @@ vi.mock("@/lib/credit-welcome", () => ({ welcomeCreditEnrollment: async () => un
 vi.mock("@/lib/zoom-join", () => ({ recordZoomPayment: async () => undefined }));
 vi.mock("@/lib/redis-env", () => ({
   redisFromEnv: () => ({
-    eval: async (script: string, keys: string[]) => {
+    eval: async (script: string, keys: string[], args: string[]) => {
       if (state.redisFails) throw new Error("redis down");
       const k = keys[0]!;
-      const n = state.counts.get(k) ?? 0;
-      if (script.includes("INCR")) return state.counts.set(k, n + 1).get(k);
-      if (n > 0) state.counts.set(k, n - 1);
-      return 0;
+      if (script.includes("SADD")) return state.tries.set(k, (state.tries.get(k) ?? new Set()).add(args[1]!)).get(k)!.size;
+      return Number(state.tries.get(k)?.delete(args[0]!) ?? false);
     },
   }),
 }));
@@ -76,7 +74,7 @@ const press = async () => {
 };
 
 beforeEach(() => {
-  state.counts.clear();
+  state.tries.clear();
   state.redisFails = false;
   state.stripeFails = false;
   state.created = 0;

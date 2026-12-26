@@ -18,6 +18,8 @@ export type ViewerPrice = {
   invalidCodes: string[];
   /** Too many codes that didn't work in the last hour: the codes entered weren't checked. */
   codeLimit?: boolean;
+  /** The codes entered couldn't be checked just now. */
+  codesUnchecked?: boolean;
   /** A credit covers the whole price: enrolling needs no payment. */
   free?: boolean;
 };
@@ -168,9 +170,9 @@ export function EnrollmentSection({
               </ul>
             </div>
           ) : null}
-          {price?.codeLimit || price?.invalidCodes.length ? (
+          {price?.codeLimit || price?.codesUnchecked || price?.invalidCodes.length ? (
             <p role="alert" className="text-sm text-amber-900">
-              {price.codeLimit ? PROBLEMS["code-limit"] : PROBLEMS.code}
+              {price.codeLimit ? PROBLEMS["code-limit"] : price.codesUnchecked ? "Discount codes couldn't be checked just now. Please try again in a minute." : PROBLEMS.code}
             </p>
           ) : null}
           <form method="get" action={`/p/${offeringSlug}`} className="flex max-w-sm gap-2" aria-label="Discount code">

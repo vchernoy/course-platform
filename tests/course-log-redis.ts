@@ -80,6 +80,8 @@ export class FakeUpstash {
         if (h.get("last") !== argv[0]) return 0;
         if (argv[2]) h.set("ended", argv[2]);
         else h.delete("ended");
+        if (argv[3]) h.set("held", argv[3]);
+        else h.delete("held");
         this.expires.set(log, Number(argv[1]));
         if (this.hash(log)) return 1;
       }
@@ -103,7 +105,7 @@ export class FakeUpstash {
       const back = over.filter((k) => fresh.has(k)).length;
       added -= back;
       const had = Number(h.get("dropped") ?? 0);
-      const total = Math.max(had, Number(dropped) + back) + over.length - back;
+      const total = Math.max(had + over.length - back, Number(dropped) + back);
       if (total > had) h.set("dropped", String(total));
       if (Number(last) > Number(h.get("last") ?? 0)) h.set("last", last);
       if (this.ttl(log) < Number(expiry) - this.now()) this.expires.set(log, Number(expiry));
@@ -135,7 +137,9 @@ export class FakeUpstash {
       last = Math.max(last, l);
       n = Math.min(n + c, 999_999_999);
     }
-    h.set(field, `${first},${last},${n}${what === "test" ? `,${x},${y}` : ""}`).set("email", email).set("course", course).delete("ended");
+    h.set(field, `${first},${last},${n}${what === "test" ? `,${x},${y}` : ""}`).set("email", email).set("course", course);
+    h.delete("ended");
+    h.delete("held");
     if (now > Number(h.get("last") ?? 0)) h.set("last", nowArg);
     if (!cur && h.size > Number(max)) {
       const entries = [...h.keys()].filter((k) => k.includes("|")).sort();
