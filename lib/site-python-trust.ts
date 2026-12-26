@@ -10,9 +10,12 @@ export type TrustedPythonSite = {
   path?: string;
 } & ({ sourceType: "self" } | { sourceType: "github"; repo: string; ref: string });
 
-// This is platform configuration, deliberately empty until the maintainer approves
-// a specific source. Never read this decision from site.yaml, MDX or a request.
-const TRUSTED_SITES: readonly TrustedPythonSite[] = [];
+// Platform-maintainer approvals for specific authored sources, never from site.yaml, MDX or a request.
+// Dream on Python is generated from its public canonical Markdown; static coloring only.
+const TRUSTED_SITES: readonly TrustedPythonSite[] = [
+  { site: "dream-python", customer: "vchernoy", sourceId: "dream-python", sourceType: "github", repo: "vchernoy/dreampython", ref: "main" },
+  { site: "dream-python-ru", customer: "vchernoy", sourceId: "dream-python", sourceType: "github", repo: "vchernoy/dreampython", ref: "main" },
+];
 
 export function approvedPythonSite(site: string, approved: readonly TrustedPythonSite[] = TRUSTED_SITES): boolean {
   if (!approved.some(entry => entry.site === site)) return false;
