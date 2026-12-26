@@ -4,14 +4,14 @@ import { SCENARIO_ID } from "./active-scenario";
 import { visit } from "unist-util-visit";
 
 export type ActiveSelection = { kind: "data" | "shared"; name: string };
-export type ActiveOptions = { selection?: ActiveSelection; scenario?: string; memoryOnly?: true };
+export type ActiveOptions = { selection?: ActiveSelection; scenario?: string; memoryOnly?: true; localOptIn?: true };
 /** Scenario IDs are explicit and independent of a block's data source. */
 export function activeFence(meta: string | null | undefined): ActiveOptions | null {
   if (!meta?.trim()) return {};
-  const match = /^(?:(data|shared)="([a-z][a-z0-9_]{0,63})"(?: +|$))?(?:scenario="([^"]+)"(?: +(persist="false"))?)?$/.exec(meta.trim());
+  const match = /^(?:(data|shared)="([a-z][a-z0-9_]{0,63})"(?: +|$))?(?:scenario="([^"]+)"(?: +persist="(false|opt-in)")?)?$/.exec(meta.trim());
   if (!match || (match[3] && !SCENARIO_ID.test(match[3]))) return null;
   const selection = match[1] === "data" || match[1] === "shared" ? { kind: match[1], name: match[2]! } as ActiveSelection : undefined;
-  return { selection, scenario: match[3], ...(match[4] ? { memoryOnly: true } : {}) };
+  return { selection, scenario: match[3], ...(match[4] ? { memoryOnly: true, ...(match[4] === "opt-in" ? { localOptIn: true } : {}) } : {}) };
 }
 
 function selects(name: string): name is ActiveSelection["kind"] {
@@ -34,8 +34,9 @@ export function activeJsxOptions(node: MdxJsxFlowElement | MdxJsxTextElement): A
     options.scenario = scenario.value;
   }
   if (persistence.length) {
-    if (!options.scenario || persistence[0].value !== "false") return null;
+    if (!options.scenario || (persistence[0].value !== "false" && persistence[0].value !== "opt-in")) return null;
     options.memoryOnly = true;
+    if (persistence[0].value === "opt-in") options.localOptIn = true;
   }
   const [selection] = selections;
   if (selection) {
@@ -69,7 +70,7 @@ export function remarkActiveBlocks() {
       if (fence?.scenario) {
         replacement.attributes.push({ type: "mdxJsxAttribute", name: "scenario", value: fence.scenario });
       }
-      if (fence?.memoryOnly) replacement.attributes.push({ type: "mdxJsxAttribute", name: "persist", value: "false" });
+      if (fence?.memoryOnly) replacement.attributes.push({ type: "mdxJsxAttribute", name: "persist", value: fence.localOptIn ? "opt-in" : "false" });
       const selection = fence && fence.selection;
       if (selection !== undefined) {
         replacement.attributes.push({ type: "mdxJsxAttribute", name: selection?.kind ?? "data", value: selection?.name ?? "" });

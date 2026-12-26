@@ -40,16 +40,17 @@ describe("ActiveMD on site pages", () => {
     const opt = 'scenario="temporary" persist="false"';
     try {
       for (const language of ["en", "ru"] as const) {
-        for (const source of [fence(opt), '<ActiveDocument source="../assets/savings.md" persist="false" scenario="temporary" />']) {
+        for (const persistence of ["false", "opt-in"]) for (const source of [fence(opt.replace("false", persistence)), `<ActiveDocument source="../assets/savings.md" persist="${persistence}" scenario="temporary" />`]) {
           const page = renderToStaticMarkup(await compileSitePageMdx({ siteSlug: "blog", source, language, signedOut: true }));
           expect(page).toContain('data-active-memory-only=""');
           expect(page).toContain('data-scenario-id="temporary"');
+          expect(page.includes('data-active-opt-in=""')).toBe(persistence === "opt-in");
           expect(page).not.toMatch(/data-active-persist|data-scenario-revision/);
         }
       }
       for (const source of [
-        fence('persist="false"'), fence('scenario="temporary" persist="true"'), fence('persist="false" scenario="temporary"'),
-        fence(opt + ' persist="false"'), '<ActiveDocument source="../assets/savings.md" scenario="temporary" persist={false} />',
+        fence('persist="false"'), fence('persist="opt-in"'), fence('scenario="temporary" persist="true"'), fence('persist="false" scenario="temporary"'),
+        fence(opt + ' persist="false"'), fence(opt + ' persist="opt-in"'), '<ActiveDocument source="../assets/savings.md" scenario="temporary" persist={false} />',
         '<ActiveDocument source="../assets/savings.md" scenario="temporary" {...{persist:"false"}} />',
         '<ActiveDocumentInline content="hello" scenario="temporary" persist="false" />',
       ]) {
@@ -57,7 +58,7 @@ describe("ActiveMD on site pages", () => {
         expect(page).toContain('data-content-error="ActiveDocument"');
         expect(page).not.toMatch(/data-active-persist|data-active-memory-only|data-active-calc/);
       }
-      for (const source of [fence(opt), '<ActiveDocument source="../assets/lesson.md" scenario="temporary" persist="false" />']) {
+      for (const persistence of ["false", "opt-in"]) for (const source of [fence(opt.replace("false", persistence)), `<ActiveDocument source="../assets/lesson.md" scenario="temporary" persist="${persistence}" />`]) {
         const lesson = renderToStaticMarkup(await compileLessonMdxContent({ offeringSlug: "course", source, videos: {}, resources: {} }));
         expect(lesson).toContain('data-content-error="ActiveDocument"');
         expect(lesson).not.toMatch(/data-active-persist|data-active-memory-only|data-active-calc/);
