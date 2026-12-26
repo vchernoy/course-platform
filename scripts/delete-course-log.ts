@@ -11,6 +11,7 @@
  */
 import { courseLogStore, parseLogKey, personId } from "../lib/course-log";
 import { logKeysOf } from "../lib/course-log-backup";
+import { logErrorText } from "../lib/log-error";
 import { isSafeSlug } from "../lib/slug";
 
 async function main() {
@@ -32,6 +33,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(`delete-course-log: ${e instanceof Error ? e.message.split(/,? *command was:/)[0] : "failed"}`);
+  console.error(`delete-course-log: ${logErrorText(e)}`);
   process.exit(1);
 });

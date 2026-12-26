@@ -15,6 +15,8 @@ vi.mock("next/navigation", () => ({
     throw new Refused("not found");
   },
 }));
+const clerkUsers = vi.hoisted(() => ({ getUserList: vi.fn(async (_q: unknown) => ({ data: [] as unknown[] })) }));
+vi.mock("@clerk/nextjs/server", () => ({ clerkClient: async () => ({ users: clerkUsers }) }));
 vi.mock("@/lib/authz", () => ({ getCurrentUserEmail: async () => state.viewer }));
 // The real policy function (tests/rbac-matrix.test.ts has its whole matrix), on these admins.
 vi.mock("@/lib/admin-auth", async () => {
@@ -196,6 +198,25 @@ describe("what the page shows", () => {
     expect(text(await render())).toContain("The log couldn't be read just now");
     setCourseLogStoreForTests(null);
     expect(text(await render())).toContain("No log is kept here");
+  });
+
+  it("without Redis the self-test scores come from the person's own account", async () => {
+    setUserStateStoreForTests(null);
+    const account = (email: string, score: number, status = "verified") => ({
+      id: `user_${score}`,
+      primaryEmailAddress: { emailAddress: email, verification: { status } },
+      emailAddresses: [{ emailAddress: email, verification: { status } }],
+      privateMetadata: { selftests: { basics: { "0123456789": [score, 5, 20_822] } } },
+    });
+    clerkUsers.getUserList.mockResolvedValue({ data: [account(ANN, 1, "unverified"), account("other@example.com", 2), account(ANN, 3)] });
+    const t = text(await render());
+    expect(t).toContain("3 of 5");
+    expect(t).not.toMatch(/None saved|[12] of 5/);
+    expect(clerkUsers.getUserList).toHaveBeenCalledWith({ emailAddress: [ANN], limit: 10 });
+
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    clerkUsers.getUserList.mockRejectedValue(new Error("down"));
+    expect(text(await render())).not.toContain("None saved");
   });
 
   it("says that the oldest entries were dropped", async () => {

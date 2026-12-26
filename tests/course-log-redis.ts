@@ -87,7 +87,7 @@ export class FakeUpstash {
       return -1;
     }
     if (script === RESTORE_SCRIPT) {
-      const [email, course, last, expiry, ended, max, ...fields] = argv as [string, string, string, string, string, string, ...string[]];
+      const [email, course, last, expiry, ended, max, dropped, ...fields] = argv as [string, string, string, string, string, string, string, ...string[]];
       const isNew = !this.hash(log);
       const h = this.ensure(log);
       if (ended && isNew) h.set("ended", ended);
@@ -99,12 +99,12 @@ export class FakeUpstash {
       setNx("course", course);
       const entries = [...h.keys()].filter((k) => k.includes("|")).sort();
       const over = added > 0 ? entries.slice(0, Math.max(0, entries.length - Number(max))) : [];
-      if (over.length) {
-        for (const k of over) h.delete(k);
-        const back = over.filter((k) => fresh.has(k)).length;
-        added -= back;
-        h.set("dropped", String(Math.max(Number(h.get("dropped") ?? 0), back) + over.length - back));
-      }
+      for (const k of over) h.delete(k);
+      const back = over.filter((k) => fresh.has(k)).length;
+      added -= back;
+      const had = Number(h.get("dropped") ?? 0);
+      const total = Math.max(had, Number(dropped) + back) + over.length - back;
+      if (total > had) h.set("dropped", String(total));
       if (Number(last) > Number(h.get("last") ?? 0)) h.set("last", last);
       if (this.ttl(log) < Number(expiry) - this.now()) this.expires.set(log, Number(expiry));
       this.add(set, log);

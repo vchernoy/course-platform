@@ -14,7 +14,7 @@ import type { RosterRow } from "@/lib/roster";
 import { parseSelfTestResults } from "@/lib/self-test-results";
 import { normalizeEmail } from "@/lib/students";
 import { contactMessagesNow, contactRepliesNow, questionRepliesNow, questionsNow } from "@/lib/threads";
-import { readPersonState, userStateStore } from "@/lib/user-state";
+import { clerkStateOf, readPersonState, userStateStore } from "@/lib/user-state";
 
 /**
  * Everything the platform knows about one person in one course (#395), for the owner's printable page
@@ -106,10 +106,10 @@ export async function loadCourseRecord(customer: string, offering: string, perso
 }
 
 async function ownScores(offering: string, email: string): Promise<CourseRecord["scores"]> {
-  const store = userStateStore();
-  if (!store) return [];
   try {
-    const saved = parseSelfTestResults((await readPersonState(store, { email, clerkId: "" }, ["selftests"])).selftests);
+    const store = userStateStore();
+    const state = store ? await readPersonState(store, { email, clerkId: "" }, ["selftests"]) : await clerkStateOf(email, ["selftests"]);
+    const saved = parseSelfTestResults(state.selftests);
     const results = Object.hasOwn(saved, offering) ? saved[offering]! : {};
     const tests = new Map(unfinishedSelfTests(offering, offeringForViewer(loadOffering(offering), { showUnreleased: false }), {}).map((t) => [t.id, t]));
     return Object.entries(results)

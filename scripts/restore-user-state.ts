@@ -15,6 +15,7 @@
 import fs from "node:fs";
 import { courseLogStore } from "../lib/course-log";
 import { isLogCopy, parseLogCopy, restoreCourseLogs } from "../lib/course-log-backup";
+import { logErrorText } from "../lib/log-error";
 import { listDailyCopies, readDailyCopy } from "../lib/log-branch";
 import { parseBackup, restoreUserState } from "../lib/user-state-backup";
 import { userStateStore } from "../lib/user-state";
@@ -69,6 +70,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(`restore-user-state: ${e instanceof Error ? e.message : String(e)}`);
+  console.error(`restore-user-state: ${logErrorText(e)}`);
   process.exit(1);
 });

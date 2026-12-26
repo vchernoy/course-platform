@@ -250,6 +250,18 @@ function suite(name: string, open: () => Promise<Backend & { close: () => void; 
       assert.deepEqual([l.entries.length, l.dropped, l.entries[0]!.day], [MAX_ENTRIES, 2, day(2)[0].slice(0, 10)]);
       assert.deepEqual(l.entries.slice(-2).map((e) => e.item), ["new", "newer"]);
 
+      // Everything lost, then restored from a copy of a log that had dropped some: it still says so.
+      const lost = (await readAllLogs(b.store))[0]!;
+      assert.equal(lost.dropped, 2);
+      await b.clear();
+      await restoreCourseLogs(b.store, parseLogCopy(serializeLogCopy("acme", new Set([COURSE]), [lost])));
+      assert.equal((await log())!.dropped, 2);
+      // Also when an entry had been made before the restore, which pushes one more out; and only once.
+      await b.clear();
+      await add(page("newest"), NOON + 9);
+      for (let i = 0; i < 2; i++) await restoreCourseLogs(b.store, { version: 1, kind: "course-log", customer: "acme", logs: [lost] });
+      assert.equal((await log())!.dropped, 3);
+
       // A copy newer than what is there: the older live entries go, and are counted.
       await b.clear();
       await restore(Object.fromEntries([day(0), day(1), day(2)]));
