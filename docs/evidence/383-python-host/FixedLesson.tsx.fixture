@@ -1,0 +1,79 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import { SOURCE } from "./fixture.mjs";
+import { replayLessonValues } from "./replay-only.mjs";
+import type { PythonRunner, PythonRuntimeConfig as RunnerConfig } from "./runner-types";
+type Event={line:number;text:string;values:{n:number;total:number|null;value:number|null}};
+type Runtime=PythonRunner;
+type Ticket={abort:AbortController;runtime?:Runtime};
+const modulePath="/cp383-runner.mjs";
+export function FixedLesson({config}:{config:RunnerConfig}){
+  const [n,setN]=useState("4"),[status,setStatus]=useState("Idle"),[busy,setBusy]=useState(false);
+  const [output,setOutput]=useState(""),[errorOutput,setErrorOutput]=useState(""),[note,setNote]=useState("Run the lesson to record line events.");
+  const [events,setEvents]=useState<Event[]>([]),[position,setPosition]=useState(0);
+  const active=useRef<Ticket|null>(null),cache=useRef<Runtime|null>(null);
+  const clear=()=>{setOutput("");setErrorOutput("");setEvents([]);setPosition(0);setNote("Run the lesson to record line events.")};
+  const dispose=()=>{active.current?.abort.abort();active.current=null;cache.current?.dispose();cache.current=null};
+  useEffect(()=>{
+    const pagehide=()=>{dispose();clear();setBusy(false);setStatus("Idle");setN("4")};
+    window.addEventListener("pagehide",pagehide);
+    return ()=>{window.removeEventListener("pagehide",pagehide);dispose()};
+  },[]);
+  async function run(){
+    if(active.current)return;
+    const value=n.trim()===""?NaN:Number(n);
+    clear();
+    if(!Number.isSafeInteger(value)||value<0||value>100){setStatus("Choose an integer from 0 to 100.");return}
+    const ticket:Ticket={abort:new AbortController()};active.current=ticket;
+    setBusy(true);setStatus("Loading");
+    try{
+      if(!cache.current){
+        // Native import of the exact reviewed private packed module, resolved
+        // only by an explicit click. No dependency in initial reader chunks.
+        const mod=await import(/* webpackIgnore: true */ modulePath);
+        if(active.current!==ticket||ticket.abort.signal.aborted)return;
+        cache.current=mod.createPythonRunner(config);
+      }
+      if(!cache.current)throw Error("unavailable");
+      ticket.runtime=cache.current;
+      const result=await ticket.runtime.run({source:SOURCE,fixture:"",n:value,trace:"lesson-values-v1"},{
+        signal:ticket.abort.signal,onRunning:()=>{if(active.current===ticket&&!ticket.abort.signal.aborted)setStatus("Executing")}
+      });
+      if(active.current!==ticket)return;
+      if(ticket.abort.signal.aborted||result.status==="stopped"){setStatus("Stopped");return}
+      if(result.status!=="result"){setStatus(result.status==="timeout"?"Deadline exceeded":"Runner unavailable");return}
+      const replay=replayLessonValues(SOURCE,value,result);
+      if(!replay){setStatus("Runner unavailable");return}
+      setOutput(result.output);setErrorOutput([result.stderr,result.truncated?"Output was truncated.":""].filter(Boolean).join("\n"));setEvents(replay);setStatus("Complete");
+      setNote(result.traceTruncated?"Trace incomplete: only the first 32 events are shown.":"Step through the recorded events.");
+    }catch{if(active.current===ticket)setStatus(ticket.abort.signal.aborted?"Stopped":"Runner unavailable")}
+    finally{if(active.current===ticket){active.current=null;setBusy(false)}}
+  }
+  function stop(){
+    const ticket=active.current;if(!ticket)return;
+    ticket.abort.abort();
+    if(ticket.runtime){ticket.runtime.stop();setStatus("Stopping")}
+    else{active.current=null;setBusy(false);setStatus("Stopped")}
+  }
+  function reset(){if(active.current)return;dispose();setN("4");clear();setStatus("Idle")}
+  const event=events[position];
+  return <section aria-label="Interactive Python lesson" className="mt-6 rounded-xl border border-zinc-300 bg-white p-5 space-y-4" data-cp383-lesson="">
+    <div><h2 className="text-xl font-semibold">Run the loop</h2><p className="text-sm text-zinc-600">A fixed local lesson, not a general Python editor.</p></div>
+    <label className="block">n (0–100) <input aria-label="n" type="number" min="0" max="100" step="1" value={n} disabled={busy} className="w-24 rounded border px-2 py-1" onChange={e=>{setN(e.target.value);clear();setStatus("Idle")}} /></label>
+    <div className="flex flex-wrap gap-2">{[
+      ["Run Python",run,busy],["Stop",stop,!busy],["Reset lesson",reset,busy]
+    ].map(([label,fn,disabled])=><button key={String(label)} className="rounded border px-3 py-1.5 disabled:opacity-50" type="button" disabled={Boolean(disabled)} onClick={fn as ()=>void}>{String(label)}</button>)}</div>
+    <p>Status: <output aria-live="polite" data-status="">{status}</output></p>
+    <div><h3 className="font-semibold">Standard output</h3><pre data-output="" className="rounded bg-zinc-100 p-3 min-h-10">{output}</pre></div>
+    {errorOutput&&<pre role="status" className="rounded bg-zinc-100 p-3">{errorOutput}</pre>}
+    <div><h3 className="font-semibold">Recorded line replay</h3><p className="text-sm text-zinc-600">Values before the highlighted line, recorded after running. Not a live debugger or grading evidence.</p><p data-trace-note="" className="text-sm">{note}</p></div>
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className="rounded border px-3 py-1 disabled:opacity-50" disabled={!event||position===0} onClick={()=>setPosition(0)}>First event</button>
+      <button type="button" className="rounded border px-3 py-1 disabled:opacity-50" disabled={!event||position===0} onClick={()=>setPosition(p=>p-1)}>Previous event</button>
+      <button type="button" className="rounded border px-3 py-1 disabled:opacity-50" disabled={!event||position===events.length-1} onClick={()=>setPosition(p=>p+1)}>Next event</button>
+    </div>
+    <p data-position="" aria-live="polite">{event?`Event ${position+1} of ${events.length} · line ${event.line}`:""}</p>
+    <pre className="rounded bg-zinc-100 p-3 overflow-x-auto">{SOURCE.split("\n").map((line,i)=><span key={i} data-line={i+1} data-current={event?.line===i+1?"":undefined} className={`block ${event?.line===i+1?"bg-yellow-200":""}`}>{i+1}  {line}</span>)}</pre>
+    <dl className="grid grid-cols-3 gap-2">{(["n","total","value"] as const).map(name=><div key={name} className="rounded border p-2"><dt className="text-sm text-zinc-600">{name}</dt><dd data-value={name} className="font-mono text-xl">{event?.values[name]??"—"}</dd></div>)}</dl>
+  </section>;
+}

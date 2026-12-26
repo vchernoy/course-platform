@@ -1,0 +1,34 @@
+import Link from "next/link";
+import { cookies } from "next/headers";
+import { notFound } from "next/navigation";
+import { createHash } from "node:crypto";
+import { SiteFrame, SitePageArticle } from "@/components/site/site-routes";
+import { sitePageSourceOrNull, loadSitePageForViewer } from "@/lib/site-page-load";
+import { approvedPythonSite } from "@/lib/site-python-trust";
+import { SIGNED_OUT_SITE_VIEWER, type SiteViewer } from "@/lib/site-access";
+import { FixedLesson } from "./FixedLesson";
+import { FIXTURE_MDX } from "./fixture.mjs";
+
+export const dynamic = "force-dynamic";
+const approval = [{site:"sum-demo",customer:"synthetic",sourceId:"self",sourceType:"self" as const}];
+const digest = (source:string) => createHash("sha256").update(source).digest("hex");
+export default async function Page({params}:{params:Promise<{site:string;page:string}>}){
+  const {site,page}=await params;
+  if(!["sum-demo","other-demo"].includes(site)||!["index","static"].includes(page))notFound();
+  const signedIn=(await cookies()).get("synthetic_parent")?.value==="present";
+  const viewer:SiteViewer=signedIn?{email:"reader@example.invalid",isTeam:false,inputsScope:"synthetic-reader"}:SIGNED_OUT_SITE_VIEWER;
+  const hit=await loadSitePageForViewer(site,page,viewer);
+  if(!hit)notFound();
+  const source=sitePageSourceOrNull(site,page);
+  // Host-only approval of identity, exact one page, exact source digest,
+  // nonlocked public content. Not an MDX directive, user-input or query flag.
+  const enabled=page==="index"&&!!source&&digest(source)===digest(FIXTURE_MDX)&&
+    !hit.view.locked&&hit.view.indexable&&approvedPythonSite(site,approval);
+  const config=enabled&&process.env.CP383_RUNTIME_CONFIG?JSON.parse(process.env.CP383_RUNTIME_CONFIG):null;
+  return <SiteFrame siteSlug={site} viewer={viewer}>
+    <SitePageArticle siteSlug={site} pageSlug={page} viewer={viewer} />
+    {config&&<FixedLesson config={config}/>}
+    <p className="text-xs text-zinc-500">Local research fixture. No real account or production site.</p>
+    <Link prefetch={false} href="/research/sum-demo/static">Open the static lesson</Link>
+  </SiteFrame>;
+}
