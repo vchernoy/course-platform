@@ -160,6 +160,33 @@ describe("the price shown and the price asked", () => {
   });
 });
 
+describe("a remembered news tick (#408)", () => {
+  const CLEARED = new RegExp(`${NEWS_COOKIE}=; Path=/p/course; .*Max-Age=0`);
+  const resend = (form: [string, string][]) => {
+    const req = new NextRequest("https://site.example/p/course/checkout", { method: "POST", body: new URLSearchParams(form), headers: { cookie: `${NEWS_COOKIE}=user_a` } });
+    return POST(req, { params: Promise.resolve({ offeringSlug: "course" }) });
+  };
+
+  it("goes on the way to Stripe and on every other answer that doesn't set it again", async () => {
+    const toStripe = await resend([["shown", "24000"]]);
+    expect(toStripe.headers.get("location")).toBe(STRIPE);
+    expect(toStripe.headers.get("set-cookie")).toMatch(CLEARED);
+    state.stripeFails = true;
+    expect((await resend([["shown", "24000"]])).headers.get("set-cookie")).toMatch(CLEARED);
+    state.slot = "limit";
+    expect((await resend([["shown", "24000"]])).headers.get("set-cookie")).toMatch(CLEARED);
+  });
+
+  it("stays on a return that keeps the box ticked", async () => {
+    const back = await resend([["shown", "20000"], ["news", "1"]]);
+    expect(back.headers.get("set-cookie")).toMatch(new RegExp(`^${NEWS_COOKIE}=user_a; .*Max-Age=600`));
+  });
+
+  it("no cookie header without a remembered tick", async () => {
+    expect((await post([["shown", "24000"]])).headers.get("set-cookie")).toBeNull();
+  });
+});
+
 describe("the hold on a credit when checkout doesn't end on Stripe's page", () => {
   const CREDIT = "credit-abcdefghijkl";
   const OTHER = "https://site.example/p/other?checkout=credit-used";

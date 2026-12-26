@@ -247,7 +247,7 @@ function inOneHousehold(customer: string, a: { userId: string; emails: readonly 
     const emailsOf = (p: typeof a) => [...p.emails, ...paymentEmails(records, p.userId)];
     return sameHousehold(emailsOf(a), emailsOf(b), referralHouseholds(events, records));
   } catch (e) {
-    console.error(`[referrals] household check skipped at checkout: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`[referrals] household check skipped at checkout: ${logErrorText(e)}`);
     return false;
   }
 }

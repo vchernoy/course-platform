@@ -9,13 +9,14 @@
  * same code again (a reload, an old link) doesn't count again. Codes that worked are taken back out,
  * so only codes that didn't work use the allowance. Upstash Redis (lib/redis-env.ts); without
  * Redis configured, codes are checked as before; when Redis is configured but fails, codes are not
- * checked (the limit can't be counted), the same as when the limit is reached.
+ * checked (the limit can't be counted), and the buyer is told so, not that they reached the limit.
  *
  * Besides that, the codes that didn't work are counted per course and clock hour over all users, and
  * the owner hears when an hour has many of them, at most once an hour over all courses
  * (noteWrongCodes); other courses that get there in that hour are in the server log. That count
  * blocks nobody.
  */
+import { randomUUID } from "node:crypto";
 import type { Redis } from "@upstash/redis";
 import { sendAlert } from "@/lib/alerts";
 import { logErrorText } from "@/lib/log-error";
@@ -28,7 +29,7 @@ const WINDOW_SECONDS = 3600;
 export type CodeThrottleStore = Pick<Redis, "eval" | "srem">;
 
 export function codeThrottleStore(): CodeThrottleStore | null {
-  return redisFromEnv();
+  return redisFromEnv(process.env, { quick: true });
 }
 
 const keyOf = (userId: string) => `ap:codetries:${userId}`;
@@ -38,15 +39,16 @@ const ADD = 'redis.call("SADD", KEYS[1], unpack(ARGV, 2)) if redis.call("TTL", K
 
 /**
  * Records that this user is trying these codes, and whether they may be checked: false once the
- * user has tried more than the hourly number of distinct codes.
+ * user has tried more than the hourly number of distinct codes, null when Redis can't tell.
  */
-export async function mayTryCodes(userId: string, codes: readonly string[], store: CodeThrottleStore | null = codeThrottleStore()): Promise<boolean> {
+export async function mayTryCodes(userId: string, codes: readonly string[], store: CodeThrottleStore | null = codeThrottleStore()): Promise<boolean | null> {
   if (!store || !codes.length) return true;
   try {
     const n = Number(await store.eval(ADD, [keyOf(userId)], [String(WINDOW_SECONDS), ...codes.map((c) => c.toUpperCase())]));
     return !(n > DISTINCT_CODES_PER_HOUR);
-  } catch {
-    return false;
+  } catch (e) {
+    console.error(`[discounts] codes not checked: ${logErrorText(e)}`);
+    return null;
   }
 }
 
@@ -66,8 +68,9 @@ export const WRONG_CODES_ALERT = 100;
 // Adds the tries (none once the number was reached, so the set stays small). 1 for the one call an
 // hour, over all courses, that is to alert: the number is reached and KEYS[2] wasn't set yet. 2 when
 // this call reached it but another course's alert went out: once an hour per course, as later calls get 0.
+// ARGV[3] names the call: asking again after no answer gets 1 again if the first try claimed the alert.
 const NOTE =
-  'if redis.call("SCARD", KEYS[1]) >= tonumber(ARGV[1]) then return 0 end redis.call("SADD", KEYS[1], unpack(ARGV, 3)) redis.call("EXPIRE", KEYS[1], ARGV[2]) if redis.call("SCARD", KEYS[1]) < tonumber(ARGV[1]) then return 0 end if redis.call("SET", KEYS[2], "1", "NX", "EX", ARGV[2]) then return 1 end return 2';
+  'if redis.call("GET", KEYS[2]) == ARGV[3] then return 1 end if redis.call("SCARD", KEYS[1]) >= tonumber(ARGV[1]) then return 0 end redis.call("SADD", KEYS[1], unpack(ARGV, 4)) redis.call("EXPIRE", KEYS[1], ARGV[2]) if redis.call("SCARD", KEYS[1]) < tonumber(ARGV[1]) then return 0 end if redis.call("SET", KEYS[2], ARGV[3], "NX", "EX", ARGV[2]) then return 1 end return 2';
 
 /**
  * Counts codes that didn't work for this course (the same code by the same user once an hour), and
@@ -86,7 +89,10 @@ export async function noteWrongCodes(
   const hour = new Date(opts.now ?? Date.now()).toISOString().slice(0, 13);
   try {
     const tries = codes.map((c) => `${userId}|${c.toUpperCase()}`);
-    const reached = Number(await store.eval(NOTE, [`ap:codewrong:${offeringSlug}:${hour}`, `ap:codewrong-alerted:${hour}`], [String(WRONG_CODES_ALERT), String(2 * WINDOW_SECONDS), ...tries]));
+    const call = randomUUID();
+    const note = () => store.eval(NOTE, [`ap:codewrong:${offeringSlug}:${hour}`, `ap:codewrong-alerted:${hour}`], [String(WRONG_CODES_ALERT), String(2 * WINDOW_SECONDS), call, ...tries]);
+    // Once more after a failure: an answer lost on the way must not lose the hour's alert.
+    const reached = Number(await note().catch(note));
     // The course and the hour only, never the codes or who tried them.
     if (reached === 2) console.warn(`[discounts] ${offeringSlug}: ${WRONG_CODES_ALERT} or more codes that don't work since ${hour.slice(11)}:00 UTC; not alerted, as another course's alert went out this hour`);
     if (reached !== 1) return;

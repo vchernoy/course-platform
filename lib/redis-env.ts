@@ -12,6 +12,7 @@
  *
  * `raw: true` turns off the client's automatic JSON parsing of replies, so a stored string comes
  * back exactly as written (needed for compare-and-set on JSON values, lib/user-state.ts).
+ * `quick: true` gives the client QUICK_REDIS, for calls a buyer waits for.
  */
 import { Redis } from "@upstash/redis";
 
@@ -71,15 +72,15 @@ export function redisConfigured(env: Env = process.env): boolean {
   return redisCredentials(env) !== null;
 }
 
-export function redisFromEnv(env: Env = process.env, opts: { raw?: boolean } = {}): Redis | null {
+export function redisFromEnv(env: Env = process.env, opts: { raw?: boolean; quick?: boolean } = {}): Redis | null {
   const creds = redisCredentials(env);
   if (!creds) return null;
   const { url, token } = creds;
-  const key = `${opts.raw ? "raw" : "json"} ${url}`;
+  const key = `${opts.raw ? "raw" : "json"}${opts.quick ? " quick" : ""} ${url}`;
   let client = clients.get(key);
   if (!client) {
     if (clients.size > 8) clients.clear(); // tests with many fake URLs
-    client = new Redis({ url, token, ...(opts.raw ? { automaticDeserialization: false } : {}) });
+    client = new Redis({ url, token, ...(opts.raw ? { automaticDeserialization: false } : {}), ...(opts.quick ? QUICK_REDIS : {}) });
     clients.set(key, client);
   }
   return client;

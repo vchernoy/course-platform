@@ -37,7 +37,7 @@ address, no device.
 
 | Redis key | What |
 |---|---|
-| `ap:log:<course>:<sha256 of the email>` | A hash: `<day>\|<kind>\|<item>` → `<first>,<last>,<number>` (Unix seconds; the number is seconds for a recording; a self-test adds `,<score>,<total>`), plus `email`, `course`, `last`, `credited` (up to when played time was counted), `dropped` and `ended` (since when the daily job has found no access) |
+| `ap:log:<course>:<sha256 of the email>` | A hash: `<day>\|<kind>\|<item>` → `<first>,<last>,<number>` (Unix seconds; the number is seconds for a recording; a self-test adds `,<score>,<total>`), plus `email`, `course`, `last`, `credited` (up to when played time was counted), `dropped`, `ended` (since when the daily job has found no access) and `held` (when it was to be deleted before the job kept it longer) |
 | `ap:logs` | The set of those keys, for the daily job |
 
 - Days are UTC.

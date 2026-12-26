@@ -104,7 +104,7 @@ function rewardsEndedByRequests(customer: string, offering: string, admin: strin
       if (byEmail.size) out.set(r.stripeSession, byEmail);
     }
   } catch (e) {
-    console.error(`[referral-rewards] ${offering}: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`[referral-rewards] ${offering}: ${logErrorText(e)}`);
   }
   return out;
 }

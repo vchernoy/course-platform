@@ -85,6 +85,7 @@ beforeEach(async () => {
   state.viewer = "owner@example.com";
   state.loads = 0;
   state.held = {};
+  clerkUsers.getUserList.mockClear();
   redis = new FakeUpstash();
   redis.now = () => at / 1000;
   store = upstashCourseLog(redis.client);
@@ -160,6 +161,8 @@ describe("what the page shows", () => {
     expect(html).toContain("&lt;b&gt;Refund?&lt;/b&gt;");
     for (const other of ["cs_test_bob", "cs_test_annadvanced", "secret", "Bob&#x27;s own question", "1 of 9", BOB, "owner@example.com"]) expect(html).not.toContain(other);
     expect(html).toMatch(/<button[^>]*print:hidden/);
+    // With Redis the saved scores are there: the account isn't asked.
+    expect(clerkUsers.getUserList).not.toHaveBeenCalled();
   });
 
   it("a household member's page doesn't name the payer", async () => {
@@ -216,7 +219,9 @@ describe("what the page shows", () => {
 
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     clerkUsers.getUserList.mockRejectedValue(new Error("down"));
-    expect(text(await render())).not.toContain("None saved");
+    const failed = text(await render());
+    expect(failed).toContain("The scores couldn't be read just now.");
+    expect(failed).not.toContain("None saved");
   });
 
   it("says that the oldest entries were dropped", async () => {

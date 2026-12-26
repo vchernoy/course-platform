@@ -1,3 +1,4 @@
+import { logErrorText } from "@/lib/log-error";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { auth } from "@clerk/nextjs/server";
@@ -40,7 +41,7 @@ export default async function ReferralsPage() {
       try {
         settingsOf.set(customer, loadReferralSettings(customer));
       } catch (e) {
-        console.error(`[referrals] ${customer}: ${e instanceof Error ? e.message : String(e)}`);
+        console.error(`[referrals] ${customer}: ${logErrorText(e)}`);
         settingsOf.set(customer, null);
       }
     }
