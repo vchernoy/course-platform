@@ -48,7 +48,7 @@ export type SitePageSettings = {
 };
 
 /** Every setting a page may have under `pages.<slug>`. */
-const PAGE_SETTINGS = ["visibility", "draft", "opensAt", "sharedWith", "access", "language", "image", "date", "updated", "canonical", "originals"];
+const PAGE_SETTINGS = ["visibility", "draft", "opensAt", "sharedWith", "access", "language", "image", "date", "updated", "canonical", "originals", "topics"];
 
 /**
  * Who may read a page once it is open and visible (#47), on top of `visibility` (which only decides
@@ -239,6 +239,10 @@ export function validateSiteContent(raw: unknown): SiteMeta {
     const pages: Record<string, SitePageSettings> = {};
     for (const [slug, value] of Object.entries(o.pages as Record<string, unknown>)) {
       const where = `pages.${slug}`;
+      // Topic-only rows are not normal page metadata, even if the assignment slug is invalid.
+      const topicOnly = value !== null && typeof value === "object" && !Array.isArray(value)
+        && Object.hasOwn(value, "topics") && Object.keys(value).length === 1;
+      if (topicOnly) continue;
       if (slug !== "index" && !isSafeSlug(slug)) throw new Error(prefix(`"pages" has an invalid page slug ${JSON.stringify(slug)}`));
       if (value === null || typeof value !== "object" || Array.isArray(value)) {
         throw new Error(prefix(`${where} must be a mapping (${PAGE_SETTINGS.join(", ")})`));
@@ -249,6 +253,9 @@ export function validateSiteContent(raw: unknown): SiteMeta {
           throw new Error(prefix(`${where}.${key} is not a page setting (use ${PAGE_SETTINGS.join(", ")})`));
         }
       }
+      // Taxonomy metadata is deliberately not part of SiteMeta (which can be serialized).
+      // Validate it separately, so an invalid or orphaned topic-only setting cannot break pages,
+      // sales or enrollment for this site. Existing non-topic settings still undergo strict checks.
       const settings: SitePageSettings = parseReleaseFields(row, where, "site.yaml");
       const visibility = parseVisibility(row.visibility, `${where}.visibility`);
       if (visibility) {

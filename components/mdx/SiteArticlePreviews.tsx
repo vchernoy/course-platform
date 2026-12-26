@@ -2,11 +2,10 @@ import { siteAlternates } from "@/lib/site-mount";
 import Link from "next/link";
 import { siteCardImage } from "@/lib/site-og-images";
 import { buildSiteAssetHref, safeSiteAssetFilePath, siteCoverThumbnailPath } from "@/lib/site-assets";
-import { sitePageView } from "@/lib/site-access";
+import { admitSiteArticleRow } from "@/lib/site-article-row";
 import { sitePageDescription, sitePageTitle } from "@/lib/site-page-meta";
-import { resolveSiteRedirect } from "@/lib/site-redirects";
 import { isSafeSlug } from "@/lib/slug";
-import { loadSite, loadSitePageSource, type SiteMeta } from "@/lib/sites";
+import { loadSite, type SiteMeta } from "@/lib/sites";
 
 type ArticleCoverProps = { alt?: string };
 type ArticleRowProps = { page: string; title?: string; summary?: string; note?: string; steps?: string; keywords?: string };
@@ -59,16 +58,9 @@ export function createSiteArticlePreviews(siteSlug: string, pageSlug?: string, c
       if (typeof page !== "string" || !isSafeSlug(page)) return null;
       const origin = getSite();
       if (!origin) return null;
-      let target;
-      let source: string;
-      try {
-        target = resolveSiteRedirect(siteSlug, origin, page) ?? { siteSlug, site: origin, page };
-        // Check the destination even when the old index is public.
-        if (!sitePageView(target.site, target.page, { isTeam: false }, Date.now())?.indexable) return null;
-        source = loadSitePageSource(target.siteSlug, target.page);
-      } catch {
-        return null;
-      }
+      const target = admitSiteArticleRow(siteSlug, origin, page);
+      if (!target) return null;
+      const { source } = target;
       const label = copy(title) || sitePageTitle(target.site, target.page, source);
       const description = copy(summary) || sitePageDescription(source);
       const context = copy(note);

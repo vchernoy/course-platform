@@ -77,7 +77,7 @@ vi.mock("@/lib/question-throttle", () => ({
   questionThrottleState: async () => state.throttle,
   releaseQuestionThrottle: async () => void state.released++,
 }));
-vi.mock("@/lib/alerts", () => ({ sendAlert: async () => undefined }));
+vi.mock("@/lib/alerts", async (orig) => ({ ...(await orig<typeof import("@/lib/alerts")>()), sendAlert: async () => undefined }));
 vi.mock("@/lib/request-origin", () => ({ requestOrigin: async () => "https://site.example" }));
 vi.mock("@/lib/welcome-email", () => ({ welcomeSender: () => ({ from: "Team <hello@example.com>", replyTo: "Support <support@example.com>" }) }));
 

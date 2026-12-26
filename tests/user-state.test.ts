@@ -28,7 +28,9 @@ import {
 import { redisFromEnv } from "../lib/redis-env";
 import { backupForCustomer, backupUserState, BACKUP_PATH, parseBackup, restoreUserState, serializeBackup } from "../lib/user-state-backup";
 import { gitBlobSha, putEnrollmentsFile } from "../lib/enrollment-writer";
+import { upstashCourseLog } from "../lib/course-log";
 import type { writeDailyCopies } from "../lib/log-branch";
+import { FakeUpstash } from "./course-log-redis";
 import { cancelledOverPatch, cancelledPatch, closurePatch, paymentPatch } from "../lib/zoom-join";
 import { linkedUsers } from "../lib/telegram-deps";
 import { zoomPayments } from "../lib/zoom";
@@ -438,6 +440,73 @@ describe("user state backup", () => {
     assert.deepEqual(fresh.field("one@example.com", "lastPages"), { "other-course": "q1" });
     assert.equal((await restoreUserState(fresh, backup)).fieldsChanged, 0);
     assert.throws(() => parseBackup('{"version":2}'), /not a user state backup/);
+  });
+
+  it("the course logs go along, each customer's own; a failure to read them doesn't hold up the rest", async () => {
+    const store = new FakeRedis();
+    await patchState({ email: EMAIL, clerkId: "" }, "progress", () => ({ "acme-course": { p1: 1 } }), { store });
+    const redis = new FakeUpstash();
+    const courseLog = upstashCourseLog(redis.client);
+    await courseLog.record("acme-course", EMAIL, { kind: "page", page: "p1" }, Date.now());
+    await courseLog.record("other-course", EMAIL, { kind: "page", page: "q1" }, Date.now());
+    const written = new Map<string, string>();
+    const write: typeof writeDailyCopies = async (customer, _day, copies) => {
+      for (const c of copies) written.set(`${customer}/${c.kind}`, c.body);
+      return { result: "created", shrunk: [] };
+    };
+    const customers = () => [{ id: "acme", offerings: ["acme-course"] }];
+    assert.deepEqual(await backupUserState(store, { customers, write, courseLog }), [{ customer: "acme", people: 1, logs: 1, result: "created" }]);
+    assert.deepEqual([...written.keys()], ["acme/user-state", "acme/course-log"]);
+    assert.ok(!written.get("acme/course-log")!.includes("other-course"));
+
+    written.clear();
+    redis.fail = new Error("down");
+    const [r] = await backupUserState(store, { customers, write, courseLog });
+    assert.equal(r!.error, "course logs not copied: Error: down");
+    assert.deepEqual([...written.keys()], ["acme/user-state"]);
+  });
+
+  it("a refused course-log file doesn't cost the state's copy", async () => {
+    const store = new FakeRedis();
+    await patchState({ email: EMAIL, clerkId: "" }, "progress", () => ({ "acme-course": { p1: 1 } }), { store });
+    const courseLog = upstashCourseLog(new FakeUpstash().client);
+    await courseLog.record("acme-course", EMAIL, { kind: "page", page: "p1" }, Date.now());
+    const written: string[][] = [];
+    const write: typeof writeDailyCopies = async (_customer, _day, copies) => {
+      if (copies.some((c) => c.kind === "course-log")) throw new Error("GitHub: storing a copy failed for acme/users (HTTP 413)");
+      written.push(copies.map((c) => c.kind));
+      return { result: "replaced", shrunk: [] };
+    };
+    const customers = () => [{ id: "acme", offerings: ["acme-course"] }];
+    assert.deepEqual(await backupUserState(store, { customers, write, courseLog }), [
+      { customer: "acme", people: 1, result: "replaced", error: "course logs not copied: Error: GitHub: storing a copy failed for acme/users (HTTP 413)" },
+    ]);
+    assert.deepEqual(written, [["user-state"]]);
+    // No users repository at all is still only skipped.
+    const none: typeof writeDailyCopies = async () => {
+      throw new Error('customer acme has no source with "enrollments:" in sources.yaml');
+    };
+    assert.match((await backupUserState(store, { customers, write: none, courseLog }))[0]!.skipped!, /no users repository/);
+  });
+
+  it("a class whose logs expired together is no loss, an emptied Redis is", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "backup-expiry-"));
+    for (const dir of ["config", "users"]) fs.mkdirSync(path.join(root, dir));
+    fs.writeFileSync(path.join(root, "config/sources.yaml"), "customers:\n  - id: acme\n    sources:\n      - dir: users\n        enrollments: true\n");
+    try {
+      const store = new FakeRedis();
+      const redis = new FakeUpstash();
+      const courseLog = upstashCourseLog(redis.client);
+      for (let i = 0; i < 20; i++) await courseLog.record("acme-course", `s${i}@example.com`, { kind: "page", page: "p1" }, Date.now());
+      const run = (day: string, over: boolean) =>
+        backupUserState(store, { projectRoot: root, customers: () => [{ id: "acme", offerings: ["acme-course"] }], courseLog, day, logOver: () => over }).then((r) => r[0]!);
+      assert.equal((await run("2027-03-01", false)).logs, 20);
+      redis.hashes.clear();
+      assert.equal((await run("2027-03-02", true)).shrunk, undefined);
+      assert.deepEqual((await run("2027-03-03", false)).shrunk, ["course-log"]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("a full set of self-test scores is backed up and restored whole, and stays bounded (#331)", async () => {

@@ -1,0 +1,82 @@
+import { expect, test, type Frame, type Page } from "@playwright/test";
+
+// The player tells the course log how long a recording played (components/mdx/RenewingBunnyPlayer.tsx,
+// lib/watch-time.ts), on the same page and fake player as video-link-renew.pw.ts.
+
+type Fake = { play(): void; pause(): void; advance(s: number): void; calls: string[] };
+type Report = { offering: string; lesson: string; kind: string; assetId: string; seconds: number };
+
+async function open(page: Page, answer: (reports: Report[]) => { status: number } | "abort" = () => ({ status: 204 })) {
+  const reports: Report[] = [];
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.route("**/api/course-log", async (route) => {
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().headers()["content-type"]).toBe("application/json");
+    reports.push(route.request().postDataJSON() as Report);
+    const a = answer(reports);
+    await (a === "abort" ? route.abort() : route.fulfill(a));
+  });
+  await page.clock.install({ time: new Date("2027-05-01T10:00:00Z") });
+  await page.goto("/video?ttl=21600");
+  let player!: Frame;
+  await expect
+    .poll(async () => {
+      player = (await (await page.locator("[data-testid=player] iframe").elementHandle())!.contentFrame())!;
+      return player.evaluate(() => (window as unknown as { fake?: Fake }).fake?.calls.includes('addEventListener "timeupdate"')).catch(() => false);
+    })
+    .toBe(true);
+  const call = (method: "play" | "pause") => player.evaluate((m) => (window as unknown as { fake: Fake }).fake[m as "play"](), method);
+  /** The video plays on: the clock moves, and the player reports its position every 10 seconds. */
+  const watch = async (seconds: number) => {
+    for (let t = 0; t < seconds; t += 10) {
+      await page.clock.runFor(10_000);
+      await player.evaluate(() => (window as unknown as { fake: Fake }).fake.advance(10));
+      await page.evaluate(() => new Promise((r) => { window.addEventListener("message", () => r(null), { once: true }); window.postMessage("", "*"); }));
+    }
+  };
+  return { reports, errors, call, watch };
+}
+
+const total = (reports: Report[]) => reports.reduce((n, r) => n + r.seconds, 0);
+
+test("reports the time played: after a minute, then every five, and the rest on pause", async ({ page }) => {
+  const { reports, errors, call, watch } = await open(page);
+  await watch(30); // the position moves, but it isn't playing
+  await call("play");
+  await watch(60);
+  await expect.poll(() => reports.length).toBe(1);
+  expect(reports[0]).toMatchObject({ offering: "course-a", lesson: "lesson-1", kind: "video", assetId: "rec-1" });
+  await watch(310);
+  await expect.poll(() => reports.length).toBe(2);
+  await watch(30);
+  await call("pause");
+  await expect.poll(() => reports.length).toBe(3);
+  expect(total(reports)).toBeGreaterThanOrEqual(385);
+  expect(total(reports)).toBeLessThanOrEqual(401);
+  // Paused: the hours that pass don't count.
+  await page.clock.runFor(3_600_000);
+  await call("play");
+  await call("pause");
+  expect(total(reports)).toBeLessThanOrEqual(401);
+  expect(errors).toEqual([]);
+});
+
+test("leaving the page sends what is left", async ({ page }) => {
+  const { reports, call, watch } = await open(page);
+  await call("play");
+  await watch(40);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+  await expect.poll(() => reports.length).toBe(1);
+  expect(reports[0]!.seconds).toBeGreaterThanOrEqual(30);
+});
+
+test("a log that can't be reached changes nothing for the student", async ({ page }) => {
+  const { reports, errors, call, watch } = await open(page, (r) => (r.length === 1 ? "abort" : { status: 500 }));
+  await call("play");
+  await watch(420);
+  await expect.poll(() => reports.length).toBe(2);
+  await expect(page.locator("[data-testid=player] iframe")).toHaveCount(1);
+  await expect(page.locator("[data-video-link-failed], [data-video-link-denied], [data-video-not-ready]")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

@@ -90,7 +90,7 @@ vi.mock("@/lib/question-email", () => ({
   },
   fallbackRecipient: () => "support@example.com",
 }));
-vi.mock("@/lib/alerts", () => ({ sendAlert: async (a: unknown) => void state.alerts.push(a) }));
+vi.mock("@/lib/alerts", async (orig) => ({ ...(await orig<typeof import("@/lib/alerts")>()), sendAlert: async (a: unknown) => void state.alerts.push(a) }));
 vi.mock("@/lib/contact-throttle", async (orig) => ({
   ...(await orig<typeof import("@/lib/contact-throttle")>()),
   throttleStore: () => state.store,

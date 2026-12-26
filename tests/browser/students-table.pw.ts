@@ -48,6 +48,21 @@ test("statuses, all courses, search and household links", async ({ page }) => {
   await expect(page.getByText("paid 2×")).toBeVisible();
 });
 
+test("someone only the status chips hide: the table says so and shows them", async ({ page }) => {
+  const hidden = page.locator("[data-hidden-by-status]");
+  await page.goto("/students");
+  const search = page.getByRole("searchbox", { name: "Search by email or name" });
+  await search.fill("nobody");
+  await expect(page.getByText("No one matches these filters.")).toBeVisible();
+  await expect(hidden).toHaveCount(0);
+  await search.fill("eve@");
+  await expect(hidden).toContainText("1 person matches with another status.");
+  await hidden.getByRole("button", { name: "Show all statuses" }).click();
+  expect(await emails(page)).toEqual(["eve@example.com"]);
+  await expect(hidden).toHaveCount(0);
+  await expect(page).toHaveURL(/\?status=&q=eve%40$/);
+});
+
 test("CSV has exactly the rows shown", async ({ page }) => {
   await page.goto("/students?via=manual");
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download CSV (1)" }).click()]);
@@ -97,6 +112,9 @@ test.describe("row actions", () => {
     await panel.locator("[data-action-household]").getByRole("button", { name: "Add" }).click();
     await expect.poll(() => sent(page)).toHaveLength(2);
     expect((await sent(page))[1]!.fields).toMatchObject({ kind: "add-host", host: "ann@example.com", email: "kid@example.com", relation: "spouse" });
+
+    await panel.getByText("Course record", { exact: true }).click();
+    await expect(panel.locator("[data-course-record-link]")).toHaveAttribute("href", `/admin/offerings/spring/students/${"a".repeat(64)}`);
 
     await panel.getByText("Refund", { exact: true }).click();
     await expect(panel.locator("[data-stripe-link]")).toHaveAttribute("href", "https://dashboard.stripe.com/test/search?query=cs_test_ann1");

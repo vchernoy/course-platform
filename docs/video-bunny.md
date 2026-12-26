@@ -80,6 +80,7 @@ A student may keep a lesson open longer than the link's TTL, pausing and rewindi
 - **No answer** (offline, server errors): retried after 30 s, then 60 s; wake, play and pause wait for that backoff too. After three failures in a row the player keeps the current link and asks the student to reload the page. Two successful renewals are always at least 30 s apart (less for a TTL under a minute).
 - **Clocks:** the expiry is counted as the server's time left from the browser's own now, so a browser clock that is fast or slow doesn't matter.
 - **Refused:** the player is replaced by the message the page would show ("You do not have access to this offering.", "This recording was available until …", and so on). Logs carry only a code, such as `[video-link] recording_closed`, never who asked.
+- **Time played:** the same player also reports about how long a recording has been playing, for the student's course log ([course-log.md](course-log.md)). It changes nothing about the player.
 - **Not renewed:** Bunny videos written inline in MDX (`provider="bunny"` props instead of an `assetId`), unsigned embeds (no key, or a library outside the customer), the admin preview, and other providers. These render exactly as before.
 
 ## Checks to run on a real library

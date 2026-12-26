@@ -692,3 +692,31 @@ describe("assignmentGrantsSiteSlug", () => {
     assert.equal(assignmentGrantsSiteSlug(a, "y"), false);
   });
 });
+
+describe("optional topic metadata (#380)", () => {
+  it("preserves topic-only settings through hide/open and removes them with a deleted declared article", () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "admin-site-topics-")));
+    try {
+      seedMinimalSite(root, "blog", false);
+      const dir = path.join(root, "content/sites/blog");
+      const file = path.join(dir, "site.yaml");
+      fs.writeFileSync(file, yaml.stringify({
+        title: "Test site", visibility: "public", navigation: [{ title: "Home", page: "index" }],
+        articleNavigation: { index: "index", pages: ["article"] },
+        pages: { article: { topics: ["t-a"] } },
+      }));
+      fs.writeFileSync(path.join(dir, "pages/article.mdx"), "# Article");
+      assert.equal(hideSitePageOnDisk(root, "blog", "article", true).ok, true);
+      assert.deepEqual(yaml.parse(fs.readFileSync(file, "utf8")).pages.article, { topics: ["t-a"], draft: true });
+      assert.equal(hideSitePageOnDisk(root, "blog", "article", false).ok, true);
+      assert.deepEqual(yaml.parse(fs.readFileSync(file, "utf8")).pages.article, { topics: ["t-a"] });
+      assert.equal(tryReadSiteMetaFromYaml(root, "blog")?.pages?.article, undefined);
+      assert.equal(deleteSitePageOnDisk(root, "blog", "article").ok, true);
+      const raw = yaml.parse(fs.readFileSync(file, "utf8"));
+      assert.deepEqual(raw.articleNavigation.pages, []);
+      assert.equal(raw.pages.article, undefined);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

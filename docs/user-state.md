@@ -11,6 +11,8 @@ What each student does on the site, kept per person:
 | `zoomPayments` | Live payment state per offering (paid, refunded, disputed, an owner's closure), and which of the person's Zoom registrations the platform cancelled. A refund that ends a household member's place is also marked as refunded in the member's own state. A card dispute is kept by its Stripe id under `disputes` with its state (`open`, `won`, `lost`), also for the household members it reaches; a win replaces `open`, so nothing of the pause stays | The Stripe webhook, credit checkouts, the admin's access changes, the lesson page's Zoom link ([`lib/zoom-join.ts`](../lib/zoom-join.ts)) |
 | `referrals` | Referral clicks per course (first and last), up to 40 courses | Sign-in, course pages, checkout ([discounts.md](discounts.md)) |
 
+The dated log of pages opened, recordings played and so on is kept apart from this: [course-log.md](course-log.md).
+
 ## Where it is stored
 
 With Upstash Redis configured (the same variables as the other Redis features: `KV_REST_API_URL` /
@@ -107,15 +109,21 @@ records), on a branch of its own, **`student-log`**:
 
 ```
 <customer>/user-state/2027-03-14.json     one file a day, for the last 7 days
+<customer>/course-log/2027-03-14.json     the course logs (course-log.md), the same way
 ```
 
 - **It never starts a deploy.** The build clones the branch the source is built from, and the redeploy
   check compares only that branch's head ([content-sources.md](content-sources.md#batched-deploys-enrollments-students-content)).
-- **The branch has one commit, replaced each day.** What is deleted from Redis leaves the branch within
-  7 days and stays in no history. GitHub can keep a replaced commit for some time, reachable only by its
-  exact id.
+- **The branch has one commit, replaced each day.** What is deleted from Redis leaves the branch within 7
+  days (at most 30, see the next point) and stays in no history. GitHub can keep a replaced commit for some
+  time, reachable only by its exact id.
 - **Seven days, not one,** so an emptied Redis can't overwrite the only good copy. A copy that is much
-  smaller than one still kept is alerted ([alerts.md](alerts.md)), every day until the larger one is dropped.
+  smaller than one still kept is alerted ([alerts.md](alerts.md)) every day. While that lasts, the last good
+  copy stays beyond the 7 days, until the size recovers (say, after a restore) or for 30 days at most. If the
+  drop was on purpose, delete the larger files from the branch and the alert stops.
+- **Course logs that were due to be deleted are no loss:** when a copy of them is much smaller, the job reads
+  the older ones and compares without the logs whose year is over, so a class whose logs expire together
+  raises no alert.
 - **What it refuses** ([`lib/log-branch.ts`](../lib/log-branch.ts)): a repository that isn't private, a
   `student-log` that is the default branch or the `ref:` of any source, and a branch that holds any
   other file. Nothing is written then and the owner gets an alert. Don't put anything else on that branch.
@@ -123,6 +131,8 @@ records), on a branch of its own, **`student-log`**:
 
 Until December 2026 the backup was one file, `user-state/backup.json`, on the default branch, and each
 change of it started a deploy. The last one stays there, no longer updated; delete it whenever you like.
+
+Between the two steps the job sets when each course log is deleted ([course-log.md](course-log.md#when-it-is-deleted)).
 
 Each customer's file holds only that customer's part ([`lib/user-state-backup.ts`](../lib/user-state-backup.ts)):
 
@@ -144,6 +154,8 @@ The job's response and logs have counts only. A failed customer (no token, GitHu
 repository) is alerted and retried the next day.
 
 ## Restoring
+
+The day you choose brings back both the student state and the course logs of that day.
 
 To put a backup back into Redis (a new Redis database, or data lost):
 

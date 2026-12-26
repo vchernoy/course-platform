@@ -21,6 +21,7 @@ vi.mock("@/lib/authz", () => ({
   viewAsFor: async () => null,
   loadOfferingForViewer: async () => ({ offering: { modules: [{ slug: "m1", lessons: [{ slug: "lesson-1" }] }] }, canEdit: false }),
 }));
+vi.mock("@/lib/course-log-visit", () => ({ logCourseUse: async () => undefined }));
 vi.mock("@/lib/offerings", () => ({ loadOffering: () => ({ modules: [] }), loadLessonSource: () => "" }));
 vi.mock("@/lib/progress-store", () => ({ savePageDone: () => Promise.reject(failure()), currentLastPages: async () => ({}) }));
 vi.mock("@/lib/mdx-lesson-compile", () => ({ lessonRemarkPlugins: () => [], prepareLessonMdxSource: (s: string) => s }));

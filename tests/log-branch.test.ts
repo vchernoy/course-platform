@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { assertReplaceable, KEEP_DAYS, listDailyCopies, LOG_BRANCH, muchSmaller, oldestKeptDay, readDailyCopy, writeDailyCopies } from "../lib/log-branch";
+import { assertReplaceable, HOLD_DAYS, KEEP_DAYS, listDailyCopies, LOG_BRANCH, muchSmaller, oldestKeptDay, readDailyCopy, writeDailyCopies } from "../lib/log-branch";
 import { commitFromLsRemote, githubSources, lsRemotePatterns, sourcesFingerprint } from "../lib/source-fingerprint";
 import { validateSourcesContent } from "../lib/sources";
 import { FakeGitHubGit } from "./fake-github-git";
@@ -102,8 +102,80 @@ describe("daily copies on GitHub", () => {
     // Compared with the largest kept copy, not only with yesterday's: it goes on until that one is dropped.
     assert.deepEqual((await write(day(4), "{}\n")).shrunk, ["user-state"]);
     assert.equal(gh.git(["show", `${LOG_BRANCH}:acme/user-state/${day(1)}.json`]), big.trim());
-    assert.deepEqual((await write(day(11), "{}\n")).shrunk, []);
+    // Held past its seven days while that lasts (below).
+    assert.deepEqual((await write(day(11), "{}\n")).shrunk, ["user-state"]);
     assert.equal(muchSmaller(100, 400), false, "a few hundred bytes are a few entries");
+  });
+
+  const own = () => gh.files(LOG_BRANCH).map((f) => Number(f.slice(-7, -5)) + (f.includes("-04-") ? 31 : 0));
+  const size = (n: number) => `${"x".repeat(n)}\n`;
+
+  it("holds the last good copy, and only that one, until the size recovers", async () => {
+    await write(day(1), size(5200));
+    await write(day(2), size(5100)); // a few people less: just as good, and newer
+    await write(day(3), size(3000)); // already a loss
+    for (let n = 4; n <= 8; n++) await write(day(n), "{}\n");
+    assert.deepEqual(own(), [2, 3, 4, 5, 6, 7, 8]);
+    for (let n = 9; n <= 14; n++) assert.deepEqual((await write(day(n), "{}\n")).shrunk, ["user-state"]);
+    assert.deepEqual(own(), [2, 8, 9, 10, 11, 12, 13, 14]);
+    assert.equal(gh.git(["show", `${LOG_BRANCH}:acme/user-state/${day(2)}.json`]), size(5100).trim());
+    // Restored.
+    assert.deepEqual((await write(day(15), size(4900))).shrunk, []);
+    assert.deepEqual(own(), [9, 10, 11, 12, 13, 14, 15]);
+  });
+
+  it("holds it for thirty days at most, also over a pause of the job", async () => {
+    await write(day(1), size(5000));
+    await write(day(20), "{}\n");
+    assert.deepEqual(own(), [1, 20]);
+    assert.deepEqual((await write(day(HOLD_DAYS), "{}\n")).shrunk, ["user-state"]);
+    assert.deepEqual(own(), [1, 30]);
+    assert.deepEqual((await write(day(HOLD_DAYS + 1), "{}\n")).shrunk, []);
+    assert.deepEqual(own(), [30, 31]);
+  });
+
+  it("holds the last copy of a kind that couldn't be copied since", async () => {
+    const both = (d: string) => writeDailyCopies("acme", d, [{ kind: "user-state", body: "{}\n" }, { kind: "course-log", body: size(2000) }], deps());
+    await both(day(1));
+    await both(day(2));
+    for (let n = 3; n <= 12; n++) assert.deepEqual((await write(day(n), "{}\n")).shrunk, []);
+    assert.deepEqual(gh.files(LOG_BRANCH).filter((f) => f.includes("course-log")), [`acme/course-log/${day(2)}.json`]);
+  });
+
+  it("what was due to be deleted is no loss; the rest still is", async () => {
+    const line = (who: string) => `${who} ${"x".repeat(200)}\n`;
+    const people = Array.from({ length: 30 }, (_, i) => line(`p${i}`));
+    let over = 0;
+    const copy = (d: string, body: string) =>
+      writeDailyCopies("acme", d, [{ kind: "course-log", body, withoutExpired: (older) => older.split(/(?<=\n)/).filter((l) => !people.slice(0, over).includes(l)).join("") }], deps());
+    await copy(day(1), people.join(""));
+    // A class of 25 expires together: quiet, and nothing is held.
+    over = 25;
+    gh.calls.length = 0;
+    assert.deepEqual((await copy(day(2), people.slice(25).join(""))).shrunk, []);
+    assert.equal(gh.calls.filter((c) => c.method === "GET" && c.path.startsWith("/git/blobs/")).length, 1);
+    assert.deepEqual((await copy(day(3), people.slice(25).join(""))).shrunk, []);
+    assert.deepEqual((await copy(day(8), people.slice(25).join(""))).shrunk, []);
+    assert.deepEqual(own(), [2, 3, 8]);
+    // Then the five that are left are lost.
+    assert.deepEqual((await copy(day(9), "")).shrunk, ["course-log"]);
+    // An older copy that can't be read counts whole.
+    gh.before = (method, p) => (method === "GET" && p.startsWith("/git/blobs/") ? new Response("{}", { status: 500 }) : undefined);
+    over = 30;
+    assert.deepEqual((await copy(day(10), "")).shrunk, ["course-log"]);
+  });
+
+  it("another customer's run never drops a copy that is held", async () => {
+    const other = "  - id: other\n    sources:\n      - repo: acme/users\n        path: other\n        enrollments:\n          tokenEnv: WRITE_TOKEN\n";
+    sources(undefined, other);
+    await write(day(1), size(5000));
+    await write(day(9), "{}\n");
+    await write(day(9), "{}\n", "other");
+    assert.deepEqual(gh.files(LOG_BRANCH), [`acme/user-state/${day(1)}.json`, `acme/user-state/${day(9)}.json`, `other/user-state/${day(9)}.json`]);
+    // Of a customer that is gone from sources.yaml, only the last seven days stay.
+    sources();
+    await write(day(20), "{}\n");
+    assert.deepEqual(gh.files(LOG_BRANCH), [`acme/user-state/${day(1)}.json`, `acme/user-state/${day(20)}.json`]);
   });
 
   it("keeps another customer's copies when both share a repository", async () => {
@@ -189,7 +261,12 @@ describe("daily copies in a folder source", () => {
     const second = await write(day(7), "{}");
     assert.deepEqual(second, { result: "replaced", shrunk: ["user-state"] });
     await write(day(8), "{}");
-    assert.deepEqual(fs.readdirSync(path.join(tmp, "users", LOG_BRANCH, "acme/user-state")), ["2027-03-07.json", "2027-03-08.json"]);
+    // The first is the last good one, so it is held until the size recovers.
+    const files = () => fs.readdirSync(path.join(tmp, "users", LOG_BRANCH, "acme/user-state"));
+    assert.deepEqual(files(), ["2027-03-01.json", "2027-03-07.json", "2027-03-08.json"]);
+    await write(day(8), "x".repeat(2900));
+    assert.deepEqual(files(), ["2027-03-07.json", "2027-03-08.json"]);
+    await write(day(8), "{}");
     assert.ok(fs.existsSync(path.join(tmp, "users", LOG_BRANCH, "notes.md")));
     const copies = await listDailyCopies("acme", deps());
     assert.deepEqual(copies.map((c) => c.day), [day(8), day(7)]);
@@ -229,5 +306,10 @@ describe("scripts/restore-user-state.ts", () => {
     // A file that doesn't parse is never quoted (#408).
     fs.writeFileSync(path.join(tmp, "broken.json"), "student@example.com {");
     assert.equal(run("broken.json").stderr, "restore-user-state: the file is not JSON\n");
+    // A copy of the course logs is told apart by its content, and checked the same way.
+    fs.writeFileSync(path.join(tmp, "log.json"), '{"version":1,"kind":"course-log","customer":"acme","logs":[]}');
+    assert.match(run("log.json").stderr, /Redis is not configured/);
+    fs.writeFileSync(path.join(tmp, "log.json"), '{"version":9,"kind":"course-log"}');
+    assert.match(run("log.json").stderr, /not a course log copy/);
   });
 });

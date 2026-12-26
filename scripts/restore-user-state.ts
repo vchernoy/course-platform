@@ -1,7 +1,7 @@
 /**
- * Puts a daily copy of student state (lib/user-state-backup.ts) back into Upstash Redis. Never
- * overwrites: what Redis already has wins, payment session lists are joined. Safe to run twice and
- * for several customers' files.
+ * Puts a daily copy of student state (lib/user-state-backup.ts) and of the course logs
+ * (lib/course-log-backup.ts) back into Upstash Redis. Never overwrites: what Redis already has wins,
+ * payment session lists are joined. Safe to run twice and for several customers' files.
  *
  *   # From the branch student-log of the customer's users repository (or its folder). Without --day it
  *   # only lists the copies there are.
@@ -13,8 +13,10 @@
  * (or UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN). Prints counts only. See docs/user-state.md.
  */
 import fs from "node:fs";
-import { listDailyCopies, readDailyCopy } from "../lib/log-branch";
+import { courseLogStore } from "../lib/course-log";
+import { isLogCopy, parseLogCopy, restoreCourseLogs } from "../lib/course-log-backup";
 import { logErrorText } from "../lib/log-error";
+import { listDailyCopies, readDailyCopy } from "../lib/log-branch";
 import { parseBackup, restoreUserState } from "../lib/user-state-backup";
 import { userStateStore } from "../lib/user-state";
 
@@ -50,12 +52,20 @@ async function main() {
   const texts = await textsToRestore(args.filter((a) => a !== "--dry-run"));
   if (!texts) return;
   // Every file is checked before anything is written.
-  const backups = texts.map((t) => parseBackup(t.text));
+  const backups = texts.map((t) => (isLogCopy(JSON.parse(t.text)) ? { logs: parseLogCopy(t.text) } : { state: parseBackup(t.text) }));
   const store = userStateStore();
-  if (!store) throw new Error("Redis is not configured (KV_REST_API_URL / KV_REST_API_TOKEN)");
-  for (const backup of backups) {
-    const r = await restoreUserState(store, backup, { dryRun });
-    console.log(`restore-user-state: ${backup.customer}: ${r.people} people, ${r.fieldsChanged} field(s) ${dryRun ? "in the file (dry run: nothing written)" : "changed"}`);
+  const logStore = courseLogStore();
+  if (!store || !logStore) throw new Error("Redis is not configured (KV_REST_API_URL / KV_REST_API_TOKEN)");
+  const done = dryRun ? "in the file (dry run: nothing written)" : "changed";
+  for (const { state, logs } of backups) {
+    if (state) {
+      const r = await restoreUserState(store, state, { dryRun });
+      console.log(`restore-user-state: ${state.customer}: ${r.people} people, ${r.fieldsChanged} field(s) ${done}`);
+    }
+    if (logs) {
+      const r = await restoreCourseLogs(logStore, logs, { dryRun });
+      console.log(`restore-user-state: ${logs.customer}: ${r.logs} course log(s), ${r.added} entries ${done}${r.expired ? `; ${r.expired} expired log(s) left out` : ""}`);
+    }
   }
 }
 
