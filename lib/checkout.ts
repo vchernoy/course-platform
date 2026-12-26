@@ -282,7 +282,7 @@ async function handleRefund(event: Stripe.Event, deps: WebhookDeps): Promise<Web
   // need Refunds: Write and list refunds first), so the refund is recorded as before.
   if (deps.listRefunds) {
     const listed = await deps.listRefunds(paymentIntent).catch((e: unknown) => {
-      console.warn(`[stripe] refunds of ${paymentIntent} not readable (${e instanceof Error ? e.message : "error"}); treating as a refund of the course`);
+      console.warn(`[stripe] refunds of ${paymentIntent} not readable (${logErrorText(e)}); treating as a refund of the course`);
       return [];
     });
     const done = listed.filter((r) => r.status !== "failed" && r.status !== "canceled");

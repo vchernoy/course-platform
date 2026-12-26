@@ -28,7 +28,7 @@ const WINDOW_SECONDS = 3600;
 export type CodeThrottleStore = Pick<Redis, "eval" | "srem">;
 
 export function codeThrottleStore(): CodeThrottleStore | null {
-  return redisFromEnv();
+  return redisFromEnv(process.env, { quick: true });
 }
 
 const keyOf = (userId: string) => `ap:codetries:${userId}`;

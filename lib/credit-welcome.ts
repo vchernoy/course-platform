@@ -1,5 +1,6 @@
 import { firstNameOf } from "@/lib/account-name";
 import { kitSubscribe, kitTags } from "@/lib/kit";
+import { logErrorText } from "@/lib/log-error";
 import { loadOffering } from "@/lib/offerings";
 import { loadWelcomeIntro, sendWelcomeEmail } from "@/lib/welcome-email";
 
@@ -45,10 +46,6 @@ export async function welcomeCreditEnrollment(input: CreditWelcomeInput, deps: D
       });
     })(),
   ]);
-  if (kit.status === "rejected") console.error(`[checkout] ${offering}: Kit: ${errorText(kit.reason)}`);
-  if (welcome.status === "rejected") console.error(`[checkout] ${offering}: welcome email not sent: ${errorText(welcome.reason)}`);
-}
-
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+  if (kit.status === "rejected") console.error(`[checkout] ${offering}: Kit: ${logErrorText(kit.reason)}`);
+  if (welcome.status === "rejected") console.error(`[checkout] ${offering}: welcome email not sent: ${logErrorText(welcome.reason)}`);
 }

@@ -33,6 +33,16 @@ import { NEWS_COOKIE, NEWS_COOKIE_SECONDS, type CheckoutReturn } from "@/lib/che
  */
 export async function POST(request: NextRequest, { params }: { params: Promise<{ offeringSlug: string }> }) {
   const { offeringSlug } = await params;
+  const response = await checkout(request, offeringSlug);
+  // Only an answer that sets the news box's cookie itself (backWithCodes) keeps a remembered tick: on
+  // every other one an earlier try's cookie goes, so a box unticked since doesn't come back ticked.
+  if (request.cookies.has(NEWS_COOKIE) && response instanceof NextResponse && !response.cookies.get(NEWS_COOKIE)) {
+    response.cookies.set(NEWS_COOKIE, "", { path: `/p/${offeringSlug}`, maxAge: 0 });
+  }
+  return response;
+}
+
+async function checkout(request: NextRequest, offeringSlug: string): Promise<Response> {
   const origin = request.nextUrl.origin;
   const back = (reason?: string) =>
     NextResponse.redirect(new URL(`/p/${offeringSlug}${reason ? `?checkout=${reason}` : ""}`, origin), 303);
@@ -79,7 +89,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       }));
     if (await recentPaymentFor(search, userId, offeringSlug)) return back("already-paid");
   } catch (e) {
-    console.error(`[checkout] ${offeringSlug}: payment search: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`[checkout] ${offeringSlug}: payment search: ${logErrorText(e)}`);
   }
 
   // The price is computed here, on the server, from the private discount rules and the codes the
@@ -164,7 +174,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!session.url) return giveBackSlot("unavailable");
     return NextResponse.redirect(session.url, 303);
   } catch (e) {
-    console.error(`[checkout] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`[checkout] ${offeringSlug}: ${logErrorText(e)}`);
     return giveBackSlot("unavailable");
   }
 }
@@ -220,7 +230,7 @@ async function enrollWithCredit(
       source: "credit",
     });
   } catch (e) {
-    console.error(`[checkout] ${offeringSlug}: credit enrollment: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`[checkout] ${offeringSlug}: credit enrollment: ${logErrorText(e)}`);
     await releaseCredit(creditId, `${userId}|${offeringSlug}`);
     return back("unavailable");
   }

@@ -70,6 +70,8 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(`restore-user-state: ${logErrorText(e)}`);
+  // A parse error quotes the file, which holds students' data: not printed.
+  const why = e instanceof SyntaxError ? "the file is not JSON" : e instanceof Error && e.message === USAGE ? USAGE : logErrorText(e);
+  console.error(`restore-user-state: ${why}`);
   process.exit(1);
 });
