@@ -37,9 +37,7 @@ function Page() {
     {mixed ?? lesson ?? (updated ? [second, first] : [first, second])}
   </LegacyInputsProvider>;
 }
-createRoot(document.querySelector("#root")!).render(
-  <StrictMode>
-    {location.pathname === "/persist-copy" && <CopyPageLink language="en" path="/s/example/article" />}
-    <Page />
-  </StrictMode>
-);
+const content = <>{location.pathname === "/persist-copy" && <CopyPageLink language="en" path="/s/example/article" />}<Page /></>;
+// Explicit one-mount fixture for storage interleaving regressions: a second
+// dev StrictMode mount could mask a transient privacy failure from the first.
+createRoot(document.querySelector("#root")!).render(query.has("single-mount") ? content : <StrictMode>{content}</StrictMode>);

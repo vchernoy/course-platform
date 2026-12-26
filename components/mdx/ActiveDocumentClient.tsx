@@ -6,7 +6,7 @@ import { InputsScope, LegacyInputsPath, ScenarioPage } from "./LegacyInputsProvi
 import { mount, type Mounted } from "@vchernoy/active-runtime";
 import { inputsKey, parseSnapshot, readerKeyPart, sameInputs, sameValue, serializeSnapshot, type InputMap, type InputValue } from "../../lib/active-inputs";
 
-import { optInKey, optInRevokedKey, parseOptIn, serializeOptIn } from "../../lib/active-opt-in";
+import { optInKey, optInRevokedKey, parseOptIn, readOptInConsent, serializeOptIn } from "../../lib/active-opt-in";
 import { carryOverOldValues } from "../../lib/active-carry-over";
 import { readScenario, type Scenario, type SharePage } from "../../lib/active-scenario";
 import { namedScenarios } from "./named-scenarios";
@@ -120,11 +120,8 @@ function rememberOnDevice(doc: HTMLElement, scenario: string, language?: "en" | 
   })();
   const revoked = (s: Storage, token: string) => s.getItem(optInRevokedKey(key, token)) !== null;
   const load = () => {
-    try {
-      const s = storage();
-      const entry = available && s ? parseOptIn(s.getItem(key)) : null;
-      return entry && s ? { ...entry, revoked: revoked(s, entry.grant) } : null;
-    } catch { return null; }
+    const s = storage();
+    return available && s ? readOptInConsent(s, key) : null;
   };
   const stored = load();
   const saved = stored?.revoked ? null : stored;

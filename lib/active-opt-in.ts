@@ -28,6 +28,23 @@ export function parseOptIn(raw: string | null): Consent | null {
   } catch { return null; }
 }
 
+/**
+ * Read one consistent consent generation. A cooperating tab may delete the
+ * record and then its marker between the first two reads; absence of the
+ * marker alone is insufficient. Revalidate the generation after the marker
+ * lookup. Use the initially read snapshot, not a newer value a writer may
+ * have stored concurrently after the marker check.
+ */
+export function readOptInConsent(s: Pick<Storage, "getItem">, key: string): (Consent & { revoked: boolean }) | null {
+  try {
+    const entry = parseOptIn(s.getItem(key));
+    if (!entry) return null;
+    const revoked = s.getItem(optInRevokedKey(key, entry.grant)) !== null;
+    const current = parseOptIn(s.getItem(key));
+    return current?.grant === entry.grant ? { ...entry, revoked } : null;
+  } catch { return null; }
+}
+
 /** Full snapshots only: on restore the entire current input model must accept them. */
 export function serializeOptIn(grant: string, values: InputMap, defaults: InputMap): string | null {
   if (!TOKEN.test(grant)) return null;

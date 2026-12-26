@@ -284,3 +284,41 @@ test("if neither marking consent revoked nor removing its record is possible, do
   await remember.uncheck();
   await expect.poll(() => page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
 });
+
+test("single mount rejects a revoked snapshot if cooperating cleanup removes record then marker midway through restore", async ({ page }) => {
+  const path = "/persist-memory", url = path + "?opt-in&single-mount", key = optInKey(path, "temporary");
+  await page.goto(url);
+  const memory = page.getByTestId("memory");
+  const input = memory.locator('[data-active-input="amount"]');
+  const remember = memory.locator("[data-active-local-remember]");
+  await input.fill("31415");
+  await input.blur();
+  await remember.click();
+  await expect(remember).toBeChecked();
+  await expect.poll(() => page.evaluate(k => localStorage.getItem(k), key)).toContain("31415");
+  const token = await page.evaluate(k => JSON.parse(localStorage.getItem(k)!).grant as string, key);
+  const tombstone = optInRevokedKey(key, token);
+  await page.evaluate(k => localStorage.setItem(k, "1"), tombstone);
+  await page.addInitScript(({key, tombstone}) => {
+    const get = Storage.prototype.getItem, remove = Storage.prototype.removeItem;
+    let mainRead = false, interleaved = false;
+    Storage.prototype.getItem = function (name) {
+      if (name === key) mainRead = true;
+      if (name === tombstone && mainRead && !interleaved) {
+        // Simulate another cooperating tab's exact deletion order while
+        // this mount is reading. Use real localStorage and a one-mount fixture.
+        remove.call(this, key);
+        remove.call(this, tombstone);
+        interleaved = true;
+        Object.assign(window, {optInCleanupInterleaved: true});
+      }
+      return get.call(this, name);
+    };
+  }, {key, tombstone});
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => (window as unknown as {optInCleanupInterleaved?: boolean}).optInCleanupInterleaved)).toBe(true);
+  await expect(remember).not.toBeChecked();
+  await expect(input).toHaveValue("10,000");
+  expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+  expect(await page.evaluate(k => localStorage.getItem(k), tombstone)).toBeNull();
+});
