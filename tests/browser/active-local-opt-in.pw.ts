@@ -288,11 +288,15 @@ test("if neither marking consent revoked nor removing its record is possible, do
 test("single mount rejects a revoked snapshot if cooperating cleanup removes record then marker midway through restore", async ({ page }) => {
   const path = "/persist-memory", url = path + "?opt-in&single-mount", key = optInKey(path, "temporary");
   await page.goto(url);
+  // The rendered input can be visible before the calculator runtime mounts.
+  // Wait for the fixture's post-mount marker before setting up the privacy race.
+  await page.locator("body[data-started]").waitFor();
   const memory = page.getByTestId("memory");
   const input = memory.locator('[data-active-input="amount"]');
   const remember = memory.locator("[data-active-local-remember]");
   await input.fill("31415");
   await input.blur();
+  await expect(input).toHaveValue("31,415");
   await remember.click();
   await expect(remember).toBeChecked();
   await expect.poll(() => page.evaluate(k => localStorage.getItem(k), key)).toContain("31415");
