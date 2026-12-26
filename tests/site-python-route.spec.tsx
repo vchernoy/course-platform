@@ -84,6 +84,25 @@ describe("signed-out real site route and admin preview authorization", () => {
     }
   });
 
+  it("approved reader and explicit preview discover eleven Python fences without marking embedded ActiveMD", async () => {
+    const code = Array.from({ length: 11 }, (_, i) => '```python\nprint(' + i + ')\n```');
+    const body = code.join("\n\n") + "\n\n````active-md\n```python\nprint(99)\n```\n````";
+    write("content/sites/book/pages/index.mdx", body);
+    write("content/sites/book/pages/ru.mdx", body);
+    expect(await reader()).not.toContain("data-active-highlight");
+    state.approved = [approval]; state.mutate = true;
+    const preview = await previewSiteMdxAction("book", "index", body, true);
+    expect(preview.ok && preview.highlightPython).toBe(true);
+    for (const html of [await reader("en"), await reader("ru"), preview.ok ? preview.html : ""]) {
+      const codes: string[] = [];
+      visit(fromHtml(html, { fragment: true }), "element", node => {
+        if (node.tagName === "code" && node.properties.dataActiveHighlight === "python") codes.push(toString(node));
+      });
+      expect(codes).toEqual(Array.from({ length: 11 }, (_, i) => 'print(' + i + ')\n'));
+      expect(html).toContain("print(99)");
+      expect(html).not.toContain("active-code-keyword");
+    }
+  });
   it("ordinary preview or unauthorized mutation stays plain; only explicit request by approved site editor marks", async () => {
     state.approved = [approval];
     const plain = await previewSiteMdxAction("book", "index", source, true);

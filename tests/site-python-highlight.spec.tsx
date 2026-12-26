@@ -31,7 +31,19 @@ describe("static Python coloring in actual site MDX pipeline", () => {
     const blocks = Array.from({ length: 12 }, (_, i) => fence("python", `print(${i})`));
     blocks.push("````active-md\n" + fence("python", "print('island')") + "\n````");
     const html = await compile("approved-book", { source: blocks.join("\n\n") });
-    expect(html.match(new RegExp(mark, "g"))).toHaveLength(8);
+    expect(html.match(new RegExp(mark, "g"))).toHaveLength(12);
+    expect(html).toContain("island");
+  });
+  it("marks a bounded viewport candidate pool including late ordinary fences; not all are colored eagerly", async () => {
+    const many = Array.from({ length: 270 }, (_, i) => fence("python", `print(${i})`)).join("\n\n");
+    const html = await compile("approved-book", { source: many });
+    expect(html.match(new RegExp(mark, "g"))).toHaveLength(256);
+    expect(html).toContain("print(269)"); // above discovery budget stays literal
+    expect(html).not.toContain("active-code-keyword");
+    expect((await compile("other", { source: many })).includes(mark)).toBe(false);
+    const long = Array.from({ length: 10 }, () => "x".repeat(190)).join("\n");
+    const byteBound = await compile("approved-book", { source: Array.from({ length: 70 }, () => fence("py", long)).join("\n\n") });
+    expect(byteBound.match(new RegExp(mark, "g"))).toHaveLength(Math.floor(128 * 1024 / 1910));
   });
   it("admin preview has only static markup and marks only when requested and trusted", async () => {
     for (const [siteSlug, highlightPython] of [["other", true], ["approved-book", false], ["approved-book", true]] as const) {

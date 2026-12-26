@@ -131,3 +131,125 @@ test("SSR/offline-print baseline needs no worker, and malformed replies cannot i
   expect(await page.locator(marker).first().textContent()).toBe(text);
   expect(await page.locator("article img, article script").count()).toBe(0);
 });
+
+async function traceViewport(page: import("@playwright/test").Page) {
+  await page.addInitScript(() => {
+    const Original = Worker;
+    const stats = { created: 0, stopped: 0, sent: 0, maxActive: 0, ready: 0, premature: 0 };
+    Object.assign(window, { viewportStats: stats });
+    window.Worker = class extends Original {
+      private isHighlight: boolean;
+      private waiting = false;
+      private stopped = false;
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        this.isHighlight = String(url).includes("/active-md-highlight/");
+        if (!this.isHighlight) return;
+        stats.created++;
+        stats.maxActive = Math.max(stats.maxActive, stats.created - stats.stopped);
+        this.addEventListener("message", event => {
+          if (event.data?.id === 0 && event.data?.ready === true) this.waiting = false;
+        });
+      }
+      override postMessage(message: unknown, transfers?: Transferable[] | StructuredSerializeOptions) {
+        if (this.isHighlight) {
+          const packet = message as { id?: unknown; ready?: unknown } | null;
+          if (packet?.id === 0 && packet.ready === true) { stats.ready++; this.waiting = true; }
+          else { stats.sent++; if (this.waiting) stats.premature++; }
+        }
+        if (transfers === undefined) super.postMessage(message);
+        else super.postMessage(message, transfers as Transferable[]);
+      }
+      override terminate() {
+        if (this.isHighlight && !this.stopped) { stats.stopped++; this.stopped = true; }
+        super.terminate();
+      }
+    };
+  });
+}
+const viewportStats = (page: import("@playwright/test").Page) => page.evaluate(() => (window as unknown as {
+  viewportStats: { created: number; stopped: number; sent: number; maxActive: number; ready: number; premature: number };
+}).viewportStats);
+
+test("approved ordinary MDX colors four eager and all eleven on demand without repeated work", async ({ page }) => {
+  const assets: string[] = [];
+  page.context().on("request", req => { if (asset.test(req.url())) assets.push(new URL(req.url()).pathname); });
+  await traceViewport(page);
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.goto("/python-highlight?plain&chapter=11");
+  const plain = await page.locator("pre code").allTextContents();
+  const plainWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(plain).toHaveLength(13);
+  expect(assets).toEqual([]);
+  await page.goto("/python-highlight?chapter=4");
+  await expect(page.locator(marker)).toHaveCount(4);
+  await expect(page.locator(marker + ":has(.active-code-keyword)")).toHaveCount(4);
+  await expect.poll(async () => { const s = await viewportStats(page); return s.created - s.stopped; }).toBe(0);
+  expect(await viewportStats(page)).toMatchObject({ created: 1, stopped: 1, sent: 4, maxActive: 1, ready: 0, premature: 0 });
+  await page.goto("/python-highlight?chapter=11");
+  const blocks = page.locator(marker);
+  await expect(blocks).toHaveCount(11);
+  for (let i = 0; i < 11; i++) {
+    const block = blocks.nth(i);
+    await block.evaluate(el => el.scrollIntoView({ block: "center", behavior: "auto" }));
+    await expect(block.locator(".active-code-keyword").first()).toBeVisible();
+    await expect.poll(async () => { const s = await viewportStats(page); return s.created - s.stopped; }).toBe(0);
+  }
+  await expect(page.locator(marker + ":has(.active-code-keyword)")).toHaveCount(11);
+  expect(await viewportStats(page)).toMatchObject({ sent: 11, maxActive: 1, premature: 0 });
+  expect((await viewportStats(page)).ready).toBeGreaterThan(0);
+  expect(await page.locator("pre code").allTextContents()).toEqual(plain);
+  expect(await page.locator("pre code").nth(11).locator("span").count()).toBe(0);
+  expect(await page.locator("pre code").nth(12).locator("span").count()).toBe(0);
+  await blocks.first().evaluate(el => el.scrollIntoView({ block: "center", behavior: "auto" }));
+  await page.waitForTimeout(500);
+  expect((await viewportStats(page)).sent).toBe(11);
+  // The deliberately oversized, unmarked plain fence keeps the existing plain-MDX
+  // styling (it can overflow). Highlighting must not increase that baseline, and
+  // each eligible marked pre is contained by the host's actual mobile CSS.
+  const coloredWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(coloredWidth).toBeLessThanOrEqual(plainWidth);
+  expect(await blocks.evaluateAll(code => code.every(el => {
+    const pre = el.parentElement!;
+    return pre.getBoundingClientRect().width <= innerWidth && getComputedStyle(pre).overflowX === "auto";
+  }))).toBe(true);
+  expect(assets.every(path => path.startsWith("/active-md-highlight/0.41.0/"))).toBe(true);
+  console.log("11/11 ordinary fences colored once; plain page width " + plainWidth + ", enhanced " + coloredWidth);
+});
+
+test("direct late jump in 140 ordinary fences colors on demand, preserving plaintext selection and preview Calc", async ({ page }) => {
+  await traceViewport(page);
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.goto("/python-highlight?plain&chapter=140");
+  const plain = await page.locator("pre code").allTextContents();
+  const select = (index: number) => page.locator("pre code").nth(index).evaluate(el => {
+    const range = document.createRange(); range.selectNodeContents(el);
+    const selection = getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+    const value = selection.toString(); selection.removeAllRanges(); return value;
+  });
+  const plainSelection = await select(139);
+  await page.goto("/python-highlight?chapter=140");
+  const blocks = page.locator(marker);
+  await expect(blocks).toHaveCount(140);
+  await blocks.last().evaluate(el => el.scrollIntoView({ block: "center", behavior: "auto" }));
+  await expect(blocks.last().locator(".active-code-keyword").first()).toBeVisible();
+  await expect.poll(async () => { const s = await viewportStats(page); return s.created - s.stopped; }).toBe(0);
+  const stats = await viewportStats(page);
+  expect(stats.sent).toBeGreaterThanOrEqual(1);
+  expect(stats.sent).toBeLessThan(12);
+  expect(stats.maxActive).toBe(1);
+  expect(stats.premature).toBe(0);
+  expect(await select(139)).toBe(plainSelection);
+  expect(await page.locator("pre code").allTextContents()).toEqual(plain);
+  await page.getByRole("button", { name: "Leave article" }).click();
+  await expect(page.locator(marker)).toHaveCount(0);
+  await page.goto("/python-highlight?preview&chapter=11");
+  const preview = page.locator(marker);
+  await expect(preview).toHaveCount(11);
+  await preview.last().evaluate(el => el.scrollIntoView({ block: "center", behavior: "auto" }));
+  await expect(preview.last().locator(".active-code-keyword").first()).toBeVisible();
+  const input = page.getByRole("spinbutton", { name: "Amount" });
+  await input.fill("20000"); await input.press("Tab");
+  await expect(input).toHaveValue("20,000");
+  expect((await viewportStats(page)).maxActive).toBe(1);
+});

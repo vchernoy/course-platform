@@ -19,6 +19,7 @@ export function enhanceSitePython(root: HTMLElement): () => void {
   void import("@vchernoy/active-runtime/highlight").then(({ highlightCode }) => {
     if (!task.signal.aborted && root.isConnected) return highlightCode(root, {
       signal: task.signal,
+      mode: "viewport",
       createWorker: () => new Worker(`${PYTHON_ASSET_PATH}/worker.js`, { type: "module" }),
     });
   }).catch(() => { /* Missing assets, browser support or policy: the literal text stays readable. */ });
