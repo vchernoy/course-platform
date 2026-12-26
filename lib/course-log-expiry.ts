@@ -17,7 +17,9 @@
  *   end on record at all (a household place that ended, a payment held by a dispute, a course this site
  *   no longer has), it is the day the job finds it.
  * - While a customer's access data can't be read, nothing of theirs is deleted: their logs are kept
- *   at least UNREADABLE_KEEP_SECONDS more, every day anew.
+ *   at least UNREADABLE_KEEP_SECONDS more, every day anew. The time they were to be deleted before that
+ *   is noted (`held`), and the next run that can read the access goes on from it, so failures don't add
+ *   up.
  */
 import { customerOfOffering } from "@/lib/content-roots";
 import { KEEP_SECONDS, type CourseLogStore, type LogMeta } from "@/lib/course-log";
@@ -38,8 +40,8 @@ const RECENT_SECONDS = 7 * DAY;
 
 const seconds = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 
-/** When a log is deleted, and since when there is no access (null: there is). */
-export type LogTimes = { expiresAt: number; endedAt: number | null };
+/** When a log is deleted, and since when there is no access (null: there is). `held`: LogMeta. */
+export type LogTimes = { expiresAt: number; endedAt: number | null; held?: number };
 
 /** Both times for this access. `endedAt` as noted before, null when the last run still found access. */
 export function logExpiry(access: CourseAccess, { last, expiresAt, endedAt }: Pick<LogMeta, "last" | "expiresAt" | "endedAt">, now: number): LogTimes {
@@ -100,7 +102,7 @@ function accessByCustomer(deps: ExpiryDeps): { of: (customer: string) => AccessL
   return { of, unreadable: () => [...lookups].filter(([, l]) => !l).map(([c]) => c) };
 }
 
-export type TimedLog = Pick<LogMeta, "email" | "offering" | "last" | "expiresAt" | "endedAt">;
+export type TimedLog = Pick<LogMeta, "email" | "offering" | "last" | "expiresAt" | "endedAt" | "held">;
 
 /**
  * Tells whether a log from an older daily copy is over by now, so that its absence from Redis is no
@@ -132,8 +134,8 @@ export async function refreshLogExpiry(store: CourseLogStore, deps: ExpiryDeps =
     if (!wanted) continue;
     // A day's difference isn't worth a write: an active student's log would get one every day.
     const same = m.expiresAt !== null && wanted.expiresAt > now && Math.abs(wanted.expiresAt - m.expiresAt) < DAY;
-    if (same && wanted.endedAt === m.endedAt) continue;
-    const set = await store.setExpiry(m.key, m.last, wanted.expiresAt, wanted.endedAt);
+    if (same && wanted.endedAt === m.endedAt && wanted.held === m.held) continue;
+    const set = await store.setExpiry(m.key, m.last, wanted.expiresAt, wanted.endedAt, wanted.held);
     if (set === 1) result.changed++;
     else if (set === -1) result.deleted++;
   }
@@ -143,12 +145,15 @@ export async function refreshLogExpiry(store: CourseLogStore, deps: ExpiryDeps =
 
 /** Null: leave both times as they are. */
 function wantedExpiry(m: TimedLog, now: number, customer: string | null, lookupFor: (customer: string) => AccessLookup | null): LogTimes | null {
+  // What the log was owed before it was kept longer for access that couldn't be read.
+  const owed = { ...m, expiresAt: m.held ?? m.expiresAt };
   // A course this site no longer has: nothing says when access ended.
-  if (!customer) return logExpiry({ state: "unknown" }, m, now);
+  if (!customer) return logExpiry({ state: "unknown" }, owed, now);
   const lookup = lookupFor(customer);
-  if (lookup) return logExpiry(lookup(m.email, m.offering), m, now);
+  if (lookup) return logExpiry(lookup(m.email, m.offering), owed, now);
   const least = now + UNREADABLE_KEEP_SECONDS;
   if (m.expiresAt !== null && m.expiresAt >= least) return null;
   // Every log has an expiry; should one ever lack it, it gets the shortest it is owed.
-  return { expiresAt: m.expiresAt === null ? Math.max(m.last + KEEP_SECONDS, least) : least, endedAt: m.endedAt };
+  if (m.expiresAt === null) return { expiresAt: Math.max(m.last + KEEP_SECONDS, least), endedAt: m.endedAt };
+  return { expiresAt: least, endedAt: m.endedAt, held: m.held ?? m.expiresAt };
 }

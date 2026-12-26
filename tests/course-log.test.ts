@@ -262,6 +262,14 @@ function suite(name: string, open: () => Promise<Backend & { close: () => void; 
       for (let i = 0; i < 2; i++) await restoreCourseLogs(b.store, { version: 1, kind: "course-log", customer: "acme", logs: [lost] });
       assert.equal((await log())!.dropped, 3);
 
+      // An older copy and then a newer one: what the newer one counted isn't counted again (#408).
+      await b.clear();
+      const full = (from: number) => Object.fromEntries(Array.from({ length: MAX_ENTRIES }, (_, i) => day(i + from)));
+      const restoreCopy = (fields: Record<string, string>, dropped: number) => b.store.restore({ offering: COURSE, email: EMAIL, last: NOON - DAY, expiresAt: NOON + DAY, dropped, fields });
+      await restoreCopy(full(0), 2);
+      await restoreCopy(full(3), 5);
+      assert.equal((await log())!.dropped, 5);
+
       // A copy newer than what is there: the older live entries go, and are counted.
       await b.clear();
       await restore(Object.fromEntries([day(0), day(1), day(2)]));
@@ -492,6 +500,35 @@ describe("course log, without a server", () => {
       }
       assert.equal(deletedOn, deleted);
     });
+  }
+
+  // Each row: the access found before it couldn't be read, and after it can again (#408).
+  for (const [what, access] of [
+    ["no end date", { state: "no-end" }],
+    ["over, nothing on record", { state: "unknown" }],
+  ] as [string, CourseAccess][]) {
+    it(`access that can't be read keeps a log, and the time it adds is taken back: ${what}`, async (t) => {
+    const owed = NOON - 350 * DAY + KEEP_SECONDS;
+    const fake = new FakeUpstash();
+    let now = NOON - 350 * DAY;
+    fake.now = () => now;
+    const store = upstashCourseLog(fake.client);
+    const key = logKey(COURSE, personId(EMAIL));
+    await store.record(COURSE, EMAIL, page("intro"), now * 1000);
+    const run = (lookup: () => () => CourseAccess) => refreshLogExpiry(store, { nowMs: now * 1000, customerOf: () => "acme", lookup });
+    await run(() => () => access);
+    t.mock.method(console, "error", () => {});
+    now = NOON;
+    for (let d = 0; d < 3; d++, now += DAY) {
+      await run(() => {
+        throw new Error("unreadable");
+      });
+    }
+    assert.ok(fake.expires.get(key)! > owed);
+    await run(() => () => access);
+    assert.equal(fake.expires.get(key), owed);
+    assert.equal(fake.hashes.get(key)!.has("held"), false);
+  });
   }
 
   it("an end date years ahead that is taken away doesn't keep an unused log for years", async () => {

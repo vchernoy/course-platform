@@ -9,7 +9,8 @@
  *   ap:log:<course>:<sha256 of the email>   one hash per person and course
  *     <day>|<kind>|<item>   "<first>,<last>,<number>[,<score>,<total>]"
  *     email, course, last (time of the last entry), credited (see below), dropped,
- *     ended (since when the daily job has found no access; absent while there is access)
+ *     ended (since when the daily job has found no access; absent while there is access),
+ *     held (when the log was to be deleted before the job kept it longer, lib/course-log-expiry.ts)
  *   ap:logs                                 the set of those keys (the daily job)
  *
  * - One entry per day (UTC) and item, so opening a page ten times a day is one entry with the first
@@ -132,7 +133,7 @@ if cur then
   end
 end
 redis.call('HSET', log, ARGV[1], string.format('%d,%d,%d', first, last, n) .. tail, 'email', ARGV[3], 'course', ARGV[4])
-redis.call('HDEL', log, 'ended')
+redis.call('HDEL', log, 'ended', 'held')
 if now > tonumber(redis.call('HGET', log, 'last') or '0') then redis.call('HSET', log, 'last', ARGV[2]) end
 if not cur and redis.call('HLEN', log) > tonumber(ARGV[5]) then
   local e = {}
@@ -151,13 +152,15 @@ return add
 
 /**
  * KEYS: the log, LOGS_SET. ARGV: the \`last\` the new expiry was worked out from, the expiry (Unix s;
- * a past one deletes the log now), since when there is no access ('' while there is). Returns 1 when
+ * a past one deletes the log now), since when there is no access ('' while there is), \`held\` ('' for
+ * none; LogMeta). Returns 1 when
  * set, 0 when the person was active in between (the next daily run looks again), -1 when the log is gone.
  */
 export const EXPIRE_SCRIPT = `
 if redis.call('EXISTS', KEYS[1]) == 1 then
   if redis.call('HGET', KEYS[1], 'last') ~= ARGV[1] then return 0 end
   if ARGV[3] == '' then redis.call('HDEL', KEYS[1], 'ended') else redis.call('HSET', KEYS[1], 'ended', ARGV[3]) end
+  if ARGV[4] == '' then redis.call('HDEL', KEYS[1], 'held') else redis.call('HSET', KEYS[1], 'held', ARGV[4]) end
   redis.call('EXPIREAT', KEYS[1], ARGV[2])
   if redis.call('EXISTS', KEYS[1]) == 1 then return 1 end
 end
@@ -169,9 +172,9 @@ return -1
  * KEYS: the log, LOGS_SET. ARGV: email, course, last, expiry (Unix s), since when there was no access
  * (or ''), MAX_ENTRIES, the copy's \`dropped\`, then field, value, … (all of them in one call). Adds only fields that aren't
  * there, and never shortens how long the log is kept. A log that is there already knows better whether
- * there is access. Over MAX_ENTRIES the oldest go, as when recording. \`dropped\` becomes what the copy
- * says plus its own entries that don't fit, or stays if it is higher (those that went earlier were
- * counted then), plus the live entries that went now.
+ * there is access. Over MAX_ENTRIES the oldest go, as when recording. \`dropped\` becomes the higher of
+ * what the copy says plus its own entries that don't fit, and what it was plus the live entries that
+ * went now. Not the sum: after an older copy, the live entries that go are ones a newer copy counted.
  * Returns how many of the copy's entries it added and kept.
  */
 export const RESTORE_SCRIPT = `
@@ -200,7 +203,7 @@ if added > 0 and redis.call('HLEN', KEYS[1]) > tonumber(ARGV[6]) then
   added = added - back
 end
 local had = tonumber(redis.call('HGET', KEYS[1], 'dropped') or '0')
-local dropped = math.max(had, tonumber(ARGV[7]) + back) + gone
+local dropped = math.max(had + gone, tonumber(ARGV[7]) + back)
 if dropped > had then redis.call('HSET', KEYS[1], 'dropped', string.format('%d', dropped)) end
 if tonumber(ARGV[3]) > tonumber(redis.call('HGET', KEYS[1], 'last') or '0') then redis.call('HSET', KEYS[1], 'last', ARGV[3]) end
 if redis.call('TTL', KEYS[1]) < tonumber(ARGV[4]) - tonumber(redis.call('TIME')[1]) then redis.call('EXPIREAT', KEYS[1], ARGV[4]) end
@@ -210,9 +213,10 @@ return added
 
 /**
  * What the daily job needs to know about a log, in Unix seconds. `expiresAt`: null for none. `endedAt`:
- * since when the job has found no access, null while there is access (or it hasn't looked yet).
+ * since when the job has found no access, null while there is access (or it hasn't looked yet). `held`:
+ * the expiry the log had before the job kept it longer because access couldn't be read.
  */
-export type LogMeta = { key: string; email: string; offering: string; last: number; expiresAt: number | null; endedAt: number | null };
+export type LogMeta = { key: string; email: string; offering: string; last: number; expiresAt: number | null; endedAt: number | null; held?: number };
 
 /** What the platform needs from Redis for the log (tests run it on a real server, too). */
 export interface CourseLogStore {
@@ -222,8 +226,8 @@ export interface CourseLogStore {
   keys(): Promise<string[]>;
   /** For existing logs; keys whose log is gone are left out (and out of LOGS_SET). */
   metas(keys: readonly string[], nowMs: number): Promise<LogMeta[]>;
-  /** Sets both times (LogMeta). */
-  setExpiry(key: string, last: number, expiresAt: number, endedAt?: number | null): Promise<number>;
+  /** Sets the times (LogMeta). */
+  setExpiry(key: string, last: number, expiresAt: number, endedAt?: number | null, held?: number | null): Promise<number>;
   restore(log: { offering: string; email: string; last: number; expiresAt: number; endedAt?: number | null; dropped?: number; fields: Record<string, string> }): Promise<number>;
   /** Deletes the logs; returns how many there were. */
   remove(keys: readonly string[]): Promise<number>;
@@ -294,21 +298,22 @@ export function upstashCourseLog(redis: UpstashLike): CourseLogStore {
       const gone: string[] = [];
       for (const some of chunks(keys, 100)) {
         const p = redis.pipeline();
-        for (const k of some) p.hmget(k, "email", "course", "last", "ended").ttl(k);
+        for (const k of some) p.hmget(k, "email", "course", "last", "ended", "held").ttl(k);
         const replies = (await p.exec()) as unknown[];
         some.forEach((key, i) => {
           const raw = replies[i * 2];
-          const [email, offering, last, ended] = Array.isArray(raw) ? raw : raw && typeof raw === "object" ? ["email", "course", "last", "ended"].map((f) => (raw as Record<string, unknown>)[f]) : [];
+          const [email, offering, last, ended, held] = Array.isArray(raw) ? raw : raw && typeof raw === "object" ? ["email", "course", "last", "ended", "held"].map((f) => (raw as Record<string, unknown>)[f]) : [];
           const ttl = Number(replies[i * 2 + 1]);
           if (!email || !offering) gone.push(key);
-          else out.push({ key, email: String(email), offering: String(offering), last: Number(last) || 0, expiresAt: ttl >= 0 ? Math.floor(nowMs / 1000) + ttl : null, endedAt: Number(ended) || null });
+          else out.push({ key, email: String(email), offering: String(offering), last: Number(last) || 0, expiresAt: ttl >= 0 ? Math.floor(nowMs / 1000) + ttl : null, endedAt: Number(ended) || null, ...(Number(held) ? { held: Number(held) } : {}) });
         });
       }
       // The script checks again that there is no log, so one started just now stays listed.
-      for (const k of gone) await redis.eval(EXPIRE_SCRIPT, [k, LOGS_SET], ["", "0", ""]);
+      for (const k of gone) await redis.eval(EXPIRE_SCRIPT, [k, LOGS_SET], ["", "0", "", ""]);
       return out;
     },
-    setExpiry: async (key, last, expiresAt, endedAt = null) => Number(await redis.eval(EXPIRE_SCRIPT, [key, LOGS_SET], [String(last), String(expiresAt), endedAt === null ? "" : String(endedAt)])),
+    setExpiry: async (key, last, expiresAt, endedAt = null, held = null) =>
+      Number(await redis.eval(EXPIRE_SCRIPT, [key, LOGS_SET], [String(last), String(expiresAt), String(endedAt ?? ""), String(held ?? "")])),
     restore: async ({ offering, email, last, expiresAt, endedAt, dropped, fields }) => {
       const args = [normalizeEmail(email), offering, String(last), String(expiresAt), String(endedAt ?? ""), String(MAX_ENTRIES), String(dropped ?? 0)];
       return Number(await redis.eval(RESTORE_SCRIPT, [logKey(offering, personId(email)), LOGS_SET], [...args, ...Object.entries(fields).flat()]));

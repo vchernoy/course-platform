@@ -126,7 +126,8 @@ async function checkout(request: NextRequest, offeringSlug: string): Promise<Res
     const referral = referredBy ? referralDiscountRule(loadReferralSettings(customer), offeringSlug) : null;
     // Codes first: a mistyped code sends the buyer back without holding their credit. Too many codes
     // that didn't work in the last hour: not checked at all (lib/code-throttle.ts).
-    if (!(await mayTryCodes(userId, codes))) return back("code-limit");
+    const may = await mayTryCodes(userId, codes);
+    if (!may) return back(may === null ? "unavailable" : "code-limit");
     const now = Date.now();
     const live = await liveUses(customer, offeringSlug, codes);
     const quoteFor = (excluded: ReadonlySet<string>) => quoteForBuyer(offeringSlug, offering, email, codes, now, referral ? [referral] : [], excluded, live);

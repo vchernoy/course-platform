@@ -5,33 +5,30 @@ import { CHECKOUTS_PER_WINDOW, CHECKOUT_WINDOW_SECONDS, checkoutThrottle, releas
 const WINDOW_MS = CHECKOUT_WINDOW_SECONDS * 1000;
 const T0 = 1_800_000_000_000 - (1_800_000_000_000 % WINDOW_MS); // the start of a window
 
-// Simulates the two Lua scripts (take: INCR + EXPIRE when no TTL; give back: DECR only if the key exists and is above 0).
-function fakeStore(opts: { fail?: boolean } = {}) {
-  const counts = new Map<string, number>();
+// Simulates the two Lua scripts (take: SADD + EXPIRE when no TTL + SCARD; give back: SREM).
+function fakeStore(opts: { fail?: boolean; lostAnswer?: boolean } = {}) {
+  const sets = new Map<string, Set<string>>();
   const ttl = new Map<string, number>();
   const store = {
     eval: async (script: string, keys: string[], args: string[]) => {
       if (opts.fail) throw new Error("redis down");
       const key = keys[0]!;
-      if (script.includes("INCR")) {
-        const n = (counts.get(key) ?? 0) + 1;
-        counts.set(key, n);
+      if (script.includes("SADD")) {
+        const set = sets.get(key) ?? new Set<string>();
+        sets.set(key, set.add(args[1]!));
         if (!ttl.has(key)) ttl.set(key, Number(args[0]));
-        return n;
+        if (opts.lostAnswer) throw new Error("no answer in time");
+        return set.size;
       }
-      const n = counts.get(key);
-      if (n !== undefined && n > 0) {
-        counts.set(key, n - 1);
-        return n - 1;
-      }
-      return 0;
+      return Number(sets.get(key)?.delete(args[0]!) ?? false);
     },
   } as unknown as CheckoutThrottleStore;
   const expire = (key: string) => {
-    counts.delete(key);
+    sets.delete(key);
     ttl.delete(key);
   };
-  return { store, counts, ttl, expire };
+  const counts = () => [...sets].map(([k, s]) => [k, s.size] as const);
+  return { store, sets, counts, ttl, expire };
 }
 
 describe("checkout sessions per user (lib/checkout-throttle.ts)", () => {
@@ -53,7 +50,7 @@ describe("checkout sessions per user (lib/checkout-throttle.ts)", () => {
   it("refused tries don't use up more of the window", async () => {
     const { store, counts } = fakeStore();
     for (let i = 0; i < CHECKOUTS_PER_WINDOW + 5; i++) await checkoutThrottle("user_a", store, T0);
-    assert.deepEqual([...counts.values()], [CHECKOUTS_PER_WINDOW]);
+    assert.deepEqual(counts().map(([, n]) => n), [CHECKOUTS_PER_WINDOW]);
   });
 
   it("a slot given back (no session was created) can be used again", async () => {
@@ -61,32 +58,40 @@ describe("checkout sessions per user (lib/checkout-throttle.ts)", () => {
     const taken = [];
     for (let i = 0; i < CHECKOUTS_PER_WINDOW; i++) taken.push(await checkoutThrottle("user_a", store, T0));
     await releaseCheckoutSlot(taken[0]!.slot, store);
-    assert.deepEqual([...counts.values()], [CHECKOUTS_PER_WINDOW - 1]);
+    assert.deepEqual(counts().map(([, n]) => n), [CHECKOUTS_PER_WINDOW - 1]);
     assert.equal((await checkoutThrottle("user_a", store, T0)).result, "ok");
     assert.equal((await checkoutThrottle("user_a", store, T0)).result, "limit");
   });
 
   it("a late give-back from an expired window leaves the new window alone", async () => {
-    const { store, counts, expire } = fakeStore();
+    const { store, sets, counts, expire } = fakeStore();
     const inA = [];
     for (let i = 0; i < CHECKOUTS_PER_WINDOW; i++) inA.push(await checkoutThrottle("user_a", store, T0 + i));
-    for (const key of counts.keys()) expire(key); // window A is over
+    for (const key of sets.keys()) expire(key); // window A is over
     const inB = [];
     for (let i = 0; i < CHECKOUTS_PER_WINDOW; i++) inB.push(await checkoutThrottle("user_a", store, T0 + 2 * WINDOW_MS + i));
     assert.ok(inB.every((s) => s.result === "ok"));
-    const before = [...counts.entries()];
+    const before = counts();
     // A's try fails late: its give-back is for A's key, not B's.
     await releaseCheckoutSlot(inA[0]!.slot, store);
-    assert.deepEqual([...counts.entries()], before);
+    assert.deepEqual(counts(), before);
     assert.equal((await checkoutThrottle("user_a", store, T0 + 2 * WINDOW_MS + 99)).result, "limit");
   });
 
-  it("giving back never leaves a negative count", async () => {
+  it("giving a slot back twice frees one slot only", async () => {
     const { store, counts } = fakeStore();
     const s = await checkoutThrottle("user_a", store, T0);
+    await checkoutThrottle("user_a", store, T0);
     await releaseCheckoutSlot(s.slot, store);
     await releaseCheckoutSlot(s.slot, store);
-    assert.equal(counts.get(s.slot!), 0);
+    assert.deepEqual(counts().map(([, n]) => n), [1]);
+  });
+
+  it("a try that was counted but never answered doesn't keep its slot", async (t) => {
+    t.mock.method(console, "error", () => {});
+    const { store, counts } = fakeStore({ lostAnswer: true });
+    assert.equal((await checkoutThrottle("user_a", store, T0)).result, "error");
+    assert.deepEqual(counts().map(([, n]) => n), [0]);
   });
 
   it("no limit without Redis; refused (not let through) when Redis is configured but fails", async () => {
