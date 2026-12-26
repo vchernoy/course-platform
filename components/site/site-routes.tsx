@@ -1,3 +1,4 @@
+import { loadArticleIndexTaxonomy } from "@/lib/site-article-taxonomy";
 import { approvedPythonSite } from "@/lib/site-python-trust";
 import { createHash } from "node:crypto";
 import { ArticleNavigation } from "@/components/site/ArticleNavigation";
@@ -208,7 +209,8 @@ export async function SitePageArticle({
 
   const language = sitePageLanguage(hit.site, pageSlug);
   const highlightPython = approvedPythonSite(siteSlug);
-  const content = await compileSitePageMdx({ siteSlug, source, pageSlug, language, signedOut: viewer !== undefined && !viewer.email, highlightPython });
+  const articleTaxonomy = hit.view.indexable ? loadArticleIndexTaxonomy(siteSlug, hit.site, pageSlug, source, siteNowMs()) : undefined;
+  const content = await compileSitePageMdx({ siteSlug, source, pageSlug, language, signedOut: viewer !== undefined && !viewer.email, highlightPython, articleTaxonomy });
 
   return (
     <>

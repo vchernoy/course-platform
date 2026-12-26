@@ -97,7 +97,7 @@ export function loadSiteTaxonomy(siteSlug: string, site?: SiteMeta): SiteTaxonom
   }
   let dir: string;
   let meta: SiteMeta;
-  let raw: { pages?: Record<string, unknown> };
+  let raw: { pages?: Record<string, unknown>; articleNavigation?: { taxonomy?: unknown } };
   try {
     const found = siteDir(siteSlug);
     if (!found) return invalid("site.yaml", null, "taxonomy site is missing");
@@ -106,6 +106,9 @@ export function loadSiteTaxonomy(siteSlug: string, site?: SiteMeta): SiteTaxonom
     raw = yaml.parse(readContentFile(path.join(/*turbopackIgnore: true*/ dir, "site.yaml")));
   } catch (e) {
     return invalid("site.yaml", e, "cannot read site settings for topic discovery");
+  }
+  if (raw?.articleNavigation?.taxonomy !== undefined && typeof raw.articleNavigation.taxonomy !== "boolean") {
+    return invalid("site.yaml", null, "articleNavigation.taxonomy must be a boolean");
   }
   const authored = Object.entries(raw?.pages ?? {}).filter(([, settings]) =>
     settings && typeof settings === "object" && Object.hasOwn(settings, "topics"));
@@ -142,10 +145,10 @@ export function loadSiteTaxonomy(siteSlug: string, site?: SiteMeta): SiteTaxonom
 }
 
 /**
- * Server-only projection for the next integration tier. The caller supplies the actual
+ * Server-only projection for the public index. The caller supplies the actual
  * ArticleRow candidates from the current site's index, not arbitrary site pages or client data.
  * Re-resolve/re-check the same admission boundary and source, and deduplicate canonical rows.
- * No cached vocabulary, permission-dependent client output, routes or discovery UI in this PR.
+ * No cached vocabulary or permission-dependent client output.
  */
 export function loadPublicSiteTopics(
   siteSlug: string, candidates: readonly string[], locale: TopicLocale, nowMs = Date.now(),

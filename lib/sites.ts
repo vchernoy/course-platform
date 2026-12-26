@@ -64,7 +64,7 @@ export type SiteMeta = SiteMount & {
   visibility?: SiteVisibility;
   navigation: SiteNavItem[];
   redirects?: Record<string, string>;
-  articleNavigation?: { index: string; pages: string[]; shareInputs?: string[] };
+  articleNavigation?: { index: string; pages: string[]; shareInputs?: string[]; taxonomy?: true };
   draft?: boolean;
   opensAt?: string;
   /** Emails (normalized) who may open the private site, besides its team. */
@@ -214,7 +214,9 @@ export function validateSiteContent(raw: unknown): SiteMeta {
       || new Set(share).size !== share.length)) {
       throw new Error(prefix("articleNavigation.shareInputs must list unique article slugs from pages"));
     }
-    out.articleNavigation = { index: group.index, pages, ...(share ? { shareInputs: share } : {}) };
+    // Optional discovery is deliberately fail-closed, never a reason to reject ordinary pages.
+    out.articleNavigation = { index: group.index, pages, ...(share ? { shareInputs: share } : {}),
+      ...(group.taxonomy === true ? { taxonomy: true } : {}) };
   }
 
   if (o.redirects !== undefined) {
