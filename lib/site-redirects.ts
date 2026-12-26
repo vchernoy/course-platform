@@ -7,7 +7,7 @@ import { listSiteSlugs, loadSite, sitePageFilePath, type SiteMeta } from "@/lib/
 export type SkipReport = (site: string, why: string) => void;
 
 /** Both source and target are parsed as safe slugs by validateSiteContent. Throws when it may not be followed. */
-export function resolveSiteRedirect(siteSlug: string, site: SiteMeta, page: string) {
+export function resolveSiteRedirect(siteSlug: string, site: SiteMeta, page: string, nowMs = Date.now()) {
   if (!site.redirects || !Object.hasOwn(site.redirects, page)) return null;
   const [target, slug] = site.redirects[page]!.split("/") as [string, string];
   const owner = customerOfSite(siteSlug);
@@ -26,7 +26,7 @@ export function resolveSiteRedirect(siteSlug: string, site: SiteMeta, page: stri
     throw new Error(`${target}/${slug} moves on to another address: name the last one, in a site that isn't mounted`);
   }
   if (!fs.existsSync(sitePageFilePath(target, slug)) ||
-      !sitePageView(dest, slug, SIGNED_OUT_SITE_VIEWER, Date.now())?.indexable) {
+      !sitePageView(dest, slug, SIGNED_OUT_SITE_VIEWER, nowMs)?.indexable) {
     throw new Error(`${target}/${slug} doesn't exist or isn't open to everyone (a draft, scheduled, private, unlisted or members' page)`);
   }
   return { siteSlug: target, page: slug, site: dest };
