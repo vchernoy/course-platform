@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { inputsKey, serializeSnapshot } from "../../lib/active-inputs";
-import { optInKey } from "../../lib/active-opt-in";
+import { optInKey, optInRevokedKey } from "../../lib/active-opt-in";
 import { scenarioLink } from "../../lib/active-scenario";
 
 for (const compact of [false, true]) {
@@ -55,7 +55,8 @@ for (const compact of [false, true]) {
     await page.reload();
     await expect(input).toHaveValue(/^(10,?000)$/);
     await fill("43210");
-    await remember.check();
+    await remember.click();
+    await expect(remember).toBeChecked();
     await expect.poll(get).toContain("43210");
     await expect(memory.locator(".active-share, .active-saved, [data-scenario-revision], [data-active-persist]")).toHaveCount(0);
     expect(page.url()).not.toContain("43210");
@@ -121,7 +122,8 @@ test("reader scope, malformed or incompatible snapshots, duplicate IDs and block
   const input = memory.locator('[data-active-input="amount"]');
   await input.fill("54321");
   await input.blur();
-  await remember.check();
+  await remember.click();
+  await expect(remember).toBeChecked();
   await expect.poll(() => page.evaluate(k => localStorage.getItem(k), key)).toContain("54321");
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("test-user", {detail: "other-reader"})));
   await expect(remember).not.toBeChecked();
@@ -162,7 +164,8 @@ test("no Web Locks or failed explicit deletion cannot silently enable persistenc
   const input = memory.locator('[data-active-input="amount"]');
   await input.fill("13579");
   await input.blur();
-  await remember.check();
+  await remember.click();
+  await expect(remember).toBeChecked();
   await expect.poll(() => page.evaluate(k => localStorage.getItem(k), key)).toContain("13579");
   const other = await context.newPage();
   await other.addInitScript(() => Object.defineProperty(navigator, "locks", { value: undefined }));
@@ -186,10 +189,98 @@ test("no Web Locks or failed explicit deletion cannot silently enable persistenc
     };
   }, key);
   await remember.uncheck();
-  await expect(memory.locator(".active-local-inputs [role=status]")).toContainText("Could not confirm removal");
+  await expect(memory.locator(".active-local-inputs [role=status]")).toContainText("saved record may remain");
   await expect(remember).not.toBeChecked();
   await input.fill("98765");
   await input.blur();
   await page.waitForTimeout(600);
   expect(await page.evaluate(k => localStorage.getItem(k), key)).toContain("13579");
+});
+
+test("closing the revoking tab cannot restore a revoked grant, even after a lock-holder writes a stale record", async ({ page, context }) => {
+  const path = "/persist-memory", url = path + "?opt-in", key = optInKey(path, "temporary");
+  await page.goto(url);
+  const memory = page.getByTestId("memory");
+  const input = memory.locator('[data-active-input="amount"]');
+  const remember = memory.locator("[data-active-local-remember]");
+  await input.fill("31415");
+  await input.blur();
+  await remember.click();
+  await expect(remember).toBeChecked();
+  await expect.poll(() => page.evaluate(k => localStorage.getItem(k), key)).toContain("31415");
+  const token = await page.evaluate(k => JSON.parse(localStorage.getItem(k)!).grant as string, key);
+  const tombstone = optInRevokedKey(key, token);
+
+  // Hold the real Web Lock in a different tab. Simulate a writer that already
+  // checked the grant and is about to write when the revocation marker arrives.
+  const holder = await context.newPage();
+  await holder.goto(url);
+  await holder.evaluate(key => {
+    void navigator.locks.request(key, async () => {
+      const previous = localStorage.getItem(key)!;
+      await new Promise<void>(resolve => Object.assign(window, {releaseRevokedTest: resolve}));
+      localStorage.setItem(key, previous);
+    });
+  }, key);
+  await expect.poll(() => holder.evaluate(() => typeof (window as unknown as {releaseRevokedTest?: unknown}).releaseRevokedTest)).toBe("function");
+  await remember.click();
+  await expect(remember).not.toBeChecked();
+  await expect(remember).toBeDisabled();
+  await expect(memory.locator(".active-local-inputs [role=status]")).toContainText("Removing saved data");
+  expect(await page.evaluate(k => localStorage.getItem(k), tombstone)).toBe("1");
+  expect(await page.evaluate(k => localStorage.getItem(k), key)).toContain("31415");
+  await page.close(); // The revoker's asynchronous deletion cannot be relied on now.
+
+  const fresh = await context.newPage();
+  await fresh.goto(url);
+  const freshMemory = fresh.getByTestId("memory");
+  await expect(freshMemory.locator("[data-active-local-remember]")).not.toBeChecked();
+  await expect(freshMemory.locator('[data-active-input="amount"]')).toHaveValue("10,000");
+  // The stale writer runs only after the revoker closed, then releases the lock.
+  await holder.evaluate(() => (window as unknown as {releaseRevokedTest: () => void}).releaseRevokedTest());
+  await expect.poll(() => fresh.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+  await expect.poll(() => fresh.evaluate(k => localStorage.getItem(k), tombstone)).toBeNull();
+  await fresh.reload();
+  await expect(freshMemory.locator("[data-active-local-remember]")).not.toBeChecked();
+  await expect(freshMemory.locator('[data-active-input="amount"]')).toHaveValue("10,000");
+  await holder.close();
+  await fresh.close();
+});
+
+test("if neither marking consent revoked nor removing its record is possible, do not claim it is off", async ({ page }) => {
+  const path = "/persist-memory", url = path + "?opt-in", key = optInKey(path, "temporary");
+  await page.goto(url);
+  const memory = page.getByTestId("memory");
+  const input = memory.locator('[data-active-input="amount"]');
+  const remember = memory.locator("[data-active-local-remember]");
+  await input.fill("27182");
+  await input.blur();
+  await remember.click();
+  await expect(remember).toBeChecked();
+  await expect.poll(() => page.evaluate(k => localStorage.getItem(k), key)).toContain("27182");
+  await page.evaluate(key => {
+    const set = Storage.prototype.setItem, remove = Storage.prototype.removeItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (name.startsWith(key + ":revoked:")) throw Error("synthetic denial");
+      return set.call(this, name, value);
+    };
+    Storage.prototype.removeItem = function (name) {
+      if (name === key) throw Error("synthetic denial");
+      return remove.call(this, name);
+    };
+  }, key);
+  await remember.click();
+  await expect(memory.locator(".active-local-inputs [role=status]")).toContainText("Could not confirm revocation or removal");
+  await expect(remember).toBeChecked();
+  await expect(remember).toBeEnabled();
+  await input.fill("11111");
+  await input.blur();
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(k => localStorage.getItem(k), key)).toContain("27182");
+  await page.reload();
+  // Storage failed, so the UI made no false promise of durable revocation.
+  await expect(remember).toBeChecked();
+  await expect(input).toHaveValue("27,182");
+  await remember.uncheck();
+  await expect.poll(() => page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
 });

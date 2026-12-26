@@ -6,7 +6,7 @@ import { InputsScope, LegacyInputsPath, ScenarioPage } from "./LegacyInputsProvi
 import { mount, type Mounted } from "@vchernoy/active-runtime";
 import { inputsKey, parseSnapshot, readerKeyPart, sameInputs, sameValue, serializeSnapshot, type InputMap, type InputValue } from "../../lib/active-inputs";
 
-import { optInKey, parseOptIn, serializeOptIn } from "../../lib/active-opt-in";
+import { optInKey, optInRevokedKey, parseOptIn, serializeOptIn } from "../../lib/active-opt-in";
 import { carryOverOldValues } from "../../lib/active-carry-over";
 import { readScenario, type Scenario, type SharePage } from "../../lib/active-scenario";
 import { namedScenarios } from "./named-scenarios";
@@ -118,12 +118,18 @@ function rememberOnDevice(doc: HTMLElement, scenario: string, language?: "en" | 
     try { return typeof navigator.locks?.request === "function" && typeof crypto.randomUUID === "function"; }
     catch { return false; }
   })();
+  const revoked = (s: Storage, token: string) => s.getItem(optInRevokedKey(key, token)) !== null;
   const load = () => {
-    try { return available ? parseOptIn(storage()?.getItem(key) ?? null) : null; }
-    catch { return null; }
+    try {
+      const s = storage();
+      const entry = available && s ? parseOptIn(s.getItem(key)) : null;
+      return entry && s ? { ...entry, revoked: revoked(s, entry.grant) } : null;
+    } catch { return null; }
   };
-  const saved = load();
+  const stored = load();
+  const saved = stored?.revoked ? null : stored;
   let grant = saved?.grant;
+  let revokeGrant: string | undefined;
   // Read the explicit record only, and never accept a partial restore.
   const restore = saved?.values && accepts(doc, saved.values) ? saved.values : null;
   const defaults = authoredDefaults(doc);
@@ -180,6 +186,33 @@ function rememberOnDevice(doc: HTMLElement, scenario: string, language?: "en" | 
     if (!s) throw new Error("Storage unavailable");
     operation(s);
   });
+  // Under the lock no stale writer can still pass its grant check after this
+  // cleanup. Remove the tombstone only once the revoked record is gone.
+  const removeGrant = (s: Storage, token: string): boolean => {
+    const raw = s.getItem(key);
+    const existing = parseOptIn(raw)?.grant;
+    const anotherGrant = !!existing && existing !== token;
+    if (!anotherGrant && raw !== null) {
+      s.removeItem(key);
+      if (s.getItem(key) !== null) throw new Error("Could not remove saved inputs");
+    }
+    s.removeItem(optInRevokedKey(key, token));
+    return anotherGrant;
+  };
+  const removalFailed = (durable: boolean) => {
+    status.textContent = durable
+      ? ru ? "Запоминание отключено, но сохранённая запись могла остаться. Очистите данные сайта в браузере."
+        : "Remembering is off, but the saved record may remain. Clear site data in your browser."
+      : ru ? "Не удалось подтвердить отключение или удаление. Повторите попытку или очистите данные сайта в браузере."
+        : "Could not confirm revocation or removal. Try again or clear site data in your browser.";
+  };
+  const cleanupRevoked = (token: string) => {
+    void locked(s => {
+      // Only an explicit durable revocation marker authorizes this background cleanup.
+      if (revoked(s, token)) removeGrant(s, token);
+    }).catch(() => { if (!disposed && !grant) removalFailed(true); });
+  };
+  if (stored?.revoked) cleanupRevoked(stored.grant);
   let pending = false;
   let queued: { grant: string; text: string } | undefined;
   function drain() {
@@ -190,11 +223,18 @@ function rememberOnDevice(doc: HTMLElement, scenario: string, language?: "en" | 
       const job = queued;
       queued = undefined;
       if (!job || grant !== job.grant) return;
-      if (parseOptIn(s.getItem(key))?.grant !== job.grant) {
+      if (parseOptIn(s.getItem(key))?.grant !== job.grant || revoked(s, job.grant)) {
         stopRemembering();
         return;
       }
       s.setItem(key, job.text);
+      // A different tab can synchronously mark consent revoked while this
+      // callback holds the lock. Never leave a stale write eligible to restore.
+      if (revoked(s, job.grant)) {
+        stopRemembering();
+        removeGrant(s, job.grant);
+        return;
+      }
       if (!disposed) status.textContent = "";
     }).catch(() => {
       queued = undefined;
@@ -220,7 +260,10 @@ function rememberOnDevice(doc: HTMLElement, scenario: string, language?: "en" | 
   }
   function changeConsent() {
     checkbox.disabled = true;
-    if (checkbox.checked) {
+    const enabling = checkbox.checked;
+    if (enabling) {
+      checkbox.checked = false;
+      status.textContent = ru ? "Сохранение согласия…" : "Saving local consent…";
       void locked(s => {
         if (disposed) return;
         if (ownId(doc) !== scenario) throw new Error("Ambiguous calculator ID");
@@ -229,7 +272,10 @@ function rememberOnDevice(doc: HTMLElement, scenario: string, language?: "en" | 
         if (text === null) throw new Error("Snapshot too large");
         // A new grant always uses this page's current inputs, never previous data.
         s.setItem(key, text);
+        if (parseOptIn(s.getItem(key))?.grant !== next) throw new Error("Could not save consent");
         grant = next;
+        revokeGrant = undefined;
+        checkbox.checked = true;
         status.textContent = "";
       }).catch(() => {
         grant = undefined;
@@ -237,24 +283,41 @@ function rememberOnDevice(doc: HTMLElement, scenario: string, language?: "en" | 
         failedSave();
       }).finally(() => { if (!disposed) checkbox.disabled = !available; });
     } else {
-      const previous = grant;
+      const previous = grant ?? revokeGrant;
       grant = undefined; // Stop local writes immediately, even before the lock is acquired.
+      revokeGrant = previous;
       queued = undefined;
+      // Mark the specific grant as revoked synchronously: this is durable even
+      // if the user closes this tab before the asynchronous lock is acquired.
+      // Other tabs and future mounts refuse to restore or save that grant.
+      let durable = false;
+      if (previous) {
+        try {
+          const s = storage();
+          if (!s) throw new Error("Storage unavailable");
+          s.setItem(optInRevokedKey(key, previous), "1");
+          durable = revoked(s, previous);
+        } catch { /* Keep the pending visual state until actual deletion succeeds. */ }
+      }
+      checkbox.checked = !durable;
+      status.textContent = durable
+        ? ru ? "Запоминание отключено. Удаление сохранённой записи…" : "Remembering is off. Removing saved data…"
+        : ru ? "Отключение запоминания. Дождитесь подтверждения…" : "Turning off remembering. Wait for confirmation…";
       void locked(s => {
-        // Do not revoke a new, independent grant made by another tab since this view loaded.
-        const raw = s.getItem(key);
-        const currentGrant = parseOptIn(raw)?.grant;
-        if (currentGrant && currentGrant !== previous) {
-          status.textContent = ru ? "Сохранение в этой вкладке отключено. В другой вкладке включено новое согласие; перезагрузите страницу для управления им."
-            : "Remembering is off in this tab. Another tab enabled a new consent; reload to manage it.";
-          return;
-        }
-        if (raw !== null) s.removeItem(key);
-        status.textContent = ru ? "Сохранение отключено; сохранённые значения этого режима удалены."
-          : "Remembering is off; saved inputs for this consent have been removed.";
+        if (!previous) throw new Error("No consent to revoke");
+        const anotherGrant = removeGrant(s, previous);
+        revokeGrant = undefined;
+        checkbox.checked = false;
+        status.textContent = anotherGrant
+          ? ru ? "Предыдущее согласие отменено. В другой вкладке включено новое согласие; перезагрузите страницу для управления им."
+            : "Previous consent revoked. Another tab enabled a new consent; reload to manage it."
+          : ru ? "Запоминание отключено; сохранённые значения этого режима удалены."
+            : "Remembering is off; saved inputs for this consent have been removed.";
       }).catch(() => {
-        status.textContent = ru ? "Не удалось подтвердить удаление. Сохранённые данные могут остаться; очистите данные сайта в браузере."
-          : "Could not confirm removal. Saved data may remain; clear site data in your browser.";
+        // If storage denied both durable intent and deletion, keep a retryable
+        // checked state; we cannot claim the browser will forget on reload.
+        checkbox.checked = !durable;
+        removalFailed(durable);
       }).finally(() => { if (!disposed) checkbox.disabled = !available; });
     }
   }
@@ -277,9 +340,15 @@ function rememberOnDevice(doc: HTMLElement, scenario: string, language?: "en" | 
         : "Could not confirm removal of all older saved values.";
     }
   };
-  const reconcile = () => { if (grant && load()?.grant !== grant) stopRemembering(); };
+  const reconcile = () => {
+    if (!grant) return;
+    const entry = load();
+    if (entry?.grant === grant && !entry.revoked) return;
+    stopRemembering();
+    if (entry?.revoked) cleanupRevoked(entry.grant);
+  };
   const onStorage = (event: StorageEvent) => {
-    if (event.key === key || event.key === null) reconcile();
+    if (event.key === key || event.key === null || (grant && event.key === optInRevokedKey(key, grant))) reconcile();
   };
   const clear = () => { live.resetInputs(); sync(); };
   const onPageHide = () => { if (!grant) clear(); };

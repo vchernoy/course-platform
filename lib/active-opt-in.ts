@@ -5,6 +5,11 @@ export function optInKey(pathname: string, scenario: string, scope?: string): st
   return "active-inputs-opt-in:v1:" + readerKeyPart(scope) + pathname.split(/[?#]/)[0] + ":scenario:" + scenario;
 }
 
+/** An explicit revocation intent survives a tab closing while the lock is held. */
+export function optInRevokedKey(key: string, grant: string): string {
+  return key + ":revoked:" + grant;
+}
+
 const TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 type Consent = { grant: string; values: InputMap | null };
 

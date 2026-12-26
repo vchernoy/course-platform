@@ -784,9 +784,15 @@ to the current reader, page path and unique calculator ID. No previously saved
 ordinary inputs are restored or migrated. The checkbox and Reset remain local;
 nothing is submitted to the server, no scenario link or named copy can be made,
 and values are not synchronized between devices. Reset keeps the preference but
-clears saved edits. Unchecking removes this consent and its record, even when
-another tab has queued updates: cross-tab writes require the browser's Web Locks
-API. Open tabs do not acquire consent automatically; if consent is withdrawn
+clears saved edits. Unchecking first stores a small, grant-specific revocation marker, so even if
+the reader closes the tab while deletion waits for another tab, that grant can
+no longer be restored. Open tabs and future visits remove the revoked record
+under an exclusive Web Lock (then remove the marker). Cross-tab writes require
+the browser's Web Locks API; stale writes cannot make revoked data eligible for
+restoration. If storage denies both the marker and deletion, the checkbox
+remains retryable and reports that revocation was not confirmed. If the marker
+is durable but deletion fails, remembering is off and the reader is warned
+that a stored record may remain. Open tabs do not acquire consent automatically; if consent is withdrawn
 elsewhere they stop remembering without overwriting the reader's current
 temporary edits. Reload acquires the persisted preference when present. Edits
 are queued on accepted input updates; a tab closed before its write finishes may
