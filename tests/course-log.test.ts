@@ -28,8 +28,8 @@ import { FakeUpstash, hasRedisServer, realUpstash } from "./course-log-redis";
 const EMAIL = "student@example.com";
 const COURSE = "basics";
 const DAY = 86_400;
-// Noon today: expiry is measured on the server's own clock.
-const NOON = Math.floor(Date.now() / 1000 / DAY) * DAY + DAY / 2;
+// The last noon that has passed: expiry is measured on the server's own clock, and use lies in the past.
+const NOON = Math.floor((Date.now() / 1000 - DAY / 2) / DAY) * DAY + DAY / 2;
 const today = new Date(NOON * 1000).toISOString().slice(0, 10);
 const page = (slug: string): CourseUse => ({ kind: "page", page: slug });
 const video = (seconds: number, asset = "rec-1"): CourseUse => ({ kind: "video", asset, seconds });
@@ -158,7 +158,7 @@ function suite(name: string, open: () => Promise<Backend & { close: () => void; 
       assert.deepEqual(await run(), { logs: 5, changed: 3, deleted: 1, unreadable: [] });
       // Days from the start of today to the expiry, to a hundredth.
       const days = async (email: string) => Math.round(((Date.now() / 1000 + (await b.ttl(logKey(COURSE, personId(email)))) - NOON) / DAY + 0.5) * 100) / 100;
-      const aYear = (d: number) => assert.ok(d >= 365 && d <= 366.01, String(d));
+      const aYear = (d: number) => assert.ok(d >= 365 && d <= 366.51, String(d));
       aYear(await days("no-end@example.com"));
       assert.equal(await days("until@example.com"), 466);
       assert.equal(await days("refunded@example.com"), 165.5);

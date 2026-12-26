@@ -52,6 +52,11 @@ customers:
         publish:
           tokenEnv: GITHUB_TOKEN_PUBLISH_VCHERNOY
 
+      # Public bilingual book, generated from its canonical Markdown. Read-only in the admin.
+      - repo: vchernoy/dreampython
+        id: dream-python
+        ref: main
+
       # Examples: uncomment and adjust after creating the repos.
       #
       # One private repo per paid course (content, and optionally its own students.yaml):

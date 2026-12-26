@@ -1,5 +1,6 @@
 /** Server log lines about a failed Redis command never hold the command (lib/log-error.ts, #406). */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Redis } from "@upstash/redis";
 
 const state = vi.hoisted(() => ({ after: [] as (() => Promise<void>)[], sendAlert: vi.fn(async (_alert: unknown) => undefined) }));
 
@@ -52,6 +53,45 @@ describe("logErrorText", () => {
     expect(logErrorText(new Error("x".repeat(500)))).toHaveLength(200);
     // Something thrown that isn't an error could be anything.
     expect(logErrorText("student@example.com")).toBe("failed");
+  });
+  it("does not trust arbitrary Redis error prefixes or error names", () => {
+    const e = Object.assign(new Error('ERR student@example.com {"progress":"private-page"}, command was: ["set"]'), { name: "UpstashError" });
+    expect(logErrorText(e)).toBe("UpstashError: Redis command failed");
+    expect(logErrorText(new Error("Zoom HTTP 502; Command failed: ERR student@example.com private-page"))).toBe("Error: Redis command failed");
+    expect(logErrorText(new Error("Zoom HTTP 502; COMMAND   FAILED : ERR private-page"))).toBe("Error: Redis command failed");
+    expect(logErrorText(Object.assign(new Error("secret value"), { name: "user@example.com" }))).toBe("Error: secret value");
+    expect(logErrorText(new Error("student@example.com\nfailed"))).toBe("Error: [email] failed");
+    expect(logErrorText(Object.assign(new Error("https://user:password@example.org"), { name: "UrlError" }))).toBe("UrlError: Invalid Redis URL");
+    const revoked = Proxy.revocable(new Error("private"), {});
+    revoked.revoke();
+    expect(logErrorText(revoked.proxy)).toBe("failed");
+  });
+
+  it("redacts the actual locked SDK's HTTP command, malformed body and pipeline error forms", async () => {
+    const cases = [
+      { body: JSON.stringify({ error: "ERR max requests limit exceeded" }), status: 429, pipelined: false, expected: "UpstashError: ERR max requests limit exceeded" },
+      { body: "not JSON: student@example.com private-page", status: 500, pipelined: false, expected: "UpstashJSONParseError: Unable to parse response body" },
+      { body: JSON.stringify({ error: "ERR student@example.com private-page" }), status: 500, pipelined: false, expected: "UpstashError: Redis command failed" },
+      { body: JSON.stringify([{ error: "ERR student@example.com private-page" }]), status: 200, pipelined: true, expected: "UpstashError: Redis command failed" },
+      { body: JSON.stringify({ error: "ERR student@example.com private-page" }), status: 200, pipelined: false, expected: "UpstashError: Redis command failed" },
+    ];
+    try {
+      for (const c of cases) {
+        vi.stubGlobal("fetch", vi.fn(async () => new Response(c.body, { status: c.status })));
+        const redis = new Redis({ url: "https://redis.example.test", token: "synthetic-token", retry: false, enableAutoPipelining: c.pipelined });
+        let error: unknown;
+        try {
+          await redis.set("synthetic-key", { email: "student@example.com", progress: "private-page" });
+        } catch (e) {
+          error = e;
+        }
+        expect(error).toBeInstanceOf(Error);
+        expect((error as Error).message).toMatch(/student@example\.com|private-page/);
+        expect(logErrorText(error)).toBe(c.expected);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

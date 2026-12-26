@@ -60,7 +60,8 @@ import { householdHostKey } from "@/lib/household";
 import type { LiveSession } from "@/lib/live-sessions";
 import { PEOPLE_SET, personKey, setUserStateStoreForTests, type UserStateRedis } from "@/lib/user-state";
 import { clearZoomCache } from "@/lib/zoom";
-import { liveForViewer, recordZoomPayment, zoomAfterRefund } from "@/lib/zoom-join";
+import { cancelZoomForRefund, liveForViewer, recordZoomPayment, zoomAfterRefund } from "@/lib/zoom-join";
+import { logErrorText } from "@/lib/log-error";
 
 const MEETING = "83212345678";
 const S1 = "cs_test_aaaaaaaaaaaa";
@@ -400,4 +401,27 @@ it("a failed save of the state leaves a member's link for the retry", async () =
   down = false;
   await refund();
   expect(statuses(z)[KID]).toBe("cancelled");
+});
+
+it("aggregate cancellation errors retain useful Zoom context without raw Redis response text", async () => {
+  const store = memoryStore();
+  const privateError = Object.assign(new Error("Command failed: ERR student@example.com private-state"), { name: "UpstashError" });
+  setUserStateStoreForTests({ ...store, cas: async () => Promise.reject(privateError) });
+  const other = "83299999999";
+  const two = { modules: [{ live }, { live: { ...live, zoomRegistration: { meetingId: other } } }] };
+  const z = zoomWith([PAYER]);
+  zoomDown = (c) => (c.includes(MEETING) ? 502 : null);
+  let error: unknown;
+  try {
+    await cancelZoomForRefund("acme", "c", two, PAYER, { mustRemember: true });
+  } catch (e) {
+    error = e;
+  }
+  expect(error).toBeInstanceOf(Error);
+  expect((error as Error).message).toMatch(/HTTP 502.*UpstashError: Redis command failed/);
+  expect((error as Error).message).not.toMatch(/student@example\.com|private-state|Command failed:/);
+  expect(logErrorText(error)).toMatch(/HTTP 502.*UpstashError: Redis command failed/);
+  expect(z.calls.some((c) => c.includes(MEETING))).toBe(true);
+  expect(z.calls.some((c) => c.includes(other))).toBe(true);
+  expect(statuses(z)[PAYER]).toBe("approved");
 });

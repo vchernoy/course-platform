@@ -14,7 +14,7 @@ const METADATA = { source: "course-platform", offering: "course-a", customer: "a
 const state = vi.hoisted(() => ({
   zoomRegistration: false,
   accountDown: false,
-  accountError: "account service down",
+  accountError: null as Error | null,
   writeFails: false,
   written: [] as string[],
   marks: [] as string[],
@@ -30,7 +30,8 @@ vi.mock("@clerk/nextjs/server", () => ({
   clerkClient: async () => ({
     users: {
       getUser: async (id: string) => {
-        if (state.accountDown) throw new Error(state.accountError);
+        if (state.accountError) throw state.accountError;
+        if (state.accountDown) throw new Error("account service down");
         return { id, privateMetadata: state.marks.length ? { zoomPayments: { "course-a": { paid: [...state.marks], refunded: [] } } } : {} };
       },
       updateUserMetadata: async (_id: string, patch: { privateMetadata: { zoomPayments: Record<string, { paid: string[] }> } }) => {
@@ -65,8 +66,7 @@ vi.mock("@/lib/enrollment-writer", () => ({
 }));
 vi.mock("@/lib/kit", () => ({ kitSubscribe: async () => "skipped", kitTags: { student: (s: string) => s } }));
 vi.mock("@/lib/welcome-email", () => ({ loadWelcomeIntro: () => null, sendWelcomeEmail: async () => "sent" }));
-vi.mock("@/lib/alerts", async (orig) => ({
-  ...(await orig<typeof import("@/lib/alerts")>()),
+vi.mock("@/lib/alerts", () => ({
   alertChannels: () => state.channels,
   sendAlert: async (a: (typeof state.alerts)[number], opts?: { priority?: string }) => {
     state.alerts.push(a);
@@ -95,7 +95,7 @@ const paid = () => deliver("checkout.session.completed", { id: SESSION, payment_
 const refunded = () => deliver("charge.refunded", { id: "ch_1", amount: 30000, amount_refunded: 30000, refunded: true, currency: "usd", payment_intent: "pi_1" });
 
 beforeEach(() => {
-  Object.assign(state, { zoomRegistration: false, accountDown: false, accountError: "account service down", writeFails: false, written: [], marks: [], alerts: [], priorities: [], channels: ["slack"], delivered: true, sessions: [{ id: SESSION, metadata: METADATA }] });
+  Object.assign(state, { zoomRegistration: false, accountDown: false, accountError: null, writeFails: false, written: [], marks: [], alerts: [], priorities: [], channels: ["slack"], delivered: true, sessions: [{ id: SESSION, metadata: METADATA }] });
   vi.stubEnv("STRIPE_SECRET_KEY", "rk_live_x");
   vi.stubEnv("STRIPE_WEBHOOK_SECRET", SECRET);
   for (const m of ["info", "error"] as const) vi.spyOn(console, m).mockImplementation(() => undefined);
@@ -129,11 +129,13 @@ describe("after a paid checkout is recorded", () => {
     expect(state.marks).toEqual([SESSION]);
   });
 
-  it("a failed state write shows its reason in the log and the alert, not the command", async () => {
-    Object.assign(state, { zoomRegistration: true, accountDown: true, accountError: 'ERR max requests limit exceeded, command was: ["evalsha","buyer@example.com","saved state"]' });
+  it("keeps the retry and follow-up alert, but redacts the failed Redis command", async () => {
+    state.zoomRegistration = true;
+    state.accountError = Object.assign(new Error('ERR max requests limit exceeded, command was: ["set","student@example.com","private-state"]'), { name: "UpstashError" });
     expect(await paid()).toBe(500);
-    expect(state.alerts[0]!.details!.Error).toBe("Error: ERR max requests limit exceeded");
-    expect(vi.mocked(console.error).mock.calls.join("\n")).not.toMatch(/command was|buyer@example\.com/);
+    expect(state.alerts.map((a) => a.title)).toEqual(["Payment recorded, follow-up step failed"]);
+    expect(state.alerts[0]?.details?.Error).toBe("UpstashError: ERR max requests limit exceeded");
+    expect(vi.mocked(console.error).mock.calls.join("\n")).not.toMatch(/student@example\.com|private-state|command was/);
   });
 
   it("a record that can't be written still fails, for any course", async () => {

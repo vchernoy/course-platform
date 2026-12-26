@@ -222,6 +222,18 @@ const paritySamples = JSON.stringify(Object.entries(ACTIVE_SAMPLES as Record<str
 // The site's real stylesheet, in the order app/layout.tsx imports it, for the editor's own layout.
 const siteCss = (await postcss([tailwind()]).process(readFileSync("app/globals.css", "utf8"), { from: "app/globals.css" })).css
   + "\n" + readFileSync("node_modules/@vchernoy/active-runtime/style.css", "utf8") + "\n" + readFileSync("app/styles.css", "utf8");
+// Standalone toggles have no browser-independent space between the native input and its text.
+// Use the full site stylesheet (including Tailwind preflight), not just ActiveMD's CSS.
+const toggleSpacing = renderActive([
+  "```calc", "input inline = 0", "input compact = 0", "input grouped = 0",
+  "input selections = [1]", "input choice = 1", "```", "",
+  ":checkbox[Inline preference]{input=inline}", "",
+  ":::controls[Compact controls]", "::checkbox[Длинная подпись для флажка, которая переносится на следующую строку]{input=compact}", ":::", "",
+  ":::checkboxes[Grouped preferences]", "::checkbox[Grouped preference]{input=grouped}", ":::", "",
+  ":::checkbox[Array choices]{input=selections}", "::option[First array choice]{value=1}", "::option[Second array choice]{value=2}", ":::", "",
+  ":::radio[Radio choices]{input=choice}", "::option[First radio choice]{value=1}", "::option[Second radio choice]{value=2}", ":::",
+].join("\n"), { locale: "en-US" });
+if (toggleSpacing.messages.length) throw new Error(JSON.stringify(toggleSpacing.messages));
 // Test the calculator grid with the real ESM renderer and compiled site CSS.
 function catalogCard(title: string, label: string) {
   const source = [
@@ -296,6 +308,13 @@ async function pythonMdx(marked: boolean, source: string) {
 const pythonHtml = await pythonMdx(true, pythonSource);
 const plainPythonHtml = await pythonMdx(false, pythonSource);
 const nextPythonHtml = await pythonMdx(true, '```python\ndef next_page():\n    return 7\n```');
+const spacedPython = (count: number) => Array.from({ length: count }, (_, i) => [
+  "## Example " + i, '```python\ndef example_' + i + '():\n    return ' + i + '\n```',
+  ...Array.from({ length: 4 }, () => "A paragraph separates this example from the next one."),
+].join("\n\n")).join("\n\n") + "\n\n```python active\nprint(99)\n```\n\n```python\n" + "x".repeat(193) + "\n```";
+const pythonChapters = new Map(await Promise.all([4, 11, 140].map(async count => [count, {
+  marked: await pythonMdx(true, spacedPython(count)), plain: await pythonMdx(false, spacedPython(count)),
+}] as const)));
 createServer((req, res) => {
   if (req.url && pythonFiles.has(req.url)) {
     res.setHeader("Content-Type", "text/javascript"); res.end(pythonFiles.get(req.url)); return;
@@ -306,8 +325,11 @@ createServer((req, res) => {
     }
   }
   if (req.url?.startsWith("/python-highlight")) {
-    const mode = req.url === "/python-highlight?plain" ? "plain" : req.url === "/python-highlight?preview" ? "preview" : "reader";
-    const props = { html: (mode === "plain" ? plainPythonHtml : pythonHtml) + (mode === "preview" ? formattedInputs : ""), nextHtml: nextPythonHtml, mode };
+    const query = new URL(req.url, "http://127.0.0.1").searchParams;
+    const mode = query.has("plain") ? "plain" : query.has("preview") ? "preview" : "reader";
+    const chapter = pythonChapters.get(Number(query.get("chapter")));
+    const html = chapter ? (mode === "plain" ? chapter.plain : chapter.marked) : (mode === "plain" ? plainPythonHtml : pythonHtml);
+    const props = { html: html + (mode === "preview" ? formattedInputs : ""), nextHtml: nextPythonHtml, mode };
     const payload = JSON.stringify(props).replace(/</g, "\\u003c");
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; worker-src 'self'");
@@ -340,7 +362,8 @@ createServer((req, res) => {
   }
   if (req.url === "/persist.js") { res.setHeader("Content-Type", "text/javascript"); res.end(persistBundle.outputFiles[0].text); return; }
   if (req.url?.startsWith("/persist")) {
-    const payload = req.url.startsWith("/persist-lesson") ? { savings: html, gift: numericChecks }
+    const payload = req.url.startsWith("/persist-memory") ? { neighbor: formattedInputs, memory: req.url.includes("compact") ? groupedInputs("none") : formattedInputs }
+      : req.url.startsWith("/persist-lesson") ? { savings: html, gift: numericChecks }
       : req.url.startsWith("/persist-share?updated") ? updated
       : req.url === "/persist-single-group" || req.url?.startsWith("/persist-share?grouped") ? groupedInputs("none")
       : req.url === "/persist-multiple-groups" ? groupedInputs("group")
@@ -399,6 +422,12 @@ createServer((req, res) => {
     return;
   }
   if (req.url === "/catalog-search.js") { res.setHeader("Content-Type", "text/javascript"); res.end(catalogBundle.outputFiles[0].text); return; }
+  if (req.url === "/checkbox-spacing") {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>' + siteCss + '</style>'
+      + '<article class="lesson-mdx" style="padding: 1rem"><section data-active-document-block=""><div class="active-document">' + toggleSpacing.html + '</div></section></article>');
+    return;
+  }
   if (req.url === "/calculator-catalog-search" || req.url === "/calculator-catalog-search?ru") {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>' + siteCss + '</style><div id="root"></div><script type="application/json" id="payload">' + JSON.stringify(catalogPayload).replace(/</g, "\\u003c") + '</script><script type="module" src="/catalog-search.js"></script>');

@@ -132,6 +132,9 @@
 /* ActiveMD stays within its lesson island; existing MDX styles remain separate. */
 .active-document { max-width: 100%; overflow-wrap: anywhere; }
 .active-document .active-input-label { margin-inline-end: .5rem; }
+/* Tailwind preflight removes the native checkbox margin. Standalone toggles (including
+   those in controls) lack an explicit gap; checkbox groups already have the runtime's flex gap. */
+.active-document .active-toggle:not(.active-input-toggles > .active-toggle) > input[type="checkbox"] { margin-inline-end: .5em; flex: none; }
 /* Number boxes, including formatted ones (format=int etc.), which ActiveMD renders as a text
    input with role="spinbutton" so it can show "10,000". */
 .active-document input[type="number"], .active-document input[data-active-format] { width: 8rem; max-width: 100%; border: 1px solid #a1a1aa; border-radius: .25rem; padding: .2rem .4rem; }

@@ -243,6 +243,24 @@ describe("discount uses count at once", () => {
     assert.doesNotMatch(errors.join("\n"), /@|command/);
   });
 
+  it("failed discount-use marks and reads use the shared redacted diagnostic", async () => {
+    const broken: LiveUseStore = {
+      eval: async () => Promise.reject(Object.assign(new Error("Command failed: ERR student@example.com private-state"), { name: "UpstashError" })),
+      zrange: async () => Promise.reject(Object.assign(new Error("Unable to parse response body: student@example.com private-state"), { name: "UpstashJSONParseError" })),
+    };
+    const use = { checkout: S1, email: "ann@x.com", discounts: ["last"] };
+    await markUse("acme", use, { store: broken });
+    await markUseBack("acme", use, { store: broken });
+    const fallback = await liveUses("acme", "c", ["LASTONE"], { store: broken });
+    assert.equal(fallback.paid.size, 0);
+    assert.equal(fallback.back.size, 0);
+    assert.deepEqual(errors, [
+      `[discount-uses] ${S1}: not marked, it counts after the next deploy: UpstashError: Redis command failed`,
+      `[discount-uses] ${S1}: not marked, it counts after the next deploy: UpstashError: Redis command failed`,
+      "[discount-uses] acme: not readable, counting deployed records only: UpstashJSONParseError: Unable to parse response body",
+    ]);
+  });
+
   it("Redis not answering holds nothing up for long", async () => {
     mock.timers.enable({ apis: ["setTimeout"] });
     try {

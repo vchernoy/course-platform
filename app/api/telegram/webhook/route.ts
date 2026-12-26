@@ -1,3 +1,4 @@
+import { logErrorText } from "@/lib/log-error";
 import { telegramConfig, webhookSecretMatches } from "@/lib/telegram";
 import { handleUpdate } from "@/lib/telegram-bot";
 import { botDeps } from "@/lib/telegram-deps";
@@ -20,7 +21,7 @@ export async function POST(request: Request) {
   try {
     await handleUpdate(input.body, await botDeps(config));
   } catch (e) {
-    console.error(`[telegram] update failed: ${e instanceof Error ? e.message.slice(0, 300) : "error"}`);
+    console.error(`[telegram] update failed: ${logErrorText(e)}`);
   }
   return Response.json({ ok: true });
 }

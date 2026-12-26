@@ -12,10 +12,33 @@ const source = { id: "book-repo", type: "github" as const, repo: "author/book", 
 const registry = (patch = {}) => ({ customers: [{ id: "author", sources: [{ ...source, ...patch }] }] });
 beforeEach(() => { vi.mocked(findCollectionItem).mockReset().mockReturnValue(item); vi.mocked(loadSourcesConfig).mockReset().mockReturnValue(registry()); vi.mocked(isFreshGitHubSource).mockReset().mockReturnValue(true); });
 describe("trusted Python source approval", () => {
-  it("defaults to no approved sites; never resolves a non-approved slug", () => {
+  it("does not resolve a non-approved slug", () => {
     expect(approvedPythonSite("book")).toBe(false);
     expect(approvedPythonSite("other", [approved])).toBe(false);
     expect(findCollectionItem).not.toHaveBeenCalled();
+  });
+  it("approves only the two live bilingual book slugs with the exact registered source and fresh proof", () => {
+    const dreamSource = { id: "dream-python", type: "github" as const, repo: "vchernoy/dreampython", ref: "main" };
+    const dreamRegistry = (patch = {}) => ({ customers: [{ id: "vchernoy", sources: [{ ...dreamSource, ...patch }] }] });
+    for (const slug of ["dream-python", "dream-python-ru"]) {
+      const dreamItem = { ...item, slug, customer: "vchernoy", root: { ...item.root, customer: "vchernoy", sourceId: "dream-python" } };
+      vi.mocked(findCollectionItem).mockReturnValue(dreamItem);
+      vi.mocked(loadSourcesConfig).mockReturnValue(dreamRegistry());
+      vi.mocked(isFreshGitHubSource).mockReturnValue(true);
+      expect(approvedPythonSite(slug)).toBe(true);
+      expect(isFreshGitHubSource).toHaveBeenCalledWith(process.cwd(), "vchernoy", dreamSource);
+      for (const patch of [{ repo: "other/book" }, { ref: undefined }, { ref: "next" }, { path: "wrong" }, { id: "wrong" }]) {
+        vi.mocked(loadSourcesConfig).mockReturnValue(dreamRegistry(patch));
+        expect(approvedPythonSite(slug)).toBe(false);
+      }
+      vi.mocked(loadSourcesConfig).mockReturnValue(dreamRegistry());
+      vi.mocked(isFreshGitHubSource).mockReturnValue(false);
+      expect(approvedPythonSite(slug)).toBe(false);
+      vi.mocked(isFreshGitHubSource).mockReturnValue(true);
+      vi.mocked(findCollectionItem).mockReturnValue({ ...dreamItem, customer: "other" });
+      expect(approvedPythonSite(slug)).toBe(false);
+    }
+    expect(approvedPythonSite("investing")).toBe(false);
   });
   it("requires the canonical item and configured customer/source/ref/path to match", () => {
     expect(approvedPythonSite("book", [approved])).toBe(true);

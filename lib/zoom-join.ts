@@ -158,7 +158,7 @@ export async function cancelZoomForRefund(customer: string, offeringSlug: string
   for (const id of meetings) {
     await cancelAndRemember(api, offeringSlug, id, email, opts.mustRemember).catch((e) => errors.set(e instanceof Error ? e.message : String(e), e));
   }
-  if (errors.size > 1) throw new Error([...errors.keys()].join("; "));
+  if (errors.size > 1) throw new Error([...errors.values()].map(logErrorText).join("; "));
   if (errors.size) throw [...errors.values()][0];
 }
 
@@ -391,7 +391,7 @@ export async function zoomAfterRefund(
   }
 
   const errors = [...failed.values()];
-  if (errors.length > 1) throw new Error([...failed.keys()].join("; "));
+  if (errors.length > 1) throw new Error(errors.map(logErrorText).join("; "));
   if (errors.length) throw errors[0];
 }
 
@@ -484,6 +484,6 @@ export async function zoomAfterDispute(
   for (const email of new Set([...addresses, ...members])) await step(() => follow(email), undefined);
 
   const errors = [...failed.values()];
-  if (errors.length > 1) throw new Error([...failed.keys()].join("; "));
+  if (errors.length > 1) throw new Error(errors.map(logErrorText).join("; "));
   if (errors.length) throw errors[0];
 }

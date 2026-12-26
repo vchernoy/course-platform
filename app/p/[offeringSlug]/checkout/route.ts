@@ -133,7 +133,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     // Without Redis, quoteForBuyer only uses a credit that covers the whole price (write-once below).
     if (!reserve && quote?.applied.some((a) => isCreditId(a.id)) && quote.totalMinor > 0) return back("unavailable");
   } catch (e) {
-    console.error(`[checkout] ${offeringSlug}: discounts: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`[checkout] ${offeringSlug}: discounts: ${logErrorText(e)}`);
     return back("unavailable");
   }
   // No checkout came of it: the credit's hold ends, so another checkout of theirs can use it. Not when

@@ -721,8 +721,8 @@ Nothing is sent to the server. Admin previews never save reader inputs.
 
 **Give a calculator an ID, so its saved values follow it.** Without one, values are saved by the
 calculator's position on the page: moving, adding or removing a calculator above it loses or mixes
-them. With an ID they stay with it. The attribute is the same in lessons and on site pages, last on
-the first line of a block (after `data` or `shared`), or on `<ActiveDocument>`:
+them. With an ID they stay with it. The attribute is the same in lessons and on site pages, on
+the first line of a block (after `data` or `shared`, before the optional persistence option), or on `<ActiveDocument>`:
 
 `````mdx
 ````active-md scenario="loan-payment"
@@ -750,6 +750,66 @@ input amount = 5000 in 0..100000
   numbers. So publish new IDs first, and move, delete or edit the calculators in a later change. Site pages don't carry old values over.
 - In lessons an ID only names saved values. Shareable links and named copies stay on
   [public articles](content-sources.md#sharing-a-calculator-scenario).
+
+**Memory-only site calculators.** For any sensitive named calculator, add the literal
+`persist="false"` after its scenario ID on the opening fence, or on the asset component:
+
+`````mdx
+````active-md scenario="temporary-example" persist="false"
+```calc
+input amount = 5000
+```
+:edit[Amount]{input=amount}
+````
+
+<ActiveDocument source="../assets/example.md" scenario="temporary-example" persist="false" />
+`````
+
+This calculator always starts from authored defaults. Edits and Reset affect only the
+current page's memory; reload/navigation restores defaults. It never reads, saves,
+clears or migrates browser snapshots, follows another tab, opens shared values,
+or offers scenario sharing/named copies, including on an otherwise shareable
+article. Use a unique ID as usual; ordinary neighbors retain their positional
+storage slots. Lessons do not support this option; invalid or nonliteral
+options fail closed with a rendering error. Admin previews remain passive.
+This does not erase previously saved snapshots, old shared links, or browser history,
+and it is not a secure-deletion facility.
+
+**Reader-controlled local remembering.** When appropriate for a sensitive site
+calculator, use `persist="opt-in"` in place of `persist="false"`. It starts
+from the same temporary mode; the reader may explicitly check **Remember my
+inputs on this device** to save only this calculator in this browser. That
+choice and current inputs share a separate bounded localStorage record, scoped
+to the current reader, page path and unique calculator ID. No previously saved
+ordinary inputs are restored or migrated. The checkbox and Reset remain local;
+nothing is submitted to the server, no scenario link or named copy can be made,
+and values are not synchronized between devices. Reset keeps the preference but
+clears saved edits. Unchecking first stores a small, grant-specific revocation marker, so even if
+the reader closes the tab while deletion waits for another tab, that grant can
+no longer be restored. Open tabs and future visits remove the revoked record
+under an exclusive Web Lock (then remove the marker). Cross-tab writes require
+the browser's Web Locks API; stale writes cannot make revoked data eligible for
+restoration. If storage denies both the marker and deletion, the checkbox
+remains retryable and reports that revocation was not confirmed. If the marker
+is durable but deletion fails, remembering is off and the reader is warned
+that a stored record may remain. Open tabs do not acquire consent automatically; if consent is withdrawn
+elsewhere they stop remembering without overwriting the reader's current
+temporary edits. Reload acquires the persisted preference when present. Edits
+are queued on accepted input updates; a tab closed before its write finishes may
+lose the last edit. If storage is blocked or unavailable or
+the browser cannot coordinate tabs, calculation remains usable without saving.
+Snapshot size/shape validation still applies; a model that no longer accepts the
+entire saved snapshot starts from authored defaults.
+
+The explicit **Clear previously saved values** action removes only old named
+input and named-scenario keys for this calculator in the current reader scope
+and current/server-validated legacy paths. It never reads values, removes
+old positional keys, clears the whole browser, or changes other calculators.
+It is separate from revoking the new opt-in consent; neither action promises
+secure deletion from device backups/history. Shared-browser users may still
+access stored information, so local remembering is deliberately off by default.
+As with memory-only calculators, admin previews are passive and lessons reject
+this option.
 
 Existing numeric snapshots stay readable. Nested numbers use version 2. Text inputs
 and records or arrays containing text use version 3. All versions share the same browser
@@ -924,8 +984,8 @@ Previously published content can remain in cached pages and reader copies.
 
 ### Optional Python coloring on platform-approved sites
 
-Ordinary `python` and `py` fenced blocks are escaped literal source. They never run code or interpolate Calc. The platform may enable the optional ActiveMD 0.40.0 syntax palette for a site only after approving its exact canonical customer, site, source ID, repository/ref and path in `lib/site-python-trust.ts` (default empty). Neither site metadata, MDX, a public link nor signing in grants approval. A GitHub source also needs the platform’s current fresh materialization proof from the successful sync; frozen snapshots, partial/failed syncs and missing or invalid proof leave normal site rendering available but coloring off. The proof is outside customer clones and freeze copies and never served as a public asset. The author's site editor may explicitly choose **Preview trusted Python code with colors** when the same platform approval and edit authorization hold; the ordinary preview remains plain. Do not opt in to coloring pasted code you do not consider trusted.
+Ordinary `python` and `py` fenced blocks are escaped literal source. They never run code or interpolate Calc. The platform may enable the optional ActiveMD 0.41.0 syntax palette for a site only after approving its exact canonical customer, site, source ID, repository/ref and path in `lib/site-python-trust.ts` (default empty). Neither site metadata, MDX, a public link nor signing in grants approval. A GitHub source also needs the platform’s current fresh materialization proof from the successful sync; frozen snapshots, partial/failed syncs and missing or invalid proof leave normal site rendering available but coloring off. The proof is outside customer clones and freeze copies and never served as a public asset. The author's site editor may explicitly choose **Preview trusted Python code with colors** when the same platform approval and edit authorization hold; the ordinary preview remains plain. Do not opt in to coloring pasted code you do not consider trusted.
 
-The reader renders plain code on the server. On an approved page with eligible fences, one local worker applies the bounded shared ActiveMD Python grammar after hydration; no grammar/worker/style assets are requested for an unapproved or ineligible page. The worker limits are 2 KiB per block, 192 UTF-16 units per line, 80 split lines, 8 blocks/8 KiB total, and a 350 ms/block, 1.2 s total deadline. Missing assets, unsupported language, metadata, invalid worker replies, cancellation or timeout leave plain text. This is not a hard browser memory or CPU sandbox. Copy/selection preserves the text as rendered; pre-existing Markdown source asset-rewrite fidelity is tracked separately in #391. Native print of the page remains readable, without requiring a worker; static HTML SSR/serialization is plain. Native plain fences outside approved site pages, lessons and embedded ActiveMD documents remain unchanged; separate integration is needed for those hosts. No migration material or approved live site is added by this feature.
+The reader renders plain code on the server. On an approved page with eligible fences, the bounded shared ActiveMD Python grammar applies after hydration, using at most one local worker/request at any time; no grammar/worker/style assets are requested for an unapproved or ineligible page. The ordinary-MDX discovery pool is capped at 256 eligible fences / 128 KiB. Small pages retain the eager 8-block / 8 KiB pass. Larger pages use bounded viewport demand: each burst remains at most 8 blocks / 8 KiB / 1.2 s, with source-free cold readiness capped at 600 ms inside the same burst and each source request capped at 350 ms. The page revision admits at most 128 attempted fences / 64 KiB, 32 bursts, 6 seconds active worker time and 8,192 added DOM nodes. Per-fence 2 KiB / 192 UTF-16 units per line / 80 split lines and token/depth caps are unchanged. Reverse scrolling never schedules the same attempted fence twice; remaining or canceled work stays plain. The host aborts on tab hide or revision/unmount. Missing assets, unsupported language, metadata, invalid worker replies, cancellation or timeout leave plain text. This is not a hard browser memory or CPU sandbox. Copy/selection preserves the text as rendered; pre-existing Markdown source asset-rewrite fidelity is tracked separately in #391. Native print of the page remains readable, without requiring a worker; static HTML SSR/serialization is plain. Ordinary fences outside approved site pages, lessons and embedded ActiveMD documents (including shared/library/scenario paths) remain plain; separate integration is needed for those hosts. This keeps embedded document provenance, revision hashes and shared-calculation behavior unchanged. Unmarked plain fences retain the existing MDX stylesheet: a very long ineligible line can still widen a mobile page. Fixing that plain-fence layout is separate from the optional highlight mode. No migration material or approved live site is added by this feature.
 
 The locally generated `/active-md-highlight/<pinned-runtime-version>/` assets include the fixed worker, shared palette adapted to the site's host scope and full package notices. No additional CSP allowance or external script is required. Build with the standard `npm run dev` / `npm run build` commands (asset pre-steps); no Python runtime is downloaded.

@@ -390,11 +390,13 @@ articleNavigation:
 
 Only open, public, indexable articles can share scenarios. An omitted list
 disables this feature. Lessons, previews and gated pages never receive this
-capability. Only opt in articles where every calculator is suitable for public
+capability. Only opt in articles where every sharing-enabled calculator is suitable for public
 sharing. Avoid sensitive or identifying inputs.
 
-Give each calculator a durable ID, unique on its canonical page. Put it last
-on the opening fence, after the optional data or shared attribute, or on `<ActiveDocument>` in any order.
+A named calculator with literal `persist="false"` is excluded from sharing and browser persistence even on an opted-in article. With literal `persist="opt-in"` it still cannot share, and browser-local remembering is available only after the reader explicitly enables it. See [memory-only site calculators](mdx-authoring.md#optional-activemd-document-0180) for the syntax and limitations.
+
+Give each calculator a durable ID, unique on its canonical page. Put it
+on the opening fence, after the optional data or shared attribute and before any persistence option, or on `<ActiveDocument>` in any order.
 
 `````md
 ````active-md shared="fees" scenario="index-vs-managed"

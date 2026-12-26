@@ -1,0 +1,10 @@
+import "./globals.css";
+import "katex/dist/katex.min.css";
+import "@vchernoy/active-runtime/style.css";
+import "./styles.css";
+import type { ReactNode } from "react";
+// Deliberately no Clerk, analytics or production credentials. Actual site
+// frame/article components are still rendered by Next on this disposable host.
+export default function Layout({children}:{children:ReactNode}) {
+  return <html lang="en"><body className="min-h-screen bg-zinc-50 antialiased">{children}</body></html>;
+}

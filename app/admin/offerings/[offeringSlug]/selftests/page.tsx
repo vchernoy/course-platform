@@ -1,3 +1,4 @@
+import { logErrorText } from "@/lib/log-error";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
@@ -42,7 +43,7 @@ export default async function AdminSelfTestsPage({ params }: Props) {
     try {
       report = selfTestReport(await allSelfTestResults(), offeringSlug);
     } catch (e) {
-      console.error(`[selftest] report for ${offeringSlug}: ${e instanceof Error ? e.message : "failed"}`);
+      console.error(`[selftest] report for ${offeringSlug}: ${logErrorText(e)}`);
       failed = true;
     }
   }

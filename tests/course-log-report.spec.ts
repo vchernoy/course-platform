@@ -218,10 +218,10 @@ describe("the site's own entries", () => {
 
   it("a failed write reaches nobody, and its log line has no email", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    redis.fail = new Error('ERR limit, command was: ["eval","…","student@example.com"]');
+    redis.fail = new Error('ERR max requests limit exceeded, command was: ["eval","…","student@example.com"]');
     await open();
     await expect(Promise.all(state.after.splice(0).map((fn) => fn()))).resolves.toBeDefined();
-    expect(error.mock.calls.map((c) => c.join(" "))).toEqual(["[course-log] course-a: page not logged: Error: ERR limit"]);
+    expect(error.mock.calls.map((c) => c.join(" "))).toEqual(["[course-log] course-a: page not logged: Error: ERR max requests limit exceeded"]);
   });
 
   it("a write that hangs is given up after three seconds", async () => {

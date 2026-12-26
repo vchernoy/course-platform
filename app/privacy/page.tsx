@@ -8,7 +8,7 @@ export const metadata: Metadata = { title: `Privacy policy · ${PLATFORM_NAME}` 
 export default function PrivacyPage() {
   const mail = <MailtoLink email={PLATFORM_CONTACT_EMAIL} />;
   return (
-    <LegalPage title="Privacy policy" updated="December 25, 2026">
+    <LegalPage title="Privacy policy" updated="December 26, 2026">
       <p>
         {PLATFORM_NAME} ({PLATFORM_DOMAIN}) hosts online courses, live classes and pages published by course authors. This policy
         explains what we collect when you use the site, why, and what you can ask us to do with it.

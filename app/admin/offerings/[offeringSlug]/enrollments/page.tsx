@@ -1,3 +1,4 @@
+import { logErrorText } from "@/lib/log-error";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
@@ -77,7 +78,7 @@ async function discountRowsFor(customer: string, offeringSlug: string): Promise<
       });
     return { rows, error: false };
   } catch (e) {
-    console.error(`[discounts] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`[discounts] ${offeringSlug}: ${logErrorText(e)}`);
     return { rows: [], error: true };
   }
 }
@@ -146,7 +147,7 @@ export default async function AdminEnrollmentsPage({ params, searchParams }: Pro
   try {
     codeRows = codeLinkRows(store ? await readCodeStats(store, offeringSlug) : [], allRecords, offeringSlug);
   } catch (e) {
-    console.error(`[code-links] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`[code-links] ${offeringSlug}: ${logErrorText(e)}`);
     codeRows = codeLinkRows([], allRecords, offeringSlug);
   }
   const money = (minor: number | undefined, currency = "usd") => (minor === undefined ? "—" : formatMoney(minor / 100, currency));

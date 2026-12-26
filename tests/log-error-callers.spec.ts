@@ -75,6 +75,7 @@ vi.mock("@/lib/referral-attribution", async (orig) => ({ ...(await orig<typeof i
 
 import { changeAccessAction } from "@/lib/access-actions";
 import { checkoutThrottle } from "@/lib/checkout-throttle";
+import { resetEmailBudgetMemory, sendViaResend } from "@/lib/email-budget";
 import { noteWrongCodes } from "@/lib/code-throttle";
 import { takeThrottleSlots } from "@/lib/contact-throttle";
 import { decideHouseholdAction } from "@/lib/household-actions";
@@ -119,6 +120,18 @@ describe("the log lines of a failed Redis command", () => {
       `[contact] throttle unavailable: ${TEXT}`,
       expect.stringMatching(/codes that didn't work not counted: UpstashError: ERR max requests limit exceeded$/),
     ]);
+  });
+
+  it("email budget fallback sends without exposing failed Redis commands", async () => {
+    resetEmailBudgetMemory();
+    const fetch = vi.fn(async () => new Response("{}", { status: 200 }));
+    const result = await sendViaResend(
+      { from: "sender@example.com", to: ["student@example.com"], subject: "Test", text: "Test" },
+      { apiKey: "test", priority: "low", env: {}, fetch: fetch as unknown as typeof globalThis.fetch, store: broken },
+    );
+    expect(result).not.toBe("skipped-budget");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(lines).toContain(`[email-budget] Redis unavailable, counting on this instance only: ${TEXT}`);
   });
 
   it("messages kept until the next deploy", async () => {
