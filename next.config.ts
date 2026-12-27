@@ -61,6 +61,11 @@ const nextConfig: NextConfig = {
         headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       },
       {
+        // The path has the ActiveMD version (lib/active-render-assets.ts), so a file never changes.
+        source: "/active-md-render/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
+      {
         source: OWN_CSP_ROUTES,
         headers: [frameAncestors, fullPolicy],
       },
