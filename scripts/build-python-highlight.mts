@@ -3,6 +3,7 @@ import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
+import { ACTIVE_RENDER_ASSET_PATH } from "../lib/active-render-assets.ts";
 import { PYTHON_ASSET_PATH, PYTHON_RUNTIME_VERSION } from "../lib/site-python-assets.ts";
 
 const require = createRequire(import.meta.url);
@@ -26,6 +27,18 @@ export async function buildPythonHighlight(publicRoot: string) {
   await copyFile(require.resolve("@vchernoy/active-runtime/highlight-notices.txt"), join(outdir, "notices.txt"));
 }
 
+/** ActiveMD's render Worker for the admin editor's preview (lib/active-render-client.ts), with the licenses it asks sites to publish. */
+export async function buildActiveRender(publicRoot: string) {
+  const outdir = join(publicRoot, ACTIVE_RENDER_ASSET_PATH);
+  await mkdir(outdir, { recursive: true });
+  await build({
+    stdin: { contents: `import { serveRender } from '@vchernoy/active-runtime/render/worker'; serveRender(self);`, resolveDir: process.cwd(), sourcefile: "active-render-worker.js" },
+    outfile: join(outdir, "worker.js"), bundle: true, platform: "browser", format: "esm", target: "es2022", minify: true,
+  });
+  await copyFile(require.resolve("@vchernoy/active-runtime/render/worker-notices.txt"), join(outdir, "notices.txt"));
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   await buildPythonHighlight(resolve("public"));
+  await buildActiveRender(resolve("public"));
 }
