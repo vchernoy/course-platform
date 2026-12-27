@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compile, run } from "@mdx-js/mdx";
 import * as jsxRuntime from "react/jsx-runtime";
-import { buildPythonHighlight } from "../../scripts/build-python-highlight.mts";
+import { buildActiveRender, buildPythonHighlight } from "../../scripts/build-python-highlight.mts";
+import { ACTIVE_RENDER_ASSET_PATH } from "../../lib/active-render-assets";
 import { PYTHON_ASSET_PATH } from "../../lib/site-python-assets";
 import { remarkPythonFences } from "../../lib/mdx-python-fences";
 import { rewriteSiteAssetUrls } from "../../lib/mdx-asset-urls";
@@ -295,6 +296,7 @@ const fakePlayer = readFileSync(new URL("./fake-bunny-player.html", import.meta.
 const pythonDirectory = mkdtempSync(join(tmpdir(), "ap-python-highlight-"));
 process.on("exit", () => rmSync(pythonDirectory, { recursive: true, force: true }));
 await buildPythonHighlight(pythonDirectory);
+await buildActiveRender(pythonDirectory);
 const pythonBundle = await build({ entryPoints: ["tests/browser/python-highlight-entry.tsx"], bundle: true,
   write: false, format: "esm", splitting: true, outdir: join(pythonDirectory, "js"), jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' } });
 const pythonFiles = new Map(pythonBundle.outputFiles.map(f => ["/python-fixture-js/" + f.path.split("/").pop(), f.text]));
@@ -323,6 +325,9 @@ createServer((req, res) => {
     if (req.url === `${PYTHON_ASSET_PATH}/${name}`) {
       res.setHeader("Content-Type", type); res.end(readFileSync(join(pythonDirectory, PYTHON_ASSET_PATH, name))); return;
     }
+  }
+  if (req.url === `${ACTIVE_RENDER_ASSET_PATH}/worker.js`) {
+    res.setHeader("Content-Type", "text/javascript"); res.end(readFileSync(join(pythonDirectory, ACTIVE_RENDER_ASSET_PATH, "worker.js"))); return;
   }
   if (req.url?.startsWith("/python-highlight")) {
     const query = new URL(req.url, "http://127.0.0.1").searchParams;

@@ -85,6 +85,22 @@ test("another broken block doesn't show the first one's result", async ({ page }
   await expect(region(page).locator("[data-active-value]")).toHaveCount(0);
 });
 
+test("a calculator that takes too long to draw is given up, and typing never waits", async ({ page }) => {
+  await page.goto("/editor");
+  // 32 KB that keep the Markdown parser busy for about a minute.
+  await editor(page).fill(PAGE.replace(":edit[Years]", `${"![".repeat(5461)}x${"](b)".repeat(5461)}\n\n:edit[Years]`));
+  await cursorAfter(page, "total = years");
+  await expect(region(page)).toContainText("Loading…");
+  await page.waitForTimeout(600); // the Worker is busy
+  const startedAt = Date.now();
+  await page.keyboard.type("0");
+  expect(Date.now() - startedAt).toBeLessThan(1000);
+  await expect(region(page)).toContainText("This calculator takes too long to draw. Shorten or simplify it.", { timeout: 20_000 });
+  await editor(page).fill(PAGE);
+  await cursorAfter(page, "total = years * 100");
+  await expect(region(page).locator('[data-active-value="total"]')).toHaveText("300");
+});
+
 test("an unclosed block and a calculator in a file get one line", async ({ page }) => {
   await page.goto("/editor");
   await editor(page).fill("Text\n````active-md\nHello");

@@ -4,7 +4,8 @@ import { ActiveDocumentClient } from "@/components/mdx/ActiveDocumentClient";
 import { activeBlockAt, type ActiveBlockAt } from "@/lib/active-block-at";
 import type { ActiveBlockPreview } from "@/lib/active-block-preview";
 import { ACTIVE_DOCUMENT_MAX_BYTES, ACTIVE_DOCUMENT_TOO_LARGE, utf8Bytes } from "@/lib/active-limits";
-import type { ActiveRenderResult } from "@/lib/active-render-core";
+import { createActiveRenderer } from "@/lib/active-render-client";
+import type { ActiveRenderResult } from "@/lib/active-render-result";
 import type { ActiveSelection } from "@/lib/mdx-active-blocks";
 import { oneAtATime } from "@/lib/one-at-a-time";
 import { Component, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
@@ -26,7 +27,7 @@ type Problem = { text: string; warning?: true };
 type AskServer = ReturnType<typeof oneAtATime<{ source: string; selection: ActiveSelection }, ActiveBlockPreview>>;
 
 /**
- * Drawing holds up typing, so a calculator that is slow to draw is drawn only after a longer pause:
+ * Putting a calculator on the page holds up typing, so a calculator that is slow to draw is drawn only after a longer pause:
  * three times what drawing it took last time.
  */
 export function previewDelay(lastTookMs: number, least = DELAY_MS): number {
@@ -68,7 +69,7 @@ function useCursor(editorRef: RefObject<HTMLTextAreaElement | null>): number {
 
 /**
  * The calculator the author's cursor is in, drawn in the browser as they type with the page's own
- * renderer and options (lib/active-render-core.ts). Nothing shows while the cursor is elsewhere.
+ * renderer and options, in a Worker (lib/active-render-client.ts). Nothing shows while the cursor is elsewhere.
  * One with a dataset or shared modules is drawn by the server, which has them: `renderOnServer`
  * (lib/active-block-preview.ts). A calculator in a file is left to the Preview button.
  */
@@ -164,7 +165,7 @@ function problemsOf(result: ActiveRenderResult, line: number, whereElse = ""): P
   ];
 }
 
-/** How long the last calculator took until it was on the page and started, which can take longer than rendering it. */
+/** How long the page was held up to put the last calculator on it and start it; rendering it doesn't hold it up. */
 function useDrawingTime(html: string | null) {
   const drawing = useRef({ startedAt: 0, tookMs: 0 });
   useEffect(() => {
@@ -177,6 +178,8 @@ function PlainPreview({ line, source, closed, fence }: Omit<PlainBlock, "kind">)
   const [html, setHtml] = useState<string | null>(null);
   const [problems, setProblems] = useState<Problem[]>([]);
   const drawing = useDrawingTime(html);
+  const [renderer] = useState(createActiveRenderer);
+  useEffect(() => () => renderer.close(), [renderer]);
 
   useEffect(() => {
     let current = true;
@@ -186,12 +189,9 @@ function PlainPreview({ line, source, closed, fence }: Omit<PlainBlock, "kind">)
         return;
       }
       try {
-        // The whole ActiveMD renderer: loaded here only, so no reader's page carries it.
-        const { renderPlainActive } = await import("@/lib/active-render-core");
-        if (!current) return;
-        const startedAt = performance.now();
-        const result = renderPlainActive(source);
-        drawing.current = { startedAt, tookMs: performance.now() - startedAt };
+        const result = await renderer.render(source);
+        if (!current || !result) return;
+        drawing.current.startedAt = performance.now();
         if (result.ok) setHtml(result.html);
         setProblems(problemsOf(result, line));
       } catch {
@@ -201,8 +201,9 @@ function PlainPreview({ line, source, closed, fence }: Omit<PlainBlock, "kind">)
     return () => {
       current = false;
       clearTimeout(timer);
+      renderer.cancel();
     };
-  }, [line, source, closed, fence, drawing]);
+  }, [line, source, closed, fence, drawing, renderer]);
 
   return <LastDrawing html={html} problems={problems} />;
 }
