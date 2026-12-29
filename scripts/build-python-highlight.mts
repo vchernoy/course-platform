@@ -5,8 +5,10 @@ import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { ACTIVE_RENDER_ASSET_PATH } from "../lib/active-render-assets.ts";
 import { PYTHON_ASSET_PATH, PYTHON_RUNTIME_VERSION } from "../lib/site-python-assets.ts";
+import { scopePythonHighlightCss } from "../lib/site-python-css.ts";
 
 const require = createRequire(import.meta.url);
+
 export async function buildPythonHighlight(publicRoot: string) {
   const cssPath = require.resolve("@vchernoy/active-runtime/highlight.css");
   const expected = JSON.parse(await readFile("package.json", "utf8")).dependencies["@vchernoy/active-runtime"];
@@ -21,8 +23,7 @@ export async function buildPythonHighlight(publicRoot: string) {
   const css = await readFile(cssPath, "utf8");
   // ActivePress has a distinct host-owned scope, not a Calc-mounted .active-doc.
   // Its default style is light; skip the OS dark preference (chalkboard is explicit).
-  if (!css.includes('.active-doc code[data-active-highlight="python"]')) throw Error("The shared Python palette changed; verify its host scope");
-  const scoped = css.replace(/\.active-doc\b/g, ".site-python-highlight").replace(/@media \(prefers-color-scheme: dark\) \{\n[\s\S]*?\n\}\n/, "");
+  const scoped = scopePythonHighlightCss(css);
   await writeFile(join(outdir, "highlight.css"), scoped);
   await copyFile(require.resolve("@vchernoy/active-runtime/highlight-notices.txt"), join(outdir, "notices.txt"));
 }
