@@ -30,7 +30,7 @@
     "@vchernoy/remark-active": "0.43.0",
     "@vercel/blob": "^3.0.0",
     "hast-util-to-string": "^3.0.0",
-    "katex": "0.19.1",
+    "katex": "0.19.2",
     "minisearch": "^7.2.0",
     "next": "^16.5.3",
     "next-mdx-remote": "^6.0.0",
