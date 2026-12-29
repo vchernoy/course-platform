@@ -20,6 +20,6 @@ describe("katex", () => {
     const rehypeKatex = createRequire(path.join(rehypeDir, "index.js")).resolve("katex");
     assert.equal(rehypeKatex, appKatex, `rehype-katex resolves ${rehypeKatex}, the app uses ${appKatex}`);
     const pkg = JSON.parse(fs.readFileSync(path.join(root, "node_modules", "katex", "package.json"), "utf8"));
-    assert.equal(pkg.version, "0.19.1");
+    assert.equal(pkg.version, "0.19.2");
   });
 });
