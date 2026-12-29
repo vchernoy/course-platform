@@ -175,7 +175,9 @@ return -1
  * there is access. Over MAX_ENTRIES the oldest go, as when recording. \`dropped\` becomes the higher of
  * what the copy says plus its own entries that don't fit, and what it was plus the live entries that
  * went now. Not the sum: after an older copy, the live entries that go are ones a newer copy counted.
- * Returns how many of the copy's entries it added and kept.
+ * When the restore extends past the current TTL, any \`held\` note is cleared; when it stays within
+ * an unreadable-access hold but exceeds \`held\`, \`held\` is raised so the next readable run keeps
+ * the longer expiry (#425). Returns how many of the copy's entries it added and kept.
  */
 export const RESTORE_SCRIPT = `
 local added = 0
@@ -206,7 +208,14 @@ local had = tonumber(redis.call('HGET', KEYS[1], 'dropped') or '0')
 local dropped = math.max(had + gone, tonumber(ARGV[7]) + back)
 if dropped > had then redis.call('HSET', KEYS[1], 'dropped', string.format('%d', dropped)) end
 if tonumber(ARGV[3]) > tonumber(redis.call('HGET', KEYS[1], 'last') or '0') then redis.call('HSET', KEYS[1], 'last', ARGV[3]) end
-if redis.call('TTL', KEYS[1]) < tonumber(ARGV[4]) - tonumber(redis.call('TIME')[1]) then redis.call('EXPIREAT', KEYS[1], ARGV[4]) end
+local expiry = tonumber(ARGV[4])
+if redis.call('TTL', KEYS[1]) < expiry - tonumber(redis.call('TIME')[1]) then
+  redis.call('EXPIREAT', KEYS[1], ARGV[4])
+  redis.call('HDEL', KEYS[1], 'held')
+else
+  local held = tonumber(redis.call('HGET', KEYS[1], 'held'))
+  if held and expiry > held then redis.call('HSET', KEYS[1], 'held', ARGV[4]) end
+end
 redis.call('SADD', KEYS[2], KEYS[1])
 return added
 `;

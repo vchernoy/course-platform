@@ -588,6 +588,69 @@ describe("course log, without a server", () => {
     assert.equal(parseLogCopy(logCopyWithout(text, over)).logs.length, 0);
   });
 
+  it("keeps a restored longer expiry across an unreadable-access hold (#425)", async () => {
+    const fake = new FakeUpstash();
+    const store = upstashCourseLog(fake.client);
+    const key = logKey(COURSE, personId(EMAIL));
+    let now = NOON;
+    fake.now = () => now;
+    const run = (access: Parameters<typeof logExpiry>[0] | null) =>
+      refreshLogExpiry(store, {
+        nowMs: now * 1000,
+        customerOf: () => "acme",
+        lookup: () => {
+          if (access === null) throw new Error("unreadable");
+          return () => access;
+        },
+      });
+
+    // Ended recently -> original expiry is ~10 days from when the unreadable run happens.
+    await store.record(COURSE, EMAIL, page("intro"), now * 1000);
+    await run({ state: "ended", at: new Date((now - 60) * 1000).toISOString() });
+    const shortExpiry = now + KEEP_SECONDS;
+    assert.equal(fake.expires.get(key), shortExpiry);
+
+    // Move to 10 days before shortExpiry; unreadable run saves held=shortExpiry and extends TTL by 30d.
+    now = shortExpiry - 10 * DAY;
+    await run(null);
+    assert.equal(fake.hashes.get(key)?.get("held"), String(shortExpiry));
+    assert.equal(fake.expires.get(key), now + UNREADABLE_KEEP_SECONDS);
+
+    const makeCopy = (expiresAt: number) =>
+      parseLogCopy(
+        serializeLogCopy("acme", new Set([COURSE]), [
+          { email: EMAIL, course: COURSE, last: NOON, expiresAt, endedAt: NOON - 60, entries: { "2027-01-01|page|intro": "1,2,3" } },
+        ]),
+      );
+
+    // Shorter restore leaves held untouched.
+    await restoreCourseLogs(store, makeCopy(shortExpiry - 2 * DAY), { nowMs: now * 1000 });
+    assert.equal(fake.hashes.get(key)?.get("held"), String(shortExpiry));
+
+    // Restore between held and temporary hold TTL raises held so the next readable run keeps it.
+    const midExpiry = shortExpiry + 10 * DAY;
+    await restoreCourseLogs(store, makeCopy(midExpiry), { nowMs: now * 1000 });
+    assert.equal(fake.hashes.get(key)?.get("held"), String(midExpiry));
+    assert.equal(fake.expires.get(key), now + UNREADABLE_KEEP_SECONDS);
+
+    // Next readable run restores midExpiry instead of reverting to shortExpiry.
+    await run({ state: "no-end" });
+    assert.equal(fake.hashes.get(key)?.get("held"), undefined);
+    assert.equal(fake.expires.get(key), midExpiry);
+
+    // Restore beyond temporary hold TTL clears held immediately and extends TTL.
+    await run(null);
+    assert.equal(fake.hashes.get(key)?.get("held"), String(midExpiry));
+    const longExpiry = now + 200 * DAY;
+    await restoreCourseLogs(store, makeCopy(longExpiry), { nowMs: now * 1000 });
+    assert.equal(fake.hashes.get(key)?.get("held"), undefined);
+    assert.equal(fake.expires.get(key), longExpiry);
+
+    // Next readable run keeps longExpiry.
+    await run({ state: "no-end" });
+    assert.equal(fake.expires.get(key), longExpiry);
+  });
+
   it("refuses a copy with anything unexpected in it", () => {
     const l = { email: EMAIL, course: COURSE, last: 5, expiresAt: 6, entries: { "2027-01-01|page|intro": "1,2,3" } };
     const copy = (over: object, log: object = {}) => JSON.stringify({ version: 1, kind: "course-log", customer: "acme", logs: [{ ...l, ...log }], ...over });
