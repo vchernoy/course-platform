@@ -108,7 +108,14 @@ export class FakeUpstash {
       const total = Math.max(had + over.length - back, Number(dropped) + back);
       if (total > had) h.set("dropped", String(total));
       if (Number(last) > Number(h.get("last") ?? 0)) h.set("last", last);
-      if (this.ttl(log) < Number(expiry) - this.now()) this.expires.set(log, Number(expiry));
+      const exp = Number(expiry);
+      if (this.ttl(log) < exp - this.now()) {
+        this.expires.set(log, exp);
+        h.delete("held");
+      } else {
+        const held = Number(h.get("held"));
+        if (held && exp > held) h.set("held", expiry);
+      }
       this.add(set, log);
       return added;
     }
