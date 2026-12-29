@@ -23,4 +23,18 @@ describe("scopePythonHighlightCss", () => {
     const css = '.active-doc code[data-active-highlight="python"] { color: black; }\n@media (prefers-color-scheme: dark){.active-doc{color:white}}\n';
     expect(() => scopePythonHighlightCss(css)).toThrow(/dark-mode @media block changed/);
   });
+
+  it("throws when additional dark-mode media rules remain", () => {
+    const css = [
+      '.active-doc code[data-active-highlight="python"] { color: black; }',
+      '@media (prefers-color-scheme: dark) {',
+      '  .active-doc code[data-active-highlight="python"] { color: white; }',
+      '}',
+      '@media (prefers-color-scheme: dark) {',
+      '  .active-doc code[data-active-highlight="python"] span { color: gray; }',
+      '}',
+      '',
+    ].join('\n');
+    expect(() => scopePythonHighlightCss(css)).toThrow(/remaining dark-mode @media rule/);
+  });
 });

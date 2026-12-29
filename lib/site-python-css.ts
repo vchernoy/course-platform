@@ -7,5 +7,7 @@ const DARK_MEDIA_BLOCK = /@media \(prefers-color-scheme: dark\) \{\n[\s\S]*?\n\}
 export function scopePythonHighlightCss(css: string): string {
   if (!css.includes('.active-doc code[data-active-highlight="python"]')) throw Error("The shared Python palette changed; verify its host scope");
   if (!DARK_MEDIA_BLOCK.test(css)) throw Error("The shared Python dark-mode @media block changed; verify its removal");
-  return css.replace(/\.active-doc\b/g, ".site-python-highlight").replace(DARK_MEDIA_BLOCK, "");
+  const scoped = css.replace(/\.active-doc\b/g, ".site-python-highlight").replace(DARK_MEDIA_BLOCK, "");
+  if (scoped.includes("prefers-color-scheme: dark")) throw Error("Unexpected remaining dark-mode @media rule in shared Python palette");
+  return scoped;
 }
