@@ -101,8 +101,22 @@ What to do with it in a dispute: [selling-a-course.md](selling-a-course.md#answe
    again after it.
 3. If they keep their access and go on using the course, a new log starts. Close their access first.
 
-The rest of the request (account, enrollment records, progress) isn't covered by this script: the account
-is in Clerk, the enrollment in the users repository (keep what accounting needs), progress in Redis
-([user-state.md](user-state.md)).
+This script deletes only the log. The rest of what the [privacy page](../app/privacy/page.tsx) promises is done by hand:
 
-The [privacy page](../app/privacy/page.tsx) tells students about the log. Change it together with what is logged.
+| What | Where |
+|---|---|
+| Account | Clerk → **Users**. Delete it before the student state: while it exists, the daily job copies its old metadata back to Redis. |
+| Progress, self-test scores, Telegram link, referral clicks | Redis: `DEL ap:user:<hash>` and `SREM ap:users ap:user:<hash>`, where the hash is the SHA-256 of the email, trimmed and in lower case. The daily copies drop it as they drop the log. |
+| Enrollment, mailing list sign-ups (`config/subscribers`), questions and contact messages | The customer's private users repository. Keep what accounting, refunds and disputes need. |
+| Mailing list | Kit: delete the subscriber. |
+| Class registrations | Zoom → the meeting → **Registrants**. |
+
+**What stays.** A file deleted from the users repository is still in its Git history, and the builds Vercel
+keeps contain the enrollment files of their day. Nothing removes either automatically. The privacy page says
+so: change it when that changes.
+
+## The privacy page
+
+The [privacy page](../app/privacy/page.tsx) tells people about the log, the cookies and the services that get
+their data. Change it together with what is logged, stored or sent. `tests/privacy-page.spec.tsx` fails when the
+code sets a cookie or calls a service the page doesn't name.
