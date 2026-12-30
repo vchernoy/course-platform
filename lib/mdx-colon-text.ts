@@ -67,7 +67,7 @@ export function unknownDirectives(tree: Root, source: string): { name: string; l
     if (known) {
       if (!known.has(d.name ?? "")) found.push({ name: `${node.type === "leafDirective" ? "::" : ":::"}${d.name}`, line });
     } else if (d.type === "textDirective" && !TEXT_DIRECTIVES.has(d.name ?? "") && !/^\d/.test(d.name ?? "")) {
-      const before = source.slice(0, node.position?.start.offset ?? 0).at(-1) ?? "";
+      const before = source[(node.position?.start.offset ?? 0) - 1] ?? "";
       if ((d.children?.length || Object.keys(d.attributes ?? {}).length) && /^[\s(«“„—–]?$/u.test(before)) found.push({ name: `:${d.name}`, line });
     }
   });

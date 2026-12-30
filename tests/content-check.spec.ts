@@ -123,7 +123,7 @@ describe("content check (lib/content-check.ts)", () => {
   });
 
   it("a mistyped directive is a warning with its line; text with colons is not (#445)", async () => {
-    course("module-1/intro.mdx", "Words[beg:end:step], key:value, x[a:b[0]], x[:n[0]], *x*:foo[1], 60:40.\n\n:ru[слово] and :rru[слово]\n\n:::warnning[Tax]\nText.\n:::\n\n:::tip\nFine.\n:::\n");
+    course("module-1/intro.mdx", "Words[beg:end:step], key:value, x[a:b[0]], x[:n[0]], *x*:foo[1], \"key\":foo[1], 60:40.\n\n:ru[слово] and :rru[слово]\n\n:::warnning[Tax]\nText.\n:::\n\n:::tip\nFine.\n:::\n");
     const { lines: found } = await lines();
     expect(found.filter((l) => l.includes("unknown directive"))).toEqual([
       expect.stringMatching(/^warning .*intro\.mdx.*unknown directive :rru at line 3: readers see it as written/),
