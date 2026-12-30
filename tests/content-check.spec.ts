@@ -122,6 +122,16 @@ describe("content check (lib/content-check.ts)", () => {
     ]);
   });
 
+  it("a mistyped directive is a warning with its line; text with colons is not (#445)", async () => {
+    course("module-1/intro.mdx", "Words[beg:end:step], key:value, x[a:b[0]], 60:40.\n\n:ru[слово] and :rru[слово]\n\n:::warnning[Tax]\nText.\n:::\n\n:::tip\nFine.\n:::\n");
+    const { lines: found } = await lines();
+    expect(found.filter((l) => l.includes("unknown directive"))).toEqual([
+      expect.stringMatching(/^warning .*intro\.mdx.*unknown directive :rru at line 3: readers see it as written/),
+      expect.stringMatching(/^warning .*intro\.mdx.*unknown directive :::warnning at line 5: readers see its text without a box/),
+    ]);
+    expect(found).toHaveLength(2);
+  });
+
   it("an <ActiveDocument> file with a broken calculator", async () => {
     course("module-1/calc.mdx", '<ActiveDocument source="../assets/savings.md" />\n');
     course("assets/savings.md", "```calc\ny = nothing * 3\n```\n");

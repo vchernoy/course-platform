@@ -16,6 +16,7 @@ import { ACTIVE_DOCUMENT_MAX_BYTES } from "@/lib/active-document";
 import { renderActiveSource, type ActiveRenderResult } from "@/lib/active-render";
 import { maskEmails } from "@/lib/alerts"; // "[email]": content output carries no addresses
 import { type ActiveOptions, activeFence, activeJsxOptions } from "@/lib/mdx-active-blocks";
+import { unknownDirectives } from "@/lib/mdx-colon-text";
 import { stripDuplicateTitleHeading } from "@/lib/mdx-lesson-title";
 import { releaseState, type ReleaseFields } from "@/lib/offering-release";
 import { parseSelfTest } from "@/lib/self-test";
@@ -138,6 +139,13 @@ export function inspectPage(
     tree = createProcessor({ format: "mdx", remarkPlugins }).parse(prepared) as Root;
   } catch {
     return; // the compile step reports the syntax error
+  }
+  for (const { name, line } of unknownDirectives(tree, prepared)) {
+    findings.push({
+      level: "warning",
+      message: `unknown directive ${name} at line ${line ?? "?"}: ${name.startsWith("::") ? "readers see its text without a box" : "readers see it as written"}`,
+      fix: "check the name's spelling; docs/mdx-authoring.md lists the directives pages have",
+    });
   }
   const scenarios = stats.scenarios ?? new Map<string, number>();
   function checkDocument(source: string, options: ActiveOptions | null, at: string, startLine?: number) {
