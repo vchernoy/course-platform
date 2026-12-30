@@ -32,6 +32,7 @@ import { GRANT_TTL_SECONDS, grantExpiresAt, grantRevoked, signGrant, verifyGrant
 import type { ZoomPayments } from "../lib/zoom";
 import { enrollmentsSource, validateSourcesContent } from "../lib/sources";
 import { emailAccessUntil, emailHasOfferingAccess, studentAllowsOffering } from "../lib/students";
+import { withPrivateRepo } from "./fake-private-repo";
 
 const SESSION = "cs_test_a1B2c3D4e5F6g7H8i9J0";
 const modules = "modules:\n  - slug: m\n    title: M\n    lessons:\n      - slug: l\n        title: L\n";
@@ -586,7 +587,7 @@ describe("GitHub enrollment writer", () => {
       calls.push({ url, init });
       return new Response("{}", { status: 201 });
     }) as typeof fetch;
-    assert.equal(await writeEnrollmentRecord("acme", record, { fetch: fake, env }), "created");
+    assert.equal(await writeEnrollmentRecord("acme", record, { fetch: withPrivateRepo(fake), env }), "created");
     assert.equal(calls[0]!.url, `https://api.github.com/repos/acme/users/contents/data/config/enrollments/2027-03/${SESSION}.yaml`);
     assert.equal((calls[0]!.init!.headers as Record<string, string>).authorization, "Bearer ghp_writer");
     const body = JSON.parse(String(calls[0]!.init!.body));
@@ -594,6 +595,22 @@ describe("GitHub enrollment writer", () => {
     assert.equal(body.message, `Enroll in spring-2027 (Stripe ${SESSION})`);
     assert.ok(!body.message.includes("@"));
     assert.deepEqual(validateEnrollmentRecord(yaml.parse(Buffer.from(body.content, "base64").toString("utf8"))), record);
+  });
+
+  it("writes nothing to a repository that isn't private, or when GitHub doesn't say", async () => {
+    for (const [answer, error] of [
+      [() => Response.json({ private: false }), /refusing to write to acme\/users: the repository is not private/],
+      [() => Response.json({}), /not private/],
+      [() => new Response("{}", { status: 502 }), /could not read acme\/users \(HTTP 502\)/],
+    ] as const) {
+      const methods: string[] = [];
+      const fake = (async (url: string, init?: RequestInit) => {
+        methods.push(init?.method ?? "GET");
+        return url === "https://api.github.com/repos/acme/users" ? answer() : new Response("{}", { status: 201 });
+      }) as typeof fetch;
+      await assert.rejects(writeEnrollmentRecord("acme", record, { fetch: fake, env }), error);
+      assert.deepEqual(methods, ["GET"]);
+    }
   });
 
   it("is only ready for checkout when the write token is set", () => {
@@ -606,10 +623,10 @@ describe("GitHub enrollment writer", () => {
   it("treats an existing file as already recorded, and reports other failures", async () => {
     const existing = (async (_url: string, init?: RequestInit) =>
       new Response("{}", { status: init?.method === "PUT" ? 422 : 200 })) as typeof fetch;
-    assert.equal(await writeEnrollmentRecord("acme", record, { fetch: existing, env }), "exists");
+    assert.equal(await writeEnrollmentRecord("acme", record, { fetch: withPrivateRepo(existing), env }), "exists");
     const refused = (async () => new Response("{}", { status: 403 })) as typeof fetch;
-    await assert.rejects(writeEnrollmentRecord("acme", record, { fetch: refused, env }), /HTTP 403/);
-    await assert.rejects(writeEnrollmentRecord("acme", record, { fetch: refused, env: {} }), /GITHUB_TOKEN_ENROLLMENTS_ACME is not set/);
+    await assert.rejects(writeEnrollmentRecord("acme", record, { fetch: withPrivateRepo(refused), env }), /HTTP 403/);
+    await assert.rejects(writeEnrollmentRecord("acme", record, { fetch: withPrivateRepo(refused), env: {} }), /GITHUB_TOKEN_ENROLLMENTS_ACME is not set/);
   });
 
   /** A branch that takes one commit at a time: a write that arrives during another answers 409, as GitHub's does. */
@@ -643,7 +660,7 @@ describe("GitHub enrollment writer", () => {
   it("two events of one dispute at the same moment: one file, both succeed and agree on who wrote it", async () => {
     const github = fakeBranch();
     const event = (id: string) =>
-      recordDispute("acme", { dispute: "dp_1", stripeSession: SESSION, offering: "spring-2027", state: "open", at: "2027-03-10T10:00:00.000Z", source: "stripe", event: id }, {}, { fetch: github.fetch, env });
+      recordDispute("acme", { dispute: "dp_1", stripeSession: SESSION, offering: "spring-2027", state: "open", at: "2027-03-10T10:00:00.000Z", source: "stripe", event: id }, {}, { fetch: withPrivateRepo(github.fetch), env });
     const both = await Promise.all([event("evt_created"), event("evt_withdrawn")]);
     assert.deepEqual(both.map((r) => [r.standing?.state, r.writtenBy]), [["open", "evt_created"], ["open", "evt_created"]]);
     assert.equal(github.files.size, 1);
@@ -654,7 +671,7 @@ describe("GitHub enrollment writer", () => {
   it("two different records at the same moment: both are written, each once and never over a file", async () => {
     const github = fakeBranch();
     const refund: RefundRecord = { stripeSession: "cs_test_zzzzzzzzzzzz", offering: "spring-2027", refundedAt: "2027-03-10T12:00:00.000Z", source: "stripe" };
-    const deps = { fetch: github.fetch, env };
+    const deps = { fetch: withPrivateRepo(github.fetch), env };
     assert.deepEqual(await Promise.all([writeEnrollmentRecord("acme", record, deps), writeRefundRecord("acme", refund, deps)]), ["created", "created"]);
     assert.deepEqual(github.puts.map((p) => p.status), [409, 201, 201]);
     const before = [...github.files.values()];
@@ -669,7 +686,7 @@ describe("GitHub enrollment writer", () => {
       if (init?.method === "PUT") puts++;
       return new Response("{}", { status: init?.method === "PUT" ? 409 : 404 });
     }) as typeof fetch;
-    await assert.rejects(writeEnrollmentRecord("acme", record, { fetch: conflict, env }), /HTTP 409/);
+    await assert.rejects(writeEnrollmentRecord("acme", record, { fetch: withPrivateRepo(conflict), env }), /HTTP 409/);
     assert.equal(puts, 3);
   });
 });
