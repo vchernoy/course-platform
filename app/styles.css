@@ -202,31 +202,31 @@
 }
 
 /* Buttons and button-like links keep their colours; the outline and shadow change. */
-:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"]) :is(button, a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl).border, a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl)[class*="bg-"]) {
+:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"]) :is(button:not(:where(.active-doc *)), a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl).border, a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl)[class*="bg-"]) {
   border: var(--cp-border) solid var(--color-zinc-900);
   border-radius: var(--cp-shape-3);
   box-shadow: var(--cp-shadow) var(--color-zinc-900);
   font-family: var(--cp-font);
   transform: rotate(var(--cp-tilt));
 }
-:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"]) :is(button, a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl).border, a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl)[class*="bg-"]):hover:not(:disabled) {
+:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"]) :is(button:not(:where(.active-doc *)), a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl).border, a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl)[class*="bg-"]):hover:not(:disabled) {
   transform: translate(-1px, -1px);
 }
-:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"]) :is(button, a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl).border, a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl)[class*="bg-"]):active:not(:disabled) {
+:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"]) :is(button:not(:where(.active-doc *)), a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl).border, a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl)[class*="bg-"]):active:not(:disabled) {
   box-shadow: none;
   transform: translate(2px, 3px);
 }
-:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"]) button:disabled {
+:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"]) button:disabled:not(:where(.active-doc *)) {
   border-style: dashed;
   box-shadow: none;
 }
-:root[data-active-style="brutal"] button:not([role="radio"], [class*="bg-emerald"], [class*="bg-red"], [class*="bg-zinc-9"]) {
+:root[data-active-style="brutal"] button:not(:where(.active-doc *), [role="radio"], [class*="bg-emerald"], [class*="bg-red"], [class*="bg-zinc-9"]) {
   background-color: #ffd23f;
   color: #111;
 }
 
 /* Fields */
-:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"]) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="hidden"]), select, textarea) {
+:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"]) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="hidden"]), select, textarea):not(:where(.active-doc *)) {
   border: var(--cp-border) solid var(--color-zinc-900);
   border-radius: var(--cp-shape-1);
   background-color: transparent;
@@ -247,12 +247,25 @@
 /* Match TypeBridge's plain profile. Keep the diagonal inset close to the
    original by extending the curve, scaling with Tailwind's radius tokens. */
 @supports (corner-shape: superellipse(1.5)) {
+  :root:not([data-active-style]) :is(button, a, input, textarea, select).rounded-md:not(:where(.active-doc *)) {
+    corner-shape: superellipse(1.5);
+    border-radius: calc(var(--radius-md) * 1.35);
+  }
   :root:not([data-active-style]) .ap-quiz.rounded-xl {
     corner-shape: superellipse(1.5);
     border-radius: calc(var(--radius-xl) * 1.35);
   }
-  :root:not([data-active-style]) :is(.ap-quiz, .ap-contact) .rounded-lg {
+  :root:not([data-active-style]) :is(.ap-quiz, .ap-contact, .ap-notify) .rounded-lg,
+  :root:not([data-active-style]) :is(button, a, input, textarea, select).rounded-lg:not(:where(.active-doc *)) {
     corner-shape: superellipse(1.5);
     border-radius: calc(var(--radius-lg) * 1.35);
   }
+}
+
+/* Lighten text only. Selected chips need the original blue fill under white text. */
+:root[data-active-style="chalkboard"] .text-blue-700 {
+  color: var(--color-blue-600);
+}
+:root[data-active-style] :is(input[type="checkbox"], input[type="radio"], input[type="range"]):not(:where(.active-doc *)) {
+  accent-color: var(--color-zinc-900);
 }
