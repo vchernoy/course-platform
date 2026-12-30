@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 import { STYLE_BOOT_SCRIPT, STYLE_KEY, STYLES, styleChoice } from "../lib/styles";
 
 test("the style list matches ActiveMD's ids; unknown or corrupt values are plain", () => {
-  assert.deepEqual(STYLES.map((style) => style.id), ["plain", "sketch", "brutal", "notebook", "chalkboard"]);
+  assert.deepEqual(STYLES.map((style) => style.id), ["plain", "sketch", "brutal", "notebook", "chalkboard", "paper", "technical", "contrast"]);
   for (const style of STYLES) assert.equal(styleChoice(style.id), style.id);
   for (const value of [null, undefined, "", "Sketch", "url(x)", 1, {}]) assert.equal(styleChoice(value), "plain");
 });

@@ -11,6 +11,9 @@ export const STYLES = [
   { id: "brutal", label: "Bold (neo-brutalism)" },
   { id: "notebook", label: "Notebook" },
   { id: "chalkboard", label: "Chalkboard" },
+  { id: "paper", label: "Paper" },
+  { id: "technical", label: "Technical" },
+  { id: "contrast", label: "High Contrast" },
 ] as const;
 
 export type StyleId = (typeof STYLES)[number]["id"];
@@ -24,8 +27,15 @@ export function applyStyle(root: HTMLElement, style: StyleId): void {
   else root.dataset.activeStyle = style;
 }
 
-/**
- * Runs in <head> before the first paint, so a saved style never flashes the plain look. Only
- * known ids reach the attribute; blocked storage keeps the plain look.
- */
-export const STYLE_BOOT_SCRIPT = `(() => { try { const s = localStorage.getItem(${JSON.stringify(STYLE_KEY)}); if (${JSON.stringify(STYLES.map((style) => style.id).filter((id) => id !== "plain"))}.includes(s)) document.documentElement.dataset.activeStyle = s; } catch {} })();`;
+export const APPEARANCE_KEY = "course-platform.appearance.v1";
+export const DENSITY_KEY = "course-platform.density.v1";
+
+// Restore each choice independently, before hydration. Never pass unchecked storage values to HTML.
+export const STYLE_BOOT_SCRIPT = `(() => { try {
+  const data = document.documentElement.dataset;
+  const style = localStorage.getItem(${JSON.stringify(STYLE_KEY)});
+  if (${JSON.stringify(STYLES.map(s => s.id).filter(id => id !== "plain"))}.includes(style)) data.activeStyle = style;
+  const theme = localStorage.getItem(${JSON.stringify(APPEARANCE_KEY)});
+  if (theme === "light" || theme === "dark") data.theme = theme;
+  if (localStorage.getItem(${JSON.stringify(DENSITY_KEY)}) === "compact") data.density = "compact";
+} catch {} })();`;

@@ -1,0 +1,1 @@
+This is the optional stylesheet from vchernoy/active-md#785, copied from packages/runtime/styles.css while the host uses 0.45.0. Keep this file identical to upstream. When upgrading to a release that includes the eight profiles, replace this import with @vchernoy/active-runtime/styles.css and remove the temporary toggle and density rules in app/styles.css.

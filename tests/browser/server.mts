@@ -1,4 +1,5 @@
 // Test-only isolated host: no Clerk, learner routes, private config or production data.
+import { STYLE_BOOT_SCRIPT } from "../../lib/styles";
 import { createServer } from "node:http";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -154,7 +155,7 @@ const foldScan = renderActive([
 ].join("\n"), { locale: "en-US" }).html;
 const controlCss = [
   "node_modules/@vchernoy/active-runtime/style.css",
-  "node_modules/@vchernoy/active-runtime/styles.css",
+  "app/active-md/styles.css",
   "app/styles.css",
 ].map(path => readFileSync(path, "utf8")).join("\n");
 const generatedCss = activeCss + "\n" + controlCss;
@@ -322,7 +323,14 @@ const spacedPython = (count: number) => Array.from({ length: count }, (_, i) => 
 const pythonChapters = new Map(await Promise.all([4, 11, 140].map(async count => [count, {
   marked: await pythonMdx(true, spacedPython(count)), plain: await pythonMdx(false, spacedPython(count)),
 }] as const)));
+const themeBundle = await build({ entryPoints: ["tests/browser/theme-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic" });
 createServer((req, res) => {
+  if (req.url === "/theme.js") { res.setHeader("Content-Type", "text/javascript"); res.end(themeBundle.outputFiles[0].text); return; }
+  if (req.url === "/theme") {
+    res.setHeader("Content-Type", "text/html");
+    res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><script>${STYLE_BOOT_SCRIPT}</script><style>${siteCss}</style><div id="root"></div><script type="module" src="/theme.js"></script>`);
+    return;
+  }
   if (req.url && pythonFiles.has(req.url)) {
     res.setHeader("Content-Type", "text/javascript"); res.end(pythonFiles.get(req.url)); return;
   }

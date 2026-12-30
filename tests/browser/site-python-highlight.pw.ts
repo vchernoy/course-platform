@@ -48,6 +48,16 @@ test("reader hydrates plain exact source, shares one worker, changes palette and
   expect(workers.filter(url => asset.test(url))).toHaveLength(1);
   const keyword = page.locator(marker + " .active-code-keyword").first();
   await expect(keyword).toHaveCSS("color", "rgb(153, 65, 26)");
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await expect(keyword).toHaveCSS("color", "rgb(255, 169, 122)");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+  await expect(keyword).toHaveCSS("color", "rgb(153, 65, 26)");
+  await page.evaluate(() => { delete document.documentElement.dataset.theme; });
+  await expect(keyword).toHaveCSS("color", "rgb(255, 169, 122)");
+  await page.evaluate(() => { document.documentElement.dataset.activeStyle = "notebook"; });
+  await expect(keyword).toHaveCSS("color", "rgb(153, 65, 26)");
+  await page.emulateMedia({ colorScheme: "light" });
   await page.evaluate(() => document.documentElement.setAttribute("data-active-style", "chalkboard"));
   await expect(keyword).toHaveCSS("color", "rgb(255, 169, 122)");
   expect(await selectCode(page.locator(marker).first())).toBe(plainSelected);
