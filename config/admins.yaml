@@ -8,21 +8,40 @@
 
 admins:
   # Real admins live in the private users repository (vchernoy/investing-users, config/admins.yaml).
-  # This public file keeps only example.com samples and QA accounts.
+  # This public file keeps only example.com samples and QA accounts, and they edit only the samples
+  # in content/ (tests/public-config.test.ts checks both).
 
   # QA test account for development (password sign-in; password kept outside the repo).
   - email: claude-test+clerk_test1@example.com
     assignments:
       - role: editor
         scope:
-          type: platform
+          type: offering
+          slug: investing-basics-2026-05
+      - role: editor
+        scope:
+          type: offering
+          slug: roth-ira-webinar-2026-04
+      - role: editor
+        scope:
+          type: site
+          slug: demo-site
 
   # QA test account for development (password sign-in; password kept outside the repo).
   - email: codex-test+clerk_test1@example.com
     assignments:
       - role: editor
         scope:
-          type: platform
+          type: offering
+          slug: investing-basics-2026-05
+      - role: editor
+        scope:
+          type: offering
+          slug: roth-ira-webinar-2026-04
+      - role: editor
+        scope:
+          type: site
+          slug: demo-site
 
   - email: instructor@example.com
     assignments:
