@@ -168,3 +168,23 @@ test("dark announcements, live sessions and student messages keep readable text"
     }
   }
 });
+
+test("public style preferences work by keyboard on a narrow Russian page without sign-in", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto("/theme#ru");
+  const style = page.getByRole("combobox", { name: "Стиль", exact: true });
+  await style.selectOption("paper");
+  await style.press("Tab");
+  const open = page.getByRole("button", { name: "Оформление и плотность" });
+  await expect(open).toBeFocused();
+  await open.press("Enter");
+  const density = page.getByRole("combobox", { name: "Плотность", exact: true });
+  await density.selectOption("compact");
+  await expect(density).toBeInViewport({ ratio: 1 });
+  expect(await page.locator(".ap-preferences").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await density.press("Escape");
+  await expect(open).toBeFocused();
+  await page.reload();
+  await expect(style).toHaveValue("paper");
+  await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
+});

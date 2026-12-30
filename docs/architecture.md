@@ -181,7 +181,7 @@ TOC extraction uses **`@mdx-js/mdx`**; tests avoid **tsx**/CommonJS resolution i
 
 ## Styles
 
-Learners pick a **Style** in the portal header and in the course sidebar: Plain (default), Hand-drawn, Bold (neo-brutalism), Notebook, Chalkboard, Paper, Technical or High Contrast. The ids match ActiveMD's `ACTIVE_STYLES`, so the platform and ActiveMD documents share one vocabulary.
+Visitors can pick a **Style** without signing in on the home page, public sites, course landing pages, privacy policy and terms. The same browser-local choice applies in the portal header and course sidebar: Plain (default), Hand-drawn, Bold (neo-brutalism), Notebook, Chalkboard, Paper, Technical or High Contrast. The ids match ActiveMD's `ACTIVE_STYLES`, so the platform and ActiveMD documents share one vocabulary.
 
 - The adjacent Appearance and density panel saves System, Light or Dark and Comfortable or Compact independently. Notebook and Chalkboard retain fixed surfaces. Hand-drawn accents use bundled Latin and Cyrillic [Caveat](../public/fonts/Caveat-OFL.txt). The [temporary document stylesheet](../app/active-md/README.md) keeps embedded controls aligned until the next runtime upgrade.
 - [`lib/styles.ts`](../lib/styles.ts) holds the list, `styleChoice()` (unknown values are plain) and the boot script. The root layout runs that script in `<head>`, so a saved style is applied to `<html data-active-style>` before the first paint and never flashes the plain look. Public `/p` and `/s` pages honour the saved choice too.

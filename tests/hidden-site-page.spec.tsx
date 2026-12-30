@@ -107,3 +107,10 @@ describe("a page created in the admin", () => {
     });
   });
 });
+
+it("offers the style picker beside sign-in on the cached public site", async () => {
+  const markup = await html(SiteFrame({ siteSlug: "promo", viewer: SIGNED_OUT_SITE_VIEWER, children: null }));
+  expect(markup).toContain('data-site-account="sign-in"');
+  expect(markup).toContain('aria-label="Appearance and density"');
+  expect(markup).toContain('value="contrast"');
+});

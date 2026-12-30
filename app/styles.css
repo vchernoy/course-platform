@@ -426,3 +426,9 @@
   padding-block: .4em;
 }
 [data-density="compact"] .active-doc table :is(td, th) { padding-block: .2em; }
+
+/* Long translated labels and native options must fit at phone widths. */
+@media (max-width: 380px) {
+  .ap-preferences label { grid-template-columns: minmax(0, 1fr); gap: .25rem; }
+  .ap-preferences select { min-width: 0; }
+}

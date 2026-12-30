@@ -2,7 +2,7 @@ import { createRoot } from "react-dom/client";
 import { StylePicker } from "../../components/theme/StylePicker";
 
 createRoot(document.getElementById("root")!).render(<>
-  <StylePicker />
+  <StylePicker language={location.hash === "#ru" ? "ru" : "en"} />
   <div className="active-document"><div className="active-doc">
     <label className="active-toggle"><input type="checkbox" />Show details</label>
     <details><summary>Model assumptions</summary>Constant speed</details>
