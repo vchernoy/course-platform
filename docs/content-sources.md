@@ -130,6 +130,7 @@ Lesson and site pages are compiled when someone opens them, not by `next build`,
 - compiles and renders every lesson (and `live.mdx` note) and every site page with the pages' own MDX pipeline;
 - renders each ` ```active-md ` block and `<ActiveDocument>` file with the calculator renderer the page uses, and parses each ` ```selftest ` block;
 - reports ActiveMD's own quiz directives in those blocks and files (`:::question`, `::quiz-submit`, ...) as errors: pages show them as source text, so use a ` ```selftest ` block ([mdx-authoring.md](./mdx-authoring.md));
+- warns about directive names pages don't have, such as `:::warnning` or `:rru[…]`;
 - reports every box a component shows instead of itself on an authoring mistake (an unknown `<VideoPlayer assetId>` or `<ResourceLink>`, a bad video id, an invalid `<Quiz>`, ...). Components mark these boxes with `data-content-error="<Component>"`; a new component with such a fallback should do the same. A `<Term>` missing from `glossary.yaml` is a warning.
 
 Drafts and scheduled pages are checked too, and labelled `[draft]` or `[scheduled]`; their problems are warnings, so work in progress doesn't block a pull request (fix them before publishing). A part of a page that only works with a live request, such as the signed-in state of `<NotifyMe />`, is skipped with a warning. Each problem names the customer, the offering or site, and the file:

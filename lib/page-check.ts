@@ -143,8 +143,8 @@ export function inspectPage(
   for (const { name, line } of unknownDirectives(tree, prepared)) {
     findings.push({
       level: "warning",
-      message: `unknown directive ${name} at line ${line ?? "?"}: ${name.startsWith("::") ? "readers see its text without a box" : "readers see it as written"}`,
-      fix: "check the name's spelling; docs/mdx-authoring.md lists the directives pages have",
+      message: `unknown directive ${name} at line ${line ?? "?"}: ${name.startsWith("::") ? "pages have no such block, so readers see at most its text" : "readers see it as written"}`,
+      fix: "check the name and the number of colons; docs/mdx-authoring.md lists the directives pages have",
     });
   }
   const scenarios = stats.scenarios ?? new Map<string, number>();
