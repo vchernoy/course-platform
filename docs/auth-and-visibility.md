@@ -48,7 +48,7 @@ Restart `npm run dev` after changing `.env.local`.
 - [`getCurrentUserEmail`](../lib/authz.ts) uses the Clerk primary email when it is verified, else the first verified email; an unverified address never grants access ([`lib/verified-email.ts`](../lib/verified-email.ts), also used by the calendar feed).
 - [`canAccessOffering`](../lib/authz.ts) answers "is this email enrolled" (a `students.yaml` row, a paid enrollment record or a household place). Course pages, their layout and the asset API use [`canViewOffering`](../lib/authz.ts), which builds on it ([Owners and editors on course pages](#owners-and-editors-on-course-pages)).
 
-No database sync: edit YAML and reload.
+No database sync. In development, edit the YAML and reload; the live site reads it at the next deploy ([when changes go live](./content-sources.md#batched-deploys-enrollments-students-content)).
 
 ## Route behavior
 
