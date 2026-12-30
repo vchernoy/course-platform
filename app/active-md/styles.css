@@ -69,7 +69,7 @@
   --as-paper: var(--active-style-paper, transparent);
   --as-accent: var(--active-style-accent, transparent);
   --as-accent-ink: var(--as-ink);
-  --as-font: var(--active-style-font, "Segoe Print", "Bradley Hand", "Chalkboard SE", "Comic Sans MS", cursive);
+  --as-font: var(--active-style-font, "Segoe Print", "Bradley Hand", "Chalkboard SE", "Comic Sans MS", "Caveat", cursive);
   --as-border: 2px;
   --as-shape-1: 3px;
   --as-shape-2: 3px;
@@ -91,7 +91,7 @@
   --as-paper: var(--active-style-paper, transparent);
   --as-accent: var(--active-style-accent, transparent);
   --as-accent-ink: var(--as-ink);
-  --as-font: var(--active-style-font, "Chalkboard SE", "Segoe Print", "Bradley Hand", "Comic Sans MS", cursive);
+  --as-font: var(--active-style-font, "Chalkboard SE", "Segoe Print", "Bradley Hand", "Comic Sans MS", "Caveat", cursive);
   --as-border: 2px;
   --as-shape-1: 255px 15px 225px 15px / 15px 225px 15px 255px;
   --as-shape-2: 15px 255px 15px 225px / 225px 15px 255px 15px;
@@ -508,6 +508,8 @@
     font-variant-numeric: tabular-nums;
     padding: .4em .7em;
   }
+  /* Keep generated data tables open at the top so collapsed borders do not offset captions. */
+  & .active-table table :is(th,td) { border-width: 0 0 1px; }
   & table thead th {
     border-bottom: var(--as-border) solid var(--as-ink);
     background-color: color-mix(in srgb, var(--as-ink) 7%, transparent);
@@ -516,7 +518,7 @@
 
 /* A second ink stroke changes with sibling order. No layout changes or motion. */
 :is([data-active-style="sketch"], .active-sketch) {
-  --sketch-stroke: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='48' preserveAspectRatio='none' viewBox='0 0 180 48'%3E%3Cpath d='M7 3 Q87 0 172 3 Q178 4 177 13 L176 41 Q176 46 167 45 Q85 43 6 46 Q1 44 3 34 L2 8 Q2 2 11 2 M8 4 Q102 2 170 4 M174 43 Q112 46 76 44' fill='none' stroke='black' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E");
+  --sketch-stroke: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='48' preserveAspectRatio='none' viewBox='0 0 180 48'%3E%3Cpath d='M7 3 Q87 0 172 3 Q178 4 177 13 L176 41 Q176 46 167 45 Q85 43 6 46 Q1 44 3 34 L2 8 Q2 2 11 2 M8 4 Q102 2 170 4 M174 43 Q112 46 76 44' fill='none' stroke='black' vector-effect='non-scaling-stroke' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E");
 }
 :is([data-active-style="sketch"], .active-sketch) .active-doc :is(.active-quiz-check, .active-apply, details:not(.active-line-toggle)) {
   position: relative;
@@ -529,6 +531,14 @@
   background: currentColor;
   mask: var(--sketch-stroke) center / 100% 100% no-repeat;
   opacity: .6;
+}
+/* Limit the second line on tall notes to a fixed inset, clear of the text. */
+:is([data-active-style="sketch"], .active-sketch) .active-doc details:not(.active-line-toggle)::after {
+  inset: 2px 1px 1px 3px;
+  border: 1px solid currentColor;
+  border-radius: var(--as-shape-1);
+  mask: none;
+  background: none;
 }
 :is([data-active-style="sketch"], .active-sketch) .active-doc :is(.active-apply, .active-quiz-check):nth-of-type(even)::after { transform: scaleX(-1); }
 :is([data-active-style="sketch"], .active-sketch) .active-doc :is(.active-apply, .active-quiz-check):nth-of-type(3n)::after { transform: scaleY(-1); }

@@ -35,7 +35,7 @@
   --cp-shadow: 0 0 0;
   --cp-card-shadow: 0 0 0;
   --cp-tilt: 0deg;
-  --cp-font: "Segoe Print", "Bradley Hand", "Chalkboard SE", "Comic Sans MS", cursive;
+  --cp-font: "Segoe Print", "Bradley Hand", "Chalkboard SE", "Comic Sans MS", "Caveat", cursive;
   /* Light paper with blue ink. */
   color-scheme: light;
   --color-zinc-50: #f3efe2;
@@ -58,7 +58,7 @@
   --cp-shadow: 0 0 0;
   --cp-card-shadow: 0 0 0;
   --cp-tilt: 0deg;
-  --cp-font: "Chalkboard SE", "Segoe Print", "Bradley Hand", "Comic Sans MS", cursive;
+  --cp-font: "Chalkboard SE", "Segoe Print", "Bradley Hand", "Comic Sans MS", "Caveat", cursive;
   /* Chalk on a dark green board: the light zinc scale becomes the board, the dark one the chalk. */
   color-scheme: dark;
   --color-zinc-50: #1b2b23;
