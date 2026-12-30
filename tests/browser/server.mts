@@ -152,7 +152,13 @@ const foldScan = renderActive([
   "",
   ":edit[N]{input=n format=int} Total :value[total]{format=int} Last step :value[last_step]{format=int}",
 ].join("\n"), { locale: "en-US" }).html;
-const generatedCss = activeCss + "\n" + readFileSync("node_modules/@vchernoy/active-runtime/style.css", "utf8");
+const controlCss = [
+  "node_modules/@vchernoy/active-runtime/style.css",
+  "node_modules/@vchernoy/active-runtime/styles.css",
+  "app/styles.css",
+  "app/document-controls.css",
+].map(path => readFileSync(path, "utf8")).join("\n");
+const generatedCss = activeCss + "\n" + controlCss;
 // For the editor's preview of blocks with data="market" and shared="tax" (live-preview.pw.ts). The
 // real one, with its access checks and files, is in tests/admin-preview-active.spec.ts.
 const LIVE_MODULES: Record<string, ModuleEntry[]> = {
@@ -222,7 +228,7 @@ const paritySamples = JSON.stringify(Object.entries(ACTIVE_SAMPLES as Record<str
 }));
 // The site's real stylesheet, in the order app/layout.tsx imports it, for the editor's own layout.
 const siteCss = (await postcss([tailwind()]).process(readFileSync("app/globals.css", "utf8"), { from: "app/globals.css" })).css
-  + "\n" + readFileSync("node_modules/@vchernoy/active-runtime/style.css", "utf8") + "\n" + readFileSync("app/styles.css", "utf8");
+  + "\n" + controlCss;
 // Standalone toggles have no browser-independent space between the native input and its text.
 // Use the full site stylesheet (including Tailwind preflight), not just ActiveMD's CSS.
 const toggleSpacing = renderActive([
@@ -456,7 +462,7 @@ createServer((req, res) => {
   }
   if (req.url === "/formatted-inputs") {
     res.setHeader("Content-Type", "text/html");
-    res.end('<!doctype html><meta name="viewport" content="width=device-width"><style>body{margin:0;padding:16px;font:16px sans-serif}' + activeCss + '</style><div class="active-document">' + formattedInputs + '</div>');
+    res.end('<!doctype html><meta name="viewport" content="width=device-width"><style>body{margin:0;padding:16px;font:16px sans-serif}' + generatedCss + '</style><div class="active-document">' + formattedInputs + '</div>');
     return;
   }
   if (req.url === "/wide-table") {

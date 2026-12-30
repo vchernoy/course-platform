@@ -80,7 +80,7 @@ export async function NotifyMe({
       <p className="mt-1 text-sm text-zinc-600">
         <Say lang={lang} ru={text ?? w.text} en={textEn ?? (lang === "en" ? (text ?? en.text) : en.text)} />
       </p>
-      <form method="post" action="/api/subscribe" className="mt-3 flex flex-wrap items-center gap-2">
+      <form method="post" action="/api/subscribe" className="ap-notify mt-3 flex flex-wrap items-center gap-2">
         {offering ? <input type="hidden" name="offering" value={offering} /> : <input type="hidden" name="site" value={site} />}
         <input type="hidden" name="topic" value={topic} />
         <CurrentPathInput fallback={fallback} />
