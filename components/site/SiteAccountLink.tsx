@@ -1,5 +1,6 @@
 "use client";
 
+import { StylePicker } from "@/components/theme/StylePicker";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 
@@ -39,9 +40,10 @@ export function SiteAccountLink({
 }) {
   const pathname = usePathname() ?? `/s/${siteSlug}`;
   const search = useSearchParams()?.toString() ?? "";
-  const w = WORDS[languages[sitePageOfPath(siteSlug, pathname)] ?? fallback];
+  const lang = languages[sitePageOfPath(siteSlug, pathname)] ?? fallback;
+  const w = WORDS[lang];
   const cls = "rounded-lg border border-zinc-300 px-3 py-1 text-sm font-medium text-zinc-900 hover:bg-zinc-50";
-  return signedIn ? (
+  const account = signedIn ? (
     <Link prefetch={false} href="/dashboard" className={cls} data-site-account="dashboard">
       {w.mine}
     </Link>
@@ -49,5 +51,11 @@ export function SiteAccountLink({
     <Link prefetch={false} href={siteSignInHref(pathname, search)} className={cls} data-site-account="sign-in">
       {w.signIn}
     </Link>
+  );
+  return (
+    <div lang={lang} className="flex max-w-full flex-wrap items-center gap-2">
+      <StylePicker language={lang} />
+      {account}
+    </div>
   );
 }

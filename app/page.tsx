@@ -1,3 +1,4 @@
+import { StylePicker } from "@/components/theme/StylePicker";
 import { auth } from "@clerk/nextjs/server";
 import Link from "next/link";
 import { PLATFORM_NAME, PLATFORM_TAGLINE } from "@/lib/brand";
@@ -52,7 +53,10 @@ export default async function HomePage() {
   return (
     <main className="mx-auto flex max-w-2xl flex-col gap-8 px-6 py-16">
       <header className="space-y-3">
-        <h1 className="text-3xl font-semibold tracking-tight text-zinc-900">{PLATFORM_NAME}</h1>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-3xl font-semibold tracking-tight text-zinc-900">{PLATFORM_NAME}</h1>
+          <StylePicker />
+        </div>
         <p className="text-lg text-zinc-700">{PLATFORM_TAGLINE}.</p>
         <p className="text-zinc-600">
           {PLATFORM_NAME} hosts online courses with live classes on Zoom, recordings, interactive lessons with calculators and
