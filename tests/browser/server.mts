@@ -1,5 +1,6 @@
 // Test-only isolated host: no Clerk, learner routes, private config or production data.
 import { createServer } from "node:http";
+import { catalogTitle } from "../../components/mdx/CatalogCard";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -259,7 +260,8 @@ function catalogCard(title: string, label: string) {
 
 const catalogPayload = ["Compound interest", "Ежемесячный платёж по ипотеке", "Fund fees", "RMD"].map((title, i) =>
     catalogCard(title, i === 1 ? "Остаток на 31 декабря прошлого года" : "Starting amount"));
-const catalogCards = catalogPayload.map(html => '<section data-active-document-block="" aria-label="Interactive document"><div class="active-document">' + html + "</div></section>");
+const catalogCards = catalogPayload.map(html => '<section data-active-document-block="" aria-label="Interactive document"><details class="catalog-card"><summary>'
+  + catalogTitle(html) + '</summary><div class="active-document">' + html + "</div></details></section>");
 const catalogBundle = await build({ entryPoints: ["tests/browser/catalog-entry.tsx"], bundle: true, write: false, format: "esm", jsx: "automatic" });
 const catalogArticle = '<article class="lesson-mdx"><h1>Financial calculators</h1><p>Try these compact calculators.</p>'
     + '<div data-calculator-catalog="" hidden></div><h2>Finance</h2>' + catalogCards.slice(0, 3).join("")

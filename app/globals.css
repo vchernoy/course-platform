@@ -263,6 +263,11 @@
    On tablets/phones keep the normal article width; at desktop widths two complete cards fit. */
 .lesson-mdx:has(> [data-calculator-catalog]) > [data-active-document-block] { min-width: 0; }
 .lesson-mdx:has(> [data-calculator-catalog]) > [data-active-document-block] .active-controls { margin-block: 0.5rem; }
+/* Each calculator is a closed row with its title (components/mdx/CatalogCard.tsx). Open, the row shows the
+   title, so the group's own one is only for screen readers. */
+.catalog-card > summary { cursor: pointer; border: 1px solid #d4d4d8; border-radius: 0.5rem; padding: 0.625rem 0.875rem 0.625rem 2rem; list-style-position: outside; font-weight: 500; overflow-wrap: anywhere; }
+.catalog-card > summary:hover { border-color: #a1a1aa; }
+.catalog-card > .active-document > .active-doc > .active-controls > legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (min-width: 64rem) {
   .site-frame:has(.lesson-mdx > [data-calculator-catalog]) { --site-width: 76rem; }
 }

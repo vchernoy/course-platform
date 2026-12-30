@@ -1,15 +1,18 @@
 import { createHash } from "node:crypto";
+import type { ReactElement } from "react";
 import { dependencies } from "../../package.json";
 import { readActiveDocument, readSiteActiveDocument } from "@/lib/active-document";
 import { renderActiveSource } from "@/lib/active-render";
 import { renderPublicBundle, renderSiteDataset, type DocumentOwner } from "@/lib/site-dataset";
 import { SCENARIO_ID } from "@/lib/active-scenario";
 import { ActiveDocumentClient } from "./ActiveDocumentClient";
+import { CatalogCard } from "./CatalogCard";
 
 type Selection = { data?: string; shared?: string; scenario?: string; persist?: string };
 type Language = "en" | "ru";
 
-function renderDocument(source: string, preview: boolean, { data, shared, scenario, persist }: Selection, owner: DocumentOwner, language?: Language) {
+/** `catalog`: the page has a `<CalculatorCatalog />`, so the document is a card that opens. */
+function renderDocument(source: string, preview: boolean, { data, shared, scenario, persist }: Selection, owner: DocumentOwner, language?: Language, catalog = false) {
   const localOptIn = persist === "opt-in";
   const memoryOnly = persist === "false" || localOptIn;
   if (persist !== undefined && (!memoryOnly || !scenario || !SCENARIO_ID.test(scenario) || owner.collection !== "sites")) {
@@ -23,16 +26,17 @@ function renderDocument(source: string, preview: boolean, { data, shared, scenar
     : data !== undefined ? renderSiteDataset(owner.slug, source, data)
     : renderActiveSource(source);
   if (!rendered.ok) return <aside role="alert" data-content-error="ActiveDocument">{rendered.error}</aside>;
+  const card = (document: ReactElement) => catalog ? <CatalogCard html={rendered.html}>{document}</CatalogCard> : document;
   if (preview) return <section aria-label="Interactive document preview" data-active-document-block="">
-    <div className="active-document" dangerouslySetInnerHTML={{ __html: rendered.html }} />
+    {card(<div className="active-document" dangerouslySetInnerHTML={{ __html: rendered.html }} />)}
   </section>;
   // The HTML includes the authored calculator, defaults, controls and any imported modules.
   // Keep this exact revision algorithm for v1 links. For named blocks it detects changes.
   // Lessons get none: without it a block has no links or named copies, whatever its scenario.
   const revision = owner.collection === "sites" ? createHash("sha256")
     .update(dependencies["@vchernoy/active-runtime"]).update(rendered.html).digest("hex").slice(0, 32) : undefined;
-  return <section aria-label="Interactive document" data-active-document-block=""><ActiveDocumentClient html={rendered.html} revision={revision} scenario={scenario}
-    carryOver={owner.collection === "offerings"} persist={!memoryOnly} memoryOnly={memoryOnly} localOptIn={localOptIn} language={language} /></section>;
+  return <section aria-label="Interactive document" data-active-document-block="">{card(<ActiveDocumentClient html={rendered.html} revision={revision} scenario={scenario}
+    carryOver={owner.collection === "offerings"} persist={!memoryOnly} memoryOnly={memoryOnly} localOptIn={localOptIn} language={language} />)}</section>;
 }
 
 export function createActiveDocument(offeringSlug: string, preview = false) {
@@ -48,7 +52,7 @@ export function createActiveDocument(offeringSlug: string, preview = false) {
 }
 
 /** `<ActiveDocument source="../assets/x.md" />` on site pages: reads the site's own assets. */
-export function createSiteActiveDocument(siteSlug: string, preview = false, language?: Language) {
+export function createSiteActiveDocument(siteSlug: string, preview = false, language?: Language, catalog = false) {
   return function ActiveDocument({ source, data, shared, scenario, persist }: { source: string } & Selection) {
     let text: string;
     try {
@@ -56,12 +60,12 @@ export function createSiteActiveDocument(siteSlug: string, preview = false, lang
     } catch {
       return <aside role="alert" data-content-error="ActiveDocument">ActiveDocument could not load. Use an existing .md file under this site’s ../assets/ directory (maximum 128 KiB, no symlinks).</aside>;
     }
-    return renderDocument(text, preview, { data, shared, scenario, persist }, { collection: "sites", slug: siteSlug }, language);
+    return renderDocument(text, preview, { data, shared, scenario, persist }, { collection: "sites", slug: siteSlug }, language, catalog);
   };
 }
 
-export function createInlineActiveDocument(owner: DocumentOwner, preview = false, language?: Language) {
+export function createInlineActiveDocument(owner: DocumentOwner, preview = false, language?: Language, catalog = false) {
   return function ActiveDocumentInline({ content, data, shared, scenario, persist }: { content: string } & Selection) {
-    return renderDocument(content, preview, { data, shared, scenario, persist }, owner, language);
+    return renderDocument(content, preview, { data, shared, scenario, persist }, owner, language, catalog);
   };
 }

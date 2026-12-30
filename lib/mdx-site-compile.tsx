@@ -96,7 +96,7 @@ function siteMdxOptions(onPythonMarked?: () => void): NonNullable<MDXRemoteProps
   };
 }
 
-type SitePageContext = { pageSlug?: string; language?: "en" | "ru"; signedOut?: boolean; cards?: boolean; articleTaxonomy?: ArticleTaxonomy };
+type SitePageContext = { pageSlug?: string; language?: "en" | "ru"; signedOut?: boolean; cards?: boolean; catalog?: boolean; articleTaxonomy?: ArticleTaxonomy };
 
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 
@@ -111,11 +111,11 @@ function siteMdxComponents(siteSlug: string, preview: boolean, page: SitePageCon
       ) : (
         <ArticleTopics language={page.language ?? "en"} taxonomy={page.articleTaxonomy} />
       ),
-    // A standalone site-page marker opts into the wide two-column calculator index.
+    // A standalone site-page marker opts into the wide two-column calculator index, whose documents are cards that open.
     CalculatorCatalog: () => preview ? <div data-calculator-catalog="" hidden /> : <CalculatorCatalog language={page.language ?? "en"} />,
     // ActiveMD calculators for promo/blog pages: site-local ../assets/*.md or fenced active-md blocks.
-    ActiveDocument: createSiteActiveDocument(siteSlug, preview, page.language),
-    ActiveDocumentInline: createInlineActiveDocument({ collection: "sites", slug: siteSlug }, preview, page.language),
+    ActiveDocument: createSiteActiveDocument(siteSlug, preview, page.language, page.catalog),
+    ActiveDocumentInline: createInlineActiveDocument({ collection: "sites", slug: siteSlug }, preview, page.language, page.catalog),
     AnchorBlock,
     // <Buttons><Button href="#notify-me">…</Button><Button href="/s/…" secondary>…</Button></Buttons>: call-to-action links.
     Button: (props: ComponentProps<typeof Button>) => <Button {...props} preview={preview} />,
@@ -186,7 +186,7 @@ export async function compileSitePageMdx(params: CompileSitePageMdxParams): Prom
   const { content } = await compileMDX({
     source: mdxSource,
     options: siteMdxOptions(approved ? () => { marked = true; } : undefined),
-    components: siteMdxComponents(siteSlug, preview, { pageSlug, language, signedOut, articleTaxonomy: params.articleTaxonomy, cards: /^\s*<ArticleTopics\b/m.test(source) }) as ComponentProps<typeof MDXProvider>["components"],
+    components: siteMdxComponents(siteSlug, preview, { pageSlug, language, signedOut, articleTaxonomy: params.articleTaxonomy, cards: /^\s*<ArticleTopics\b/m.test(source), catalog: /^\s*<CalculatorCatalog\b/m.test(source) }) as ComponentProps<typeof MDXProvider>["components"],
   });
   return marked && !preview ? <>{content}<SitePythonHighlight revision={createHash("sha256").update(source).digest("hex")} language={language} /></> : content;
 }

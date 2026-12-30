@@ -9,6 +9,7 @@ import { inputsKey, parseSnapshot, readerKeyPart, sameInputs, sameValue, seriali
 import { optInKey, optInRevokedKey, parseOptIn, readOptInConsent, serializeOptIn } from "../../lib/active-opt-in";
 import { carryOverOldValues } from "../../lib/active-carry-over";
 import { readScenario, type Scenario, type SharePage } from "../../lib/active-scenario";
+import { CATALOG_CARD } from "./CatalogCard";
 import { namedScenarios } from "./named-scenarios";
 import { scenarioButton, shareControls, type ShareBlock } from "./scenario-controls";
 
@@ -674,6 +675,7 @@ function activate(element: HTMLElement, legacyPath?: string, page?: SharePage, r
     const key = inputsKey(window.location.pathname, index, scope);
     const legacyKey = legacyPath ? inputsKey(legacyPath, index, scope) : undefined;
     if (incoming && known && (target ? target === scenario : incoming.revision === revision)) {
+      openCard(element);
       const cleanup = share && temporary(doc, incoming, share, key, legacyKey === key ? undefined : legacyKey);
       if (cleanup) return cleanup;
       invalid = true;
@@ -681,6 +683,7 @@ function activate(element: HTMLElement, legacyPath?: string, page?: SharePage, r
     return remember(doc, key, legacyKey === key ? undefined : legacyKey, share, scope);
   });
   if (invalid) {
+    openCard(element);
     const note = document.createElement("p");
     note.setAttribute("role", "status");
     note.textContent = page?.language === "ru" ? "Ссылка устарела или содержит ошибку. Присланные значения не применены."
@@ -688,6 +691,22 @@ function activate(element: HTMLElement, legacyPath?: string, page?: SharePage, r
     element.prepend(note);
   }
   return cleanups;
+}
+
+/** The closed card of a calculator catalog around this document, if it is in one (CatalogCard.tsx). */
+const cardOf = (element: HTMLElement) => element.closest<HTMLDetailsElement>("details." + CATALOG_CARD);
+function openCard(element: HTMLElement) {
+  const card = cardOf(element);
+  if (card) card.open = true;
+}
+
+/** Whether the address has a shared calculation that this block must show, or whose error it must report (the first block does). */
+function addressed(element: HTMLElement, page: SharePage, revision?: string, scenario?: string): boolean {
+  if (!location.hash.startsWith("#state=")) return false;
+  const incoming = readScenario(page.path, location.hash);
+  const target = incoming?.target?.scenario;
+  return (!!incoming && (target ? target === scenario : incoming.revision === revision)) ||
+    document.querySelector("[data-scenario-revision]") === element;
 }
 
 /** Only a server-selected public article can enable sharing. */
@@ -713,7 +732,9 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
     const element = root.current;
     if (!element) return;
     let cleanups: (() => void)[] = [];
+    let started = false;
     function restart(host: HTMLElement) {
+      started = true;
       cleanups.forEach(done => done());
       host.innerHTML = html;
       cleanups = remembering ? activate(host, legacyPath, enabled, revision, scenario, scope, carryOver)
@@ -726,14 +747,21 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
         });
       if (highlightPython && !persist) cleanups.push(enhanceSitePython(host));
     }
-    restart(element);
+    // In a closed card the document starts when the card is first opened: starting the dozens of a
+    // catalog at once blocks a phone for seconds. A shared link starts and opens its own card.
+    const card = cardOf(element);
+    const waits = () => !!card && !card.open && !(enabled && addressed(element, enabled, revision, scenario));
+    const onToggle = () => { if (!started && !waits()) restart(element); };
+    if (!waits()) restart(element);
+    card?.addEventListener("toggle", onToggle);
     let previous = enabled ? location.hash : "";
     const onHash = () => {
-      if (previous.startsWith("#state=") || location.hash.startsWith("#state=")) restart(element);
+      if ((previous.startsWith("#state=") || location.hash.startsWith("#state=")) && (started || !waits())) restart(element);
       previous = location.hash;
     };
     if (enabled) window.addEventListener("hashchange", onHash);
     return () => {
+      card?.removeEventListener("toggle", onToggle);
       window.removeEventListener("hashchange", onHash);
       cleanups.forEach(done => done());
       element.innerHTML = html;
