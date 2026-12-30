@@ -38,6 +38,22 @@ describe("numbers with colons survive remark-directive", () => {
     expect(renderToStaticMarkup(await compileSitePageMdx({ siteSlug: "demo-site", source }))).toContain(shown);
   });
 
+  it.each([
+    ["![Ratio 60:40 key:value](/a.png)", "Ratio 60:40 key:value"],
+    ['![Slice words[beg:end:step]](/a.png "A key:value title")', "Slice words[beg:end:step]"],
+    ["![Mix **60:40** and `a:b`][mix]\n\n[mix]: /a.png", "Mix 60:40 and a:b"],
+    ["![Mix 60:40][]\n\n[Mix 60:40]: /a.png", "Mix 60:40"],
+    ["![Mix 60:40]\n\n[Mix 60:40]: /a.png", "Mix 60:40"],
+    ["> ![Mix 60:40\n> at 9:00](/a.png)", "Mix 60:40\nat 9:00"],
+    ["![Доля:всегда :foo[x a:b]{c=1}](/a.png)", "Доля:всегда :foo[x a:b]{c=1}"],
+    ["![Акции :ru[(stocks)] 3:1](/a.png)", "Акции (stocks) 3:1"],
+    ["![No colon](/a.png)", "No colon"],
+  ])("keeps it in an image's alt text (#451): %s", async (source, alt) => {
+    const altOf = (html: string) => /<img[^>]* alt="([^"]*)"/.exec(html)?.[1];
+    expect(altOf(await render(`Text 1:2.\n\n${source}\n`))).toBe(alt);
+    expect(altOf(renderToStaticMarkup(await compileSitePageMdx({ siteSlug: "demo-site", source })))).toBe(alt);
+  });
+
   it("keeps it in headings, and the table of contents has the same text and link", async () => {
     const source = "## Slices: words[beg:end:step]\n\nText.\n";
     const [item] = await extractLessonTocItems(source);
