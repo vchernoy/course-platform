@@ -111,9 +111,11 @@ This script deletes only the log. The rest of what the [privacy page](../app/pri
 | Mailing list | Kit: delete the subscriber. |
 | Class registrations | Zoom → the meeting → **Registrants**. |
 
-**What stays.** A file deleted from the users repository is still in its Git history, and the builds Vercel
-keeps contain the enrollment files of their day. Nothing removes either automatically. The privacy page says
-so: change it when that changes.
+**What stays.** A file deleted from the users repository is still in its Git history, and nothing removes old
+history. The builds that Vercel keeps contain the enrollment files of their day: Vercel deletes a build after
+30 days by default, but keeps the last 20 of production, and a deleted build can be restored for a while
+([deployment retention](https://vercel.com/docs/deployment-retention)). The privacy page says that both can hold
+older versions: change it when that changes.
 
 ## The privacy page
 
