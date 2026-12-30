@@ -55,8 +55,8 @@ export function remarkColonText() {
 
 /**
  * Directives that are probably mistyped, for the content check: an unknown `:::name` or `::name` block,
- * and an unknown `:name` with a label or attributes. Plain "key:value" and code-like text such as
- * "x[a:b[0]]", where the colon follows a letter, digit or closing bracket, are not directives.
+ * and an unknown `:name` with a label or attributes at the start of a word. Plain "key:value" and
+ * code-like text such as "x[a:b[0]]" or "x[:n[0]]" are not directives.
  */
 export function unknownDirectives(tree: Root, source: string): { name: string; line?: number }[] {
   const found: { name: string; line?: number }[] = [];
@@ -68,7 +68,7 @@ export function unknownDirectives(tree: Root, source: string): { name: string; l
       if (!known.has(d.name ?? "")) found.push({ name: `${node.type === "leafDirective" ? "::" : ":::"}${d.name}`, line });
     } else if (d.type === "textDirective" && !TEXT_DIRECTIVES.has(d.name ?? "") && !/^\d/.test(d.name ?? "")) {
       const before = source.slice(0, node.position?.start.offset ?? 0).at(-1) ?? "";
-      if ((d.children?.length || Object.keys(d.attributes ?? {}).length) && !/[\p{L}\p{N}_)\]]/u.test(before)) found.push({ name: `:${d.name}`, line });
+      if ((d.children?.length || Object.keys(d.attributes ?? {}).length) && /^[\s(«“„—–]?$/u.test(before)) found.push({ name: `:${d.name}`, line });
     }
   });
   return found;
