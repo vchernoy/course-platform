@@ -140,7 +140,7 @@ function ContactFormFields({
 
   const input = "w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm";
   return (
-    <form method="post" action="/api/contact" onSubmit={onSubmit} className="mt-3 space-y-3">
+    <form method="post" action="/api/contact" onSubmit={onSubmit} className="ap-contact mt-3 space-y-3">
       <input type="hidden" name="site" value={site} />
       <input type="hidden" name="page" value={page} />
       {offering ? <input type="hidden" name="offering" value={offering} /> : null}

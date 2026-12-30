@@ -243,3 +243,16 @@
     transform: none !important;
   }
 }
+
+/* Match TypeBridge's plain profile. Keep the diagonal inset close to the
+   original by extending the curve, scaling with Tailwind's radius tokens. */
+@supports (corner-shape: superellipse(1.5)) {
+  :root:not([data-active-style]) .ap-quiz.rounded-xl {
+    corner-shape: superellipse(1.5);
+    border-radius: calc(var(--radius-xl) * 1.35);
+  }
+  :root:not([data-active-style]) :is(.ap-quiz, .ap-contact) .rounded-lg {
+    corner-shape: superellipse(1.5);
+    border-radius: calc(var(--radius-lg) * 1.35);
+  }
+}
