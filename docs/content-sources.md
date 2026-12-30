@@ -212,6 +212,7 @@ With [platform checkout](./selling-a-course.md#platform-checkout), the Stripe we
 ```
 
 - **The write token** is a fine-grained GitHub token with **Contents: Read and write** on that one repository, stored in Vercel as *Sensitive*. Keep it separate from the read-only clone token.
+- **The repository must be private.** The platform asks GitHub before each write and records nothing in a repository that isn't: the write fails, and for a payment you get an alert and Stripe sends the event again.
 - **One target per customer.** This repository (`self`) can't be the target. A `dir:` source takes `enrollments: true`, and the webhook writes files to that folder; that's for local development and tests.
 - **How records count:** they are read together with `config/students.yaml`, and the most generous access wins. Records only ever apply to their own customer's offerings.
 

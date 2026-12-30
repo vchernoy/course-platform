@@ -9,6 +9,7 @@ import { contactMessageInSource, questionInSource, writeContactMessage, writeQue
 import { validateOfferingContent } from "../lib/offerings";
 import { sendQuestionEmail } from "../lib/question-email";
 import { cleanMessage, composeQuestionEmail, DAILY_LIMIT, foldQuestions, helpRecipients, questionId, questionPath, validateQuestion, type Question } from "../lib/questions";
+import { withPrivateRepo } from "./fake-private-repo";
 
 const q = (over: Partial<Question> = {}): Question => ({
   id: questionId("Pat@Mail.net", "2027-03-02T10:00:00.000Z", 1),
@@ -182,7 +183,7 @@ describe("help questions in a GitHub source spare the enrollments token (#103)",
       }
       return new Response("", { status: files.has(name) ? 200 : 404 });
     }) as unknown as typeof fetch;
-    return { fake, calls };
+    return { fake: withPrivateRepo(fake), calls };
   }
   const today = (n: number) => questionId(q.email, q.at, n);
 

@@ -601,6 +601,20 @@ function writeToFolder(projectRoot: string, customer: string, source: SourceSpec
  */
 const CONFLICT_WAITS = [200, 500];
 
+/**
+ * Throws unless GitHub says that the repository is private: people's names, emails and messages never
+ * go to a repository that anyone can read, whatever sources.yaml says. A failed request stops the
+ * write, like any other GitHub error (Stripe sends its event again).
+ */
+async function requirePrivateRepo(repo: string, token: string, fetchImpl: Fetch): Promise<void> {
+  const res = await fetchImpl(`https://api.github.com/repos/${repo}`, {
+    headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "course-platform" },
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`GitHub: could not read ${repo} (HTTP ${res.status})`);
+  if (((await res.json()) as { private?: unknown }).private !== true) throw new Error(`refusing to write to ${repo}: the repository is not private`);
+}
+
 async function writeToGitHub(
   source: Extract<SourceSpec, { type: "github" }>,
   relative: string,
@@ -614,6 +628,7 @@ async function writeToGitHub(
   if (!token) throw new Error(`enrollments token ${tokenEnv ?? "(none)"} is not set`);
   const repoPath = source.path ? `${source.path}/${relative}` : relative;
   const url = `https://api.github.com/repos/${source.repo}/contents/${repoPath.split("/").map(encodeURIComponent).join("/")}`;
+  await requirePrivateRepo(source.repo, token, fetchImpl);
   for (let attempt = 0; ; attempt++) {
     // Never with a sha, so no try can replace a file.
     const res = await fetchImpl(url, {
@@ -687,9 +702,7 @@ export async function putEnrollmentsFile(customer: string, relative: string, bod
   const token = tokenEnv ? env[tokenEnv]?.trim() : undefined;
   if (!token) throw new Error(`enrollments token ${tokenEnv ?? "(none)"} is not set`);
   const headers = { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "course-platform" };
-  const repo = await fetchImpl(`https://api.github.com/repos/${source.repo}`, { headers, cache: "no-store" });
-  if (!repo.ok) throw new Error(`GitHub: could not read ${source.repo} (HTTP ${repo.status})`);
-  if ((await repo.json() as { private?: unknown }).private !== true) throw new Error(`refusing to write to ${source.repo}: the repository is not private`);
+  await requirePrivateRepo(source.repo, token, fetchImpl);
   const repoPath = source.path ? `${source.path}/${relative}` : relative;
   const url = `https://api.github.com/repos/${source.repo}/contents/${repoPath.split("/").map(encodeURIComponent).join("/")}`;
   const ref = source.ref ? `?ref=${encodeURIComponent(source.ref)}` : "";
