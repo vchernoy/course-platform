@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import "katex/dist/katex.min.css";
 import "@vchernoy/active-runtime/style.css";
-import "@vchernoy/active-runtime/styles.css";
+import "./active-md/styles.css";
 import "./styles.css";
 import "./document-controls.css";
 import { EN_NOTES_BOOT_SCRIPT, RU_NOTES_BOOT_SCRIPT } from "@/lib/ru-notes";

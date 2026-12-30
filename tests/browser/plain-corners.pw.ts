@@ -20,6 +20,7 @@ test("plain learner corners leave themed and unrelated controls alone", async ({
   const contact = renderToStaticMarkup(createElement(ContactFormClient, { site: "sample", page: "/", lang: "en" }));
   await page.setContent(quiz + contact + '<div id="other" class="rounded-lg"></div>');
   await page.addStyleTag({ content: css });
+  await page.addStyleTag({ path: "app/active-md/styles.css" });
   await page.addStyleTag({ path: "app/styles.css" });
   const smooth = await page.evaluate(() => CSS.supports("corner-shape", "superellipse(1.5)"));
   await expect(page.locator("#other")).toHaveCSS("border-top-left-radius", "8px");
@@ -33,7 +34,7 @@ test("plain learner corners leave themed and unrelated controls alone", async ({
   if (smooth) await expect(page.locator("form button")).not.toHaveCSS("corner-top-left-shape", "superellipse(1.5)");
 });
 
-test("article actions, forms and embedded controls follow all five styles", async ({ page }) => {
+test("article actions, forms and embedded controls follow all eight styles", async ({ page }) => {
   const { css } = await postcss([tailwind()]).process(readFileSync("app/globals.css", "utf8"), { from: "app/globals.css" });
   await page.setContent(`
     <button class="text-blue-700 rounded-md">Copy link</button>
@@ -45,25 +46,55 @@ test("article actions, forms and embedded controls follow all five styles", asyn
       <input type="radio" checked><input type="checkbox" checked>
     </div></div>`);
   await page.addStyleTag({ content: css });
-  for (const path of ["node_modules/@vchernoy/active-runtime/style.css", "node_modules/@vchernoy/active-runtime/styles.css", "app/styles.css", "app/document-controls.css"]) {
+  for (const path of ["node_modules/@vchernoy/active-runtime/style.css", "app/active-md/styles.css", "app/styles.css", "app/document-controls.css"]) {
     await page.addStyleTag({ path });
   }
   const smooth = await page.evaluate(() => CSS.supports("corner-shape", "superellipse(1.5)"));
   await expectRadius(page.locator("form input"), smooth ? 10.8 : 8);
   await expectRadius(page.locator(".active-apply"), smooth ? 11 : 8);
-  for (const style of ["sketch", "brutal", "notebook", "chalkboard"]) {
+  for (const style of ["sketch", "brutal", "notebook", "chalkboard", "paper", "technical", "contrast"]) {
     await page.evaluate(value => { document.documentElement.dataset.activeStyle = value; }, style);
     for (const property of ["border-top-left-radius", "background-color", "box-shadow"]) {
       const expected = await page.locator(".active-quiz-check").evaluate((el, name) => getComputedStyle(el).getPropertyValue(name), property);
       await expect(page.locator(".active-apply")).toHaveCSS(property, expected);
     }
+    const apply = page.locator(".active-apply");
+    const fill = await apply.evaluate(el => getComputedStyle(el).backgroundColor);
+    await apply.hover();
+    await expect(apply).toHaveCSS("background-color", fill);
+    await page.mouse.move(0, 0);
     for (const type of ["radio", "checkbox"]) {
       await expect(page.locator(`input[type="${type}"]`)).toHaveCSS("appearance", "none");
     }
   }
+  await page.evaluate(() => { document.documentElement.dataset.activeStyle = "chalkboard"; });
   for (const action of await page.locator(".text-blue-700").all()) {
     await action.hover();
     await action.focus();
     await expect(action).toHaveCSS("color", "rgb(159, 194, 255)");
   }
+});
+
+test("learner settings persist all eight styles, dark mode and compact density independently", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/theme");
+  const picker = page.getByRole("combobox", { name: "Style", exact: true });
+  await expect(picker.locator("option")).toHaveCount(8);
+  for (const style of ["plain", "sketch", "brutal", "notebook", "chalkboard", "paper", "technical", "contrast"]) {
+    await picker.selectOption(style);
+    await expect(page.locator(".active-toggle")).toHaveCSS("column-gap", "8px");
+    await expect(page.locator(".active-toggle input")).toHaveCSS("margin-inline-end", "0px");
+    if (style !== "plain") await expect(page.locator("details")).toHaveCSS("border-top-style", "solid");
+  }
+  await page.getByRole("button", { name: "Appearance and density" }).click();
+  await page.getByRole("combobox", { name: "Appearance", exact: true }).selectOption("dark");
+  await page.getByRole("combobox", { name: "Density", exact: true }).selectOption("compact");
+  await page.getByRole("button", { name: "Done" }).click();
+  await page.reload();
+  await expect(picker).toHaveValue("contrast");
+  await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
+  await expect(page.locator(".active-doc")).toHaveCSS("background-color", "rgb(0, 0, 0)");
+  await expect(page.locator(".active-doc")).toHaveCSS("color", "rgb(255, 255, 255)");
+  await page.getByText("Show details").click();
+  await expect(page.getByRole("checkbox")).toBeChecked();
 });

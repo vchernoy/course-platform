@@ -15,7 +15,7 @@
   --cp-shadow: 2px 3px 0;
   --cp-card-shadow: 3px 4px 0;
   --cp-tilt: -0.4deg;
-  --cp-font: inherit;
+  --cp-font: "Caveat", "Segoe Print", "Bradley Hand", "Comic Sans MS", cursive;
 }
 :root[data-active-style="brutal"] {
   --cp-border: 3px;
@@ -191,7 +191,7 @@
 /* ---------- Shared rules (every known style) ---------- */
 
 /* Cards: bordered, rounded boxes (portal cards, callouts, quizzes, the sidebar) */
-:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"]) :is(.rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl).border:not(button, a, input, select, textarea) {
+:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"], [data-active-style="paper"], [data-active-style="technical"], [data-active-style="contrast"]) :is(.rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl).border:not(button, a, input, select, textarea) {
   border-width: var(--cp-border);
   border-radius: var(--cp-shape-2);
   box-shadow: var(--cp-card-shadow) var(--color-zinc-900);
@@ -202,21 +202,21 @@
 }
 
 /* Buttons and button-like links keep their colours; the outline and shadow change. */
-:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"]) :is(button:not(:where(.active-doc *)), a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl).border, a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl)[class*="bg-"]) {
+:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"], [data-active-style="paper"], [data-active-style="technical"], [data-active-style="contrast"]) :is(button:not(:where(.active-doc *)), a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl).border, a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl)[class*="bg-"]) {
   border: var(--cp-border) solid var(--color-zinc-900);
   border-radius: var(--cp-shape-3);
   box-shadow: var(--cp-shadow) var(--color-zinc-900);
   font-family: var(--cp-font);
   transform: rotate(var(--cp-tilt));
 }
-:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"]) :is(button:not(:where(.active-doc *)), a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl).border, a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl)[class*="bg-"]):hover:not(:disabled) {
+:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"], [data-active-style="paper"], [data-active-style="technical"], [data-active-style="contrast"]) :is(button:not(:where(.active-doc *)), a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl).border, a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl)[class*="bg-"]):hover:not(:disabled) {
   transform: translate(-1px, -1px);
 }
-:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"]) :is(button:not(:where(.active-doc *)), a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl).border, a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl)[class*="bg-"]):active:not(:disabled) {
+:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"], [data-active-style="paper"], [data-active-style="technical"], [data-active-style="contrast"]) :is(button:not(:where(.active-doc *)), a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl).border, a:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl)[class*="bg-"]):active:not(:disabled) {
   box-shadow: none;
   transform: translate(2px, 3px);
 }
-:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"]) button:disabled:not(:where(.active-doc *)) {
+:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"], [data-active-style="paper"], [data-active-style="technical"], [data-active-style="contrast"]) button:disabled:not(:where(.active-doc *)) {
   border-style: dashed;
   box-shadow: none;
 }
@@ -226,14 +226,14 @@
 }
 
 /* Fields */
-:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"]) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="hidden"]), select, textarea):not(:where(.active-doc *)) {
+:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"], [data-active-style="paper"], [data-active-style="technical"], [data-active-style="contrast"]) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="hidden"]), select, textarea):not(:where(.active-doc *)) {
   border: var(--cp-border) solid var(--color-zinc-900);
   border-radius: var(--cp-shape-1);
   background-color: transparent;
 }
 
 /* Focus stays obvious, drawn in the same spirit */
-:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"]) :focus-visible {
+:root:is([data-active-style="sketch"], [data-active-style="brutal"], [data-active-style="notebook"], [data-active-style="chalkboard"], [data-active-style="paper"], [data-active-style="technical"], [data-active-style="contrast"]) :focus-visible {
   outline: 3px dashed var(--color-zinc-900);
   outline-offset: 3px;
 }
@@ -269,3 +269,97 @@
 :root[data-active-style] :is(input[type="checkbox"], input[type="radio"], input[type="range"]):not(:where(.active-doc *)) {
   accent-color: var(--color-zinc-900);
 }
+
+/* Caveat 600, @fontsource/caveat 6.0.1 (SIL OFL 1.1, /fonts/Caveat-OFL.txt). */
+@font-face {
+  font-family: "Caveat";
+  font-weight: 600;
+  font-display: swap;
+  src: url("./caveat/latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+2010-205E, U+20AC;
+}
+
+/* Caveat 600, @fontsource/caveat 6.0.1 (SIL OFL 1.1, /fonts/Caveat-OFL.txt). */
+@font-face {
+  font-family: "Caveat";
+  font-weight: 600;
+  font-display: swap;
+  src: url("./caveat/cyrillic.woff2") format("woff2");
+  unicode-range: U+0400-045F, U+0490-0491, U+2116;
+}
+
+/* Plain, Sketch and Bold can follow the OS or a reader override. The two
+   original fixed surfaces keep their own ink and paper. */
+:root:not([data-active-style="notebook"], [data-active-style="chalkboard"]) {
+  color-scheme: light dark;
+  --page-bg: light-dark(#fafafa, #151922);
+  --page-surface: light-dark(white, #202630);
+  --page-ink: light-dark(#18181b, #f5f7fb);
+  --page-link: light-dark(#1d4ed8, #a9ceff);
+  --page-on-ink: light-dark(white, #141922);
+  --color-zinc-50: var(--page-bg);
+  --color-zinc-100: light-dark(#f4f4f5, #292f39);
+  --color-zinc-200: light-dark(#e4e4e7, #434e5e);
+  --color-zinc-300: light-dark(#d4d4d8, #758397);
+  --color-zinc-400: light-dark(#71717a, #adb7c7);
+  --color-zinc-500: light-dark(#61616d, #b9c4d6);
+  --color-zinc-600: light-dark(#52525b, #c8d3df);
+  --color-zinc-700: light-dark(#3f3f46, #e0e6ee);
+  --color-zinc-800: light-dark(#27272a, #ecf0f5);
+  --color-zinc-900: var(--page-ink);
+  --color-zinc-950: var(--page-ink);
+  color: var(--page-ink);
+}
+:root[data-theme="light"]:not([data-active-style="notebook"], [data-active-style="chalkboard"]) { color-scheme: light; }
+:root[data-theme="dark"]:not([data-active-style="notebook"], [data-active-style="chalkboard"]) { color-scheme: dark; }
+:root:is([data-active-style="paper"], [data-active-style="technical"], [data-active-style="contrast"]) {
+  --page-bg: var(--theme-bg);
+  --page-surface: var(--theme-surface);
+  --page-ink: var(--theme-text);
+  --page-link: var(--theme-action);
+  --page-on-ink: light-dark(white, var(--theme-surface));
+  --color-zinc-300: color-mix(in srgb, var(--page-ink) var(--as-box-mix), var(--page-surface));
+  --color-zinc-800: var(--theme-text);
+  --cp-border: var(--as-border);
+  --cp-shape-1: var(--as-shape-1);
+  --cp-shape-2: var(--as-shape-2);
+  --cp-shape-3: var(--as-shape-3);
+  --cp-shadow: var(--as-shadow);
+  --cp-card-shadow: var(--as-box-shadow);
+  --cp-tilt: 0deg;
+  --cp-font: var(--as-font);
+}
+:root[data-active-style="contrast"] {
+  --color-zinc-200: var(--page-ink);
+  --color-zinc-400: var(--page-ink);
+  --color-zinc-500: var(--page-ink);
+  --color-zinc-600: var(--page-ink);
+  --color-zinc-700: var(--page-ink);
+}
+:root:not([data-active-style="notebook"], [data-active-style="chalkboard"]) :is(.bg-white, .hover\:bg-white:hover) { background-color: var(--page-surface); }
+:root:not([data-active-style="notebook"], [data-active-style="chalkboard"]) :is(.bg-zinc-900, .bg-zinc-800, .hover\:bg-zinc-800:hover, .lesson-mdx a.ap-button-primary) {
+  color: var(--page-on-ink);
+}
+:root:not([data-active-style="notebook"], [data-active-style="chalkboard"]) :is(.text-blue-700, .text-blue-600, .lesson-mdx a:not(.ap-button)) { color: var(--page-link); }
+:root:not([data-active-style="notebook"], [data-active-style="chalkboard"]) .lesson-mdx :is(pre, code):not(.active-doc *, .shiki *) { background-color: var(--page-surface); color: var(--page-ink); }
+:root:is([data-active-style="sketch"], [data-active-style="paper"], [data-active-style="technical"], [data-active-style="contrast"]) :is(h1, h2, h3, .lesson-mdx summary, .lesson-mdx th) { font-family: var(--cp-font); }
+:root[data-active-style="sketch"] :is(.ap-button, .ap-quiz button, .ap-contact button, .ap-notify button) { position: relative; }
+:root[data-active-style="sketch"] :is(.ap-button, .ap-quiz button, .ap-contact button, .ap-notify button)::after {
+  content: ""; position: absolute; inset: -3px; pointer-events: none;
+  background: currentColor; mask: var(--sketch-stroke) center / 100% 100% no-repeat;
+}
+:root[data-active-style="sketch"] .ap-button:nth-child(even)::after { transform: scaleX(-1); }
+:root[data-density="compact"] .lesson-mdx :is(h2,h3) { margin-block: 1rem .5rem; }
+:root[data-density="compact"] .lesson-mdx p { margin-block: .5rem; }
+:root[data-density="compact"] :is(.ap-quiz, .ap-notify, .ap-contact) { gap: .5rem; }
+.ap-preferences {
+  margin: auto;
+  padding: 1.25rem;
+  background: var(--page-surface, var(--color-zinc-50));
+  color: var(--color-zinc-900);
+  border: var(--cp-border, 1px) solid currentColor;
+  border-radius: var(--cp-shape-2, 12px);
+  max-width: calc(100vw - 2rem);
+}
+.ap-preferences label { display: grid; grid-template-columns: 1fr auto; gap: 1rem; align-items: center; margin-block: .75rem; }
+.ap-preferences select { min-height: 44px; padding: .25rem; border: var(--cp-border,1px) solid currentColor; }
