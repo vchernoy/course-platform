@@ -6,12 +6,12 @@ import { scopePythonHighlightCss } from "../lib/site-python-css";
 const require = createRequire(import.meta.url);
 
 describe("scopePythonHighlightCss", () => {
-  it("scopes the installed ActiveMD highlight palette and removes its OS dark-mode block", async () => {
+  it("scopes the installed ActiveMD highlight palette and preserves its OS dark-mode block", async () => {
     const css = await readFile(require.resolve("@vchernoy/active-runtime/highlight.css"), "utf8");
     const scoped = scopePythonHighlightCss(css);
     expect(scoped).toContain('.site-python-highlight code[data-active-highlight="python"]');
     expect(scoped).not.toContain(".active-doc");
-    expect(scoped).not.toContain("prefers-color-scheme: dark");
+    expect(scoped).toContain("prefers-color-scheme: dark");
   });
 
   it("throws when the expected selector is missing", () => {

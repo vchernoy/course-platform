@@ -5,7 +5,6 @@ import "katex/dist/katex.min.css";
 import "@vchernoy/active-runtime/style.css";
 import "./active-md/styles.css";
 import "./styles.css";
-import "./document-controls.css";
 import { EN_NOTES_BOOT_SCRIPT, RU_NOTES_BOOT_SCRIPT } from "@/lib/ru-notes";
 import { ANALYTICS_BOOT_SCRIPT, webAnalyticsEnabled } from "@/lib/web-analytics";
 import { STYLE_BOOT_SCRIPT } from "@/lib/styles";

@@ -113,10 +113,10 @@
 }
 /* White surfaces become the paper or the board. --color-white is not remapped: text-white on
    filled buttons must stay white. */
-:root[data-active-style="notebook"] :is(.bg-white, .hover\:bg-white:hover) {
+:root[data-active-style="notebook"] :is(.bg-white, .hover\:bg-white:hover):not([aria-pressed="true"]) {
   background-color: #fffef7;
 }
-:root[data-active-style="chalkboard"] :is(.bg-white, .hover\:bg-white:hover) {
+:root[data-active-style="chalkboard"] :is(.bg-white, .hover\:bg-white:hover):not([aria-pressed="true"]) {
   background-color: #23392f;
 }
 /* Filled primary controls (bg-zinc-900 text-white): the remapped zinc-900 is chalk, so they become
@@ -220,7 +220,7 @@
   border-style: dashed;
   box-shadow: none;
 }
-:root[data-active-style="brutal"] button:not(:where(.active-doc *), [role="radio"], [class*="bg-emerald"], [class*="bg-red"], [class*="bg-zinc-9"]) {
+:root[data-active-style="brutal"] button:not(:where(.active-doc *), [role="radio"], [aria-pressed="true"], [class*="bg-emerald"], [class*="bg-red"], [class*="bg-zinc-9"]) {
   background-color: #ffd23f;
   color: #111;
 }
@@ -336,7 +336,7 @@
   --color-zinc-600: var(--page-ink);
   --color-zinc-700: var(--page-ink);
 }
-:root:not([data-active-style="notebook"], [data-active-style="chalkboard"]) :is(.bg-white, .hover\:bg-white:hover) { background-color: var(--page-surface); }
+:root:not([data-active-style="notebook"], [data-active-style="chalkboard"]) :is(.bg-white, .hover\:bg-white:hover):not([aria-pressed="true"]) { background-color: var(--page-surface); }
 :root:not([data-active-style="notebook"], [data-active-style="chalkboard"]) :is(.bg-zinc-900, .bg-zinc-800, .hover\:bg-zinc-800:hover, .lesson-mdx a.ap-button-primary) {
   color: var(--page-on-ink);
 }
@@ -363,3 +363,23 @@
 }
 .ap-preferences label { display: grid; grid-template-columns: 1fr auto; gap: 1rem; align-items: center; margin-block: .75rem; }
 .ap-preferences select { min-height: 44px; padding: .25rem; border: var(--cp-border,1px) solid currentColor; }
+
+/* ActiveMD 0.45 lacks standalone toggle spacing and compact document layout.
+   Remove these rules when upgrading to the eight-style runtime. */
+/* A standalone toggle has a text node beside its input. Groups already have a gap. */
+.active-doc .active-toggle:not(.active-input-toggles > .active-toggle) {
+  display: inline-flex;
+  align-items: baseline;
+  gap: .5em;
+  max-width: 100%;
+}
+.active-doc .active-toggle:not(.active-input-toggles > .active-toggle) > input[type="checkbox"] {
+  margin: 0;
+  flex: none;
+}
+.active-doc .active-controls > .active-toggle:not(.active-input-toggles > .active-toggle) { display: flex; }
+[data-density="compact"] .active-doc :is(.active-controls, .active-question, .callout, details) {
+  margin-block: .45em;
+  padding-block: .4em;
+}
+[data-density="compact"] .active-doc table :is(td, th) { padding-block: .2em; }

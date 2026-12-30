@@ -48,6 +48,16 @@ test("reader hydrates plain exact source, shares one worker, changes palette and
   expect(workers.filter(url => asset.test(url))).toHaveLength(1);
   const keyword = page.locator(marker + " .active-code-keyword").first();
   await expect(keyword).toHaveCSS("color", "rgb(153, 65, 26)");
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await expect(keyword).toHaveCSS("color", "rgb(255, 169, 122)");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+  await expect(keyword).toHaveCSS("color", "rgb(153, 65, 26)");
+  await page.evaluate(() => { delete document.documentElement.dataset.theme; });
+  await expect(keyword).toHaveCSS("color", "rgb(255, 169, 122)");
+  await page.evaluate(() => { document.documentElement.dataset.activeStyle = "notebook"; });
+  await expect(keyword).toHaveCSS("color", "rgb(153, 65, 26)");
+  await page.emulateMedia({ colorScheme: "light" });
   await page.evaluate(() => document.documentElement.setAttribute("data-active-style", "chalkboard"));
   await expect(keyword).toHaveCSS("color", "rgb(255, 169, 122)");
   expect(await selectCode(page.locator(marker).first())).toBe(plainSelected);
@@ -213,7 +223,7 @@ test("approved ordinary MDX colors four eager and all eleven on demand without r
     const pre = el.parentElement!;
     return pre.getBoundingClientRect().width <= innerWidth && getComputedStyle(pre).overflowX === "auto";
   }))).toBe(true);
-  expect(assets.every(path => path.startsWith("/active-md-highlight/0.44.0/"))).toBe(true);
+  expect(assets.every(path => path.startsWith("/active-md-highlight/0.45.0/"))).toBe(true);
   console.log("11/11 ordinary fences colored once; plain page width " + plainWidth + ", enhanced " + coloredWidth);
 });
 

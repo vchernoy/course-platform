@@ -22,7 +22,6 @@ export async function buildPythonHighlight(publicRoot: string) {
   });
   const css = await readFile(cssPath, "utf8");
   // ActivePress has a distinct host-owned scope, not a Calc-mounted .active-doc.
-  // Its default style is light; skip the OS dark preference (chalkboard is explicit).
   const scoped = scopePythonHighlightCss(css);
   await writeFile(join(outdir, "highlight.css"), scoped);
   await copyFile(require.resolve("@vchernoy/active-runtime/highlight-notices.txt"), join(outdir, "notices.txt"));

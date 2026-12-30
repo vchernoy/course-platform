@@ -46,7 +46,7 @@ test("article actions, forms and embedded controls follow all eight styles", asy
       <input type="radio" checked><input type="checkbox" checked>
     </div></div>`);
   await page.addStyleTag({ content: css });
-  for (const path of ["node_modules/@vchernoy/active-runtime/style.css", "app/active-md/styles.css", "app/styles.css", "app/document-controls.css"]) {
+  for (const path of ["node_modules/@vchernoy/active-runtime/style.css", "app/active-md/styles.css", "app/styles.css"]) {
     await page.addStyleTag({ path });
   }
   const smooth = await page.evaluate(() => CSS.supports("corner-shape", "superellipse(1.5)"));
@@ -97,4 +97,30 @@ test("learner settings persist all eight styles, dark mode and compact density i
   await expect(page.locator(".active-doc")).toHaveCSS("color", "rgb(255, 255, 255)");
   await page.getByText("Show details").click();
   await expect(page.getByRole("checkbox")).toBeChecked();
+});
+
+test("selected topic keeps the filled button colors on every surface", async ({ page }) => {
+  await page.goto("/calculator-catalog-search");
+  const selected = page.locator('button[data-topic][aria-pressed="true"]');
+  const other = page.locator('button[data-topic][aria-pressed="false"]').first();
+  await other.click();
+  await expect(selected).toHaveAttribute("data-topic", "finance");
+  // The outline changes by style, but the selected fill should keep Tailwind's blue.
+  const blue = await page.evaluate(() => {
+    const sample = document.createElement("span");
+    sample.style.backgroundColor = "var(--color-blue-700)";
+    document.body.append(sample);
+    const color = getComputedStyle(sample).backgroundColor;
+    sample.remove();
+    return color;
+  });
+  for (const style of ["plain", "sketch", "brutal", "notebook", "chalkboard", "paper", "technical", "contrast"]) {
+    await page.evaluate(value => {
+      if (value === "plain") delete document.documentElement.dataset.activeStyle;
+      else document.documentElement.dataset.activeStyle = value;
+    }, style);
+    await expect(selected).toHaveCSS("color", "rgb(255, 255, 255)");
+    await expect(selected).toHaveCSS("background-color", blue);
+    await expect(other).not.toHaveCSS("background-color", blue);
+  }
 });
