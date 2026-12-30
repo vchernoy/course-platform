@@ -93,7 +93,7 @@ export function Quiz({ question, choices, answer, explanation }: Props) {
 
   return (
     <fieldset
-      className="my-6 rounded-xl border border-zinc-200 bg-white px-4 py-4 shadow-sm"
+      className="ap-quiz my-6 rounded-xl border border-zinc-200 bg-white px-4 py-4 shadow-sm"
       aria-labelledby={legendId}
     >
       <legend id={legendId} className="sr-only">
