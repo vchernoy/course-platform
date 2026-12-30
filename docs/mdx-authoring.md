@@ -133,7 +133,7 @@ The remote MDX pipeline removes JSX attributes whose values are JavaScript expre
 | `<AnchorBlock id="…">…</AnchorBlock>` | Manual block fragment target — [Manual anchors](#manual-anchors) |
 | `##` / `###` headings | Drive the lesson **Table of contents** aside on wide screens ([TOC](#table-of-contents-lesson-layout)); not special MDX tags |
 
-Callouts and details use directive syntax (below), not raw MDX tags. A colon in ordinary text (`key:value`, `words[beg:end:step]`, `60:40`) stays as written. The content check warns about a directive name that pages don't have, such as `:::warnning`.
+Callouts and details use directive syntax (below), not raw MDX tags. A colon in ordinary text (`key:value`, `words[beg:end:step]`, `60:40`) stays as written, also in the alt text of an image. The content check warns about a directive name that pages don't have, such as `:::warnning`.
 
 ## Quiz
 
