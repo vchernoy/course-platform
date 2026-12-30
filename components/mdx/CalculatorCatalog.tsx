@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { CATALOG_CARD } from "./CatalogCard";
 
 const normalize = (value: string) => value.toLowerCase().replaceAll("ё", "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 type Topic = { id: string; label: string; count: number };
@@ -48,17 +49,23 @@ export function CalculatorCatalog({ language }: { language: "en" | "ru" }) {
     const filter = () => {
       const words = normalize(search.value).split(" ").filter(Boolean);
       let count = 0;
+      let shown: HTMLElement | undefined;
       for (const { heading, cards } of filled) {
         let hits = 0;
         for (const { element, search: index } of cards) {
           const show = (!topic || heading.id === topic) && words.every(word => index.includes(word));
           element.hidden = !show;
-          if (show) hits++;
+          if (!show) continue;
+          hits++;
+          shown = element;
         }
         heading.hidden = hits === 0;
         heading.dataset.count = String(hits);
         count += hits;
       }
+      // The one calculator that a search finds opens at once.
+      const card = words.length && count === 1 ? shown?.querySelector<HTMLDetailsElement>("details." + CATALOG_CARD) : null;
+      if (card) card.open = true;
       const filtered = !!topic || !!search.value;
       reset.hidden = !filtered;
       status.textContent = !filtered ? "" : count

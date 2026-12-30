@@ -228,7 +228,9 @@ pages:
 Place `<CalculatorCatalog />` on a line by itself after the introduction, followed by normal H2
 topic headings and independent, top-level fenced `active-md` documents. Each document should
 contain one `:::controls[Title]` calculator group with its reduced inputs, useful result(s), optional
-chart, brief assumptions and a link to the full article. At desktop widths the page expands to two
+chart, brief assumptions and a link to the full article. Readers see each one as a closed row with that
+title; it opens on a tap, also without JavaScript, and starts only then, so a long catalog stays quick on
+a phone. A shared link opens its own calculator. At desktop widths the page expands to two
 columns; on narrower screens it stays a single column. The layout also applies in the site-page
 editor preview. Topic headings and prose occupy a full row. On public pages, the marker also
 enables localized client-side search and topic filters. Search matches the authored controls text

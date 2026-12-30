@@ -2,8 +2,9 @@ import { expect, test } from "@playwright/test";
 
 test("catalog topics span both columns; calculators fit at desktop and phone widths", async ({ page }) => {
   await page.goto("/calculator-catalog");
-  for (const width of [320, 390, 768, 1024, 1440]) {
+  for (const [open, width] of [false, true].flatMap(open => [320, 390, 768, 1024, 1440].map(width => [open, width] as const))) {
     await page.setViewportSize({ width, height: 850 });
+    await page.locator("details.catalog-card").evaluateAll((cards, open) => cards.forEach(card => { (card as HTMLDetailsElement).open = open; }), open);
     const geometry = await page.evaluate(() => {
       const box = (e: Element) => {
         const r = e.getBoundingClientRect();
@@ -54,6 +55,8 @@ test("calculator search and topic filters keep edited inputs, charts, and reset 
   const amount = first.locator('[data-active-input="amount"]');
   const total = first.locator('[data-active-value="total"]');
   const reset = first.getByRole("button", { name: "Reset values" });
+  await expect(amount).toBeHidden();
+  await first.locator("summary").click();
   await expect(total).toHaveText("440,000");
   await amount.fill("500000");
   await amount.blur();
@@ -66,6 +69,8 @@ test("calculator search and topic filters keep edited inputs, charts, and reset 
   await search.fill("FUND FEES");
   await expect(cards).toHaveCount(1);
   await expect(cards.first().locator("legend")).toHaveText("Fund fees");
+  // The only calculator found opens and works.
+  await expect(cards.first().locator('[data-active-value="total"]')).toBeVisible();
   await expect(page.locator("#retirement")).toBeHidden();
   await topics.last().click();
   await expect(cards).toHaveCount(0);
@@ -108,4 +113,67 @@ test("Russian catalog search normalizes ё and works on narrow screens", async (
   await expect(page.getByText("Ничего не найдено")).toBeVisible();
   await page.getByRole("button", { name: "Сбросить фильтры" }).click();
   await expect(cards).toHaveCount(4);
+});
+
+test("a number typed right after a calculator is opened counts", async ({ page }) => {
+  await page.goto("/calculator-catalog-search");
+  await expect(page.getByRole("searchbox")).toBeVisible();
+  const card = page.locator("details.catalog-card").nth(2);
+  // All in one task, before the browser can report that the card is open.
+  await card.evaluate((card: HTMLDetailsElement) => {
+    card.querySelector("summary")!.click();
+    const amount = card.querySelector<HTMLInputElement>('[data-active-input="amount"]')!;
+    amount.focus();
+    amount.value = "500000";
+    amount.dispatchEvent(new Event("input", { bubbles: true }));
+    amount.blur();
+  });
+  await expect(card).toHaveAttribute("open");
+  await expect(card.locator('[data-active-value="total"]')).toHaveText("550,000");
+  await expect(card.getByRole("button", { name: "Reset values" })).toBeVisible();
+});
+
+test("a closed calculator starts when it is opened, and a shared link opens its own", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: { async writeText(link: string) { document.body.dataset.copied = link; } } });
+  });
+  await page.goto("/calculator-catalog-search");
+  const card = (index: number) => page.locator("details.catalog-card").nth(index);
+  // "Reset values" and "Share this calculation" are added when a calculator starts.
+  const started = page.locator(".active-share");
+  await expect(page.locator("summary").filter({ hasText: "Fund fees" })).toBeVisible();
+  await expect(page.getByRole("searchbox")).toBeVisible();
+  await expect(started).toHaveCount(0);
+  await card(2).locator("summary").first().press("Enter");
+  await expect(started).toHaveCount(1);
+  const amount = card(2).locator('[data-active-input="amount"]');
+  await amount.fill("500000");
+  await amount.blur();
+  // Closing keeps it as it is.
+  await card(2).locator("summary").first().click();
+  await expect(amount).toBeHidden();
+  await card(2).locator("summary").first().click();
+  await expect(card(2).locator('[data-active-value="total"]')).toHaveText("550,000");
+  await card(2).getByText("Share this calculation").click();
+  await card(2).getByRole("button", { name: "Copy link with values" }).click();
+  await expect(card(2).getByText("Link copied")).toBeVisible();
+  const link = (await page.locator("body").getAttribute("data-copied"))!;
+
+  await page.evaluate(() => localStorage.clear());
+  await page.goto("about:blank");
+  await page.goto(link);
+  await expect(card(2).getByText(/Shared calculation/)).toBeInViewport();
+  await expect(card(2).locator('[data-active-value="total"]')).toHaveText("550,000");
+  await expect(card(1)).not.toHaveAttribute("open");
+  await expect(card(3)).not.toHaveAttribute("open");
+
+  // The link pasted into the page that is already open.
+  await page.goto("/calculator-catalog-search");
+  await expect(page.getByRole("searchbox")).toBeVisible();
+  await page.evaluate(hash => { location.hash = hash; }, new URL(link).hash);
+  await expect(card(2).getByText(/Shared calculation/)).toBeInViewport();
+  // A broken link says so where the reader can see it.
+  await page.goto("about:blank");
+  await page.goto("/calculator-catalog-search#state=2.broken");
+  await expect(page.getByText(/This link is invalid/)).toBeVisible();
 });
