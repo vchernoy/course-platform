@@ -17,7 +17,7 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/**/*.test.ts && vitest run",
+    "test": "tsx --test \"tests/**/*.test.ts\" && vitest run",
     "test:browser": "playwright test",
     "test:e2e": "playwright test -c playwright.e2e.config.ts --trace off"
   },

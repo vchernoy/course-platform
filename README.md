@@ -80,7 +80,7 @@ Legacy: `/courses/investing-basics/:lesson` → `/offerings/investing-basics-202
 
 ## Quick start
 
-**Prerequisites:** Node.js 20.19+ or 22.13+; a [Clerk](https://clerk.com/) application.
+**Prerequisites:** Node.js 22 (`engines` in [`package.json`](package.json)); a [Clerk](https://clerk.com/) application.
 
 ```bash
 npm install
@@ -88,7 +88,11 @@ cp .env.example .env.local   # add Clerk keys — see docs/auth-and-visibility.m
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). In dev, offering footers may note allowlist-driven access.
+Open [http://localhost:3000](http://localhost:3000). Without the Clerk keys every page answers with an error, public pages too.
+
+To see a course, add the email you sign in with to [`config/students.yaml`](config/students.yaml); to see the admin, add it to
+[`config/admins.yaml`](config/admins.yaml). Don't commit real people's emails: this repository is public. In dev, offering
+footers may note allowlist-driven access.
 
 ## Documentation
 
@@ -124,7 +128,7 @@ Open [http://localhost:3000](http://localhost:3000). In dev, offering footers ma
 | `npm run start` | Serve production |
 | `npm run lint` | ESLint |
 | `npm run typecheck` | `tsc --noEmit` |
-| `npm test` | `tsx --test tests/**/*.test.ts` and Vitest ([`vitest.config.ts`](vitest.config.ts)) |
+| `npm test` | `tsx --test "tests/**/*.test.ts"` and Vitest ([`vitest.config.ts`](vitest.config.ts)) |
 | `npm run test:browser` | Playwright browser tests ([`playwright.config.ts`](playwright.config.ts)) |
 | `npm run check:content` | Compile and check every lesson and site page |
 
