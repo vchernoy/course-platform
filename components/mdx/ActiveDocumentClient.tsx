@@ -752,7 +752,17 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
     const card = cardOf(element);
     const waits = () => !!card && !card.open && !(enabled && addressed(element, enabled, revision, scenario));
     const onToggle = () => { if (!started && !waits()) restart(element); };
+    // "toggle" comes a moment after the card opens, and starting draws the document again: a number typed in
+    // between would be lost. So a click opens the card and starts the document in one step.
+    const onClick = (event: MouseEvent) => {
+      if (!card || card.open || started || event.defaultPrevented) return;
+      if (!(event.target instanceof Element) || event.target.closest("summary")?.parentElement !== card) return;
+      event.preventDefault();
+      card.open = true;
+      restart(element);
+    };
     if (!waits()) restart(element);
+    card?.addEventListener("click", onClick);
     card?.addEventListener("toggle", onToggle);
     let previous = enabled ? location.hash : "";
     const onHash = () => {
@@ -761,6 +771,7 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
     };
     if (enabled) window.addEventListener("hashchange", onHash);
     return () => {
+      card?.removeEventListener("click", onClick);
       card?.removeEventListener("toggle", onToggle);
       window.removeEventListener("hashchange", onHash);
       cleanups.forEach(done => done());

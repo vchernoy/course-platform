@@ -115,6 +115,24 @@ test("Russian catalog search normalizes ё and works on narrow screens", async (
   await expect(cards).toHaveCount(4);
 });
 
+test("a number typed right after a calculator is opened counts", async ({ page }) => {
+  await page.goto("/calculator-catalog-search");
+  await expect(page.getByRole("searchbox")).toBeVisible();
+  const card = page.locator("details.catalog-card").nth(2);
+  // All in one task, before the browser can report that the card is open.
+  await card.evaluate((card: HTMLDetailsElement) => {
+    card.querySelector("summary")!.click();
+    const amount = card.querySelector<HTMLInputElement>('[data-active-input="amount"]')!;
+    amount.focus();
+    amount.value = "500000";
+    amount.dispatchEvent(new Event("input", { bubbles: true }));
+    amount.blur();
+  });
+  await expect(card).toHaveAttribute("open");
+  await expect(card.locator('[data-active-value="total"]')).toHaveText("550,000");
+  await expect(card.getByRole("button", { name: "Reset values" })).toBeVisible();
+});
+
 test("a closed calculator starts when it is opened, and a shared link opens its own", async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", { value: { async writeText(link: string) { document.body.dataset.copied = link; } } });
