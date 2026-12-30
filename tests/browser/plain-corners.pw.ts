@@ -124,3 +124,47 @@ test("selected topic keeps the filled button colors on every surface", async ({ 
     await expect(other).not.toHaveCSS("background-color", blue);
   }
 });
+
+test("dark announcements, live sessions and student messages keep readable text", async ({ page }) => {
+  await page.goto("/theme");
+  await page.evaluate(() => {
+    document.body.classList.add("bg-zinc-50");
+    document.body.insertAdjacentHTML("beforeend", `
+      <section id="tints">
+        <div class="bg-amber-50 text-zinc-800">Announcement<span class="text-amber-700">Draft</span></div>
+        <div class="bg-sky-50 text-zinc-800">Live session<span class="text-zinc-600">Time</span></div>
+        <div class="bg-sky-100 text-zinc-900">Message<span class="text-zinc-500">Date</span></div>
+      </section>`);
+  });
+  for (const theme of ["system", "dark"]) {
+    await page.emulateMedia({ colorScheme: theme === "system" ? "dark" : "light" });
+    for (const style of ["plain", "sketch", "brutal", "paper", "technical", "contrast", "chalkboard"]) {
+      const ratios = await page.locator("#tints").evaluate((root, { theme, style }) => {
+        const data = document.documentElement.dataset;
+        if (theme === "system") delete data.theme;
+        else data.theme = theme;
+        if (style === "plain") delete data.activeStyle;
+        else data.activeStyle = style;
+        // Composite translucent chalk tints over the board and convert CSS colors to sRGB.
+        const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+        const luminance = (color: string) => {
+          ctx.fillStyle = getComputedStyle(document.body).backgroundColor;
+          ctx.fillRect(0, 0, 1, 1);
+          ctx.fillStyle = color;
+          ctx.fillRect(0, 0, 1, 1);
+          const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, value => {
+            const c = value / 255;
+            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        return Array.from(root.children).flatMap(panel => {
+          const bg = luminance(getComputedStyle(panel).backgroundColor);
+          return [panel, panel.firstElementChild!].map(text =>
+            (luminance(getComputedStyle(text).color) + 0.05) / (bg + 0.05));
+        });
+      }, { theme, style });
+      expect(Math.min(...ratios), theme + " " + style).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+});

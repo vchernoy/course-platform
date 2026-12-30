@@ -134,6 +134,49 @@
   color: #a8ecb8;
 }
 
+/* Keep tinted panels dark wherever the surrounding zinc text turns light.
+   Leave solid action colors (such as bg-emerald-700) independent of text. */
+:root:not([data-active-style="notebook"], [data-active-style="chalkboard"]) {
+  --color-amber-50: light-dark(#fffbeb, #352917);
+  --color-amber-100: light-dark(#fef3c7, #40301b);
+  --color-sky-50: light-dark(#f0f9ff, #142b3b);
+  --color-sky-100: light-dark(#e0f2fe, #163349);
+  --color-emerald-50: light-dark(#ecfdf5, #142f29);
+  --color-emerald-100: light-dark(#d1fae5, #15392e);
+  --color-violet-50: light-dark(#f5f3ff, #2c2342);
+  --color-red-50: light-dark(#fef2f2, #3b2228);
+  --color-teal-50: light-dark(#f0fdfa, #143633);
+}
+:root[data-active-style="chalkboard"] {
+  --color-sky-100: #24473f;
+  --color-amber-100: #3b3926;
+  --color-emerald-100: #234437;
+  --color-teal-50: #173a35;
+}
+/* The fixed notebook and board already declare their own color-scheme. */
+:root {
+  & .text-amber-600 { color: light-dark(var(--color-amber-600), #ffd479); }
+  & .text-amber-700 { color: light-dark(var(--color-amber-700), #ffd479); }
+  & .text-amber-800 { color: light-dark(var(--color-amber-800), #ffe2a3); }
+  & .text-amber-900 { color: light-dark(var(--color-amber-900), #ffe2a3); }
+  & .text-amber-950 { color: light-dark(var(--color-amber-950), #ffe9b8); }
+  & .text-sky-900 { color: light-dark(var(--color-sky-900), #afe5ff); }
+  & .text-sky-950 { color: light-dark(var(--color-sky-950), #c2f1ff); }
+  & .text-emerald-600 { color: light-dark(var(--color-emerald-600), #8ee6a5); }
+  & .text-emerald-700 { color: light-dark(var(--color-emerald-700), #a8ecb8); }
+  & .text-emerald-800 { color: light-dark(var(--color-emerald-800), #a8ecb8); }
+  & .text-emerald-900 { color: light-dark(var(--color-emerald-900), #a8ecb8); }
+  & .text-emerald-950 { color: light-dark(var(--color-emerald-950), #bdf2cb); }
+  & .text-violet-900 { color: light-dark(var(--color-violet-900), #d2b8ff); }
+  & .text-violet-950 { color: light-dark(var(--color-violet-950), #e4d5ff); }
+  & .text-red-700 { color: light-dark(var(--color-red-700), #ffb3ab); }
+  & .text-red-800 { color: light-dark(var(--color-red-800), #ffc2bb); }
+  & .text-red-900 { color: light-dark(var(--color-red-900), #ffd0ca); }
+  & .text-red-950 { color: light-dark(var(--color-red-950), #ffd9d4); }
+  & .text-teal-800 { color: light-dark(var(--color-teal-800), #91efdf); }
+  & .text-teal-900 { color: light-dark(var(--color-teal-900), #b4f6eb); }
+}
+
 /* ---------- Page surfaces ---------- */
 
 :root[data-active-style="notebook"] body {
