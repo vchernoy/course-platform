@@ -3,7 +3,7 @@
 import { enhanceSitePython } from "@/lib/site-python-client";
 import { useContext, useEffect, useRef } from "react";
 import { InputsScope, LegacyInputsPath, ScenarioPage } from "./LegacyInputsProvider";
-import { mount, type Mounted } from "@vchernoy/active-runtime";
+import { inspectInputs, mount, type Mounted } from "@vchernoy/active-runtime";
 import { inputsKey, parseSnapshot, readerKeyPart, sameInputs, sameValue, serializeSnapshot, type InputMap, type InputValue } from "../../lib/active-inputs";
 
 import { optInKey, optInRevokedKey, parseOptIn, readOptInConsent, serializeOptIn } from "../../lib/active-opt-in";
@@ -63,15 +63,9 @@ function placeReset(doc: HTMLElement, reset: HTMLButtonElement): void {
   }
 }
 
-/** Authored defaults, read from a detached copy so the visible block is mounted only once. */
+/** Authored defaults, inspected without mounting or cloning the visible block. */
 function authoredDefaults(doc: HTMLElement) {
-  const copy = doc.cloneNode(true) as HTMLElement;
-  const probe = mount(copy, { locale: "en-US" });
-  try {
-    return probe.session.allInputValues();
-  } finally {
-    probe.destroy();
-  }
+  return inspectInputs(doc, { locale: "en-US" }).defaults;
 }
 
 /** A completely separate path: authored defaults and an ephemeral Reset, no storage or sharing. */
@@ -624,15 +618,10 @@ function ownId(doc: HTMLElement): string | undefined {
     [...document.querySelectorAll<HTMLElement>("[data-scenario-id]")].filter(b => b.dataset.scenarioId === id).length === 1 ? id : undefined;
 }
 
-/** Whether the block takes all these values unchanged, tried on a detached copy. */
+/** Whether the block takes all these values unchanged, without mounting or cloning DOM. */
 function accepts(doc: HTMLElement, values: InputMap): boolean {
-  const copy = doc.cloneNode(true) as HTMLElement;
-  const probe = mount(copy, { locale: "en-US", initialInputs: values as ReturnType<Mounted["session"]["allInputValues"]> });
-  try {
-    return sameInputs(probe.session.allInputValues(), values);
-  } finally {
-    probe.destroy();
-  }
+  const inspected = inspectInputs(doc, { locale: "en-US", initialInputs: values as ReturnType<Mounted["session"]["allInputValues"]> });
+  return inspected.accepted && sameInputs(inspected.values, values);
 }
 
 /** Runs with the page's first block, before any of them reads or clears a saved position. */
