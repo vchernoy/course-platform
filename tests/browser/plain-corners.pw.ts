@@ -45,7 +45,7 @@ test("article actions, forms and embedded controls follow all five styles", asyn
       <input type="radio" checked><input type="checkbox" checked>
     </div></div>`);
   await page.addStyleTag({ content: css });
-  for (const path of ["node_modules/@vchernoy/active-runtime/style.css", "node_modules/@vchernoy/active-runtime/styles.css", "app/styles.css", "app/document-controls.css"]) {
+  for (const path of ["node_modules/@vchernoy/active-runtime/style.css", "node_modules/@vchernoy/active-runtime/styles.css", "app/styles.css"]) {
     await page.addStyleTag({ path });
   }
   const smooth = await page.evaluate(() => CSS.supports("corner-shape", "superellipse(1.5)"));

@@ -156,7 +156,6 @@ const controlCss = [
   "node_modules/@vchernoy/active-runtime/style.css",
   "node_modules/@vchernoy/active-runtime/styles.css",
   "app/styles.css",
-  "app/document-controls.css",
 ].map(path => readFileSync(path, "utf8")).join("\n");
 const generatedCss = activeCss + "\n" + controlCss;
 // For the editor's preview of blocks with data="market" and shared="tax" (live-preview.pw.ts). The

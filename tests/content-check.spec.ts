@@ -200,7 +200,8 @@ describe("content check (lib/content-check.ts)", () => {
     site("pages/index.mdx", `Welcome.\n\n${CALC.replace("1.05", "growth")}`);
     let { lines: found } = await lines();
     expect(found).toEqual([
-      expect.stringMatching(/^error acme\/blog\/pages\/index\.mdx: active-md block at line 3: unknown name "growth"/),
+      expect.stringMatching(/^error acme\/blog\/pages\/index\.mdx: active-md block at line 3: unknown name "growth" \(page line 6\)/),
+      expect.stringMatching(/^error acme\/blog\/pages\/index\.mdx: active-md block at line 3: unknown name "growth" \(page line 11\)/),
       expect.stringMatching(/^error acme\/blog\/pages\/about\.mdx: MDX does not compile/),
     ]);
     site("site.yaml", "title: Blog\nvisibility: everyone\nnavigation: []\n");
