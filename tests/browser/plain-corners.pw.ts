@@ -20,7 +20,7 @@ test("plain learner corners leave themed and unrelated controls alone", async ({
   const contact = renderToStaticMarkup(createElement(ContactFormClient, { site: "sample", page: "/", lang: "en" }));
   await page.setContent(quiz + contact + '<div id="other" class="rounded-lg"></div>');
   await page.addStyleTag({ content: css });
-  await page.addStyleTag({ path: "app/active-md/styles.css" });
+  await page.addStyleTag({ path: "node_modules/@vchernoy/active-runtime/styles.css" });
   await page.addStyleTag({ path: "app/styles.css" });
   const smooth = await page.evaluate(() => CSS.supports("corner-shape", "superellipse(1.5)"));
   await expect(page.locator("#other")).toHaveCSS("border-top-left-radius", "8px");
@@ -46,7 +46,7 @@ test("article actions, forms and embedded controls follow all eight styles", asy
       <input type="radio" checked><input type="checkbox" checked>
     </div></div>`);
   await page.addStyleTag({ content: css });
-  for (const path of ["node_modules/@vchernoy/active-runtime/style.css", "app/active-md/styles.css", "app/styles.css"]) {
+  for (const path of ["node_modules/@vchernoy/active-runtime/style.css", "node_modules/@vchernoy/active-runtime/styles.css", "app/styles.css"]) {
     await page.addStyleTag({ path });
   }
   const smooth = await page.evaluate(() => CSS.supports("corner-shape", "superellipse(1.5)"));

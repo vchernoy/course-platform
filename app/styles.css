@@ -407,26 +407,6 @@
 .ap-preferences label { display: grid; grid-template-columns: 1fr auto; gap: 1rem; align-items: center; margin-block: .75rem; }
 .ap-preferences select { min-height: 44px; padding: .25rem; border: var(--cp-border,1px) solid currentColor; }
 
-/* ActiveMD 0.45 lacks standalone toggle spacing and compact document layout.
-   Remove these rules when upgrading to the eight-style runtime. */
-/* A standalone toggle has a text node beside its input. Groups already have a gap. */
-.active-doc .active-toggle:not(.active-input-toggles > .active-toggle) {
-  display: inline-flex;
-  align-items: baseline;
-  gap: .5em;
-  max-width: 100%;
-}
-.active-doc .active-toggle:not(.active-input-toggles > .active-toggle) > input[type="checkbox"] {
-  margin: 0;
-  flex: none;
-}
-.active-doc .active-controls > .active-toggle:not(.active-input-toggles > .active-toggle) { display: flex; }
-[data-density="compact"] .active-doc :is(.active-controls, .active-question, .callout, details) {
-  margin-block: .45em;
-  padding-block: .4em;
-}
-[data-density="compact"] .active-doc table :is(td, th) { padding-block: .2em; }
-
 /* Long translated labels and native options must fit at phone widths. */
 @media (max-width: 380px) {
   .ap-preferences label { grid-template-columns: minmax(0, 1fr); gap: .25rem; }
