@@ -14,7 +14,7 @@ test("site button labels follow the theme on both fills", async ({ page }) => {
   ).join("");
   await page.setContent(`<div class="lesson-mdx">${buttons}</div>`);
   await page.addStyleTag({ content: css });
-  await page.addStyleTag({ path: "app/active-md/styles.css" });
+  await page.addStyleTag({ path: "node_modules/@vchernoy/active-runtime/styles.css" });
   await page.addStyleTag({ path: "app/styles.css" });
   for (const { id } of STYLES) {
     await page.evaluate(style => {

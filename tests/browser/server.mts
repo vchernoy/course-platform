@@ -156,7 +156,7 @@ const foldScan = renderActive([
 ].join("\n"), { locale: "en-US" }).html;
 const controlCss = [
   "node_modules/@vchernoy/active-runtime/style.css",
-  "app/active-md/styles.css",
+  "node_modules/@vchernoy/active-runtime/styles.css",
   "app/styles.css",
 ].map(path => readFileSync(path, "utf8")).join("\n");
 const generatedCss = activeCss + "\n" + controlCss;
