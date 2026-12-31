@@ -6,6 +6,7 @@ import {
   creditApplies,
   creditEnrollmentPath,
   creditPath,
+  creditsGivenFor,
   newCreditId,
   serializeCredit,
   serializeCreditEnrollment,
@@ -45,6 +46,13 @@ describe("credits", () => {
     assert.deepEqual(validateCredit(yaml.parse(serializeCredit(odd))), odd);
     const oddE = { ...e, offering: "2027", discounts: ["spring-promo"] };
     assert.deepEqual(validateCreditEnrollment(yaml.parse(serializeCreditEnrollment(oddE))), oddE);
+  });
+  it("given for a course: newest first, whatever course they can be used for", () => {
+    const old = credit({ fromOffering: "spring" });
+    const recent = credit({ fromOffering: "spring", offerings: ["fall"], createdAt: "2027-02-01T00:00:00.000Z" });
+    const all = [old, credit({ fromOffering: "fall", offerings: ["spring"] }), credit({}), recent];
+    assert.deepEqual(creditsGivenFor(all, "spring"), [recent, old]);
+    assert.equal(all[0], old);
   });
   it("rejects bad credits", () => {
     assert.throws(() => validateCredit({ ...credit({}), percent: 0 }), /percent/);
