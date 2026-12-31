@@ -187,6 +187,11 @@ export function serializeCreditEnrollment(e: CreditEnrollment): string {
   ].join("\n");
 }
 
+/** The credits given for this course (whatever course they can be used for), newest first. */
+export function creditsGivenFor(credits: readonly Credit[], offering: string): Credit[] {
+  return credits.filter((c) => c.fromOffering === offering).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
 /** Whether this credit can be used by this buyer, for this course, now (ignoring whether it was used). */
 export function creditApplies(c: Credit, email: string, offering: string, currency: string, nowMs: number): boolean {
   if (c.email !== email.trim().toLowerCase()) return false;
