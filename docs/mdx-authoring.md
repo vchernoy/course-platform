@@ -848,9 +848,12 @@ changes may be lost on reload.
 a block and keeps their controls disabled until they are ready. Each way of keeping inputs is a module in
 [`components/mdx/active-document/`](../components/mdx/active-document/): `remembered` (ordinary calculators),
 `memory-only`, `local-opt-in` and `temporary` (a shared link or a named copy); `start-documents` chooses
-one. What is stored and when it is deleted is decided apart from the page's elements, and has unit tests:
-`saved-inputs` and `pending-edits` for ordinary calculators, `consent-record` and `local-consent` for the
-opt-in, `earlier-copies` for clearing older values. `shared-link` decides which calculator a link is for.
+one. What is stored and when it is deleted is decided in `saved-inputs` and `pending-edits` for ordinary
+calculators, in `consent-record` and `local-consent` for the opt-in, and in `earlier-copies` for clearing
+older values. `shared-link` decides which calculator a link is for. These modules don't touch the page's
+elements. They have unit tests (`tests/active-*.spec.ts`), and so do the choice in `start-documents`, what
+the controls and the page's events do in `local-opt-in`, and the question before a shared calculation
+replaces saved values (`scenario-banner`). The rest is tested in browsers (`tests/browser/`).
 
 Each fence is an independent ActiveMD document. Variables do not flow between
 fences, asset-backed documents or surrounding MDX. Inside it, write ActiveMD
