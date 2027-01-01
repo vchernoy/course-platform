@@ -3,6 +3,9 @@
 @layer components {
   .lesson-mdx {
     @apply mx-auto max-w-3xl text-zinc-800 leading-relaxed;
+    /* A long address in the text breaks where the line ends. Otherwise it makes the whole page wider than a phone.
+       Not `anywhere`: that also makes table columns narrower. */
+    overflow-wrap: break-word;
   }
 
   .lesson-mdx h1 {
