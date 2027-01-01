@@ -326,3 +326,54 @@ test("single mount rejects a revoked snapshot if cooperating cleanup removes rec
   expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
   expect(await page.evaluate(k => localStorage.getItem(k), tombstone)).toBeNull();
 });
+
+test("a page from the real back/forward cache keeps its values with consent, notices a withdrawal, and is empty without consent", async ({ playwright, launchOptions, baseURL, browserName }) => {
+  test.skip(browserName !== "chromium", "Playwright turns this cache off, and only in Chromium a test can turn it on again");
+  const path = "/persist-memory", url = path + "?opt-in", key = optInKey(path, "temporary");
+  const browser = await playwright.chromium.launch({ ...launchOptions, ignoreDefaultArgs: ["--disable-back-forward-cache"] });
+  try {
+    const context = await browser.newContext({ baseURL });
+    const page = await context.newPage();
+    const memory = page.getByTestId("memory");
+    const input = memory.locator('[data-active-input="amount"]');
+    const remember = memory.locator("[data-active-local-remember]");
+    let returns = 0;
+    const comeBack = async () => {
+      // page.goBack() waits for a load, and a page from the cache doesn't load again.
+      await page.evaluate(() => { setTimeout(() => history.back(), 0); });
+      await expect(page).toHaveURL(url);
+      // Counts only if this is the same page, and not a new load of it.
+      await expect(page.locator("body")).toHaveAttribute("data-returns", String(++returns));
+    };
+    await page.goto(url);
+    await page.evaluate(() => window.addEventListener("pageshow", event => {
+      if (event.persisted) document.body.dataset.returns = String(Number(document.body.dataset.returns ?? 0) + 1);
+    }));
+    await input.fill("54321");
+    await input.blur();
+    await remember.click();
+    await expect(remember).toBeChecked();
+    await page.goto("/persist");
+    const other = await context.newPage();
+    await other.goto(url);
+    const saved = () => other.evaluate(k => localStorage.getItem(k), key);
+    await comeBack();
+    await expect(input).toHaveValue("54,321");
+    await expect(remember).toBeChecked();
+    expect(await saved()).toContain("54321");
+
+    await page.goto("/persist");
+    await other.getByTestId("memory").locator("[data-active-local-remember]").uncheck();
+    await expect.poll(saved).toBeNull();
+    await comeBack();
+    await expect(remember).not.toBeChecked();
+    await input.fill("11111");
+    await input.blur();
+    await page.goto("/persist");
+    await comeBack();
+    await expect(input).toHaveValue("10,000");
+    expect(await saved()).toBeNull();
+  } finally {
+    await browser.close();
+  }
+});

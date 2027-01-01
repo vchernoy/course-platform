@@ -243,6 +243,18 @@ describe("withdrawing consent", () => {
     expect(store.data.size).toBe(0);
   });
 
+  it("holds for a tab that missed it: its next edit doesn't write the record back", async () => {
+    store.data.set(KEY, text(GRANT, 5));
+    const a = open(), b = open();
+    a.consent.change(false);
+    await locks.grant();
+    expect(store.data.size).toBe(0); // Nothing is left that would tell b, and the storage event didn't reach it.
+    b.edit(10);
+    await locks.grant();
+    expect(store.data.size).toBe(0);
+    expect(b.shown).toMatchObject({ checked: false, status: "changedElsewhere" });
+  });
+
   /** Another tab ends the consent between this tab's check and its write. */
   const writeDuringWithdrawal = async (refuses: FakeStorage["refuses"]) => {
     store.data.set(KEY, text(GRANT, 5));
