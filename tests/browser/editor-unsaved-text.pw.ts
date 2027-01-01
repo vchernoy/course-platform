@@ -149,3 +149,73 @@ test("leaving the page asks first, only while there is unsaved text", async ({ p
   await expect(updated(page)).toContainText("2027-01-02");
   expect(await asks()).toBe(false);
 });
+
+// Navigation from the admin layout (a client-side link with no beforeunload event).
+const LEAVE_DRAFT = "The editor has unsaved changes. Leave this page and lose them?";
+const backNote = (page: Page) => page.getByText("Unsaved changes. Save the draft before using your browser’s Back or Forward buttons.");
+
+test("an unsaved admin draft survives Cancel on a client-side link; a saved draft leaves without a question", async ({ page }) => {
+  await page.goto("/editor?draft&reload&navigation");
+  const initial = page.url();
+  await expect(backNote(page)).toBeHidden();
+  await editor(page).fill("# Keep this text");
+  await expect(backNote(page)).toBeVisible();
+  const questions: string[] = [];
+  page.on("dialog", async (dialog) => {
+    questions.push(dialog.message());
+    await dialog.dismiss();
+  });
+  await page.getByRole("link", { name: "Sites", exact: true }).getByText("Sites").click();
+  expect(questions).toEqual([LEAVE_DRAFT]);
+  await expect(page).toHaveURL(initial);
+  await expect(editor(page)).toHaveValue("# Keep this text");
+  await save(page).click();
+  await finish(page, "finishReload");
+  await expect(updated(page)).toContainText("2027-01-02");
+  expect(await savedDraft(page)).toBe("# Keep this text");
+  await expect(backNote(page)).toBeHidden();
+  await page.getByRole("link", { name: "Sites", exact: true }).click();
+  await expect(page).toHaveURL(/\/admin-fixture\/sites$/);
+  await expect(page.getByRole("heading", { name: "Admin sites" })).toBeVisible();
+  expect(questions).toEqual([LEAVE_DRAFT]);
+});
+
+test("an unsaved draft asks before an intentional client-side leave, but not for an in-page anchor", async ({ page }) => {
+  await page.goto("/editor?draft&navigation");
+  await editor(page).fill("# Intentionally abandon");
+  const questions: string[] = [];
+  page.on("dialog", async (dialog) => {
+    questions.push(dialog.message());
+    await dialog.accept();
+  });
+  await page.getByRole("link", { name: "Source section" }).click();
+  await expect(page).toHaveURL(/#mdx-source-heading$/);
+  await expect(editor(page)).toHaveValue("# Intentionally abandon");
+  expect(questions).toEqual([]);
+  await page.getByRole("link", { name: "Sites", exact: true }).click();
+  await expect(page).toHaveURL(/\/admin-fixture\/sites$/);
+  await expect(page.getByRole("heading", { name: "Admin sites" })).toBeVisible();
+  expect(questions).toEqual([LEAVE_DRAFT]);
+});
+
+test("a save in flight does not stop the client-side warning for newer text", async ({ page }) => {
+  await page.goto("/editor?draft&reload&hold&navigation");
+  const initial = page.url();
+  await editor(page).fill("# Save this");
+  await save(page).click();
+  await typeAtEnd(page, " and keep typing");
+  await finish(page, "finishSave");
+  await finish(page, "finishReload");
+  await expect(updated(page)).toContainText("2027-01-02");
+  expect(await savedDraft(page)).toBe("# Save this");
+  await expect(backNote(page)).toBeVisible();
+  const questions: string[] = [];
+  page.on("dialog", async (dialog) => {
+    questions.push(dialog.message());
+    await dialog.dismiss();
+  });
+  await page.getByRole("link", { name: "Sites", exact: true }).click();
+  expect(questions).toEqual([LEAVE_DRAFT]);
+  await expect(page).toHaveURL(initial);
+  await expect(editor(page)).toHaveValue("# Save this and keep typing");
+});

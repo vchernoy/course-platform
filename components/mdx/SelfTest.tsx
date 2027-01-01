@@ -142,7 +142,7 @@ export function SelfTest({ data, id, error }: Props) {
                                 )
                               }
                             />
-                            <span>{label}</span>
+                            <span className="[overflow-wrap:anywhere]">{label}</span>
                           </label>
                         );
                       })
