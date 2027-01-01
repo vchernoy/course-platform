@@ -397,7 +397,7 @@ site.yaml: navigation[1].icon is not a navigation setting (use title, page)
 
 - Write notes to yourself as comments (`# …`), not as keys of your own.
 - What stands directly under `pages:`, `redirects:` and `mountPages:` of a site are names, not settings; each has its own rules. `topics` of a page is [checked separately](./topic-taxonomy.md).
-- Like any other mistake in the file, it takes the whole course or site away until it's corrected: its pages answer "not found", checkout is off and it's in no list. Nothing opens that was closed, and the students keep their enrollment. `npm run check:content` finds it before that, also [on pull requests](./content-sources.md#checking-content-on-pull-requests).
+- Like any other mistake in the file, it takes the whole course or site away until it's corrected: its pages answer "not found", checkout is off and it's in no list. Nothing opens that was closed, and the students keep their enrollment. Its team sees the message in the admin, in the list and in place of its pages there. `npm run check:content` finds it before that, also [on pull requests](./content-sources.md#checking-content-on-pull-requests).
 - For developers: the known keys stand next to each type, and the code doesn't compile when a field is added to the type only.
 
 ## Lesson structure
