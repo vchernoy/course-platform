@@ -162,9 +162,10 @@ function openBeforeLive(modules: ModuleMeta[], raw: unknown): ModuleMeta[] {
 }
 
 /**
- * A page is found by its slug alone, whichever lesson it is in, and a lesson by its own (its folder,
- * its live session): a second one with the same slug could never be opened. The two are looked up
- * apart, so a lesson and a page may share a slug.
+ * A page is found by its slug alone, whichever lesson it is in, so a second one with the same slug
+ * could never be opened. Pages of a second lesson with the same slug could be, but their files were in
+ * one folder with the first lesson's, and what is looked up by the lesson's own slug, such as the live
+ * session, was the first one's. The two are looked up apart, so a lesson and a page may share a slug.
  */
 export function refuseRepeatedSlugs(modules: readonly ModuleMeta[], [top, inner]: OutlineKeys): void {
   const lessons = new Map<string, string>();
