@@ -1,8 +1,9 @@
 import { carryOverOldValues } from "@/lib/active-carry-over";
 import { readScenario, type SharePage } from "@/lib/active-scenario";
+import { browserStorage } from "./browser-storage";
 import { documentsIn, numberedDocuments, openCard, ownId, pageIds, remembersInputs, reportsLinkErrors } from "./page-blocks";
 import { startRemembered } from "./remembered";
-import { browserStorage, savedPlace } from "./saved-inputs";
+import { savedPlace } from "./saved-inputs";
 import { accepts, authoredDefaults, startPlain } from "./session";
 import { hasLink, isAmbiguous, isKnown, linksTo, shareBlock, type BlockIds } from "./shared-link";
 import { startTemporary } from "./temporary";

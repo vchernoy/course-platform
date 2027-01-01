@@ -1,5 +1,6 @@
 /** The ordinary saved inputs in the browser (lib/active-inputs.ts has their format). Sensitive calculators never read or write them. */
 import { inputsKey, parseSnapshot, serializeSnapshot, type InputMap } from "@/lib/active-inputs";
+import { browserStorage } from "./browser-storage";
 
 /** Where one calculator saves its inputs. */
 export type SavedPlace = {
@@ -13,14 +14,6 @@ export function savedPlace(pathname: string, legacyPath: string | undefined, blo
   const key = inputsKey(pathname, block, scope);
   const legacyKey = legacyPath ? inputsKey(legacyPath, block, scope) : undefined;
   return { key, legacyKey: legacyKey === key ? undefined : legacyKey };
-}
-
-export function browserStorage(): Storage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
 }
 
 export function readInputs(key: string): InputMap | null {

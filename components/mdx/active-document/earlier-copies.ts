@@ -1,6 +1,6 @@
 import { inputsKey } from "@/lib/active-inputs";
 import { namedScenariosKey } from "../named-scenarios";
-import { browserStorage } from "./saved-inputs";
+import { browserStorage } from "./browser-storage";
 
 /**
  * Deletes what a sensitive calculator saved under its ID before it became one: inputs and named copies.

@@ -1,5 +1,5 @@
 import { optInRevokedKey, parseOptIn, readOptInConsent } from "@/lib/active-opt-in";
-import { browserStorage } from "./saved-inputs";
+import { browserStorage } from "./browser-storage";
 
 /** What a tab may do with the record while it holds the lock. Each operation can throw: storage can be full or blocked. */
 export type LockedRecord = {
