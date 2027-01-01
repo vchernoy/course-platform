@@ -4,13 +4,14 @@
  * offering-release.ts, offering-enrollment.ts, offering-access-length.ts and help-routing.ts.
  */
 import { parseHelpRouting, type HelpRouting } from "@/lib/help-routing";
-import { parseAccessLength, type OfferingAccessLength } from "@/lib/offering-access-length";
-import { parseEnrollment, type OfferingEnrollment } from "@/lib/offering-enrollment";
-import { parseLessons, type ModuleMeta } from "@/lib/offering-lessons";
+import { ACCESS_LENGTH_KEYS, parseAccessLength, type OfferingAccessLength } from "@/lib/offering-access-length";
+import { ENROLLMENT_KEYS, parseEnrollment, type OfferingEnrollment } from "@/lib/offering-enrollment";
+import { lessonKeys, outlineKeys, parseLessons, refuseRepeatedSlugs, type ModuleMeta } from "@/lib/offering-lessons";
 import { parseReleaseFields } from "@/lib/offering-release";
 import { isSafeSlug } from "@/lib/slug";
 import { parseTelegramChatId } from "@/lib/telegram";
 import { definedFields, parseMessenger, parseVisibility, requireRoot, requireTitle, type Visibility } from "@/lib/yaml-fields";
+import { refuseUnknownKeys, type KnownKeys } from "@/lib/yaml-keys";
 
 export type OfferingFormat = "course" | "webinar" | "workshop" | "mini-course";
 const FORMATS = new Set<OfferingFormat>(["course", "webinar", "workshop", "mini-course"]);
@@ -64,6 +65,31 @@ export type OfferingSalesPage = { site: string; page: string };
 /** Alias kept so existing components can import `CourseMeta` without renaming files. */
 export type CourseMeta = OfferingMeta;
 
+const TELEGRAM_KEYS: KnownKeys<keyof NonNullable<OfferingMeta["telegram"]>> = { name: "a telegram", keys: { chatId: true } };
+
+/** The course's own keys, without the list of its lessons. `help` and `salesPage` refuse unknown keys themselves. */
+const COURSE_KEYS: KnownKeys<Exclude<keyof OfferingMeta, "modules"> | "opensBeforeLive">["keys"] = {
+  title: true,
+  format: true,
+  description: true,
+  startDate: true,
+  endDate: true,
+  visibility: true,
+  draft: true,
+  opensAt: true,
+  published: true,
+  coverImage: true,
+  enrollment: ENROLLMENT_KEYS,
+  access: ACCESS_LENGTH_KEYS,
+  salesPage: true,
+  householdSeats: true,
+  liveReminders: true,
+  opensBeforeLive: true,
+  telegram: TELEGRAM_KEYS,
+  help: true,
+  messenger: true,
+};
+
 const FILE = "offering.yaml";
 
 function prefix(msg: string) {
@@ -92,6 +118,10 @@ export function validateOfferingContent(raw: unknown): OfferingMeta {
   const enrollment = parseEnrollment(o.enrollment);
   const help = o.help === undefined || o.help === null ? undefined : parseHelpRouting(o.help, prefix);
   const access = parseAccessLength(o.access, { startDate, endDate, enrollment });
+  // Last, so that a file with a mistake above is refused with the same message as ever (#485).
+  const spelling = outlineKeys(o);
+  refuseUnknownKeys(o, { name: "a course", keys: { ...COURSE_KEYS, [spelling[0]]: lessonKeys(spelling) } }, FILE);
+  refuseRepeatedSlugs(modules, spelling);
   // The keys stand in the order that a serialized course has them in.
   return definedFields<OfferingMeta>({
     title,
