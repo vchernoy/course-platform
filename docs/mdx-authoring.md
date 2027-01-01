@@ -844,6 +844,14 @@ are limited to 8 KiB and 200 named inputs. Large unchanged defaults are omitted 
 If the remaining edits exceed the limit or storage is disabled, a notice explains that
 changes may be lost on reload.
 
+**Code.** [`ActiveDocumentClient`](../components/mdx/ActiveDocumentClient.tsx) starts the calculators of
+a block and keeps their controls disabled until they are ready. Each way of keeping inputs is a module in
+[`components/mdx/active-document/`](../components/mdx/active-document/): `remembered` (ordinary calculators),
+`memory-only`, `local-opt-in` and `temporary` (a shared link or a named copy); `start-documents` chooses
+one. What is stored and when it is deleted is decided apart from the page's elements, and has unit tests:
+`saved-inputs` and `pending-edits` for ordinary calculators, `consent-record` and `local-consent` for the
+opt-in, `earlier-copies` for clearing older values. `shared-link` decides which calculator a link is for.
+
 Each fence is an independent ActiveMD document. Variables do not flow between
 fences, asset-backed documents or surrounding MDX. Inside it, write ActiveMD
 Markdown, controls and math; platform JSX components such as `VideoPlayer` stay
