@@ -4,12 +4,16 @@
  * to be told: in the admin, and by an alert from the build (scripts/sync-sources.ts).
  */
 import path from "node:path";
+import { YAMLParseError } from "yaml";
 import { listCollectionSlugs, type ContentCollection } from "@/lib/content-roots";
 import { maskEmails } from "@/lib/log-error";
 import { loadOffering } from "@/lib/offerings";
 import { loadSite } from "@/lib/sites";
 
-/** Why it can't be loaded, without email addresses and server paths; null when it can. */
+/** Some YAML errors repeat what stands at the place, which may be a passcode: "Unresolved alias (…): abc123". */
+const PART_OF_THE_FILE = /: .*?(?=(?: at line \d+, column \d+:?)?$)/;
+
+/** Why it can't be loaded, without email addresses, server paths and parts of a file that isn't YAML; null when it can. */
 export function contentFileProblem(collection: ContentCollection, slug: string): string | null {
   try {
     if (collection === "offerings") loadOffering(slug);
@@ -18,7 +22,9 @@ export function contentFileProblem(collection: ContentCollection, slug: string):
   } catch (e) {
     const message = (e instanceof Error ? e.message : String(e)).split(`${process.cwd()}${path.sep}`).join("");
     // A YAML error goes on with a picture of the file; its first line has the place.
-    return maskEmails(message.split("\n")[0]!);
+    const line = message.split("\n")[0]!;
+    const isYaml = e instanceof YAMLParseError || e instanceof ReferenceError; // The second is for an unknown `*alias`.
+    return maskEmails(isYaml ? line.replace(PART_OF_THE_FILE, "") : line);
   }
 }
 

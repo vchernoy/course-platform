@@ -8,6 +8,9 @@ import path from "node:path";
 
 const REPO = path.resolve(__dirname, "../..");
 
+/** Next's own mark for ".env files are loaded already". It isn't documented, so real-app.pw.ts checks that it works. */
+export const NO_ENV_FILES = { __NEXT_PROCESSED_ENV: "true" };
+
 export type RealApp = {
   url: string;
   /** Request headers that sign in `<name>@example.com`. */
@@ -55,7 +58,7 @@ export async function startRealApp(files: Record<string, string>): Promise<RealA
       PATH: process.env.PATH,
       HOME: dir,
       NODE_ENV: "production",
-      __NEXT_PROCESSED_ENV: "true", // Next's own mark for ".env files are loaded already".
+      ...NO_ENV_FILES,
       NEXT_TELEMETRY_DISABLED: "1",
       NEXT_PUBLIC_CLERK_TELEMETRY_DISABLED: "1",
       CLERK_API_URL: `http://127.0.0.1:${(clerk.address() as AddressInfo).port}`,
@@ -71,7 +74,8 @@ export async function startRealApp(files: Record<string, string>): Promise<RealA
     fs.rmSync(dir, { recursive: true, force: true });
   };
   for (const until = Date.now() + 20_000; ; await new Promise((next) => setTimeout(next, 100))) {
-    if (await fetch(`${url}/robots.txt`).then((r) => r.ok, () => false)) break;
+    // With a limit of its own: a server that accepts the request and never answers must not be waited for.
+    if (await fetch(`${url}/robots.txt`, { signal: AbortSignal.timeout(5000) }).then((r) => r.ok, () => false)) break;
     if (app.exitCode === null && Date.now() < until) continue;
     stop();
     throw new Error(`The app did not start:\n${printed}`);

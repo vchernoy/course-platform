@@ -31,6 +31,7 @@ export type LiveSession = {
 const ZOOM_KEYS: KnownKeys<keyof ZoomDetails | "registration"> = {
   name: "a Zoom",
   keys: { url: true, meetingId: true, passcode: true, registration: true },
+  secret: true,
 };
 /** The keys of `live:`. The file has `duration` for the end, and both kinds of Zoom meeting under `zoom`. */
 export const LIVE_KEYS: KnownKeys<Exclude<keyof LiveSession, "startMs" | "endMs" | "zoomRegistration"> | "duration"> = {

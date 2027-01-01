@@ -96,8 +96,8 @@ describe("known keys of offering.yaml and site.yaml", () => {
       [LESSONS, ["lessons", 0, "pages", 0], "live", "lessons[0].pages[0].live is not a page setting (use slug, title, draft, opensAt)"],
       [LESSONS, ["lessons", 0, "live"], "duraton", "lessons[0].live.duraton is not a live session setting (did you mean duration?)"],
       [LESSONS, ["lessons", 0, "live"], "host", "lessons[0].live.host is not a live session setting (use at, duration, topics, zoom)"],
-      [LESSONS, ["lessons", 0, "live", "zoom"], "password", "lessons[0].live.zoom.password is not a Zoom setting (use url, meetingId, passcode, registration)"],
-      [LESSONS, ["lessons", 1, "live", "zoom"], "regstration", "lessons[1].live.zoom.regstration is not a Zoom setting (did you mean registration?)"],
+      [LESSONS, ["lessons", 0, "live", "zoom"], "password", "lessons[0].live.zoom has a key that is not a Zoom setting (use url, meetingId, passcode, registration)"],
+      [LESSONS, ["lessons", 1, "live", "zoom"], "regstration", "lessons[1].live.zoom has a key that is not a Zoom setting (did you mean registration?)"],
       [{ ...LESSONS, text: MODULES }, ["modules", 0], "drafts", "modules[0].drafts is not a module setting (did you mean draft?)"],
       [{ ...LESSONS, text: MODULES }, ["modules", 0, "lessons", 0], "drafts", "modules[0].lessons[0].drafts is not a page setting (did you mean draft?)"],
       // The other spelling's key for the pages.
@@ -162,12 +162,17 @@ describe("refuseUnknownKeys", () => {
 
   it("never shows a value that a missing space or colon made a part of the key", () => {
     const zoom = (setting: string) => () => validateOfferingContent(yaml.parse(COURSE.replace("registration: true, meetingId: \"81234567890\"", `url: https://zoom.us/j/1, ${setting}`)));
-    const at = (key: string, advice: string) => ({ message: `offering.yaml: lessons[1].live.zoom."${key}…" is not a Zoom setting (${advice})` });
+    const says = (advice: string) => ({ message: `offering.yaml: lessons[1].live.zoom has a key that is not a Zoom setting (${advice})` });
     for (const wrong of ["passcode:998877", "passcode=998877", "passcode 998877", "passcode :998877"]) {
-      assert.throws(zoom(wrong), at("passcode", "write passcode: and a space before the value"), wrong);
+      assert.throws(zoom(wrong), says("write passcode: and a space before the value"), wrong);
     }
-    assert.throws(zoom("pascode:998877"), at("pascode", "did you mean passcode?"));
-    assert.throws(zoom("password:998877"), at("password", "use url, meetingId, passcode, registration"));
+    assert.throws(zoom("pascode:998877"), says("did you mean passcode?"));
+    for (const wrong of ["password:998877", "pasword 998877", "passcode-998877", "passcode.998877", "Passcode 998877", "passcode: ab,s3cret"]) {
+      assert.throws(zoom(wrong), says("use url, meetingId, passcode, registration"), wrong);
+    }
+    // Where nothing is secret, the key up to there is shown.
+    error({ "title:T": 1 }, '"title…" is not a shop setting (write title: and a space before the value)');
+    error({ "titel=T": 1 }, '"titel…" is not a shop setting (did you mean title?)');
   });
 
   it("shows a long key only in part, and no email address, also one that the cut would go through", () => {

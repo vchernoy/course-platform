@@ -9,9 +9,10 @@ import { maskEmails } from "@/lib/log-error";
 /**
  * One kind of mapping in the file. `name` is for messages, "a lesson". A key's value is the kind of
  * mapping it holds (or holds a list of), or `true` when there is nothing to look at below it: a plain
- * value, names that the author chooses, or a mapping whose own check refuses unknown keys.
+ * value, names that the author chooses, or a mapping whose own check refuses unknown keys. With `secret`,
+ * the mapping holds a secret, and a message doesn't show an unknown key: a part of the secret may be in it.
  */
-export type KnownKeys<K extends string = string> = { name: string; keys: Readonly<Record<K, true | KnownKeys>> };
+export type KnownKeys<K extends string = string> = { name: string; keys: Readonly<Record<K, true | KnownKeys>>; secret?: true };
 
 /** Throws for the first unknown key, in the file's order. `where` names the mapping in the file, "lessons[2]"; the root has none. */
 export function refuseUnknownKeys(raw: unknown, known: KnownKeys, file: string, where = ""): void {
@@ -25,7 +26,7 @@ export function refuseUnknownKeys(raw: unknown, known: KnownKeys, file: string, 
       const keys = Object.keys(known.keys);
       const near = nearestKey(name, keys);
       const advice = near === name ? `write ${name}: and a space before the value` : near ? `did you mean ${near}?` : `use ${keys.join(", ")}`;
-      throw new Error(`${file}: ${at} is not ${known.name} setting (${advice})`);
+      throw new Error(`${file}: ${known.secret ? `${where} has a key that` : at} is not ${known.name} setting (${advice})`);
     }
     const below = known.keys[key]!;
     if (below !== true) refuseUnknownKeys(value, below, file, at);
@@ -35,9 +36,9 @@ export function refuseUnknownKeys(raw: unknown, known: KnownKeys, file: string, 
 const MAX_SHOWN = 40;
 
 /**
- * A key as a message may show it. In `{ passcode:998877 }` and `{ passcode 998877 }` the value is a
- * part of the key, and messages go to the admin, the build log and the alerts: only the `name` before
- * it is shown, without email addresses and not at any length.
+ * A key as a message may show it. In `{ title:Options }` and `{ title Options }` the value is a part
+ * of the key, and messages go to the admin, the build log and the alerts: only the `name` before it is
+ * shown, without email addresses and not at any length. Where a value is secret, see `secret` above.
  */
 function shownKey(key: string, known: object): { name: string; text: string } {
   const word = /^[\w-]+(?=\s+\S)/.exec(key)?.[0];

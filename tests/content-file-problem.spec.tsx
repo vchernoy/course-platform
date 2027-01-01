@@ -102,6 +102,22 @@ it("the lists show a refused course or site with its problem, next to the others
   });
 });
 
+it("a file that isn't YAML: the message says what and where, and repeats nothing of the file", () => {
+  const zoom = (passcode: string) => course("Odd", `, live: { zoom: { passcode: ${passcode} } }`);
+  put("content/offerings/odd-course/one/intro.mdx", "Hello\n");
+  for (const [text, problem] of [
+    [zoom("*s3cret"), "Unresolved alias (the anchor must be set before the alias)"],
+    [`${course("Odd")}note: |s3cret\n  text\n`, "Block scalar header includes extra characters at line 6, column 8:"],
+    [`${course("Odd")}note: {a: b}}s3cret: at line 1, column 1\n`, "Unexpected flow-map-end token in YAML stream at line 6, column 13:"],
+  ] as const) {
+    put("content/offerings/odd-course/offering.yaml", text);
+    expect(contentFileProblem("offerings", "odd-course")).toBe(problem);
+  }
+  put("content/offerings/odd-course/offering.yaml", zoom('"s3cret'));
+  expect(contentFileProblem("offerings", "odd-course")).toMatch(/^[^3]+ at line \d+, column \d+:$/);
+  fs.rmSync(path.join(dir, "content/offerings/odd-course"), { recursive: true });
+});
+
 it("the message has no email address, no path on the server, and one line", () => {
   expect(contentFileProblem("offerings", "good-course")).toBeNull();
   put("content/sites/odd/site.yaml", site("Odd", '"reader@example.com": 1\n'));
