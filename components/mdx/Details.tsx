@@ -21,7 +21,7 @@ export function Details({ title = DEFAULT_TITLE, children }: Props) {
           >
             ▸
           </span>
-          {summary}
+          <span className="[overflow-wrap:anywhere]">{summary}</span>
         </span>
       </summary>
       <div className="mt-3 border-t border-zinc-100 pt-3 text-sm leading-relaxed text-zinc-800 [&_p:last-child]:mb-0 [&_p]:mb-2">
