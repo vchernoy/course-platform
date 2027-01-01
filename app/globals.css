@@ -117,10 +117,26 @@
     background: color-mix(in srgb, currentColor 6%, transparent);
   }
 
+  /* A long line of code scrolls inside its block. Otherwise it makes the whole page wider than a phone. */
+  .lesson-mdx pre {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
   /* Approved Python examples are scrollable even before their optional coloring loads. */
   .lesson-mdx pre:has(> code[data-active-highlight="python"]) {
     @apply mb-4 max-w-full overflow-x-auto rounded-md border border-zinc-200 bg-zinc-50 p-3 text-sm;
     white-space: pre;
+  }
+
+  /* Paper doesn't scroll: a long line of code wraps, or its end would be cut off. */
+  @media print {
+    .lesson-mdx pre,
+    .lesson-mdx pre:has(> code[data-active-highlight="python"]) {
+      overflow: visible;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+    }
   }
 
   .lesson-mdx .katex-display {

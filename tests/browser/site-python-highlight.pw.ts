@@ -16,6 +16,26 @@ test("unapproved/unmarked reader does not fetch Python assets", async ({ page })
   expect(requests).toEqual([]);
 });
 
+test("a long line of code scrolls inside its block on the screen and wraps on paper", async ({ page }) => {
+  // The last one has a line of 193 characters without a space.
+  for (const path of ["/python-highlight", "/python-highlight?plain", "/python-highlight?chapter=4"]) {
+    await page.emulateMedia({ media: "screen" });
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto(path);
+    const blocks = page.locator("article pre");
+    await expect(blocks.first()).toBeVisible();
+    const source = await blocks.allTextContents();
+    const cut = () => blocks.evaluateAll(all => all.filter(el => el.scrollWidth > el.clientWidth).length);
+    expect(await cut(), path).toBeGreaterThan(0);
+    for (const block of await blocks.all()) await expect(block).toHaveCSS("overflow-x", "auto");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(320);
+    await page.emulateMedia({ media: "print" });
+    expect(await cut(), path).toBe(0);
+    for (const block of await blocks.all()) await expect(block).toHaveCSS("overflow-x", "visible");
+    expect(await blocks.allTextContents()).toEqual(source);
+  }
+});
+
 test("reader hydrates plain exact source, shares one worker, changes palette and cancels old page", async ({ page, browserName }) => {
   const workers: string[] = [];
   page.on("worker", worker => workers.push(worker.url()));
