@@ -11,7 +11,7 @@ const COOKIE_DAYS = REF_COOKIE_MAX_AGE / 86_400;
 export default function PrivacyPage() {
   const mail = <MailtoLink email={PLATFORM_CONTACT_EMAIL} />;
   return (
-    <LegalPage title="Privacy policy" updated="December 30, 2026">
+    <LegalPage title="Privacy policy" updated="January 1, 2027">
       <p>
         {PLATFORM_NAME} ({PLATFORM_DOMAIN}) hosts online courses, live classes and pages published by course authors. This policy
         explains what we collect when you use the site, why, and what you can ask us to do with it.
@@ -109,8 +109,8 @@ export default function PrivacyPage() {
       <h2>Who processes it</h2>
       <p>
         Clerk (sign-in), Stripe (payments), Kit (the mailing list), Resend (the emails the site sends, and replies to them),
-        Cloudflare (the mail you send to our addresses), Vercel (hosting and visit counts), Upstash (the database that holds your
-        course work), Bunny (video), Zoom (live classes), Telegram (course groups, if you join one) and GitHub (where course
+        Cloudflare (the mail you send to our addresses), Vercel (hosting and visit counts), Upstash (the site&apos;s
+        database), Bunny (video), Zoom (live classes), Telegram (course groups, if you join one) and GitHub (where course
         content, enrollment records, mailing list sign-ups and messages are stored, in private repositories, with a daily private
         copy of your course work). The author of a course you bought or were enrolled in can see your enrollment (name, email, date,
         amount), changes to your access, whose referral link you used, your messages about the course, your Telegram username if you
