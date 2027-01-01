@@ -23,6 +23,8 @@ const state = vi.hoisted(() => ({
   clerkWrites: [] as unknown[],
   after: [] as (() => Promise<void>)[],
   alerts: 0,
+  enrolled: ["course-a"],
+  refused: [] as string[],
 }));
 
 vi.mock("next/server", async (orig) => ({ ...(await orig<typeof import("next/server")>()), after: (fn: () => Promise<void>) => void state.after.push(fn) }));
@@ -48,8 +50,9 @@ vi.mock("@/lib/offerings", async (orig) => {
   return {
     ...real,
     listOfferingSlugs: () => ["course-a", "course-b"],
-    loadOffering: () =>
-      real.validateOfferingContent({
+    loadOffering: (slug: string) => {
+      if (state.refused.includes(slug)) throw new Error("offering.yaml: drafts is not a course setting (did you mean draft?)");
+      return real.validateOfferingContent({
         title: "Course A",
         format: "course",
         telegram: { chatId: "-1001234567890" },
@@ -65,7 +68,8 @@ vi.mock("@/lib/offerings", async (orig) => {
           },
           { slug: "m2", title: "Module 2", opensAt: "2099-01-01T00:00:00Z", lessons: [{ slug: "lesson-5", title: "Lesson five" }] },
         ],
-      }),
+      });
+    },
     loadLessonSource: (_offering: string, moduleSlug: string, page: string) => {
       const s = SOURCES[`${moduleSlug}/${page}`];
       if (s === undefined) throw new Error("Lesson file missing");
@@ -97,7 +101,7 @@ vi.mock("@/lib/enrollment-records", async (orig) => ({
 vi.mock("@/lib/students", async (orig) => ({
   ...(await orig<typeof import("@/lib/students")>()),
   loadStudentsForCustomer: () => ({ students: [] }),
-  emailHasOfferingAccess: (_email: string, slug: string) => slug === "course-a",
+  emailHasOfferingAccess: (_email: string, slug: string) => state.enrolled.includes(slug),
   emailAccessUntil: () => null,
 }));
 vi.mock("@/lib/recordings", async (orig) => ({ ...(await orig<typeof import("@/lib/recordings")>()), viewerRecordings: () => undefined, emailRecordingsUntil: () => null }));
@@ -124,7 +128,7 @@ const help = async (query: { household?: string } = {}) => renderToStaticMarkup(
 const CHECK_ONE = selfTestId(JSON.stringify(parseSelfTest("title: Check one\nquestions:\n  - question: 2 + 2?\n    answer: 4\n")));
 
 beforeEach(() => {
-  Object.assign(state, { email: "payer@example.com", canEdit: false, viewAs: null, metadata: {}, clerkWrites: [], after: [], alerts: 0 });
+  Object.assign(state, { email: "payer@example.com", canEdit: false, viewAs: null, metadata: {}, clerkWrites: [], after: [], alerts: 0, enrolled: ["course-a"], refused: [] });
   setUserStateStoreForTests(null);
   vi.stubEnv("TELEGRAM_BOT_TOKEN", "test-token");
   vi.stubEnv("TELEGRAM_BOT_USERNAME", "course_test_bot");
@@ -180,6 +184,15 @@ it("the dashboard links to Help for each course the student can open, and only t
   const html = renderToStaticMarkup(await DashboardPage());
   expect(html).toContain('href="/offerings/course-a/help"');
   expect(html).toContain("Course A</span>");
+  expect(html).not.toContain("course-b");
+});
+
+it.each([["a student", false], ["an owner or editor", true]])("a course with a mistake in its file is left out of the dashboard of %s, and the others stay (#485)", async (_who, canEdit) => {
+  Object.assign(state, { canEdit, enrolled: ["course-a", "course-b"] });
+  expect(renderToStaticMarkup(await DashboardPage())).toContain('href="/offerings/course-b"');
+  state.refused = ["course-b"];
+  const html = renderToStaticMarkup(await DashboardPage());
+  expect(html).toContain('href="/offerings/course-a"');
   expect(html).not.toContain("course-b");
 });
 

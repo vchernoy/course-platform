@@ -38,8 +38,21 @@ export type SitePageSettings = {
   originals?: string[];
 };
 
-/** Every setting a page may have under `pages.<slug>`. */
-const PAGE_SETTINGS = ["visibility", "draft", "opensAt", "sharedWith", "access", "language", "image", "date", "updated", "canonical", "originals", "topics"];
+/** Every setting a page may have under `pages.<slug>`; the compiler compares them with the type. `topics`: see isTopicOnly. */
+const PAGE_SETTINGS = Object.keys({
+  visibility: true,
+  draft: true,
+  opensAt: true,
+  sharedWith: true,
+  access: true,
+  language: true,
+  image: true,
+  date: true,
+  updated: true,
+  canonical: true,
+  originals: true,
+  topics: true,
+} satisfies Record<keyof SitePageSettings | "topics", true>);
 
 const FILE = "site.yaml";
 

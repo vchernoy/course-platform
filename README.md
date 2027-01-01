@@ -130,6 +130,7 @@ footers may note allowlist-driven access.
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm test` | `tsx --test "tests/**/*.test.ts"` and Vitest ([`vitest.config.ts`](vitest.config.ts)) |
 | `npm run test:browser` | Playwright browser tests ([`playwright.config.ts`](playwright.config.ts)) |
+| `npm run test:routes` | Playwright tests of the last production build's routes, signed in through a stand-in for Clerk ([`playwright.routes.config.ts`](playwright.routes.config.ts)) |
 | `npm run check:content` | Compile and check every lesson and site page |
 
 ## Current status / scope

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { outlineKeys, parseLessons } from "../lib/offering-lessons";
+import { outlineKeys, parseLessons, refuseRepeatedSlugs } from "../lib/offering-lessons";
 
 const page = (slug: string) => ({ slug, title: slug });
 const AT = "2027-06-20T09:00:00-07:00";
@@ -61,6 +61,12 @@ describe("lessons and pages of offering.yaml", () => {
     error({ lessons: [{ slug: "l", title: "L", lessons: [page("p")] }] }, 'lessons[0] is missing "pages"');
   });
 
+  it("a hole in a list is an error, not a lesson or page that is missing later", () => {
+    const hole = (row: unknown) => Object.assign([row], { length: 2 });
+    assert.throws(() => parseLessons({ lessons: hole({ slug: "a", title: "A", pages: [page("p")] }) }), { message: "offering.yaml: lessons[1] must be an object" });
+    assert.throws(() => parseLessons({ lessons: [{ slug: "a", title: "A", pages: hole(page("p")) }] }), { message: "offering.yaml: lessons[0].pages[1] must be an object" });
+  });
+
   it("reports the first problem: lesson by lesson, and a lesson's pages before its own other fields", () => {
     const wrongPage = { slug: "a", title: "A", draft: "yes", pages: [{ slug: "" }] };
     assert.throws(() => parseLessons({ lessons: [wrongPage, { slug: "" }], opensBeforeLive: "soon" }), /: lessons\[0\]\.pages\[0\]\.slug must be/);
@@ -77,5 +83,31 @@ describe("lessons and pages of offering.yaml", () => {
     assert.deepEqual(opens("0"), opens(0));
     assert.deepEqual(opens(undefined), [undefined, "2027-01-01", undefined]);
     for (const bad of [null, "", "soon", "13h", -5, true]) assert.throws(() => opens(bad), /"opensBeforeLive" must be like/, String(bad));
+  });
+});
+
+describe("a slug used twice in one course", () => {
+  const check = (lessons: [string, string[]][], spelling: "lessons" | "modules" = "lessons") => {
+    const inner = spelling === "lessons" ? "pages" : "lessons";
+    const o = { [spelling]: lessons.map(([slug, pages]) => ({ slug, title: slug, [inner]: pages.map(page) })) };
+    refuseRepeatedSlugs(parseLessons(o), outlineKeys(o));
+  };
+  const error = (run: () => void, text: string) => assert.throws(run, { message: `offering.yaml: ${text}` });
+
+  it("two lessons", () => {
+    error(() => check([["a", ["p"]], ["b", ["q"]], [" a ", ["r"]]]), 'lessons[2].slug "a" is already the slug of lessons[0]; each lesson of a course needs its own');
+    error(() => check([["a", ["p"]], ["a", ["q"]]], "modules"), 'modules[1].slug "a" is already the slug of modules[0]; each module of a course needs its own');
+  });
+
+  it("two pages, in one lesson or in two", () => {
+    const rule = "each page of a course needs its own, whichever lesson it is in";
+    error(() => check([["a", ["p", "q", "p"]]]), `lessons[0].pages[2].slug "p" is already the slug of lessons[0].pages[0]; ${rule}`);
+    error(() => check([["a", ["o", "p"]], ["b", ["p"]]]), `lessons[1].pages[0].slug "p" is already the slug of lessons[0].pages[1]; ${rule}`);
+    error(() => check([["a", ["p"]], ["b", ["p"]]], "modules"), `modules[1].lessons[0].slug "p" is already the slug of modules[0].lessons[0]; ${rule}`);
+  });
+
+  it("a lesson and a page may share one: they are looked up apart", () => {
+    check([["a", ["a", "b"]], ["b", ["c"]]]);
+    check([["constructor", ["tostring"]], ["valueof", ["constructor"]]]);
   });
 });

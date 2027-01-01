@@ -1,4 +1,5 @@
 import { parseOpensAt } from "@/lib/offering-release";
+import type { KnownKeys } from "@/lib/yaml-keys";
 
 /**
  * Live sessions (#60). A lesson in offering.yaml may describe its live session:
@@ -26,6 +27,18 @@ export type LiveSession = {
   /** Registration required (#68): each student's own link comes from Zoom; nothing shared here. */
   zoomRegistration?: { meetingId: string };
 };
+
+const ZOOM_KEYS: KnownKeys<keyof ZoomDetails | "registration"> = {
+  name: "a Zoom",
+  keys: { url: true, meetingId: true, passcode: true, registration: true },
+  secret: true,
+};
+/** The keys of `live:`. The file has `duration` for the end, and both kinds of Zoom meeting under `zoom`. */
+export const LIVE_KEYS: KnownKeys<Exclude<keyof LiveSession, "startMs" | "endMs" | "zoomRegistration"> | "duration"> = {
+  name: "a live session",
+  keys: { at: true, duration: true, topics: true, zoom: ZOOM_KEYS },
+};
+
 export type LiveState = "upcoming" | "live" | "ended";
 
 const DEFAULT_MINUTES = 120;

@@ -48,6 +48,11 @@ describe("validateSiteContent", () => {
     );
   });
 
+  it("a hole in the navigation is an error, not an entry that is missing later", () => {
+    const navigation = Object.assign([{ title: "Home", page: "index" }], { length: 2 });
+    assert.throws(() => validateSiteContent({ title: "T", navigation }), { message: "site.yaml: navigation[1] must be an object" });
+  });
+
   it("rejects bad nav page slug", () => {
     assert.throws(
       () =>

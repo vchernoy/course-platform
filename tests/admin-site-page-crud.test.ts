@@ -302,8 +302,8 @@ pages:
     date: 2026-05-01 # first on Medium
     updated: 2026-06-02
     canonical: https://example.com/bonds
+    topics: [ rates ] # a field that SiteMeta doesn't have
     originals: [ https://example.com/bonds, https://example.org/old-bonds ]
-futureSetting: kept # a field this code doesn't know
 
 # the end
 `;
@@ -433,8 +433,8 @@ describe("site.yaml edits change only what they must (#330)", () => {
 
   it("a file it can't edit faithfully is left as it is, with its page", () => {
     withContent((dir, put) => {
-      // The menu is an alias of another list, so there is no list of its own to change.
-      const text = "menu: &menu\n  - { title: Fees, page: fees }\ntitle: T\nnavigation: *menu\n";
+      // The menu is an alias of another list (`topics` may hold anything), so there is no list of its own to change.
+      const text = "pages:\n  index:\n    topics: &menu\n      - { title: Fees, page: fees }\ntitle: T\nnavigation: *menu\n";
       seed(put, text);
       for (const r of [
         deleteSitePageOnDisk(dir, "full", "fees"),
@@ -449,11 +449,11 @@ describe("site.yaml edits change only what they must (#330)", () => {
     });
   });
 
-  it("a list shared with a field this code doesn't know is left as it is too", () => {
+  it("a list shared with a field that SiteMeta doesn't have is left as it is too", () => {
     withContent((dir, put) => {
       // Editing the menu, the library or the page settings would also change what the alias stands for.
-      const menu = "title: T\nnavigation: &menu\n  - { title: Fees, page: fees }\nfooter: *menu\n";
-      const articles = "title: T\nnavigation: [{ title: Home, page: index }]\narticleNavigation:\n  index: index\n  pages: &all [ fees, bonds ]\nfeatured: *all\n";
+      const menu = "title: T\nnavigation: &menu\n  - { title: Fees, page: fees }\npages:\n  index: { topics: *menu }\n";
+      const articles = "title: T\nnavigation: [{ title: Home, page: index }]\narticleNavigation:\n  index: index\n  pages: &all [ fees, bonds ]\npages:\n  index: { topics: *all }\n";
       for (const text of [menu, articles]) {
         seed(put, text);
         const r = deleteSitePageOnDisk(dir, "full", "fees");
@@ -467,10 +467,10 @@ describe("site.yaml edits change only what they must (#330)", () => {
       assert.equal(read(), menu);
       assert.equal(fs.existsSync(page("new")), false);
       // An alias elsewhere is no obstacle.
-      const elsewhere = "title: T\nnavigation:\n  - { title: Fees, page: fees }\nnote: &note hello\nfooter: *note\n";
+      const elsewhere = "title: T\nnavigation:\n  - { title: Fees, page: fees }\npages:\n  index: { topics: &t [ rates ] }\n  bonds: { topics: *t }\n";
       seed(put, elsewhere);
       assert.deepEqual(deleteSitePageOnDisk(dir, "full", "fees"), { ok: true });
-      assert.equal(read(), "title: T\nnavigation: []\nnote: &note hello\nfooter: *note\n");
+      assert.equal(read(), "title: T\nnavigation: []\npages:\n  index: { topics: &t [ rates ] }\n  bonds: { topics: *t }\n");
     });
   });
 

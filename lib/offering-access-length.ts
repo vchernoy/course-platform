@@ -4,6 +4,7 @@
  */
 import { isIsoCalendarDate, parseDuration, type Duration } from "@/lib/dates";
 import type { OfferingEnrollment } from "@/lib/offering-enrollment";
+import type { KnownKeys } from "@/lib/yaml-keys";
 
 export type RecordingsFrom = "start" | "end" | "joined" | "later-of-end-or-joined";
 const RECORDINGS_FROM = new Set<RecordingsFrom>(["start", "end", "joined", "later-of-end-or-joined"]);
@@ -14,6 +15,12 @@ export type OfferingAccessLength = {
   recordings?: Duration;
   /** What the recordings period counts from. Default later-of-end-or-joined. */
   from?: RecordingsFrom;
+};
+
+/** The keys of `access:`. */
+export const ACCESS_LENGTH_KEYS: KnownKeys<keyof OfferingAccessLength> = {
+  name: "an access",
+  keys: { course: true, recordings: true, from: true },
 };
 
 /** The course's other fields that the rules look at. */

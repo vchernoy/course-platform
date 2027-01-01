@@ -1,12 +1,14 @@
 import { publicSitePath, siteHomePage } from "@/lib/site-mount";
 import Link from "next/link";
 import type { Metadata } from "next";
+import { ContentFileProblem } from "@/components/admin/ContentFileProblem";
+import { contentFileProblem } from "@/lib/content-file-problem";
+import { listCollectionSlugs } from "@/lib/content-roots";
 import { listAdminAllowedSiteSlugs } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
 import {
   effectiveSiteVisibility,
   isPublicSite,
-  listSiteSlugs,
   loadSite,
 } from "@/lib/sites";
 
@@ -16,8 +18,13 @@ export const metadata: Metadata = {
 
 export default async function AdminSitesPage() {
   const email = await getCurrentUserEmail();
-  const allowedSlugs = listAdminAllowedSiteSlugs(email, listSiteSlugs());
-  const rows = allowedSlugs.map((slug) => ({ slug, site: loadSite(slug) }));
+  // Sites with a mistake too: listSiteSlugs leaves them out, and nothing would say why.
+  const allowedSlugs = listAdminAllowedSiteSlugs(email, listCollectionSlugs("sites"));
+  const refused = allowedSlugs.flatMap((slug) => {
+    const problem = contentFileProblem("sites", slug);
+    return problem ? [{ slug, problem }] : [];
+  });
+  const rows = allowedSlugs.filter((slug) => !refused.some((r) => r.slug === slug)).map((slug) => ({ slug, site: loadSite(slug) }));
 
   return (
     <main>
@@ -28,6 +35,12 @@ export default async function AdminSitesPage() {
       </p>
 
       <ul className="mt-8 space-y-4">
+        {refused.map(({ slug, problem }) => (
+          <li key={slug} className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
+            <h2 className="text-lg font-semibold text-zinc-900">{slug}</h2>
+            <ContentFileProblem kind="site" problem={problem} />
+          </li>
+        ))}
         {rows.map(({ slug, site: s }) => {
           const visibility = effectiveSiteVisibility(s);
           const publicOk = isPublicSite(s);
@@ -74,7 +87,7 @@ export default async function AdminSitesPage() {
         })}
       </ul>
 
-      {rows.length === 0 ? (
+      {allowedSlugs.length === 0 ? (
         <p className="mt-8 text-sm text-zinc-600">
           No sites in scope. Ask an owner to add <code className="text-xs">sites</code> to your row in{" "}
           <code className="text-xs">config/admins.yaml</code>.
