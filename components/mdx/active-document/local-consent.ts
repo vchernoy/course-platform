@@ -1,4 +1,4 @@
-import type { ConsentRecord } from "./consent-record";
+import type { ConsentRecord, StoredConsent } from "./consent-record";
 import type { ConsentStatus } from "./consent-texts";
 import { createSaveQueue } from "./save-queue";
 
@@ -19,14 +19,14 @@ export type ConsentView = {
 export function createLocalConsent({ record, stored, view, isIdentified, serialize }: {
   record: Pick<ConsentRecord, "locked" | "markRevoked" | "load" | "isAbout">;
   /** What the record held when the calculator started. */
-  stored: { grant: string; revoked: boolean } | null;
+  stored: StoredConsent;
   view: ConsentView;
   /** Whether the calculator's ID still names it alone. Two calculators must never share a record. */
   isIdentified: () => boolean;
   /** The record of this grant with the values on the page now; null when they are too large. */
   serialize: (grant: string) => string | null;
 }) {
-  let grant = stored?.revoked ? undefined : stored?.grant;
+  let grant = stored.given?.grant;
   /** A grant whose removal failed, for another try. */
   let revokeGrant: string | undefined;
   let disposed = false;
@@ -117,12 +117,12 @@ export function createLocalConsent({ record, stored, view, isIdentified, seriali
   function reconcile() {
     if (!grant) return;
     const entry = record.load();
-    if (entry?.grant === grant && !entry.revoked) return;
+    if (entry.given?.grant === grant) return;
     stopRemembering();
-    if (entry?.revoked) cleanupRevoked(entry.grant);
+    if (entry.revoked) cleanupRevoked(entry.revoked);
   }
 
-  if (stored?.revoked) cleanupRevoked(stored.grant);
+  if (stored.revoked) cleanupRevoked(stored.revoked);
 
   return {
     isGiven: () => !!grant,

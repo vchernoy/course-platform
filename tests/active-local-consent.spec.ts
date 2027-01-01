@@ -430,10 +430,18 @@ describe("the consent record", () => {
     vi.stubGlobal("navigator", {});
     const record = createConsentRecord(KEY);
     expect(record.available).toBe(false);
-    expect(record.load()).toBeNull();
+    expect(record.load()).toEqual({});
     expect(store.reads).toEqual([]);
     vi.stubGlobal("navigator", { get locks() { throw new Error("denied"); } });
     expect(createConsentRecord(KEY).available).toBe(false);
+  });
+
+  it("never hands out the values of a revoked consent", () => {
+    store.data.set(KEY, text(GRANT, 5));
+    const record = createConsentRecord(KEY);
+    expect(record.load().given).toMatchObject({ grant: GRANT, values: inputs(5) });
+    store.data.set(REVOKED, "1");
+    expect(record.load()).toEqual({ revoked: GRANT });
   });
 
   it("can't be marked revoked in storage that is blocked, full or forgets", () => {

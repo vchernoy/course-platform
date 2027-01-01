@@ -1,5 +1,13 @@
+import type { InputMap } from "@/lib/active-inputs";
 import { optInRevokedKey, parseOptIn, readOptInConsent } from "@/lib/active-opt-in";
 import { browserStorage } from "./browser-storage";
+
+/** What a tab finds in the record: at most one of the two. */
+export type StoredConsent = {
+  given?: { grant: string; values: InputMap | null };
+  /** The grant of a revoked consent whose record is still there. Its values are never handed out: the record can only be removed. */
+  revoked?: string;
+};
 
 /** What a tab may do with the record while it holds the lock. Each operation can throw: storage can be full or blocked. */
 export type LockedRecord = {
@@ -51,9 +59,11 @@ export function createConsentRecord(key: string) {
   return {
     /** Whether this browser can coordinate consent across tabs. Without that nothing is read or saved. */
     available,
-    load() {
+    load(): StoredConsent {
       const s = browserStorage();
-      return available && s ? readOptInConsent(s, key) : null;
+      const entry = available && s ? readOptInConsent(s, key) : null;
+      if (!entry) return {};
+      return entry.revoked ? { revoked: entry.grant } : { given: entry };
     },
     /** No asynchronous read-modify-write outside this origin's exclusive lock. Rejects when the operation throws or storage is blocked. */
     locked: async (operation: (record: LockedRecord) => void) => navigator.locks.request(key, () => {

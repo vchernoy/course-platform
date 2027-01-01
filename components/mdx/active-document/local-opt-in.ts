@@ -22,7 +22,7 @@ export function startLocalOptIn(doc: HTMLElement, scenario: string, { language, 
 }): () => void {
   const record = createConsentRecord(optInKey(location.pathname, scenario, scope));
   const stored = record.load();
-  const saved = stored?.revoked ? null : stored;
+  const saved = stored.given;
   // Read the explicit record only, and never accept a partial restore.
   const restore = saved?.values && accepts(doc, saved.values) ? saved.values : null;
   const defaults = authoredDefaults(doc);
