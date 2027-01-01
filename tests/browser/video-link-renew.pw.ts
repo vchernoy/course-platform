@@ -1,4 +1,5 @@
 import { expect, test, type Frame, type Page } from "@playwright/test";
+import { playerMessagesHandled } from "./fake-player";
 
 // The renewing Bunny player (components/mdx/RenewingBunnyPlayer.tsx) with a fake player.js iframe
 // and a stubbed renewal action (tests/browser/video-link-stubs.ts). Link lifetime: 1 h, so the
@@ -58,6 +59,7 @@ test("renewal while paused keeps the position and stays paused", async ({ page }
     f.advance(95.5);
     f.pause();
   });
+  await playerMessagesHandled(first);
   // 49 min in: more than 10 min left, nothing happens yet.
   await page.clock.runFor(49 * 60_000);
   expect(await renewCalls(page)).toEqual([]);
@@ -75,6 +77,7 @@ test("playing: swapped only just before expiry, and keeps playing from the same 
     f.play();
     f.advance(120);
   });
+  await playerMessagesHandled(first);
   // Past the paused-renewal point (50 min), still playing: no reload yet.
   await page.clock.runFor(55 * 60_000);
   expect(await renewCalls(page)).toEqual([]);
@@ -94,6 +97,7 @@ test("expired while the laptop slept, then play: renews, seeks and plays", async
     f.advance(42);
     f.pause();
   });
+  await playerMessagesHandled(first);
   // The lid was closed overnight: the clock jumps without the page's timers running.
   await page.clock.setSystemTime(new Date(START.getTime() + 10 * 3600_000));
   expect(await renewCalls(page)).toEqual([]);
@@ -113,6 +117,7 @@ test("expired while the tab slept, tab shown again: renews and stays paused wher
     f.play();
     f.advance(42);
   });
+  await playerMessagesHandled(first);
   await page.clock.setSystemTime(new Date(START.getTime() + 10 * 3600_000));
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   const next = await playerWith(page, "t2");
@@ -240,6 +245,7 @@ test("no answer: retries after 30 s and 60 s whatever the trigger, then asks to 
     f.play();
     f.pause();
   });
+  await playerMessagesHandled(first);
   expect(await renewCalls(page)).toHaveLength(1);
   await page.clock.runFor(30_000);
   expect(await renewCalls(page)).toHaveLength(2);

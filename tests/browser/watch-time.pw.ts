@@ -1,4 +1,5 @@
 import { expect, test, type Frame, type Page } from "@playwright/test";
+import { playerMessagesHandled } from "./fake-player";
 
 // The player tells the course log how long a recording played (components/mdx/RenewingBunnyPlayer.tsx,
 // lib/watch-time.ts), on the same page and fake player as video-link-renew.pw.ts.
@@ -26,13 +27,16 @@ async function open(page: Page, answer: (reports: Report[]) => { status: number 
       return player.evaluate(() => (window as unknown as { fake?: Fake }).fake?.calls.includes('addEventListener "timeupdate"')).catch(() => false);
     })
     .toBe(true);
-  const call = (method: "play" | "pause") => player.evaluate((m) => (window as unknown as { fake: Fake }).fake[m as "play"](), method);
+  const call = async (method: "play" | "pause") => {
+    await player.evaluate((m) => (window as unknown as { fake: Fake }).fake[m as "play"](), method);
+    await playerMessagesHandled(player);
+  };
   /** The video plays on: the clock moves, and the player reports its position every 10 seconds. */
   const watch = async (seconds: number) => {
     for (let t = 0; t < seconds; t += 10) {
       await page.clock.runFor(10_000);
       await player.evaluate(() => (window as unknown as { fake: Fake }).fake.advance(10));
-      await page.evaluate(() => new Promise((r) => { window.addEventListener("message", () => r(null), { once: true }); window.postMessage("", "*"); }));
+      await playerMessagesHandled(player);
     }
   };
   return { reports, errors, call, watch };
