@@ -145,13 +145,14 @@ describe("scripts/sync-sources.ts", () => {
       head: () => spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).stdout.trim(),
     };
   }
-  const strictBuild = () =>
+  const build = (env: Record<string, string> = {}) =>
     run({
-      SOURCES_STRICT: "1",
       GIT_CONFIG_COUNT: "1",
       GIT_CONFIG_KEY_0: `url.file://${path.join(project, "github")}/.insteadOf`,
       GIT_CONFIG_VALUE_0: "https://github.com/",
+      ...env,
     });
+  const strictBuild = () => build({ SOURCES_STRICT: "1" });
   const enrolled = (...names: string[]) => `students:\n${names.map((n) => `  - email: ${n}@example.com\n    offerings: [c]\n`).join("")}`;
   const SITE = "title: Shop\nvisibility: public\nnavigation: []\n";
   const course = (salesPage: string) => `title: C\nformat: course\nmodules:\n  - slug: m1\n    title: M1\n    lessons:\n      - slug: l1\n        title: L1\nsalesPage: ${salesPage}\n`;
@@ -216,8 +217,12 @@ describe("scripts/sync-sources.ts", () => {
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /Frozen at their last good sources: me\./);
     assert.match(r.stderr, told);
-    // Not strict (a laptop, CI): no alert.
-    assert.doesNotMatch(run().stderr, /\[alert\]/);
+    // Not strict (a laptop, CI): no alert, though the same course is refused.
+    repo.commit({ ...typo, "config/admins.yaml": null });
+    r = build();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(fs.readFileSync(path.join(project, "external-content/me/me-content/content/offerings/c/offering.yaml"), "utf8"), /^drafts: true/, "the sync ran");
+    assert.doesNotMatch(r.stderr, /\[alert\]/);
   });
 
   it("strict: a sales page on another customer's site still freezes the customer", () => {
