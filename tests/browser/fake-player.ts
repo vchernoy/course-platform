@@ -7,9 +7,11 @@ import type { Frame } from "@playwright/test";
  *
  * Messages are delivered in the order they were sent, so everything sent to a window so far has been
  * handled once a marker sent after it, from the same side, arrives. Any other message is not a sign
- * of that. Runs in the browser, on the side that sends.
+ * of that. Runs in the browser, on the side that sends: in the page with the player's iframe, or in
+ * the player with null. One call to the browser, because the page's clock runs on meanwhile.
  */
-const markerArrives = (to: Window) => new Promise<void>((resolve) => {
+const markerArrives = (iframe: Node | null) => new Promise<void>((resolve) => {
+  const to = iframe ? (iframe as HTMLIFrameElement).contentWindow! : parent;
   const marker = `fake-player-marker ${Math.random()}`;
   const onMessage = (e: MessageEvent) => {
     if (e.data !== marker) return;
@@ -22,13 +24,10 @@ const markerArrives = (to: Window) => new Promise<void>((resolve) => {
 
 /** Waits until the page has handled everything the player has sent it so far. */
 export async function playerMessagesHandled(player: Frame): Promise<void> {
-  const page = await player.evaluateHandle(() => parent);
-  await page.evaluate(markerArrives);
+  await player.evaluate(markerArrives, null);
 }
 
 /** Waits until the player has handled everything the page has sent it so far. */
 export async function pageMessagesHandled(player: Frame): Promise<void> {
-  const iframe = await player.frameElement();
-  const target = await iframe.evaluateHandle((el) => (el as HTMLIFrameElement).contentWindow!);
-  await target.evaluate(markerArrives);
+  await (await player.frameElement()).evaluate(markerArrives);
 }
