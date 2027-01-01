@@ -1,8 +1,11 @@
 // Server actions that throw, as a crashed or timed-out request does in the browser.
 const fail = async (): Promise<never> => { throw new Error("An unexpected response was received from the server."); };
-export const previewSiteMdxAction = fail, previewLessonMdxAction = fail;
+export const previewLessonMdxAction = fail;
 export const saveLessonDraftAction = fail, discardLessonDraftAction = fail, publishLessonDraftLocally = fail, summarizeLessonDraftAction = fail;
 const has = (name: string) => new URLSearchParams(location.search).has(name);
+// /editor?previews: the preview shows the text it was asked for. /editor?refuse: a save and a discard are answered with a reason.
+export const previewSiteMdxAction = async (_site: string, _page: string, source: string) => (has("previews") ? { ok: true, html: `<p>Preview of ${source}</p>` } : fail());
+const REFUSED = { ok: false, error: "Your account can’t edit this page now." };
 
 // What the server has: with /editor?draft a saved draft that can be published.
 export type OnServer = { source: string; draftAt: string | null };
@@ -24,6 +27,7 @@ const sha256 = async (text: string) => Array.from(new Uint8Array(await crypto.su
 // With &hold, a save or a discard ends only once the test calls finishSave() or finishDiscard(). otherTab() saves in another tab.
 Object.assign(window, { otherTab: saveDraft, savedDraft: () => current.source });
 export const saveSitePageDraftAction = async (_site: string, _page: string, source: string, seen?: { sourceHash: string; publishedHash: string | null }) => {
+  if (has("refuse")) return REFUSED;
   if (!has("reload")) return fail();
   if (has("hold")) await new Promise<void>((resolve) => Object.assign(window, { finishSave: resolve }));
   // As lib/drafts/draft-status.ts does; "h" is the published file's hash (editor-entry.tsx).
@@ -32,6 +36,7 @@ export const saveSitePageDraftAction = async (_site: string, _page: string, sour
   return { ok: true };
 };
 export const discardSitePageDraftAction = async () => {
+  if (has("refuse")) return REFUSED;
   if (!has("reload")) return fail();
   if (has("hold")) await new Promise<void>((resolve) => Object.assign(window, { finishDiscard: resolve }));
   current = { source: "# Published", draftAt: null };
