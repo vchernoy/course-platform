@@ -64,5 +64,6 @@ describe("alerts", () => {
     assert.equal(alertLines({ title: "T" }, { VERCEL_ENV: "preview" })[0], "ActivePress (preview): T");
     assert.equal(alertLines({ title: "T" }, { VERCEL_ENV: "production" })[0], "ActivePress: T");
     assert.equal(maskEmails("a.b+c@mail.example.org and x"), "[email] and x");
+    assert.equal(maskEmails("иван.петров@example.org, josé@example.org, a@пример.рф and x"), "[email], [email], [email] and x");
   });
 });

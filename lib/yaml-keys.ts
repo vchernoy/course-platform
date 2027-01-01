@@ -1,3 +1,5 @@
+import { maskEmails } from "@/lib/log-error";
+
 /**
  * Keys that offering.yaml or site.yaml doesn't have (#485). Ignoring one is dangerous: with
  * `drafts: true` a lesson that should be hidden is open. The list of known keys stands next to each
@@ -16,16 +18,33 @@ export function refuseUnknownKeys(raw: unknown, known: KnownKeys, file: string, 
   if (Array.isArray(raw)) return raw.forEach((item, i) => refuseUnknownKeys(item, known, file, `${where}[${i}]`));
   if (raw === null || typeof raw !== "object") return;
   for (const [key, value] of Object.entries(raw)) {
-    const at = `${where ? `${where}.` : ""}${/^[\w-]+$/.test(key) ? key : JSON.stringify(key)}`;
+    const { name, text } = shownKey(key, known.keys);
+    const at = `${where ? `${where}.` : ""}${text}`;
     // Written in YAML, `constructor` and `__proto__` are keys like any other.
     if (!Object.hasOwn(known.keys, key)) {
       const keys = Object.keys(known.keys);
-      const near = nearestKey(key, keys);
-      throw new Error(`${file}: ${at} is not ${known.name} setting (${near ? `did you mean ${near}?` : `use ${keys.join(", ")}`})`);
+      const near = nearestKey(name, keys);
+      const advice = near === name ? `write ${name}: and a space before the value` : near ? `did you mean ${near}?` : `use ${keys.join(", ")}`;
+      throw new Error(`${file}: ${at} is not ${known.name} setting (${advice})`);
     }
     const below = known.keys[key]!;
     if (below !== true) refuseUnknownKeys(value, below, file, at);
   }
+}
+
+const MAX_SHOWN = 40;
+
+/**
+ * A key as a message may show it. In `{ passcode:998877 }` and `{ passcode 998877 }` the value is a
+ * part of the key, and messages go to the admin, the build log and the alerts: only the `name` before
+ * it is shown, without email addresses and not at any length.
+ */
+function shownKey(key: string, known: object): { name: string; text: string } {
+  const word = /^[\w-]+(?=\s+\S)/.exec(key)?.[0];
+  const name = word && Object.hasOwn(known, word) ? word : key.split(/[:=]/)[0]!;
+  const masked = maskEmails(name);
+  const text = masked.slice(0, MAX_SHOWN) + (name !== key || masked.length > MAX_SHOWN ? "…" : "");
+  return { name, text: /^[\w-]+$/.test(text) ? text : JSON.stringify(text) };
 }
 
 /** The known key that `key` most likely stands for, if one is close: `drafts`, `opens_at`, `visiblity`. */

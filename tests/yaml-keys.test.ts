@@ -159,6 +159,23 @@ describe("refuseUnknownKeys", () => {
     error({ "": 1 }, '"" is not a shop setting (use title, free, rows)');
     error({ "a\nb": 1 }, '"a\\nb" is not a shop setting (use title, free, rows)');
   });
+
+  it("never shows a value that a missing space or colon made a part of the key", () => {
+    const zoom = (setting: string) => () => validateOfferingContent(yaml.parse(COURSE.replace("registration: true, meetingId: \"81234567890\"", `url: https://zoom.us/j/1, ${setting}`)));
+    const at = (key: string, advice: string) => ({ message: `offering.yaml: lessons[1].live.zoom."${key}…" is not a Zoom setting (${advice})` });
+    for (const wrong of ["passcode:998877", "passcode=998877", "passcode 998877", "passcode :998877"]) {
+      assert.throws(zoom(wrong), at("passcode", "write passcode: and a space before the value"), wrong);
+    }
+    assert.throws(zoom("pascode:998877"), at("pascode", "did you mean passcode?"));
+    assert.throws(zoom("password:998877"), at("password", "use url, meetingId, passcode, registration"));
+  });
+
+  it("shows a long key only in part, and no email address, also one that the cut would go through", () => {
+    error({ ["x".repeat(41)]: 1 }, `"${"x".repeat(40)}…" is not a shop setting (use title, free, rows)`);
+    error({ ["x".repeat(40)]: 1 }, `${"x".repeat(40)} is not a shop setting (use title, free, rows)`);
+    error({ [`${"reader.".repeat(5)}reader@example.com`]: 1 }, '"[email]" is not a shop setting (use title, free, rows)');
+    error({ "читатель@example.com": 1 }, '"[email]" is not a shop setting (use title, free, rows)');
+  });
 });
 
 describe("nearestKey", () => {

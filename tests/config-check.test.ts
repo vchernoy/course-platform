@@ -106,5 +106,6 @@ describe("build-time config check (lib/config-check.ts)", () => {
 
   it("masks email addresses in messages", () => {
     assert.equal(maskEmails("bad entry jane.doe@gmail.com here"), "bad entry j…@gmail.com here");
+    assert.equal(maskEmails("bad entry иван.петров@example.org here"), "bad entry и…@example.org here");
   });
 });
