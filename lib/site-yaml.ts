@@ -73,6 +73,7 @@ export function validateSiteContent(raw: unknown): SiteMeta {
 function parseNavigation(o: Record<string, unknown>): SiteNavItem[] {
   if (!("navigation" in o)) throw new Error(prefix('"navigation" is required'));
   if (!Array.isArray(o.navigation)) throw new Error(prefix('"navigation" must be an array'));
+  // Array.from: map would skip a hole in the array, and the result would have it too.
   return Array.from(o.navigation, (item: unknown, i) => {
     const where = `navigation[${i}]`;
     const row = requireObject(item, where, FILE);

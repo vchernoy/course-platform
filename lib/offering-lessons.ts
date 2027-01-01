@@ -58,6 +58,7 @@ export function parseLessons(o: Record<string, unknown>): ModuleMeta[] {
   if (rows.length === 0) {
     throw new Error(prefix(`"${top}" must contain at least one ${top === "modules" ? "module" : "lesson"}`));
   }
+  // Array.from, here and below: map would skip a hole in the array, and the result would have it too.
   const modules = Array.from(rows, (row: unknown, i) => parseModule(row, `${top}[${i}]`, inner));
   return openBeforeLive(modules, o.opensBeforeLive);
 }

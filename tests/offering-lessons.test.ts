@@ -61,6 +61,12 @@ describe("lessons and pages of offering.yaml", () => {
     error({ lessons: [{ slug: "l", title: "L", lessons: [page("p")] }] }, 'lessons[0] is missing "pages"');
   });
 
+  it("a hole in a list is an error, not a lesson or page that is missing later", () => {
+    const hole = (row: unknown) => Object.assign([row], { length: 2 });
+    assert.throws(() => parseLessons({ lessons: hole({ slug: "a", title: "A", pages: [page("p")] }) }), { message: "offering.yaml: lessons[1] must be an object" });
+    assert.throws(() => parseLessons({ lessons: [{ slug: "a", title: "A", pages: hole(page("p")) }] }), { message: "offering.yaml: lessons[0].pages[1] must be an object" });
+  });
+
   it("reports the first problem: lesson by lesson, and a lesson's pages before its own other fields", () => {
     const wrongPage = { slug: "a", title: "A", draft: "yes", pages: [{ slug: "" }] };
     assert.throws(() => parseLessons({ lessons: [wrongPage, { slug: "" }], opensBeforeLive: "soon" }), /: lessons\[0\]\.pages\[0\]\.slug must be/);
