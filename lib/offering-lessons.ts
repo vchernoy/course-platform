@@ -6,10 +6,11 @@
  * Errors name the keys that the file uses.
  */
 import { isIsoCalendarDate } from "@/lib/dates";
-import { parseLiveSession, parseSessionDuration, type LiveSession } from "@/lib/live-sessions";
+import { LIVE_KEYS, parseLiveSession, parseSessionDuration, type LiveSession } from "@/lib/live-sessions";
 import { parseReleaseFields, type ReleaseFields } from "@/lib/offering-release";
 import { isSafeSlug } from "@/lib/slug";
 import { definedFields, requireObject, requireText } from "@/lib/yaml-fields";
+import type { KnownKeys } from "@/lib/yaml-keys";
 
 export type LessonMeta = { slug: string; title: string } & ReleaseFields;
 /**
@@ -41,9 +42,31 @@ function prefix(msg: string) {
   return `${FILE}: ${msg}`;
 }
 
+type OutlineKeys = ["lessons", "pages"] | ["modules", "lessons"];
+
 /** The file's keys for the list of lessons and for the pages of each. */
-export function outlineKeys(o: Record<string, unknown>): ["lessons", "pages"] | ["modules", "lessons"] {
+export function outlineKeys(o: Record<string, unknown>): OutlineKeys {
   return "lessons" in o ? ["lessons", "pages"] : ["modules", "lessons"];
+}
+
+const PAGE_KEYS: KnownKeys<keyof LessonMeta> = { name: "a page", keys: { slug: true, title: true, draft: true, opensAt: true } };
+
+/** A lesson's own keys: those of ModuleMeta, whose `group` is `module` in the file. */
+const LESSON_KEYS: KnownKeys<Exclude<keyof ModuleMeta, "lessons" | "group"> | "module">["keys"] = {
+  slug: true,
+  title: true,
+  module: true,
+  description: true,
+  date: true,
+  draft: true,
+  opensAt: true,
+  live: LIVE_KEYS,
+  video: true,
+};
+
+/** The keys of one lesson, in the file's spelling. */
+export function lessonKeys([top, inner]: OutlineKeys): KnownKeys {
+  return { name: top === "lessons" ? "a lesson" : "a module", keys: { ...LESSON_KEYS, [inner]: PAGE_KEYS } };
 }
 
 /** The course's lessons, from the whole parsed file: the two spellings, and `opensBeforeLive`. */
@@ -58,6 +81,7 @@ export function parseLessons(o: Record<string, unknown>): ModuleMeta[] {
   if (rows.length === 0) {
     throw new Error(prefix(`"${top}" must contain at least one ${top === "modules" ? "module" : "lesson"}`));
   }
+  // Array.from, here and below: map would skip a hole in the array, and the result would have it too.
   const modules = Array.from(rows, (row: unknown, i) => parseModule(row, `${top}[${i}]`, inner));
   return openBeforeLive(modules, o.opensBeforeLive);
 }
@@ -135,4 +159,27 @@ function openBeforeLive(modules: ModuleMeta[], raw: unknown): ModuleMeta[] {
   return modules.map((mod) =>
     mod.live && mod.opensAt === undefined ? { ...mod, opensAt: new Date(mod.live.startMs - lead * 60_000).toISOString() } : mod
   );
+}
+
+/**
+ * A page is found by its slug alone, whichever lesson it is in, so a second one with the same slug
+ * could never be opened. Pages of a second lesson with the same slug could be, but their files were in
+ * one folder with the first lesson's, and what is looked up by the lesson's own slug, such as the live
+ * session, was the first one's. The two are looked up apart, so a lesson and a page may share a slug.
+ */
+export function refuseRepeatedSlugs(modules: readonly ModuleMeta[], [top, inner]: OutlineKeys): void {
+  const lessons = new Map<string, string>();
+  const pages = new Map<string, string>();
+  const add = (seen: Map<string, string>, slug: string, where: string, rule: string) => {
+    const first = seen.get(slug);
+    if (first) throw new Error(prefix(`${where}.slug "${slug}" is already the slug of ${first}; ${rule}`));
+    seen.set(slug, where);
+  };
+  for (const [i, mod] of modules.entries()) {
+    const where = `${top}[${i}]`;
+    add(lessons, mod.slug, where, `each ${top === "modules" ? "module" : "lesson"} of a course needs its own`);
+    for (const [j, page] of mod.lessons.entries()) {
+      add(pages, page.slug, `${where}.${inner}[${j}]`, "each page of a course needs its own, whichever lesson it is in");
+    }
+  }
 }

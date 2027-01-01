@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Upload } from "tus-js-client";
+import { useLeaveWarning } from "@/components/admin/useLeaveWarning";
 import { BUNNY_TUS_ENDPOINT, recordingRequest, uploadRefusedForGood, type RecordingInfo, type StartedUpload } from "@/lib/recording-upload-client";
 
 /**
@@ -57,31 +58,6 @@ class NoOffsetNow extends Error {
 
 const CANCEL = "Cancel this upload? What was sent so far can't be used, and the next upload starts from the beginning.";
 const LEAVE = "A recording is still uploading. Leave this page and stop the upload?";
-
-/** Asks before the page is left while `active`: closing or reloading it, or following a link. */
-function useLeaveWarning(active: boolean) {
-  useEffect(() => {
-    if (!active) return;
-    const onUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-    };
-    // Links inside the site change the page without unloading it. Before Next.js sees the click.
-    const onClick = (e: MouseEvent) => {
-      const link = e.target instanceof Element ? e.target.closest("a[href]") : null;
-      if (!link || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      if (link.getAttribute("target") === "_blank" || link.getAttribute("href")!.startsWith("#")) return;
-      if (window.confirm(LEAVE)) return;
-      e.preventDefault();
-      e.stopPropagation();
-    };
-    window.addEventListener("beforeunload", onUnload);
-    document.addEventListener("click", onClick, true);
-    return () => {
-      window.removeEventListener("beforeunload", onUnload);
-      document.removeEventListener("click", onClick, true);
-    };
-  }, [active]);
-}
 
 type SlotProps = {
   offering: string;
@@ -351,7 +327,7 @@ export function RecordingUploads({ offering, emptySlots }: { offering: string; e
   /** Slot → the video this page is uploading or has just published: not listed as unfinished. */
   const [mine, setMine] = useState<Record<string, string | null>>({});
   const [active, setActive] = useState<Record<string, boolean>>({});
-  useLeaveWarning(Object.values(active).some(Boolean));
+  useLeaveWarning(Object.values(active).some(Boolean), LEAVE);
 
   const listSession = useRef<{ offering: string; generation: number; pending: boolean } | null>(null);
   const refresh = useCallback(async (poll = false) => {

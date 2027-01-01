@@ -18,7 +18,8 @@
  * mistake doesn't stop every customer's deploy. So is a customer who takes a course or site name that
  * another customer had in the last good build (a new customer is left out until they rename it). Who had
  * the name first is never guessed: when it isn't clear, the build stops. A course's `salesPage` that is
- * broken or gone is only logged: it freezes nobody and stops nothing.
+ * broken or gone is only logged: it freezes nobody and stops nothing. Nor does a course or site whose
+ * offering.yaml or site.yaml has a mistake: it isn't there until it's corrected, and the owner is told.
  *
  * See docs/content-sources.md.
  */
@@ -27,6 +28,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadEnvConfig } from "@next/env";
 import { checkCustomerConfig, missingSalesPages } from "../lib/config-check";
+import { refusedContent } from "../lib/content-file-problem";
 import { findCollectionItem, listCollectionSlugs, markerFile, nameClashes, type NameClash } from "../lib/content-roots";
 import { findSymlinks, keepOnlyPlatformFolders } from "../lib/source-prune";
 import { EXTERNAL_CONTENT_DIR, githubCloneDir, loadSourcesConfig, sourceRootDir, type CustomerSpec, type SourcesConfig } from "../lib/sources";
@@ -289,6 +291,8 @@ for (;;) {
 const frozen = inStanding("frozen");
 const leftOut = inStanding("out");
 const salesPagesGone: string[] = [];
+/** Courses and sites that can't be opened: "<customer>/<slug>: <why>". */
+const refused: string[] = [];
 if (!fatal.length) {
   for (const line of setAside) console.error(`[content-sources] ERROR ${line}`);
   // Every customer with a local source, so a later move to GitHub doesn't make it look new.
@@ -309,6 +313,8 @@ if (!fatal.length) {
     console.warn(`[content-sources] could not keep the names of the local sources: ${e instanceof Error ? e.message : String(e)}`);
   }
   for (const c of config.customers) {
+    // Of a frozen customer too: the last good copy may have a key that this version no longer accepts.
+    refused.push(...refusedContent(c.id).map((p) => `${c.id}/${p}`));
     // A sales page that is gone costs its course a link, so nothing is frozen for it: enrollments must go live.
     const gone = missingSalesPages(c.id);
     for (const p of gone) console.error(`[content-sources] ERROR ${p}; the build continues`);
@@ -364,5 +370,12 @@ if (salesPagesGone.length && strict) {
   void sendAlert({
     title: "A course's sales page is missing",
     details: { customers: salesPagesGone.join(", "), why: "salesPage in offering.yaml names a page or site that is missing or broken; the course's own page is used meanwhile; see the build log" },
+  });
+}
+// Visitors get "not found" there. The content check, which runs next, logs every message, but nobody reads the log of a build that succeeds.
+if (refused.length && strict) {
+  void sendAlert({
+    title: "A course or site can't be opened",
+    details: { "how many": String(refused.length), first: refused[0], why: "its content has a mistake; correct it in the content repository; the admin and the build log show every one" },
   });
 }

@@ -19,6 +19,7 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test \"tests/**/*.test.ts\" && vitest run",
     "test:browser": "playwright test",
+    "test:routes": "playwright test -c playwright.routes.config.ts",
     "test:e2e": "playwright test -c playwright.e2e.config.ts --trace off"
   },
   "dependencies": {

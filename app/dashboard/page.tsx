@@ -190,11 +190,12 @@ function AvailableSection({ offerings, sites }: { offerings: ListedOffering[]; s
   );
 }
 
-function offeringReleasedSafe(slug: string): boolean {
+/** Null for a course whose file is refused: it is left out, and the rest of the page stays. The admin says why. */
+function loadOfferingOrNull(slug: string): OfferingMeta | null {
   try {
-    return offeringReleased(loadOffering(slug));
+    return loadOffering(slug);
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -208,15 +209,16 @@ export default async function DashboardPage() {
   await syncReferralsFromCookie();
   const email = await getCurrentUserEmail();
   const allSlugs = listOfferingSlugs();
-  const accessible: string[] = [];
+  const accessible: { slug: string; meta: OfferingMeta }[] = [];
   for (const slug of allSlugs) {
     if (!(email && emailHasOfferingAccess(email, slug)) && !(await hasPaidAccessGrant(slug))) continue;
+    const meta = loadOfferingOrNull(slug);
     // A draft or not-yet-open offering (#73) is listed only for its owners and editors.
-    if (!(await canEditOfferingNow(email, slug)) && !offeringReleasedSafe(slug)) continue;
-    accessible.push(slug);
+    if (!meta || (!offeringReleased(meta) && !(await canEditOfferingNow(email, slug)))) continue;
+    accessible.push({ slug, meta });
   }
 
-  const available = await listedOfferings(email, new Set(accessible));
+  const available = await listedOfferings(email, new Set(accessible.map((a) => a.slug)));
   const sites = await listedSites(email);
 
   const progress = await currentProgress();
@@ -226,12 +228,12 @@ export default async function DashboardPage() {
     workshops: [],
   };
 
-  for (const slug of accessible) {
+  for (const { slug, meta } of accessible) {
     // Count only the pages this viewer can open (drafts and scheduled pages stay hidden, #48).
-    const offering = offeringForViewer(loadOffering(slug), { showUnreleased: await canEditOfferingNow(email, slug) });
+    const offering = offeringForViewer(meta, { showUnreleased: await canEditOfferingNow(email, slug) });
     // Editors see their unlisted courses marked here too (not while previewing).
     const unlisted = offering.visibility === "unlisted" && (await canEditOfferingNow(email, slug));
-    const upcoming = nextSession(loadOffering(slug).modules.filter((m) => !m.draft));
+    const upcoming = nextSession(meta.modules.filter((m) => !m.draft));
     const nextLive = upcoming
       ? `${upcoming.state === "live" ? "now · " : ""}${upcoming.module.title} · ${sessionDate(upcoming.live)}, ${sessionTimeRange(upcoming.live, SESSION_ZONES[0]!.timeZone)} ${SESSION_ZONES[0]!.label}`
       : undefined;

@@ -145,13 +145,14 @@ describe("scripts/sync-sources.ts", () => {
       head: () => spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).stdout.trim(),
     };
   }
-  const strictBuild = () =>
+  const build = (env: Record<string, string> = {}) =>
     run({
-      SOURCES_STRICT: "1",
       GIT_CONFIG_COUNT: "1",
       GIT_CONFIG_KEY_0: `url.file://${path.join(project, "github")}/.insteadOf`,
       GIT_CONFIG_VALUE_0: "https://github.com/",
+      ...env,
     });
+  const strictBuild = () => build({ SOURCES_STRICT: "1" });
   const enrolled = (...names: string[]) => `students:\n${names.map((n) => `  - email: ${n}@example.com\n    offerings: [c]\n`).join("")}`;
   const SITE = "title: Shop\nvisibility: public\nnavigation: []\n";
   const course = (salesPage: string) => `title: C\nformat: course\nmodules:\n  - slug: m1\n    title: M1\n    lessons:\n      - slug: l1\n        title: L1\nsalesPage: ${salesPage}\n`;
@@ -192,6 +193,36 @@ describe("scripts/sync-sources.ts", () => {
     r = strictBuild();
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(liveStudents(), /new2@/);
+  });
+
+  it("strict: a course or site with a mistake in its file stops nothing, and the owner is told which and why", () => {
+    fs.writeFileSync(path.join(project, "config/sources.yaml"), "customers:\n  - id: me\n    sources:\n      - repo: me/content\n");
+    const repo = localRepo("me/content");
+    const good = { "config/students.yaml": enrolled("first"), "content/offerings/c/offering.yaml": course("{ site: shop }"), "content/sites/shop/site.yaml": SITE, "content/sites/shop/pages/index.mdx": "# Shop\n" };
+    repo.commit(good);
+    let r = strictBuild();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(r.stderr, "");
+    const typo = { "content/offerings/c/offering.yaml": `drafts: true\n${good["content/offerings/c/offering.yaml"]}` };
+    repo.commit({ ...typo, "config/students.yaml": enrolled("first", "new") });
+    r = strictBuild();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(liveStudents(), /new@/, "the new enrollment is live");
+    assert.doesNotMatch(r.stdout + r.stderr, /Frozen|keeps the sources/);
+    const told = /\[alert\] .*A course or site can't be opened \| how many: 1 \| first: me\/c: offering\.yaml: drafts is not a course setting \(did you mean draft\?\) /;
+    assert.match(r.stderr, told);
+    // A customer frozen at a copy that has the key: a build before this check could have kept it.
+    repo.commit({ ...good, "config/admins.yaml": "admins: 1\n" });
+    r = strictBuild();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /Frozen at their last good sources: me\./);
+    assert.match(r.stderr, told);
+    // Not strict (a laptop, CI): no alert, though the same course is refused.
+    repo.commit({ ...typo, "config/admins.yaml": null });
+    r = build();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(fs.readFileSync(path.join(project, "external-content/me/me-content/content/offerings/c/offering.yaml"), "utf8"), /^drafts: true/, "the sync ran");
+    assert.doesNotMatch(r.stderr, /\[alert\]/);
   });
 
   it("strict: a sales page on another customer's site still freezes the customer", () => {

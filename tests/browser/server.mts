@@ -29,6 +29,16 @@ const { App } = createRequire(import.meta.url)("./App.tsx");
 const katex = createRequire(import.meta.url)("katex");
 const { ACTIVE_SAMPLES } = createRequire(import.meta.url)("../active-samples.ts");
 const { parseSelfTest } = createRequire(import.meta.url)("../../lib/self-test.ts");
+const { SelfTest } = createRequire(import.meta.url)("../../components/mdx/SelfTest.tsx");
+const { Details } = createRequire(import.meta.url)("../../components/mdx/Details.tsx");
+const longComponentAddress = "https://example.test/mortgage?amount=250000&rate=6.5&years=30&extra=100&start=2027-01";
+const longChoice = JSON.stringify(parseSelfTest(`
+title: Long answer
+questions:
+  - question: Which address?
+    choices: [${JSON.stringify(longComponentAddress)}, Other]
+    answer: ${JSON.stringify(longComponentAddress)}
+`));
 const selfTest = JSON.stringify(parseSelfTest(`
 title: Check yourself
 questions:
@@ -451,6 +461,15 @@ createServer((req, res) => {
     return;
   }
   if (req.url === "/catalog-search.js") { res.setHeader("Content-Type", "text/javascript"); res.end(catalogBundle.outputFiles[0].text); return; }
+  if (req.url === "/long-component-words?choice" || req.url === "/long-component-words?details") {
+    const content = req.url.endsWith("?choice")
+      ? createElement(SelfTest, { data: longChoice })
+      : createElement(Details, { title: longComponentAddress }, "Expanded details");
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>' + siteCss + '</style>'
+      + '<article class="lesson-mdx" style="padding: 1rem">' + renderToStaticMarkup(content) + '</article>');
+    return;
+  }
   if (req.url === "/checkbox-spacing") {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>' + siteCss + '</style>'

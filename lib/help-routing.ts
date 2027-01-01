@@ -1,4 +1,4 @@
-/** Topics of Help-page questions and `help:` routing in offering.yaml (#98). No imports: offerings.ts uses it. */
+/** Topics of Help-page questions and `help:` routing in offering.yaml (#98). No imports: offering-yaml.ts uses it. */
 export const QUESTION_TOPICS = ["technical", "material", "payment", "other"] as const;
 export type QuestionTopic = (typeof QUESTION_TOPICS)[number];
 export const TOPIC_LABEL: Record<QuestionTopic, string> = {

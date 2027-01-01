@@ -1,5 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
+import { ContentFileProblem } from "@/components/admin/ContentFileProblem";
+import { contentFileProblem } from "@/lib/content-file-problem";
 import { createGitContentRepository } from "@/lib/content-repository";
 import { listAdminAllowedOfferingSlugs } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
@@ -18,8 +20,13 @@ export default async function AdminOfferingsPage() {
   const email = await getCurrentUserEmail();
   const allowedSlugs = listAdminAllowedOfferingSlugs(email, listOfferingSlugs());
   const repo = createGitContentRepository();
+  // One course with a mistake must not take the page away from the others.
+  const refused = allowedSlugs.flatMap((slug) => {
+    const problem = contentFileProblem("offerings", slug);
+    return problem ? [{ slug, problem }] : [];
+  });
   const rows = await Promise.all(
-    allowedSlugs.map(async (slug) => ({ slug, offering: await repo.getOffering(slug) }))
+    allowedSlugs.filter((slug) => !refused.some((r) => r.slug === slug)).map(async (slug) => ({ slug, offering: await repo.getOffering(slug) }))
   );
 
   return (
@@ -30,6 +37,12 @@ export default async function AdminOfferingsPage() {
       </p>
 
       <ul className="mt-8 space-y-4">
+        {refused.map(({ slug, problem }) => (
+          <li key={slug} className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
+            <h2 className="text-lg font-semibold text-zinc-900">{slug}</h2>
+            <ContentFileProblem kind="course" problem={problem} />
+          </li>
+        ))}
         {rows.map(({ slug, offering: o }) => {
           const lessonCount = getOrderedLessons(o).length;
           const visibility = effectiveOfferingVisibility(o);
@@ -98,7 +111,7 @@ export default async function AdminOfferingsPage() {
         })}
       </ul>
 
-      {rows.length === 0 ? (
+      {allowedSlugs.length === 0 ? (
         <p className="mt-8 text-sm text-zinc-600">
           No offerings match your admin scope. Ask an owner to update{" "}
           <code className="rounded bg-zinc-100 px-1 py-0.5 text-xs">config/admins.yaml</code>.
