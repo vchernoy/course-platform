@@ -5,6 +5,7 @@ import { useContext, useEffect, useLayoutEffect, useRef } from "react";
 import { InputsScope, LegacyInputsPath, ScenarioPage } from "./LegacyInputsProvider";
 import { cardOf, MEMORY_ATTR, PERSIST_ATTR } from "./active-document/page-blocks";
 import { isAddressed } from "./active-document/remembered-block";
+import { hasLink } from "./active-document/shared-link";
 import { startDocuments } from "./active-document/start-documents";
 
 /** Only a server-selected public article can enable sharing. */
@@ -67,7 +68,7 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
     card?.addEventListener("toggle", onToggle);
     let previous = enabled ? location.hash : "";
     const onHash = () => {
-      if ((previous.startsWith("#state=") || location.hash.startsWith("#state=")) && (started || !waits())) restart(element);
+      if ((hasLink(previous) || hasLink(location.hash)) && (started || !waits())) restart(element);
       previous = location.hash;
     };
     if (enabled) window.addEventListener("hashchange", onHash);
