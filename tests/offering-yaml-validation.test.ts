@@ -191,3 +191,67 @@ describe("lessons/pages spelling and module headings", () => {
     );
   });
 });
+
+describe("the fields of offering.yaml together", () => {
+  const lessons = [{ slug: "l1", title: "L", pages: [{ slug: "p1", title: "P" }] }];
+
+  it("reports the first problem, in a fixed order whatever the order in the file", () => {
+    // Everything is wrong. Putting right what each error names brings up the next one.
+    const o: Record<string, unknown> = {
+      access: 1, help: 1, enrollment: 1, opensAt: 1, draft: 1, opensBeforeLive: "x", lessons: 1, modules: 1, coverImage: 1, visibility: 1, liveReminders: 1, messenger: 1,
+      salesPage: 1, telegram: 1, householdSeats: 11, published: 1, endDate: 1, startDate: 1, description: 1, format: 1, title: 1,
+    };
+    const steps: [string, string, unknown][] = [
+      ["title", '"title" is required and must be a non-empty string', "T"],
+      ["format", '"format" must be one of: course | webinar | workshop | mini-course', "course"],
+      ["description", '"description" must be a string when set', null],
+      ["startDate", '"startDate" must be a string when set', null],
+      ["endDate", '"endDate" must be a string when set', null],
+      ["published", '"published" must be a boolean when set', true],
+      ["householdSeats", '"householdSeats" must be a whole number from 0 to 10', 0],
+      ["telegram", '"telegram" must be { chatId: -100… } (the group id the bot posts when it is made an admin)', { chatId: -1001234567890 }],
+      ["salesPage", '"salesPage" must be { site: <site slug>, page: <page slug> } (page defaults to index)', { site: "shop" }],
+      ["messenger", '"messenger" must be a Messenger link like m.me/YourPage or m.me/YourPage?ref=Support', "m.me/Page"],
+      ["liveReminders", '"liveReminders" must be true or false', false],
+      ["visibility", '"visibility" must be one of: private | public | unlisted', "public"],
+      ["coverImage", '"coverImage" must be a string when set', ""],
+      ["modules", 'use either "lessons" (with "pages") or "modules" (with "lessons"), not both', undefined],
+      ["lessons", '"lessons" must be an array', lessons],
+      ["opensBeforeLive", '"opensBeforeLive" must be like 1h, 30m or 0', "1h"],
+      ["draft", "draft must be true or false", false],
+      ["opensAt", "opensAt must be a date (YYYY-MM-DD) or a date-time with an offset (2027-01-10T09:00:00-08:00)", "2027-01-10"],
+      ["enrollment", "enrollment must be a mapping", { status: "closed" }],
+      ["help", "help must be a mapping of topic: [owner, editors, or emails]", null],
+      ["access", "access must be a mapping, e.g. access: { course: 3 months }", {}],
+    ];
+    for (const [key, message, right] of steps) {
+      assert.throws(() => validateOfferingContent(o), { message: `offering.yaml: ${message}` });
+      if (right === undefined) delete o[key];
+      else o[key] = right;
+    }
+    // What isn't set has no key; `published: false` and 0 seats say something, `liveReminders: false` doesn't.
+    assert.deepEqual(Object.entries(validateOfferingContent({ ...o, published: false })), [
+      ["title", "T"], ["format", "course"], ["modules", [{ slug: "l1", title: "L", lessons: [{ slug: "p1", title: "P" }] }]], ["published", false], ["householdSeats", 0], ["opensAt", "2027-01-10"],
+      ["telegram", { chatId: "-1001234567890" }], ["salesPage", { site: "shop", page: "index" }], ["messenger", "https://m.me/Page"], ["visibility", "public"], ["enrollment", { status: "closed" }],
+    ]);
+  });
+
+  it("keeps the keys of a course in one order", () => {
+    const o = validateOfferingContent({
+      access: { course: "1 year" }, help: { payment: "owner" }, enrollment: { status: "closed" }, coverImage: " a.png ", visibility: " unlisted ", messenger: "m.me/P", salesPage: { site: "shop" },
+      telegram: { chatId: "-1001234567890" }, opensAt: "2027-01-10", draft: true, householdSeats: 2, liveReminders: true, published: true, endDate: "2027-03-01", startDate: " 2027-01-10 ", description: " D ",
+      lessons, format: " webinar ", title: " T ",
+    });
+    assert.deepEqual(Object.keys(o), [
+      "title", "format", "modules", "description", "startDate", "endDate", "published", "liveReminders", "householdSeats", "draft", "opensAt",
+      "telegram", "salesPage", "messenger", "visibility", "coverImage", "enrollment", "help", "access",
+    ]);
+    assert.deepEqual([o.title, o.format, o.description, o.startDate, o.visibility, o.coverImage], ["T", "webinar", "D", "2027-01-10", "unlisted", "a.png"]);
+  });
+
+  it("refuses null where a field decides who gets in", () => {
+    for (const key of ["visibility", "published", "draft", "opensAt", "telegram", "access", "enrollment", "householdSeats"]) {
+      assert.throws(() => validateOfferingContent({ title: "T", format: "course", lessons, [key]: null }), new RegExp(key), key);
+    }
+  });
+});

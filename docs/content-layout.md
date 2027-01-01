@@ -6,7 +6,7 @@ Filesystem layout for **offerings** and **simple sites**: YAML registries, asset
 
 Path: `content/offerings/<offeringSlug>/offering.yaml`
 
-Validated by [`lib/offerings.ts`](../lib/offerings.ts). Required fields include **`title`**, **`format`**, **`modules`** (non-empty). Each module has **`slug`**, **`title`**, **`lessons`** (non-empty); each lesson **`slug`**, **`title`**.
+Validated by [`lib/offering-yaml.ts`](../lib/offering-yaml.ts), loaded by [`lib/offerings.ts`](../lib/offerings.ts). Required fields include **`title`**, **`format`**, **`modules`** (non-empty). Each module has **`slug`**, **`title`**, **`lessons`** (non-empty); each lesson **`slug`**, **`title`**.
 
 Optional fields:
 
