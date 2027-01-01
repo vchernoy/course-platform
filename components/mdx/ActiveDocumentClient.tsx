@@ -1,7 +1,7 @@
 "use client";
 
 import { enhanceSitePython } from "@/lib/site-python-client";
-import { useContext, useEffect, useRef } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef } from "react";
 import { InputsScope, LegacyInputsPath, ScenarioPage } from "./LegacyInputsProvider";
 import { inspectInputs, mount, type Mounted } from "@vchernoy/active-runtime";
 import { inputsKey, parseSnapshot, readerKeyPart, sameInputs, sameValue, serializeSnapshot, type InputMap, type InputValue } from "../../lib/active-inputs";
@@ -719,7 +719,7 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
   /** Only a server-approved, explicitly requested site preview may set this. */
   highlightPython?: boolean;
 }) {
-  const root = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLFieldSetElement>(null);
   const legacyPath = useContext(LegacyInputsPath);
   const page = useContext(ScenarioPage);
   // When another person signs in without a full reload, the page refreshes with their scope: the
@@ -728,12 +728,19 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
   const remembering = persist && !memoryOnly;
   const enabled = remembering && revision && page ? page : undefined;
   const localSharePath = localOptIn ? page?.path : undefined;
+  // React may replace the authored HTML on an update before passive effects run.
+  // Disable synchronously at that commit, but keep the expensive mount in the passive effect.
+  useLayoutEffect(() => {
+    if (root.current) root.current.disabled = true;
+  }, [html, persist, remembering, legacyPath, enabled, revision, scenario, scope, carryOver, highlightPython, memoryOnly, localOptIn, language, localSharePath]);
   useEffect(() => {
     const element = root.current;
     if (!element) return;
     let cleanups: (() => void)[] = [];
     let started = false;
-    function restart(host: HTMLElement) {
+    function restart(host: HTMLFieldSetElement) {
+      // No control may accept a reader edit until the new session and its listeners are ready.
+      host.disabled = true;
       started = true;
       cleanups.forEach(done => done());
       host.innerHTML = html;
@@ -746,6 +753,7 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
           return () => live.destroy();
         });
       if (highlightPython && !persist) cleanups.push(enhanceSitePython(host));
+      host.disabled = false;
     }
     // In a closed card the document starts when the card is first opened: starting the dozens of a
     // catalog at once blocks a phone for seconds. A shared link starts and opens its own card.
@@ -775,9 +783,10 @@ export function ActiveDocumentClient({ html, className = "active-document", pers
       card?.removeEventListener("toggle", onToggle);
       window.removeEventListener("hashchange", onHash);
       cleanups.forEach(done => done());
+      element.disabled = true;
       element.innerHTML = html;
     };
   }, [html, persist, remembering, legacyPath, enabled, revision, scenario, scope, carryOver, highlightPython, memoryOnly, localOptIn, language, localSharePath]);
-  return <div className={className} ref={root} {...(remembering ? { [PERSIST_ATTR]: "" } : memoryOnly ? { [MEMORY_ATTR]: "" } : {})}
+  return <fieldset disabled role="presentation" data-active-shell="" className={className} ref={root} {...(remembering ? { [PERSIST_ATTR]: "" } : memoryOnly ? { [MEMORY_ATTR]: "" } : {})}
     data-active-opt-in={memoryOnly && localOptIn ? "" : undefined} data-scenario-revision={enabled ? revision : undefined} data-memory-revision={memoryOnly ? revision : undefined} data-scenario-id={remembering || memoryOnly ? scenario : undefined} dangerouslySetInnerHTML={{ __html: html }} />;
 }

@@ -354,7 +354,8 @@ for (const path of ["/persist-multiple-groups", "/persist-outside-group"]) {
     await block.getByRole("spinbutton", { name: "Years" }).fill("20");
     const reset = block.getByRole("button", { name: "Reset values" });
     await expect(reset).toBeVisible();
-    await expect(block.locator("fieldset .active-inputs-reset")).toHaveCount(0);
+    await expect(block.locator("fieldset.active-controls .active-inputs-reset")).toHaveCount(0);
+    await expect(block.locator(".active-doc + .active-inputs-reset")).toHaveCount(1);
     await reset.click();
     await expect(block.getByRole("spinbutton", { name: "Principal" })).toHaveValue("10000");
     await expect(block.getByRole("spinbutton", { name: "Years" })).toHaveValue("10");

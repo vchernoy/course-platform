@@ -149,6 +149,9 @@
 }
 
 /* ActiveMD stays within its lesson island; existing MDX styles remain separate. */
+/* A disabled native fieldset blocks pre-hydration edits without hiding static text or links.
+   Its default min-content size must not widen the article. */
+fieldset[data-active-shell] { min-inline-size: 0; box-sizing: border-box; }
 .active-document { max-width: 100%; overflow-wrap: anywhere; }
 .active-document .active-input-label { margin-inline-end: .5rem; }
 /* Number boxes, including formatted ones (format=int etc.), which ActiveMD renders as a text

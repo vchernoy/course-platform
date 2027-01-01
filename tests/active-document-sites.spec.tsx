@@ -79,6 +79,7 @@ describe("ActiveMD on site pages", () => {
       expect(html).toContain(">6</output>");
       expect(html).toContain("example = 123"); // ordinary calc examples stay inert code
       expect(html).toContain(preview ? "Interactive document preview" : "Interactive document");
+      if (!preview) expect(html).toMatch(/<fieldset[^>]*disabled=""[^>]*data-active-shell=""/);
     }
   });
 
