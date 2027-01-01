@@ -23,6 +23,9 @@ const { reportOnlyPolicy } = createRequire(import.meta.url)("../../lib/content-s
 const { VideoPlayer } = createRequire(import.meta.url)("../../components/mdx/VideoPlayer.tsx");
 const { createElement } = createRequire(import.meta.url)("react");
 const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server");
+const { ActiveDocumentClient } = createRequire(import.meta.url)("../../components/mdx/ActiveDocumentClient.tsx");
+const { LegacyInputsProvider } = createRequire(import.meta.url)("../../components/mdx/LegacyInputsProvider.tsx");
+const { App } = createRequire(import.meta.url)("./App.tsx");
 const katex = createRequire(import.meta.url)("katex");
 const { ACTIVE_SAMPLES } = createRequire(import.meta.url)("../active-samples.ts");
 const { parseSelfTest } = createRequire(import.meta.url)("../../lib/self-test.ts");
@@ -47,8 +50,8 @@ const sample = readActiveDocument("investing-basics-2026-05", "../assets/compoun
 const html = renderActive(sample, { locale: "en-US" }).html;
 const updated = renderActive(sample.replace("starting_deposit = 10000", "starting_deposit = 6000")
   .replace("final = principal", "final = 2 * principal"), { locale: "en-US" }).html;
-// The platform's own one-line `.active-document` rules from globals.css, for layout checks.
-const activeCss = readFileSync("app/globals.css", "utf8").split("\n").filter(line => line.startsWith(".active-document")).join("\n");
+// The platform's own one-line document and readiness-shell rules, for layout checks.
+const activeCss = readFileSync("app/globals.css", "utf8").split("\n").filter(line => line.startsWith(".active-document") || line.startsWith("fieldset[data-active-shell]")).join("\n");
 const formattedInputs = renderActive("```calc\ninput amount = 10000\ninput years = 30\n```\n\n- Amount :edit[Amount]{input=amount format=int}\n- Years :edit[Years]{input=years}\n", { locale: "en-US" }).html;
 const wideRow = (age: number) => `| ${age} | $10,000 | 1 | 1 | $10,450 | $227,996 | $275,935 | $207,875 | $41,024 |`;
 const wideTable = renderActive(["| age | income | dependent | 8615 | standard deduction | balance before conversion | Roth Conversion | taxable | tax |", "|" + "---|".repeat(9), ...[18, 19, 23].map(wideRow)].join("\n"), { locale: "en-US" }).html;
@@ -395,8 +398,14 @@ createServer((req, res) => {
       : req.url === "/persist-checks" ? checkboxFixture()
       : req.url === "/persist-mixed" ? checkboxFixture("qty")
       : req.url === "/persist-mixed-checks" ? checkboxFixture("wrap") : html;
+    // Deliberately server-render the same two client blocks for the hydration readiness regression.
+    const initial = req.url === "/persist-share?grouped&ssr" ? renderToStaticMarkup(createElement(
+      LegacyInputsProvider, { share: { path: "/persist-share", language: "en", article: "d".repeat(32) } },
+      ...[ ["a", "savings"], ["b", "retire"] ].map(([id, scenario]) => createElement("div", { key: id, "data-testid": id },
+        createElement(ActiveDocumentClient, { scenario, revision: id!.repeat(32), html: payload, persist: true }))),
+    )) : "";
     res.setHeader("Content-Type", "text/html; charset=utf-8");
-    res.end('<!doctype html><meta name="viewport" content="width=device-width"><style>' + generatedCss + '</style><div id="root"></div><script type="application/json" id="payload">' + JSON.stringify(payload).replace(/</g, "\\u003c") + '</script><script type="module" src="/persist.js"></script>');
+    res.end('<!doctype html><meta name="viewport" content="width=device-width"><style>' + generatedCss + '</style><div id="root">' + initial + '</div><script type="application/json" id="payload">' + JSON.stringify(payload).replace(/</g, "\\u003c") + '</script><script type="module" src="/persist.js"></script>');
     return;
   }
   if (req.url === "/students.js") { res.setHeader("Content-Type", "text/javascript"); res.end(studentsBundle.outputFiles[0].text); return; }
@@ -513,7 +522,7 @@ createServer((req, res) => {
   if (req.url === "/bundle.js") { res.setHeader("Content-Type", "text/javascript"); res.end(bundle.outputFiles[0].text); return; }
   if (req.url !== "/") { res.writeHead(404); res.end(); return; }
   res.setHeader("Content-Type", "text/html");
-  res.end('<!doctype html><meta name="viewport" content="width=device-width"><div id="root">' + '<button>Toggle documents</button><div data-testid="first"><div class="active-document">' + html + '</div></div><div data-testid="second"><div class="active-document">' + html + '</div></div><div data-testid="preview"><div class="active-document">' + html + html + '</div></div>' + '</div><script type="application/json" id="payload">' + JSON.stringify(html).replace(/</g, "\\u003c") + '</script><script type="module" src="/bundle.js"></script>');
+  res.end('<!doctype html><meta name="viewport" content="width=device-width"><div id="root">' + renderToStaticMarkup(createElement(App, { html })) + '</div><script type="application/json" id="payload">' + JSON.stringify(html).replace(/</g, "\\u003c") + '</script><script type="module" src="/bundle.js"></script>');
 }).listen(4317, "127.0.0.1");
 
 }

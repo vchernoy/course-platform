@@ -1,6 +1,6 @@
 import { CopyPageLink } from "../../components/site/CopyPageLink";
 import { StrictMode, useEffect, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, hydrateRoot } from "react-dom/client";
 import { ActiveDocumentClient } from "../../components/mdx/ActiveDocumentClient";
 import { LegacyInputsProvider } from "../../components/mdx/LegacyInputsProvider";
 const html = JSON.parse(document.querySelector("#payload")!.textContent!);
@@ -40,4 +40,7 @@ function Page() {
 const content = <>{location.pathname === "/persist-copy" && <CopyPageLink language="en" path="/s/example/article" />}<Page /></>;
 // Explicit one-mount fixture for storage interleaving regressions: a second
 // dev StrictMode mount could mask a transient privacy failure from the first.
-createRoot(document.querySelector("#root")!).render(query.has("single-mount") ? content : <StrictMode>{content}</StrictMode>);
+const target = document.querySelector("#root")!;
+const tree = query.has("single-mount") ? content : <StrictMode>{content}</StrictMode>;
+if (query.has("ssr")) hydrateRoot(target, tree);
+else createRoot(target).render(tree);

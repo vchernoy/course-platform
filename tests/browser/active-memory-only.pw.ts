@@ -62,7 +62,7 @@ for (const compact of [false, true]) {
     await input.blur();
     const reset = memory.locator("[data-active-reset]");
     await expect(reset).toBeVisible();
-    if (compact) await expect(memory.locator("fieldset [data-active-reset]")).toHaveCount(1);
+    if (compact) await expect(memory.locator("fieldset.active-controls [data-active-reset]")).toHaveCount(1);
     await expect(other.getByTestId("memory").locator(`[data-active-input="${field}"]`)).toHaveValue(/^(10,?000)$/);
     await reset.click();
     await expect(input).toHaveValue(/^(10,?000)$/);
