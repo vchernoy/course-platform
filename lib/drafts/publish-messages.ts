@@ -31,5 +31,11 @@ export function serverFailureMessage(what: string, err: unknown): string {
   return `${what} failed${detail}. Reload the page to see what was saved, then try again.`;
 }
 
+/** After a publish: what was done, and what the content check noticed on the page it let through. */
+export function publishedMessage(r: { message?: string; warnings?: string }): string {
+  const done = r.message ?? "Published locally: content MDX updated and draft removed.";
+  return r.warnings ? `${done}\n\n${r.warnings}` : done;
+}
+
 /** Added after a 422: often a branch that is gone or a rule of the repository, which trying again doesn't change. */
 export const GIT_SETTINGS_HINT = "If it keeps failing, check the repository's settings on GitHub: the branch it publishes to, and the rules for that branch.";

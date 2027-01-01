@@ -6,7 +6,7 @@ Filesystem layout for **offerings** and **simple sites**: YAML registries, asset
 
 Path: `content/offerings/<offeringSlug>/offering.yaml`
 
-Validated by [`lib/offerings.ts`](../lib/offerings.ts). Required fields include **`title`**, **`format`**, **`modules`** (non-empty). Each module has **`slug`**, **`title`**, **`lessons`** (non-empty); each lesson **`slug`**, **`title`**.
+Validated by [`lib/offering-yaml.ts`](../lib/offering-yaml.ts), loaded by [`lib/offerings.ts`](../lib/offerings.ts). Required fields include **`title`**, **`format`**, **`modules`** (non-empty). Each module has **`slug`**, **`title`**, **`lessons`** (non-empty); each lesson **`slug`**, **`title`**.
 
 Optional fields:
 
@@ -269,7 +269,7 @@ Binary files (images, PDFs, etc.) served through [`app/api/offering-assets/[offe
 
 Path: **`content/sites/<siteSlug>/`**
 
-- **`site.yaml`** — validated by [`lib/sites.ts`](../lib/sites.ts). Required: **`title`** (non-empty string), **`navigation`** (array; may be empty). Each nav item has **`title`** and **`page`** (`index` for the home file, or any safe slug matching a page file). Optional **`visibility`**: `private` \| `public` \| `unlisted` (omitted → **`private`**), **`draft`**, **`opensAt`**, **`sharedWith`** and per-page **`pages:`** settings (see [Who sees a site and its pages](#who-sees-a-site-and-its-pages)). **`loadSite`** also requires **`pages/index.mdx`** and that every **`navigation[].page`** resolves to an existing **`pages/<page>.mdx`** (for `index`, **`pages/index.mdx`**).
+- **`site.yaml`** — validated by [`lib/site-yaml.ts`](../lib/site-yaml.ts), loaded by [`lib/sites.ts`](../lib/sites.ts). Required: **`title`** (non-empty string), **`navigation`** (array; may be empty). Each nav item has **`title`** and **`page`** (`index` for the home file, or any safe slug matching a page file). Optional **`visibility`**: `private` \| `public` \| `unlisted` (omitted → **`private`**), **`draft`**, **`opensAt`**, **`sharedWith`** and per-page **`pages:`** settings (see [Who sees a site and its pages](#who-sees-a-site-and-its-pages)). **`loadSite`** also requires **`pages/index.mdx`** and that every **`navigation[].page`** resolves to an existing **`pages/<page>.mdx`** (for `index`, **`pages/index.mdx`**).
 - **`pages/index.mdx`** — rendered at **`/s/<siteSlug>`**.
 - **`pages/<pageSlug>.mdx`** — rendered at **`/s/<siteSlug>/<pageSlug>`** (requests to **`/s/<siteSlug>/index`** redirect to **`/s/<siteSlug>`**).
 

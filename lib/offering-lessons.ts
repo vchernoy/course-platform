@@ -1,0 +1,138 @@
+/**
+ * The lessons of a course and their pages, as offering.yaml lists them.
+ *
+ * Two spellings of the same structure: `lessons:` → `pages:` (what students see), or the original
+ * `modules:` → `lessons:`. Internally a ModuleMeta is one lesson and its `lessons` are its pages.
+ * Errors name the keys that the file uses.
+ */
+import { isIsoCalendarDate } from "@/lib/dates";
+import { parseLiveSession, parseSessionDuration, type LiveSession } from "@/lib/live-sessions";
+import { parseReleaseFields, type ReleaseFields } from "@/lib/offering-release";
+import { isSafeSlug } from "@/lib/slug";
+import { definedFields, requireObject, requireText } from "@/lib/yaml-fields";
+
+export type LessonMeta = { slug: string; title: string } & ReleaseFields;
+/**
+ * A module is one live lesson (e.g. one Zoom session); its `lessons` are the topic pages.
+ * Optional fields describe the live session itself.
+ */
+export type ModuleMeta = ReleaseFields & {
+  slug: string;
+  title: string;
+  lessons: LessonMeta[];
+  /** Session date, YYYY-MM-DD. */
+  date?: string;
+  /**
+   * Optional heading that groups consecutive lessons, e.g. "Module 1 · Stocks and bonds" (YAML key
+   * `module:`). Lessons with the same value next to each other appear under one heading.
+   */
+  group?: string;
+  /** The lesson's live session (lib/live-sessions.ts). Zoom details are stripped before reaching the browser. */
+  live?: LiveSession;
+  /** One or two sentences shown on the course overview. */
+  description?: string;
+  /** Asset id in videos.yaml: the session recording, shown at the top of the module's first page. */
+  video?: string;
+};
+
+const FILE = "offering.yaml";
+
+function prefix(msg: string) {
+  return `${FILE}: ${msg}`;
+}
+
+/** The file's keys for the list of lessons and for the pages of each. */
+export function outlineKeys(o: Record<string, unknown>): ["lessons", "pages"] | ["modules", "lessons"] {
+  return "lessons" in o ? ["lessons", "pages"] : ["modules", "lessons"];
+}
+
+/** The course's lessons, from the whole parsed file: the two spellings, and `opensBeforeLive`. */
+export function parseLessons(o: Record<string, unknown>): ModuleMeta[] {
+  if ("lessons" in o && "modules" in o) {
+    throw new Error(prefix('use either "lessons" (with "pages") or "modules" (with "lessons"), not both'));
+  }
+  const [top, inner] = outlineKeys(o);
+  const rows = o[top];
+  if (rows === undefined) throw new Error(prefix('"lessons" is required'));
+  if (!Array.isArray(rows)) throw new Error(prefix(`"${top}" must be an array`));
+  if (rows.length === 0) {
+    throw new Error(prefix(`"${top}" must contain at least one ${top === "modules" ? "module" : "lesson"}`));
+  }
+  const modules = Array.from(rows, (row: unknown, i) => parseModule(row, `${top}[${i}]`, inner));
+  return openBeforeLive(modules, o.opensBeforeLive);
+}
+
+/** `where` names the lesson in errors, e.g. "lessons[2]"; `inner` is the file's key for its pages. */
+function parseModule(raw: unknown, where: string, inner: string): ModuleMeta {
+  const m = requireObject(raw, where, FILE);
+  // The first problem is the one reported, so the fields are checked in this order.
+  return definedFields<ModuleMeta>({
+    slug: parseSlug(m.slug, `${where}.slug`),
+    title: requireText(m.title, `${where}.title`, FILE),
+    lessons: parsePages(m[inner], where, inner),
+    ...parseReleaseFields(m, where),
+    date: parseSessionDate(m.date, `${where}.date`),
+    description: m.description === undefined ? undefined : requireText(m.description, `${where}.description`, FILE),
+    video: parseVideoId(m.video, `${where}.video`),
+    group: parseGroup(m.module, `${where}.module`),
+    live: m.live === undefined ? undefined : parseLiveSession(m.live, `${where}.live`),
+  });
+}
+
+function parsePages(rows: unknown, where: string, inner: string): LessonMeta[] {
+  if (rows === undefined) throw new Error(prefix(`${where} is missing "${inner}"`));
+  if (!Array.isArray(rows)) throw new Error(prefix(`${where}.${inner} must be an array`));
+  if (rows.length === 0) throw new Error(prefix(`${where}.${inner} must contain at least one page`));
+  return Array.from(rows, (row: unknown, i) => parsePage(row, `${where}.${inner}[${i}]`));
+}
+
+function parsePage(raw: unknown, where: string): LessonMeta {
+  const l = requireObject(raw, where, FILE);
+  return {
+    slug: parseSlug(l.slug, `${where}.slug`),
+    title: requireText(l.title, `${where}.title`, FILE),
+    ...parseReleaseFields(l, where),
+  };
+}
+
+function parseSlug(raw: unknown, where: string): string {
+  const slug = requireText(raw, where, FILE);
+  if (!isSafeSlug(slug)) throw new Error(prefix(`${where} has invalid format: ${JSON.stringify(slug)}`));
+  return slug;
+}
+
+function parseSessionDate(raw: unknown, where: string): string | undefined {
+  if (raw === undefined) return undefined;
+  // YAML parses unquoted 2027-01-10 as a Date; accept both forms.
+  const date = raw instanceof Date ? raw.toISOString().slice(0, 10) : typeof raw === "string" ? raw.trim() : "";
+  if (!isIsoCalendarDate(date)) throw new Error(prefix(`${where} must be a real date, YYYY-MM-DD`));
+  return date;
+}
+
+function parseVideoId(raw: unknown, where: string): string | undefined {
+  if (raw === undefined) return undefined;
+  const video = typeof raw === "string" ? raw.trim() : "";
+  if (!isSafeSlug(video)) throw new Error(prefix(`${where} must be an asset id from videos.yaml`));
+  return video;
+}
+
+function parseGroup(raw: unknown, where: string): string | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string" || !raw.trim()) {
+    throw new Error(prefix(`${where} must be a non-empty string (a heading that groups lessons)`));
+  }
+  return raw.trim().slice(0, 120);
+}
+
+/**
+ * `opensBeforeLive: 1h`: a lesson with a live session and no opensAt of its own opens that long
+ * before the session starts. An explicit opensAt (or draft) on the lesson wins.
+ */
+function openBeforeLive(modules: ModuleMeta[], raw: unknown): ModuleMeta[] {
+  if (raw === undefined) return modules;
+  const lead = raw === 0 || raw === "0" ? 0 : parseSessionDuration(raw);
+  if (lead === null) throw new Error(prefix('"opensBeforeLive" must be like 1h, 30m or 0'));
+  return modules.map((mod) =>
+    mod.live && mod.opensAt === undefined ? { ...mod, opensAt: new Date(mod.live.startMs - lead * 60_000).toISOString() } : mod
+  );
+}
