@@ -1,5 +1,5 @@
 import { expect, test, type Frame, type Page } from "@playwright/test";
-import { playerMessagesHandled } from "./fake-player";
+import { pageMessagesHandled, playerMessagesHandled } from "./fake-player";
 
 // The renewing Bunny player (components/mdx/RenewingBunnyPlayer.tsx) with a fake player.js iframe
 // and a stubbed renewal action (tests/browser/video-link-stubs.ts). Link lifetime: 1 h, so the
@@ -14,7 +14,7 @@ async function player(page: Page): Promise<Frame> {
   return frame;
 }
 
-/** The current player once it has `token` and the page has subscribed to its events. */
+/** The current player once it has `token` and has handled all the page sent when it got ready (subscribe, seek, play). */
 async function playerWith(page: Page, token: string): Promise<Frame> {
   await expect
     .poll(() =>
@@ -27,7 +27,9 @@ async function playerWith(page: Page, token: string): Promise<Frame> {
         .catch(() => null)
     )
     .toBe(token);
-  return player(page);
+  const frame = await player(page);
+  await pageMessagesHandled(frame);
+  return frame;
 }
 
 const state = (frame: Frame) => frame.evaluate(() => {
