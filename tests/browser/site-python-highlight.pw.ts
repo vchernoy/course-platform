@@ -16,6 +16,22 @@ test("unapproved/unmarked reader does not fetch Python assets", async ({ page })
   expect(requests).toEqual([]);
 });
 
+test("a long line of code scrolls on the screen and wraps on paper", async ({ page }) => {
+  for (const path of ["/python-highlight", "/python-highlight?plain"]) {
+    await page.emulateMedia({ media: "screen" });
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto(path);
+    const block = page.locator("article pre").first();
+    await expect(block).toBeVisible();
+    const cut = () => block.evaluate(el => el.scrollWidth > el.clientWidth);
+    expect(await cut(), path).toBe(true);
+    await page.emulateMedia({ media: "print" });
+    expect(await cut(), path).toBe(false);
+    await expect(block).toHaveCSS("overflow-x", "visible");
+    expect(await block.textContent()).toBe(text);
+  }
+});
+
 test("reader hydrates plain exact source, shares one worker, changes palette and cancels old page", async ({ page, browserName }) => {
   const workers: string[] = [];
   page.on("worker", worker => workers.push(worker.url()));

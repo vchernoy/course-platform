@@ -123,6 +123,16 @@
     white-space: pre;
   }
 
+  /* Paper doesn't scroll: a long line of code wraps, or its end would be cut off. */
+  @media print {
+    .lesson-mdx pre,
+    .lesson-mdx pre:has(> code[data-active-highlight="python"]) {
+      overflow: visible;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+    }
+  }
+
   .lesson-mdx .katex-display {
     overflow-x: auto;
     overflow-y: hidden;
