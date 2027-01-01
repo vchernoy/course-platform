@@ -1,5 +1,5 @@
 import { expect, test, type Frame, type Page } from "@playwright/test";
-import { playerMessagesHandled } from "./fake-player";
+import { pageMessagesHandled, playerMessagesHandled } from "./fake-player";
 
 // The player tells the course log how long a recording played (components/mdx/RenewingBunnyPlayer.tsx,
 // lib/watch-time.ts), on the same page and fake player as video-link-renew.pw.ts.
@@ -27,6 +27,8 @@ async function open(page: Page, answer: (reports: Report[]) => { status: number 
       return player.evaluate(() => (window as unknown as { fake?: Fake }).fake?.calls.includes('addEventListener "timeupdate"')).catch(() => false);
     })
     .toBe(true);
+  // The page subscribes to one event after another: wait for the rest of them too.
+  await pageMessagesHandled(player);
   const call = async (method: "play" | "pause") => {
     await player.evaluate((m) => (window as unknown as { fake: Fake }).fake[m as "play"](), method);
     await playerMessagesHandled(player);
