@@ -83,6 +83,8 @@ A student may keep a lesson open longer than the link's TTL, pausing and rewindi
 - **Time played:** the same player also reports about how long a recording has been playing, for the student's course log ([course-log.md](course-log.md)). It changes nothing about the player.
 - **Not renewed:** Bunny videos written inline in MDX (`provider="bunny"` props instead of an `assetId`), unsigned embeds (no key, or a library outside the customer), the admin preview, and other providers. These render exactly as before.
 
+**Code.** The component shows the player and the notes. What it does is in [`components/mdx/bunny-player/`](../components/mdx/bunny-player/), one module for each job, with unit tests (`tests/bunny-*.spec.ts`): `renewal-rules` decides when to ask for a new link (no timer, request or page in it), `renewals` has the timer and the request, `playback` the position and how the next player goes on from it, `silence-watch` the 10 seconds without a message, `player-js` the messages to and from the player, and `watch-page` the page being shown, hidden or left. `start-player` connects them, and reports the time played with [`lib/watch-time.ts`](../lib/watch-time.ts).
+
 ## Checks to run on a real library
 
 Do these once per library after setup, and again if security settings change:
