@@ -3,6 +3,9 @@
 @layer components {
   .lesson-mdx {
     @apply mx-auto max-w-3xl text-zinc-800 leading-relaxed;
+    /* A long address in the text breaks where the line ends. Otherwise it makes the whole page wider than a phone.
+       Not `anywhere`: that also makes table columns narrower. */
+    overflow-wrap: break-word;
   }
 
   .lesson-mdx h1 {
@@ -146,6 +149,9 @@
 }
 
 /* ActiveMD stays within its lesson island; existing MDX styles remain separate. */
+/* A disabled native fieldset blocks pre-hydration edits without hiding static text or links.
+   Its default min-content size must not widen the article. */
+fieldset[data-active-shell] { min-inline-size: 0; box-sizing: border-box; }
 .active-document { max-width: 100%; overflow-wrap: anywhere; }
 .active-document .active-input-label { margin-inline-end: .5rem; }
 /* Number boxes, including formatted ones (format=int etc.), which ActiveMD renders as a text

@@ -146,3 +146,25 @@ test("one group's temporary scenario Reset stays inside without changing saved v
   await expect(group.getByRole("button", { name: "Reset values" })).toBeVisible();
   expect(await page.evaluate(k => localStorage.getItem(k), key)).toContain("30000");
 });
+
+// Hold the client script while the actual server-rendered calculator is visible.
+// A reader on a slow connection must not type into controls before the startup redraw.
+test("restorable controls cannot accept input before their session is ready", async ({ page }) => {
+  let release!: () => void;
+  const paused = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/persist.js", async route => { await paused; await route.continue(); });
+  try {
+    await page.goto("/persist-share?grouped&ssr", { waitUntil: "commit" });
+    const principal = page.getByTestId("b").getByRole("spinbutton", { name: "Principal" });
+    await expect(principal).toBeVisible();
+    await expect(principal).toHaveValue("10000");
+    await expect(principal).toBeDisabled();
+    await expect(page.getByTestId("b").locator('output[data-active-value="final"]')).toBeVisible();
+    release();
+    await expect(principal).toBeEnabled();
+    await principal.fill("30000");
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("active-inputs:v1:/persist-share:scenario:retire"))).toContain("30000");
+    await page.reload();
+    await expect(principal).toHaveValue("30000");
+  } finally { release(); }
+});
