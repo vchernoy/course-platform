@@ -127,6 +127,18 @@ describe("the renewing player", () => {
     expect(since()).toEqual(["watched lesson-1 rec-1 20 s"]);
   });
 
+  it("pressing play in the last ten minutes of the link plays on, without a new one yet", async () => {
+    const { say } = open();
+    say("ready");
+    vi.setSystemTime(Date.now() + 55 * MIN);
+    since();
+    say("play");
+    expect(since()).toEqual([]);
+    // What is due for a paused player comes with the pause.
+    say("pause");
+    expect(since()).toEqual(["request course-a lesson-1 rec-1"]);
+  });
+
   it("pausing reports the watch time before it asks for a link that is due", async () => {
     const { say } = open();
     say("play");

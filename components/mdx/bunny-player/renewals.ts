@@ -10,9 +10,9 @@ export function createRenewals({ rules, plan, isPaused, request, onLink, onRefus
   request: () => Promise<RenewVideoLinkResult | null>;
   /** Loads the new link. `play` is what the rules said about resuming (Step in renewal-rules.ts). */
   onLink: (src: string, play: boolean | undefined) => void;
-  /** The last call, with the server's message. */
+  /** With the server's message. No request follows. */
   onRefused: (message: string) => void;
-  /** The last call: too many requests failed. */
+  /** Too many requests failed. No request follows. */
   onGivenUp: () => void;
   onStillSilent: () => void;
 }) {
@@ -20,7 +20,9 @@ export function createRenewals({ rules, plan, isPaused, request, onLink, onRefus
   let stopped = false;
 
   const situation = (): Situation => ({ now: Date.now(), paused: isPaused(), plan });
-  const check = (trigger: Trigger) => follow(rules.next(trigger, situation()));
+  const check = (trigger: Trigger) => {
+    if (!stopped) follow(rules.next(trigger, situation()));
+  };
 
   function wait(ms: number) {
     clearTimeout(timer);

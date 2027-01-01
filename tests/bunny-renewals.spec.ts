@@ -149,12 +149,24 @@ describe("renewals", () => {
     expect(log.at(-1)).toBe("request");
   });
 
+  it("stop: nothing is asked from then on, also when something happens that would be a reason", async () => {
+    const { log, start } = setup();
+    const r = start();
+    r.stop();
+    vi.setSystemTime(Date.now() + 90 * MIN);
+    r.check("wake");
+    expect(log).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("stop: no timer, and an answer on its way is dropped; a new start may ask again", async () => {
     for (const late of [null, { ok: false, message: "No access." }, setup().newLink()] as Answer[]) {
       const { log, start, after, answer } = setup();
       const r = start();
       await after(50);
       r.stop();
+      expect(vi.getTimerCount()).toBe(0);
+      r.check("wake");
       expect(vi.getTimerCount()).toBe(0);
       const again = start();
       // The first request still counts as the one on its way.

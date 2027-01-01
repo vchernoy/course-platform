@@ -237,6 +237,15 @@ describe("a silent player", () => {
     expect(r.look("timer", 1.5)).toEqual(wait(MIN));
   });
 
+  it("its silence during a request isn't forgotten: if that fails, it is renewed as soon as it may be", () => {
+    const r = rules();
+    r.start();
+    r.asked();
+    expect(r.look("silent", 1)).toEqual({ do: "nothing" });
+    r.failed(1);
+    expect(r.look("timer", 1.5)).toEqual({ do: "renew", play: false });
+  });
+
   it("a failed request doesn't use up its one renewal", () => {
     const r = rules();
     r.start();
