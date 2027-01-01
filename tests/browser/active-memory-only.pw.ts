@@ -39,7 +39,7 @@ for (const compact of [false, true]) {
     const input = memory.locator(`[data-active-input="${field}"]`);
     await expect(input).toHaveValue(/^(10,?000)$/);
     await expect(page.getByTestId("after").locator('[data-active-input="amount"]')).toHaveValue(/^(54,?545)$/);
-    await expect(memory.locator(".active-share, [data-scenario-revision], [data-active-persist]")).toHaveCount(0);
+    await expect(memory.locator(".active-share, [data-scenario-revision], [data-active-persist], [data-active-local-remember]")).toHaveCount(0);
     await expect(page.getByTestId("named").locator(".active-share")).toHaveCount(1);
     // A legacy link without an ID must not apply memory-only values to the
     // ordinary root even if both blocks share a revision.
