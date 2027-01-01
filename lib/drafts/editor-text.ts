@@ -14,7 +14,10 @@ export function serverText(source: string, status: DraftStatus): ServerText {
   return { source, publishedHash: status.hasDraft ? status.baseHash : status.currentHash };
 }
 
-/** Changes with every save, publish and discard, here or in another tab, and when the published file changes. */
+/**
+ * Changes with every save, publish and discard of a draft, here or in another tab, and when the published file changes.
+ * It stays the same after a discard without a draft, so `drop()` in useDraftText.ts sets the text itself.
+ */
 export function draftVersion(status: DraftStatus): string {
   return `${status.updatedAt}:${status.currentHash}:${status.baseHash}`;
 }

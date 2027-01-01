@@ -9,7 +9,12 @@ const notice = (page: Page) => page.getByRole("status").filter({ hasText: /\S/ }
 const preview = (page: Page) => page.getByRole("region", { name: "Rendered preview" });
 async function finish(page: Page, what: keyof Hooks) {
   await page.waitForFunction((what) => !!(window as unknown as Hooks)[what], what);
-  await page.evaluate((what) => (window as unknown as Hooks)[what]!(), what);
+  await page.evaluate((what) => {
+    const hooks = window as unknown as Hooks;
+    const end = hooks[what]!;
+    delete hooks[what]; // so that the next one is waited for
+    end();
+  }, what);
 }
 
 test("a preview is of the text in the editor, until a refresh brings the server's", async ({ page }) => {
@@ -53,6 +58,35 @@ test("a save or a discard that is refused says why, and the text stays unsaved",
   }
 });
 
+test("a discard that gets no answer shows the failure and keeps the text", async ({ page }) => {
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.goto("/editor?draft");
+  await editor(page).fill("# Mine");
+  await button(page, "Discard draft").click();
+  await expect(notice(page)).toContainText("The server request failed");
+  await expect(editor(page)).toHaveValue("# Mine");
+});
+
+test("a discard takes away this tab's text and the draft that another tab saved", async ({ page }) => {
+  page.on("dialog", (dialog) => dialog.accept());
+  const status = page.getByRole("region", { name: "Draft status" });
+  await page.goto("/editor?draft&reload&hold");
+  await editor(page).fill("# Page 2");
+  await button(page, "Save draft").click();
+  await finish(page, "finishSave");
+  await expect(notice(page)).toContainText("Draft saved");
+  await editor(page).fill("# Mine");
+  await page.evaluate(() => (window as unknown as { otherTab: (source: string) => void }).otherTab("# Other tab"));
+  await finish(page, "finishReload");
+  await expect(status).toContainText("2027-01-03");
+  await expect(editor(page)).toHaveValue("# Mine");
+  await button(page, "Discard draft").click();
+  await finish(page, "finishDiscard");
+  await finish(page, "finishReload");
+  await expect(status).toContainText("Editing published file");
+  await expect(editor(page)).toHaveValue("# Published");
+});
+
 test("without a yes nothing is discarded", async ({ page }) => {
   const questions: string[] = [];
   page.on("dialog", (dialog) => {
@@ -79,4 +113,6 @@ test("the question before publishing tells of changes that aren't in the draft",
   await editor(page).fill("# Page 2");
   await button(page, "Publish").click();
   await expect(dialog).toContainText(NOT_PUBLISHED);
+  // The draft itself is the one that the page shows.
+  await expect(dialog).not.toContainText("This draft was saved again");
 });
