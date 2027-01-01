@@ -853,7 +853,9 @@ calculators, in `consent-record` and `local-consent` for the opt-in, and in `ear
 older values. `shared-link` decides which calculator a link is for. These modules don't touch the page's
 elements. They have unit tests (`tests/active-*.spec.ts`), and so do the choice in `start-documents`, what
 the controls and the page's events do in `local-opt-in`, and the question before a shared calculation
-replaces saved values (`scenario-banner`). The rest is tested in browsers (`tests/browser/`).
+replaces saved values (`scenario-banner`). Two more places store values: [`lib/active-carry-over.ts`](../lib/active-carry-over.ts)
+moves them when a calculator gets an ID (unit tests too), and [`named-scenarios`](../components/mdx/named-scenarios.ts)
+keeps the named copies. That one and the rest are tested in browsers (`tests/browser/`).
 
 Each fence is an independent ActiveMD document. Variables do not flow between
 fences, asset-backed documents or surrounding MDX. Inside it, write ActiveMD

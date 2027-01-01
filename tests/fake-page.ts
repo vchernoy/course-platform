@@ -2,6 +2,7 @@
 
 export class FakeElement extends EventTarget {
   type = "";
+  role = "";
   textContent = "";
   hidden = false;
   disabled = false;
@@ -21,7 +22,9 @@ export class FakeElement extends EventTarget {
   }
   after() {}
   remove() {}
-  setAttribute() {}
+  setAttribute(name: string, value: string) {
+    if (name === "role") this.role = value;
+  }
   /** Every selector means the calculator's block: the only thing around it that the code asks for. */
   closest() {
     return this.parent ?? null;
@@ -74,6 +77,10 @@ export class FakePage {
   }
   button(label: string): FakeElement {
     return this.only(element => element.type === "button" && element.textContent === label);
+  }
+  /** What the page tells the reader in a status line. */
+  status(): string {
+    return this.only(element => element.role === "status").textContent;
   }
   private only(is: (element: FakeElement) => boolean): FakeElement {
     const [element, ...more] = this.elements.filter(is);

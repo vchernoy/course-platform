@@ -330,7 +330,8 @@ test("single mount rejects a revoked snapshot if cooperating cleanup removes rec
 test("a page from the real back/forward cache keeps its values with consent, notices a withdrawal, and is empty without consent", async ({ playwright, launchOptions, baseURL, browserName }) => {
   test.skip(browserName !== "chromium", "Playwright turns this cache off, and only in Chromium a test can turn it on again");
   const path = "/persist-memory", url = path + "?opt-in", key = optInKey(path, "temporary");
-  const browser = await playwright.chromium.launch({ ...launchOptions, ignoreDefaultArgs: ["--disable-back-forward-cache"] });
+  // `channel`: the whole browser. The headless shell that Playwright starts otherwise brings no page back from this cache.
+  const browser = await playwright.chromium.launch({ ...launchOptions, channel: "chromium", ignoreDefaultArgs: ["--disable-back-forward-cache"] });
   try {
     const context = await browser.newContext({ baseURL });
     const page = await context.newPage();

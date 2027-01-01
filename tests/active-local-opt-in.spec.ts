@@ -1,9 +1,10 @@
 /** A sensitive calculator on a page: what its controls and the page's events do to what is saved (#417). */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CONSENT_STATUS } from "../components/mdx/active-document/consent-texts";
 import { startLocalOptIn } from "../components/mdx/active-document/local-opt-in";
 import { namedScenariosKey } from "../components/mdx/named-scenarios";
 import { inputsKey, type InputMap } from "../lib/active-inputs";
-import { optInKey, parseOptIn } from "../lib/active-opt-in";
+import { optInKey, optInRevokedKey, parseOptIn } from "../lib/active-opt-in";
 import { FakeLocks, FakeStorage } from "./fake-browser-storage";
 import { FakePage } from "./fake-page";
 
@@ -113,6 +114,18 @@ it("a page that comes back notices that the reader has withdrawn the consent in 
   expect(store.data.size).toBe(0);
 });
 
+it("a page hears that the reader is withdrawing the consent in another tab, and finishes it if that tab is gone", async () => {
+  start();
+  await agree(5);
+  // The other tab has only left its mark: it was closed before it got the lock.
+  const mark = optInRevokedKey(optInKey(PATH, "tax"), saved()!.grant);
+  store.data.set(mark, "1");
+  tab.dispatchEvent(Object.assign(new Event("storage"), { key: mark }));
+  expect(page.checkbox().checked).toBe(false);
+  await settle();
+  expect(store.data.size).toBe(0);
+});
+
 describe("Clear previously saved values", () => {
   const paths = [PATH, OLD_PATH, SHARE_PATH];
   const earlier = (scenario: string, scope?: string) =>
@@ -133,6 +146,19 @@ describe("Clear previously saved values", () => {
     clearOld();
     expect(before.filter(key => !store.data.has(key))).toEqual(earlier("tax", "anna"));
     expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it("says whether everything is gone", () => {
+    for (const key of earlier("tax")) store.data.set(key, "old");
+    start();
+    confirm.mockReturnValue(true);
+    store.refuses = (operation, key) => operation === "remove" && key === earlier("tax")[3];
+    clearOld();
+    expect(page.status()).toBe(CONSENT_STATUS.oldMayRemain.en);
+    store.refuses = () => false;
+    clearOld();
+    expect(page.status()).toBe(CONSENT_STATUS.oldCleared.en);
+    expect(store.data.size).toBe(0);
   });
 
   it("deletes nothing when another calculator has the same ID: the values may be that one's", () => {
