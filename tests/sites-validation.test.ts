@@ -110,3 +110,60 @@ describe("validateSiteContent", () => {
     }
   });
 });
+
+describe("the fields of site.yaml together", () => {
+  const navigation = [{ title: " Articles ", page: " articles " }];
+
+  it("reports the first problem, in a fixed order whatever the order in the file", () => {
+    // Everything is wrong. Putting right what each error names brings up the next one.
+    const o: Record<string, unknown> = {
+      pages: 1, redirects: 1, articleNavigation: 1, sharedWith: 1, access: 1, opensAt: 1, draft: 1, messenger: 1, language: 1, mountPages: 1, mountTranslations: 1, mount: 1, navigation: 1, visibility: 1, title: 1,
+    };
+    const steps: [string, string, unknown][] = [
+      ["title", '"title" is required and must be a non-empty string', " T "],
+      ["visibility", '"visibility" must be one of: private | public | unlisted', " private "],
+      ["navigation", '"navigation" must be an array', navigation],
+      ["mount", "mount must be site/section", "investing/ru"],
+      ["mountTranslations", "mountTranslations must be a list of unique page ids", ["fees"]],
+      ["mountPages", "mountPages must be a mapping", { articles: "index" }],
+      ["language", '"language" must be "en" or "ru"', "ru"],
+      ["messenger", '"messenger" must be a Messenger link like m.me/YourPage or m.me/YourPage?ref=Support', "m.me/Page"],
+      ["draft", "draft must be true or false", true],
+      ["opensAt", "opensAt must be a date (YYYY-MM-DD) or a date-time with an offset (2027-01-10T09:00:00-08:00)", "2027-01-10"],
+      ["access", '"access" must be public, members, group:<id>, or a list of group:<id>', "members"],
+      ["sharedWith", '"sharedWith" must be a list of email addresses', ["A@example.com"]],
+      ["articleNavigation", "articleNavigation requires a navigation index and unique article page slugs", { index: "articles", pages: ["fees"], taxonomy: true, shareInputs: ["fees"] }],
+      ["redirects", "redirects must map page slugs to site/page", { old: "other/page" }],
+      ["pages", '"pages" must be a mapping of page slug to settings', { fees: { draft: true } }],
+    ];
+    for (const [key, message, right] of steps) {
+      assert.throws(() => validateSiteContent(o), { message: `site.yaml: ${message}` });
+      o[key] = right;
+    }
+    const meta = validateSiteContent(o);
+    assert.deepEqual(Object.entries(meta), [
+      ["mount", "investing/ru"], ["mountPages", { articles: "index" }], ["mountTranslations", ["fees"]], ["title", "T"], ["navigation", [{ title: "Articles", page: "articles" }]], ["visibility", "private"],
+      ["language", "ru"], ["messenger", "https://m.me/Page"], ["draft", true], ["opensAt", "2027-01-10"], ["access", { kind: "members" }], ["sharedWith", ["a@example.com"]],
+      ["articleNavigation", { index: "articles", pages: ["fees"], shareInputs: ["fees"], taxonomy: true }], ["redirects", { old: "other/page" }], ["pages", { fees: { draft: true } }],
+    ]);
+    assert.deepEqual(Object.keys(meta.articleNavigation!), ["index", "pages", "shareInputs", "taxonomy"]);
+    assert.deepEqual(Object.keys(validateSiteContent({ title: "T", navigation: [] })), ["title", "navigation"]);
+  });
+
+  it("without a visibility the site is private: it can be shared, and its pages can't be more open", () => {
+    const site = (rest: object) => validateSiteContent({ title: "T", navigation: [], ...rest });
+    assert.deepEqual(site({ sharedWith: ["a@example.com"] }).sharedWith, ["a@example.com"]);
+    assert.throws(() => site({ pages: { fees: { visibility: "unlisted" } } }), /"unlisted" is more open than the site's "private"/);
+    for (const visibility of ["public", "unlisted"]) assert.throws(() => site({ visibility, sharedWith: [] }), /"sharedWith" only applies to a private site/);
+    for (const key of ["visibility", "draft", "opensAt", "access", "sharedWith", "pages"]) assert.throws(() => site({ [key]: null }), new RegExp(key), key);
+  });
+
+  it("names the navigation item that is wrong", () => {
+    const error = (item: unknown, text: string) =>
+      assert.throws(() => validateSiteContent({ title: "T", navigation: [{ title: "Home", page: "index" }, item] }), { message: `site.yaml: navigation[1]${text}` });
+    error(null, " must be an object");
+    error([], ".title must be a non-empty string");
+    error({ title: "A", page: " " }, ".page must be a non-empty string");
+    error({ title: "A", page: "../a" }, '.page must be "index" or a safe slug, got "../a"');
+  });
+});

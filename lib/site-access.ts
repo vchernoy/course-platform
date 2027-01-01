@@ -9,7 +9,7 @@ import { effectiveSiteVisibility, VISIBILITY_RANK, type SiteAccess, type SiteMet
  * - **Who sees it once it is?** `visibility`: `public` (everyone, indexed), `unlisted` (anyone with
  *   the link, not indexed, not in the menu of a public site) or `private` (the team plus the
  *   people in `sharedWith`, signed in under that email).
- * A page can only narrow its site (validated in lib/sites.ts); a draft site hides all its pages; a
+ * A page can only narrow its site (validated in lib/site-page-settings.ts); a draft site hides all its pages; a
  * page opens at the later of its own and its site's `opensAt`. Everyone else gets 404.
  */
 

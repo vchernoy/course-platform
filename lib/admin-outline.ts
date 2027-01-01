@@ -11,6 +11,7 @@ import { assertNoCrossSourceLink, offeringDir } from "@/lib/content-roots";
 import type { ContentChange, ContentPlan } from "@/lib/drafts/content-changes";
 import { hashPublishedMdxSource } from "@/lib/drafts/source-hash";
 import { stripDuplicateTitleHeading } from "@/lib/mdx-lesson-title";
+import { outlineKeys } from "@/lib/offering-lessons";
 import { validateOfferingContent, type OfferingMeta } from "@/lib/offerings";
 import { outlineChanges, outlineProblem, sameTitle, type OutlineLesson, type OutlinePage } from "@/lib/outline";
 import { appendToYamlList, editedYaml, yamlList, yamlText } from "@/lib/yaml-edit";
@@ -60,12 +61,9 @@ function changedRow(raw: RawRow, was: OutlinePage, now: OutlinePage): RawRow {
 
 const newRow = (p: OutlinePage): RawRow => ({ slug: p.slug, title: p.title, ...(p.hidden ? { draft: true } : {}) });
 
-/** The two spellings of an outline: `lessons:` with `pages:`, or `modules:` with `lessons:`. */
-const keysOf = (raw: RawRow): [string, string] => ("lessons" in raw ? ["lessons", "pages"] : ["modules", "lessons"]);
-
 /** The change on the parsed file, which the edited text must mean (lib/yaml-edit.ts). */
 function changedOffering(raw: RawRow, before: readonly OutlineLesson[], after: readonly OutlineLesson[]): RawRow {
-  const [top, inner] = keysOf(raw);
+  const [top, inner] = outlineKeys(raw);
   const find = (rows: unknown, slug: string) => (rows as RawRow[]).find((r) => slugOf(r) === slug)!;
   const rows = after.map((l) => {
     const old = l.isNew ? undefined : before.find((b) => b.slug === l.slug)!;
@@ -79,7 +77,7 @@ function changedOffering(raw: RawRow, before: readonly OutlineLesson[], after: r
 
 /** The same change on the document's nodes. A node that isn't written plainly stays, and editedYaml refuses. */
 function editOutline(doc: Document.Parsed, before: readonly OutlineLesson[], after: readonly OutlineLesson[]): void {
-  const [top, inner] = keysOf(doc.toJS() as RawRow);
+  const [top, inner] = outlineKeys(doc.toJS() as RawRow);
   const list = yamlList(doc, [top]);
   if (!list) return;
 
