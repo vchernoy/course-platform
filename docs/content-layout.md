@@ -388,7 +388,7 @@ Site MDX uses [`lib/mdx-site-compile.tsx`](../lib/mdx-site-compile.tsx) — **`S
 
 ## Unknown keys
 
-`offering.yaml` and `site.yaml` are refused when they have a key that the platform doesn't know, on any level ([`lib/yaml-keys.ts`](../lib/yaml-keys.ts)). Ignored, a misspelled key would do harm in silence: with `drafts: true` a lesson that should be hidden is open to students. The message has the place, the key, and the known key it looks like, or all known keys. Under `zoom:` it leaves out the key, because with a missing space or colon the passcode is a part of it:
+`offering.yaml` and `site.yaml` are refused when they have a key that the platform doesn't know, on any level ([`lib/yaml-keys.ts`](../lib/yaml-keys.ts)). Ignored, a misspelled key would do harm in silence: with `drafts: true` a lesson that should be hidden is open to students. The message has the place, the key, and the known key it looks like, or all known keys. It leaves out a key that isn't a plain word, and any key under `zoom:`, because with a missing space or colon a value such as the passcode is a part of it:
 
 ```text
 offering.yaml: lessons[2].pages[0].drafts is not a page setting (did you mean draft?)

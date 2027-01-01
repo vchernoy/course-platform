@@ -1,5 +1,3 @@
-import { maskEmails } from "@/lib/log-error";
-
 /**
  * Keys that offering.yaml or site.yaml doesn't have (#485). Ignoring one is dangerous: with
  * `drafts: true` a lesson that should be hidden is open. The list of known keys stands next to each
@@ -19,33 +17,32 @@ export function refuseUnknownKeys(raw: unknown, known: KnownKeys, file: string, 
   if (Array.isArray(raw)) return raw.forEach((item, i) => refuseUnknownKeys(item, known, file, `${where}[${i}]`));
   if (raw === null || typeof raw !== "object") return;
   for (const [key, value] of Object.entries(raw)) {
-    const { name, text } = shownKey(key, known.keys);
-    const at = `${where ? `${where}.` : ""}${text}`;
+    const at = where ? `${where}.${key}` : key;
     // Written in YAML, `constructor` and `__proto__` are keys like any other.
     if (!Object.hasOwn(known.keys, key)) {
       const keys = Object.keys(known.keys);
+      const name = nameIn(key, known.keys);
       const near = nearestKey(name, keys);
       const advice = near === name ? `write ${name}: and a space before the value` : near ? `did you mean ${near}?` : `use ${keys.join(", ")}`;
-      throw new Error(`${file}: ${known.secret ? `${where} has a key that` : at} is not ${known.name} setting (${advice})`);
+      const subject = !known.secret && SHOWN.test(key) ? at : `${where ? `${where} has` : "there is"} a key that`;
+      throw new Error(`${file}: ${subject} is not ${known.name} setting (${advice})`);
     }
     const below = known.keys[key]!;
     if (below !== true) refuseUnknownKeys(value, below, file, at);
   }
 }
 
-const MAX_SHOWN = 40;
-
 /**
- * A key as a message may show it. In `{ title:Options }` and `{ title Options }` the value is a part
- * of the key, and messages go to the admin, the build log and the alerts: only the `name` before it is
- * shown, without email addresses and not at any length. Where a value is secret, see `secret` above.
+ * The unknown keys that a message shows: a word. Any other may hold more than a name, such as an email
+ * address or, when a space or colon is missing, the value (`passcode 998877`), and messages go to the
+ * admin, the build log and the alerts.
  */
-function shownKey(key: string, known: object): { name: string; text: string } {
+const SHOWN = /^[\p{L}_-]{1,40}$/u;
+
+/** The part of a key that is the name: in `title:Options`, `title=Options` and `title Options` the value is in the key too. */
+function nameIn(key: string, known: object): string {
   const word = /^[\w-]+(?=\s+\S)/.exec(key)?.[0];
-  const name = word && Object.hasOwn(known, word) ? word : key.split(/[:=]/)[0]!;
-  const masked = maskEmails(name);
-  const text = masked.slice(0, MAX_SHOWN) + (name !== key || masked.length > MAX_SHOWN ? "…" : "");
-  return { name, text: /^[\w-]+$/.test(text) ? text : JSON.stringify(text) };
+  return word && Object.hasOwn(known, word) ? word : key.split(/[:=]/)[0]!;
 }
 
 /** The known key that `key` most likely stands for, if one is close: `drafts`, `opens_at`, `visiblity`. */

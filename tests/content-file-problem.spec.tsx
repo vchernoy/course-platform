@@ -107,12 +107,17 @@ it("a file that isn't YAML: the message says what and where, and repeats nothing
   put("content/offerings/odd-course/one/intro.mdx", "Hello\n");
   for (const [text, problem] of [
     [zoom("*s3cret"), "Unresolved alias (the anchor must be set before the alias)"],
+    [`${course("Odd")}note: !s3cret! x\n`, "The tag has no suffix at line 6, column 7:"],
+    [`${course("Odd")}note: "\\Us3cret99"\n`, "Invalid escape sequence at line 6, column 8:"],
     [`${course("Odd")}note: |s3cret\n  text\n`, "Block scalar header includes extra characters at line 6, column 8:"],
     [`${course("Odd")}note: {a: b}}s3cret: at line 1, column 1\n`, "Unexpected flow-map-end token in YAML stream at line 6, column 13:"],
   ] as const) {
     put("content/offerings/odd-course/offering.yaml", text);
     expect(contentFileProblem("offerings", "odd-course")).toBe(problem);
   }
+  // Where a colon is what the message is about, it stays.
+  put("content/offerings/odd-course/offering.yaml", `${course("Odd")}note: { a: b, "c" "d" }\n`);
+  expect(contentFileProblem("offerings", "odd-course")).toBe("Missing , or : between flow map items at line 6, column 19:");
   put("content/offerings/odd-course/offering.yaml", zoom('"s3cret'));
   expect(contentFileProblem("offerings", "odd-course")).toMatch(/^[^3]+ at line \d+, column \d+:$/);
   fs.rmSync(path.join(dir, "content/offerings/odd-course"), { recursive: true });
@@ -122,7 +127,7 @@ it("the message has no email address, no path on the server, and one line", () =
   expect(contentFileProblem("offerings", "good-course")).toBeNull();
   put("content/sites/odd/site.yaml", site("Odd", '"reader@example.com": 1\n'));
   put("content/sites/odd/pages/index.mdx", "# Home\n");
-  expect(contentFileProblem("sites", "odd")).toMatch(/^site\.yaml: "\[email\]" is not a site setting/);
+  expect(contentFileProblem("sites", "odd")).toMatch(/^site\.yaml: there is a key that is not a site setting/);
   put("content/sites/odd/site.yaml", "title: [\nnavigation: []\n");
   expect(contentFileProblem("sites", "odd")).toMatch(/at line \d+, column \d+/);
   expect(contentFileProblem("sites", "odd")).not.toContain("\n");

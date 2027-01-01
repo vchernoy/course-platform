@@ -10,8 +10,11 @@ import { maskEmails } from "@/lib/log-error";
 import { loadOffering } from "@/lib/offerings";
 import { loadSite } from "@/lib/sites";
 
-/** Some YAML errors repeat what stands at the place, which may be a passcode: "Unresolved alias (…): abc123". */
-const PART_OF_THE_FILE = /: .*?(?=(?: at line \d+, column \d+:?)?$)/;
+/**
+ * What some YAML errors repeat from the file, which may be a passcode: "Unresolved alias (…): abc123", "The !abc123!
+ * tag has no suffix", "Invalid escape sequence \Uabc123". In "Missing , or : between flow map items" the colon is meant.
+ */
+const PART_OF_THE_FILE = /(?<=\S): .*?(?=(?: at line \d+, column \d+:?)?$)|(?<=^The) !.*(?= tag has no suffix)|(?<=^Invalid escape sequence) .*?(?= at line \d+, column \d+:?$)/;
 
 /** Why it can't be loaded, without email addresses, server paths and parts of a file that isn't YAML; null when it can. */
 export function contentFileProblem(collection: ContentCollection, slug: string): string | null {

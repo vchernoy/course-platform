@@ -145,22 +145,29 @@ describe("refuseUnknownKeys", () => {
   });
 
   it("reports the first in the file's order", () => {
-    error({ rows: [{ x1: 1 }], colour: 1 }, "rows[0].x1 is not a row setting (use slug)");
-    error({ colour: 1, rows: [{ x1: 1 }] }, "colour is not a shop setting (use title, free, rows)");
+    error({ rows: [{ note: 1 }], colour: 1 }, "rows[0].note is not a row setting (use slug)");
+    error({ colour: 1, rows: [{ note: 1 }] }, "colour is not a shop setting (use title, free, rows)");
   });
 
-  it("names that every object has are keys like any other, and an odd key is quoted", () => {
+  it("names that every object has are keys like any other", () => {
     for (const key of ["constructor", "__proto__", "toString"]) {
       error(yaml.parse(`${key}: 1`), `${key} is not a shop setting (use title, free, rows)`);
     }
     error(yaml.parse("base: &b { title: T }\n<<: *b"), "base is not a shop setting (use title, free, rows)");
-    error(yaml.parse("<<: { title: T }"), '"<<" is not a shop setting (use title, free, rows)');
-    error({ "title ": "T" }, '"title " is not a shop setting (did you mean title?)');
-    error({ "": 1 }, '"" is not a shop setting (use title, free, rows)');
-    error({ "a\nb": 1 }, '"a\\nb" is not a shop setting (use title, free, rows)');
   });
 
-  it("never shows a value that a missing space or colon made a part of the key", () => {
+  it("shows a key only if it is a word: another may hold an email address or a value", () => {
+    for (const key of ["note", "my_note", "my-note", "заметка", "x".repeat(40)]) error({ [key]: 1 }, `${key} is not a shop setting (use title, free, rows)`);
+    for (const key of ["<<", "", "a\nb", "x1", "two words", "reader@example.com", "anna@school", "x".repeat(41)]) {
+      error({ [key]: 1 }, "there is a key that is not a shop setting (use title, free, rows)");
+      error({ rows: [{ [key]: 1 }] }, "rows[0] has a key that is not a row setting (use slug)");
+    }
+    error({ "title ": "T" }, "there is a key that is not a shop setting (did you mean title?)");
+    error({ "title:T": 1 }, "there is a key that is not a shop setting (write title: and a space before the value)");
+    error({ "titel=T": 1 }, "there is a key that is not a shop setting (did you mean title?)");
+  });
+
+  it("never shows a passcode that a missing space or colon made a part of the key", () => {
     const zoom = (setting: string) => () => validateOfferingContent(yaml.parse(COURSE.replace("registration: true, meetingId: \"81234567890\"", `url: https://zoom.us/j/1, ${setting}`)));
     const says = (advice: string) => ({ message: `offering.yaml: lessons[1].live.zoom has a key that is not a Zoom setting (${advice})` });
     for (const wrong of ["passcode:998877", "passcode=998877", "passcode 998877", "passcode :998877"]) {
@@ -170,16 +177,11 @@ describe("refuseUnknownKeys", () => {
     for (const wrong of ["password:998877", "pasword 998877", "passcode-998877", "passcode.998877", "Passcode 998877", "passcode: ab,s3cret"]) {
       assert.throws(zoom(wrong), says("use url, meetingId, passcode, registration"), wrong);
     }
-    // Where nothing is secret, the key up to there is shown.
-    error({ "title:T": 1 }, '"title…" is not a shop setting (write title: and a space before the value)');
-    error({ "titel=T": 1 }, '"titel…" is not a shop setting (did you mean title?)');
-  });
-
-  it("shows a long key only in part, and no email address, also one that the cut would go through", () => {
-    error({ ["x".repeat(41)]: 1 }, `"${"x".repeat(40)}…" is not a shop setting (use title, free, rows)`);
-    error({ ["x".repeat(40)]: 1 }, `${"x".repeat(40)} is not a shop setting (use title, free, rows)`);
-    error({ [`${"reader.".repeat(5)}reader@example.com`]: 1 }, '"[email]" is not a shop setting (use title, free, rows)');
-    error({ "читатель@example.com": 1 }, '"[email]" is not a shop setting (use title, free, rows)');
+    // Beside `zoom:` instead of in it.
+    for (const wrong of ["passcode 998877", "passcode:998877", "pasword 998877", "passcode-998877"]) {
+      const text = COURSE.replace('meetingId: "81234567890" }', `meetingId: "81234567890" }, ${wrong}`);
+      assert.throws(() => validateOfferingContent(yaml.parse(text)), { message: "offering.yaml: lessons[1].live has a key that is not a live session setting (use at, duration, topics, zoom)" }, wrong);
+    }
   });
 });
 
