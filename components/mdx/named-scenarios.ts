@@ -6,12 +6,16 @@ const LIMIT = 10;
 const valid = (s: string) => !!s && s === s.trim() && s.length <= 60 && !/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(s);
 type Entry = { name: string; hash: string };
 
+/** localStorage key of one calculator's named copies. */
+export const namedScenariosKey = (path: string, scenario: string, scope?: string) =>
+  "active-scenarios:v1:" + readerKeyPart(scope) + path + ":" + scenario;
+
 /** Explicit local copies of a public scenario, one list per reader (`scope`, #334). Never navigate to the saved fragment. */
 export function namedScenarios(target: ShareBlock, current: () => InputMap,
   open: (name: string, snapshot: Scenario) => boolean, scope?: string) {
   const { scenario, path, article, revision } = target;
   if (!scenario) return;
-  const key = "active-scenarios:v1:" + readerKeyPart(scope) + path + ":" + scenario;
+  const key = namedScenariosKey(path, scenario, scope);
   const ru = target.language === "ru";
   const panel = document.createElement("details");
   panel.className = "active-saved";

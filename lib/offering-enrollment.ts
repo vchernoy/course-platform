@@ -1,3 +1,5 @@
+import type { KnownKeys } from "@/lib/yaml-keys";
+
 /**
  * Paid enrollment, `enrollment:` in offering.yaml, shown on the public page (/p/<slug>). Either:
  * - `amount`: the platform creates a Stripe Checkout for the signed-in buyer and the Stripe webhook
@@ -19,6 +21,12 @@ export type OfferingEnrollment = {
   waitlistUrl?: string;
   /** Extra line under the button, e.g. "Includes recordings for 3 months". */
   note?: string;
+};
+
+/** The keys of `enrollment:`. */
+export const ENROLLMENT_KEYS: KnownKeys<keyof OfferingEnrollment> = {
+  name: "an enrollment",
+  keys: { status: true, price: true, amount: true, currency: true, paymentUrl: true, waitlistUrl: true, note: true },
 };
 
 function prefix(msg: string) {

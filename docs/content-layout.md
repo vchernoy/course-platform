@@ -8,6 +8,8 @@ Path: `content/offerings/<offeringSlug>/offering.yaml`
 
 Validated by [`lib/offering-yaml.ts`](../lib/offering-yaml.ts), loaded by [`lib/offerings.ts`](../lib/offerings.ts). Required fields include **`title`**, **`format`**, **`modules`** (non-empty). Each module has **`slug`**, **`title`**, **`lessons`** (non-empty); each lesson **`slug`**, **`title`**.
 
+A key that the platform doesn't know, at any level, is [an error](#unknown-keys).
+
 Optional fields:
 
 - **`description`**, **`startDate`**, **`endDate`** — strings
@@ -316,7 +318,7 @@ Rules:
 - A site's `sharedWith` people see all its private pages; a page's `sharedWith` adds people for that page only.
 - The menu (`navigation`) lists only pages the viewer may open. The team sees every page, with a label (Draft, Opens …, Private, Unlisted) and a note at the top of the page.
 - The header also shows an account link after the menu: **Sign in** (Russian pages: **Войти**) for a signed-out visitor, back to the same page (query included) after signing in, where Clerk also offers **Sign up**; **My courses** (**Мои курсы**), the dashboard, once signed in.
-- Keys under `pages:` must name existing page files; unknown settings are errors.
+- Keys under `pages:` must name existing page files. A setting this file doesn't have, here or anywhere else in `site.yaml`, is [an error](#unknown-keys).
 - This is about visibility. The admin editor's **draft** (save / discard / publish) is about unpublished edits to a file.
 
 ### Article dates, canonical links and the RSS feed
@@ -384,6 +386,20 @@ MDX under **`pages/`** rewrites **`](../assets/...`** to that API (see [`prepare
 
 Site MDX uses [`lib/mdx-site-compile.tsx`](../lib/mdx-site-compile.tsx) — **`SiteImage`** / default **`img`**, callouts, math and ActiveMD calculators (`active-md` fences or `<ActiveDocument>` from the site's `assets/`) — not lesson-only components (`CourseImage`, `Quiz`, etc.).
 
+## Unknown keys
+
+`offering.yaml` and `site.yaml` are refused when they have a key that the platform doesn't know, on any level ([`lib/yaml-keys.ts`](../lib/yaml-keys.ts)). Ignored, a misspelled key would do harm in silence: with `drafts: true` a lesson that should be hidden is open to students. The message has the place, the key, and the known key it looks like, or all known keys. It leaves out a key that isn't a plain word, and any key under `zoom:`, because with a missing space or colon a value such as the passcode is a part of it:
+
+```text
+offering.yaml: lessons[2].pages[0].drafts is not a page setting (did you mean draft?)
+site.yaml: navigation[1].icon is not a navigation setting (use title, page)
+```
+
+- Write notes to yourself as comments (`# …`), not as keys of your own.
+- What stands directly under `pages:`, `redirects:` and `mountPages:` of a site are names, not settings; each has its own rules. `topics` of a page is [checked separately](./topic-taxonomy.md).
+- Like any other mistake in the file, it takes the whole course or site away until it's corrected: its pages answer "not found", checkout is off and it's in no list. Nothing opens that was closed, and the students keep their enrollment. Its team sees the message in the admin, in the list and in place of its pages there. `npm run check:content` finds it before that, also [on pull requests](./content-sources.md#checking-content-on-pull-requests).
+- For developers: the known keys stand next to each type, and the code doesn't compile when a field is added to the type only.
+
 ## Lesson structure
 
 - Files: `content/offerings/<offeringSlug>/<moduleSlug>/<lessonSlug>.mdx`
@@ -424,6 +440,8 @@ If the offering should have a public brochure page, set **`visibility`** accordi
 Slugs for offerings, modules, and lessons must satisfy [`isSafeSlug`](../lib/slug.ts) / `assertSafeSlug`: practical constraint is lowercase URL-safe segments (letters, digits, hyphens) consistent with route params and file paths. Invalid slugs yield validation errors at load time or `notFound()` in routes. **Site** page slugs (except the logical name **`index`**) follow the same rule.
 
 **Reserved segment:** **`search`** — `/offerings/[offeringSlug]/search` is the lesson search page ([Architecture — Search](./architecture.md#search)), so **`search`** must not be used as a lesson slug.
+
+**One slug, one page:** each page of a course needs a slug of its own, whichever lesson it is in, because its address is `/offerings/<offeringSlug>/<lessonSlug>` without the lesson's folder. Each lesson needs its own too: it is the folder's name. A slug used twice is an error that names both places. A lesson and one of its pages may share a slug.
 
 ## See also
 

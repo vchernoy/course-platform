@@ -9,6 +9,7 @@ import { parseSiteMount, type SiteMount } from "@/lib/site-mount";
 import { parseLanguage, parsePages, type SitePageSettings } from "@/lib/site-page-settings";
 import { isSafeSlug } from "@/lib/slug";
 import { definedFields, parseMessenger, parseVisibility, requireObject, requireRoot, requireText, requireTitle } from "@/lib/yaml-fields";
+import { refuseUnknownKeys, type KnownKeys } from "@/lib/yaml-keys";
 
 export type SiteNavItem = {
   title: string;
@@ -39,6 +40,33 @@ export type SiteMeta = SiteMount & {
   messenger?: string;
 };
 
+const NAVIGATION_KEYS: KnownKeys<keyof SiteNavItem> = { name: "a navigation", keys: { title: true, page: true } };
+const ARTICLE_NAVIGATION_KEYS: KnownKeys<keyof SiteArticleNavigation> = {
+  name: "an articleNavigation",
+  keys: { index: true, pages: true, shareInputs: true, taxonomy: true },
+};
+/** `pages` refuses unknown settings itself (lib/site-page-settings.ts); `redirects` and `mountPages` have page names as keys. */
+const SITE_KEYS: KnownKeys<keyof SiteMeta> = {
+  name: "a site",
+  keys: {
+    title: true,
+    visibility: true,
+    navigation: NAVIGATION_KEYS,
+    draft: true,
+    opensAt: true,
+    access: true,
+    sharedWith: true,
+    pages: true,
+    articleNavigation: ARTICLE_NAVIGATION_KEYS,
+    language: true,
+    messenger: true,
+    redirects: true,
+    mount: true,
+    mountPages: true,
+    mountTranslations: true,
+  },
+};
+
 const FILE = "site.yaml";
 
 function prefix(msg: string) {
@@ -54,7 +82,7 @@ export function validateSiteContent(raw: unknown): SiteMeta {
   const navigation = parseNavigation(o);
   // Missing visibility is private, the safest default.
   const effective = visibility ?? "private";
-  return definedFields<SiteMeta>({
+  const site = definedFields<SiteMeta>({
     ...parseSiteMount(o),
     title,
     navigation,
@@ -68,11 +96,15 @@ export function validateSiteContent(raw: unknown): SiteMeta {
     redirects: parseRedirects(o.redirects),
     pages: parsePages(o.pages, effective),
   });
+  // Last, so that a file with a mistake above is refused with the same message as ever (#485).
+  refuseUnknownKeys(o, SITE_KEYS, FILE);
+  return site;
 }
 
 function parseNavigation(o: Record<string, unknown>): SiteNavItem[] {
   if (!("navigation" in o)) throw new Error(prefix('"navigation" is required'));
   if (!Array.isArray(o.navigation)) throw new Error(prefix('"navigation" must be an array'));
+  // Array.from: map would skip a hole in the array, and the result would have it too.
   return Array.from(o.navigation, (item: unknown, i) => {
     const where = `navigation[${i}]`;
     const row = requireObject(item, where, FILE);

@@ -54,9 +54,11 @@ describe("pages: in site.yaml", () => {
   });
 
   it("reports the first problem: page by page, then setting by setting", () => {
-    const wrong = { visibility: null, sharedWith: null, access: null, language: null, image: null, date: null };
-    error(() => parsePages({ a: wrong, "Bad Slug": {} }, "public"), "pages.a.visibility must be one of: private | public | unlisted");
-    error(() => parsePages({ a: { ...wrong, visibility: undefined } }, "public"), "pages.a.sharedWith must be a list of email addresses");
+    const wrong = { visibility: null, draft: null, opensAt: null, sharedWith: null, access: null, language: null, image: null, date: null };
+    error(() => parsePages({ a: wrong, "Bad Slug": {} }, "public"), "pages.a.draft must be true or false");
+    error(() => parsePages({ a: { ...wrong, draft: true } }, "public"), "pages.a.opensAt must be a date (YYYY-MM-DD) or a date-time with an offset (2027-01-10T09:00:00-08:00)");
+    error(() => parsePages({ a: { ...wrong, draft: true, opensAt: "2027-01-10" } }, "public"), "pages.a.visibility must be one of: private | public | unlisted");
+    error(() => parsePages({ a: { ...wrong, draft: true, opensAt: "2027-01-10", visibility: undefined } }, "public"), "pages.a.sharedWith must be a list of email addresses");
     error(() => parsePages({ a: { access: null, language: null } }, "public"), "pages.a.access must be public, members, group:<id>, or a list of group:<id>");
     error(() => parsePages({ a: { language: null, image: null } }, "public"), 'pages.a.language must be "en" or "ru"');
     error(() => parsePages({ a: { image: null, date: null } }, "public"), "pages.a.image must be a file path under assets/, such as previews/page.png");

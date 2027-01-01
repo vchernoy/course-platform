@@ -100,3 +100,17 @@ test("saving is bounded and a stale tab does not silently overwrite a newer list
   await expect(block.getByText(/List changed/)).toBeVisible();
   await expect(block.locator(".active-saved [role=group]")).toHaveCount(0);
 });
+
+test("opening a copy moves the focus to its note, and leaving it moves the focus back to the list", async ({ page }) => {
+  await page.goto("/persist-share");
+  const block = page.getByTestId("b");
+  const title = block.locator(".active-saved summary");
+  await title.click();
+  await block.getByRole("textbox", { name: "Scenario name" }).fill("Trial");
+  await block.getByText("Save a copy").click();
+  await block.getByText("Open", { exact: true }).click();
+  await expect(block.locator(".active-scenario")).toBeFocused();
+  await expect(title).toHaveCount(0);
+  await block.getByText("Return to my values").click();
+  await expect(title).toBeFocused();
+});

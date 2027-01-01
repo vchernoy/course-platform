@@ -1,8 +1,10 @@
 /** Dependency-free log sanitizers. Keep this below alerts/email-budget so both can use it. */
-const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+/** A word, with the rest of the address if it is one. Any word matches, so each is read once, however long it is. */
+const WORD_OR_EMAIL = /[\p{L}\p{M}\p{N}._%+-]+(@[\p{L}\p{M}\p{N}.-]+\.[\p{L}\p{M}]{2,})?/gu;
 
+/** Letters of every alphabet count: `иван@example.com` is an address too. */
 export function maskEmails(s: string): string {
-  return s.replace(EMAIL, "[email]");
+  return s.replace(WORD_OR_EMAIL, (word, host?: string) => (host ? "[email]" : word));
 }
 
 const COMMAND = /,?\s*command\s+was\s*:/i;

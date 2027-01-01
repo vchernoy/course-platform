@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useLeaveWarning } from "@/components/admin/useLeaveWarning";
 import { useChanged } from "@/components/admin/draft-editor/useChanged";
 import { afterRefresh, isUnsaved, type EditorText, type ServerText } from "@/lib/drafts/editor-text";
 
@@ -24,15 +25,9 @@ export function useDraftText(server: ServerText, version: string): DraftText {
     setBuiltOn(next.builtOn);
   }
 
-  // Closing the tab asks first. So does the refresh after a save or a publish when it has to load the
-  // whole page, because the site was deployed again since this tab was opened.
+  // The editor can also be left by a Next.js link, without unloading the document.
   const unsaved = isUnsaved({ text, builtOn });
-  useEffect(() => {
-    if (!unsaved) return;
-    const ask = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", ask);
-    return () => window.removeEventListener("beforeunload", ask);
-  }, [unsaved]);
+  useLeaveWarning(unsaved, "The editor has unsaved changes. Leave this page and lose them?");
 
   return {
     text,

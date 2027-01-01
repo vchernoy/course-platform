@@ -20,3 +20,16 @@ test("a long address breaks inside the article, and table columns keep their wid
   expect(shown).toEqual(await widths());
   expect(await page.locator(".table-scroll").evaluate(box => box.scrollWidth > box.clientWidth)).toBe(true);
 });
+
+// Exercise each real component separately, so either overflowing item fails its own test.
+for (const component of ["choice", "details"] as const) {
+  test(`a long address in a ${component} stays inside a 320px viewport`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto(`/long-component-words?${component}`);
+    const label = component === "choice"
+      ? page.getByRole("radio", { name: /^https:\/\/example\.test\/mortgage\?/ })
+      : page.locator("summary").filter({ hasText: "https://example.test/mortgage?" });
+    await expect(label).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  });
+}

@@ -7,7 +7,7 @@ import yaml from "yaml";
 import { loadOutline, planOutline, STARTER_LESSON_PAGE_MDX } from "../lib/admin-outline";
 import { applyContentChanges, CONTENT_CHANGED_MSG, writeContentChanges } from "../lib/drafts/content-changes";
 import { loadOffering, validateOfferingContent } from "../lib/offerings";
-import { newLessonProblem, newPageProblem, outlineChanges, parseOutline, type OutlineLesson } from "../lib/outline";
+import { newLessonProblem, newPageProblem, outlineChanges, outlineProblem, parseOutline, type OutlineLesson } from "../lib/outline";
 import { FakeGitRepo } from "./fake-git-repo";
 
 /** An offering.yaml with comments, unusual spacing and fields the outline doesn't touch. */
@@ -18,7 +18,7 @@ startDate: 2027-05-01
 endDate: 2027-07-01
 opensBeforeLive: 1h
 enrollment: { status: open, amount: 480 }
-futureSetting: kept
+householdSeats: 2
 modules:
   # the start
   - slug: one
@@ -39,7 +39,7 @@ modules:
       - slug: two-intro
         title: Overview
         draft: true
-        note: keep me
+        opensAt: 2027-06-08
 
 # the end
 `;
@@ -102,8 +102,8 @@ describe("saving a course's outline", () => {
     assert.equal(
       read(),
       COURSE.replace("      # the numbers\n", '      - { slug: one-homework, title: "Homework: part 1", draft: true }\n      # the numbers\n').replace(
-        "        note: keep me\n",
-        "        note: keep me\n  - slug: three\n    title: Lesson 3\n    draft: true\n    lessons:\n      - slug: three-overview\n        title: Overview\n"
+        "        opensAt: 2027-06-08\n",
+        "        opensAt: 2027-06-08\n  - slug: three\n    title: Lesson 3\n    draft: true\n    lessons:\n      - slug: three-overview\n        title: Overview\n"
       )
     );
     assert.equal(read("one/one-homework.mdx"), STARTER_LESSON_PAGE_MDX);
@@ -215,13 +215,31 @@ describe("saving a course's outline", () => {
 
   it("a file that can't be edited faithfully is left alone", () => {
     for (const text of [
-      // A page list shared through an alias, and a slug twice.
-      "title: T\nformat: course\nmodules:\n  - slug: one\n    title: One\n    lessons: &l\n      - { slug: one-intro, title: Intro }\nextra: *l\n",
-      "title: T\nformat: course\nmodules:\n  - { slug: one, title: One, lessons: [{ slug: one-intro, title: Intro }] }\n  - { slug: two, title: Two, lessons: [{ slug: one-intro, title: Intro }] }\n",
+      // A title shared through an alias: changing it would change another page's title, or the description.
+      "title: T\nformat: course\nmodules:\n  - slug: one\n    title: One\n    lessons: [{ slug: one-intro, title: &t Intro }, { slug: one-more, title: *t }]\n",
+      "title: T\nformat: course\nmodules:\n  - slug: one\n    title: One\n    lessons: [{ slug: one-intro, title: &t Intro }]\ndescription: *t\n",
     ]) {
       course(text);
       refused((o) => void (o[0]!.pages[0]!.title = "New"), /by hand/);
     }
+  });
+
+  it("a file with an unknown key or a slug twice has no outline; a save says why and changes nothing", () => {
+    const { outline: mine, hash } = loadOutline("c");
+    mine[0]!.title = "New";
+    for (const [text, why] of [
+      [COURSE.replace("draft: true # until June", "drafts: true"), "offering.yaml: modules[1].drafts is not a module setting (did you mean draft?)"],
+      [COURSE.replace("slug: two-intro", "slug: one-intro"), 'offering.yaml: modules[1].lessons[0].slug "one-intro" is already the slug of modules[0].lessons[0]; each page of a course needs its own, whichever lesson it is in'],
+    ] as const) {
+      course(text);
+      assert.throws(() => loadOutline("c"), { message: why });
+      assert.deepEqual(plan(mine, hash), { ok: false, error: why });
+      assert.equal(read(), text);
+    }
+    // The editor in the browser asks the same of the outline it was given.
+    const page = (slug: string) => ({ slug, title: slug, hidden: false });
+    const twice = [{ ...page("one"), pages: [page("p")] }, { ...page("two"), pages: [page("p")] }];
+    assert.match(outlineProblem(twice, twice)!, /same slug. Correct offering.yaml by hand/);
   });
 
   it("an outline made from another version of the file is refused, also when only one part changed", () => {

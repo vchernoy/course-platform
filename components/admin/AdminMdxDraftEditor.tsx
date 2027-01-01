@@ -64,6 +64,9 @@ export function AdminMdxDraftEditor(props: AdminMdxDraftEditorProps) {
       ) : null}
       <DraftStatusSection status={draftStatus} />
       {requests.notice ? <EditorNotice notice={requests.notice} unsaved={draft.unsaved} /> : null}
+      {draft.unsaved ? (
+        <p className="text-sm text-amber-800">Unsaved changes. Save the draft before using your browser’s Back or Forward buttons.</p>
+      ) : null}
       <SourceSection
         variant={props.variant}
         heading={sourceHeading}

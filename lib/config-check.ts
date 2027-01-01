@@ -18,7 +18,7 @@ import { loadGroupsForCustomer } from "@/lib/user-groups";
 
 /** Email addresses in an error message become `a…@host`, so build logs carry no full address. */
 export function maskEmails(text: string): string {
-  return text.replace(/([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+)/g, "$1…@$2");
+  return text.replace(/([\p{L}\p{M}\p{N}._%+-])[\p{L}\p{M}\p{N}._%+-]*@([\p{L}\p{M}\p{N}.-]+)/gu, "$1…@$2");
 }
 
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
