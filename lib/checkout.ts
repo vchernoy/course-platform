@@ -68,8 +68,9 @@ export function buildCheckoutSessionParams(input: {
     throw new Error(`offering ${offeringSlug} is not open for platform checkout`);
   }
   // Set server-side, so the buyer can't change which offering or account the payment is for. The
-  // access length is snapshotted too: the terms of this purchase, even if offering.yaml changes
-  // before the webhook (or a retry of it) records the payment.
+  // access length is snapshotted too: the terms of this purchase, even if offering.yaml changes, or
+  // can't be read, when the webhook (or a retry of it) records the payment. So is the title, for the
+  // welcome email.
   const course = offering.access?.course;
   const metadata = {
     source: CHECKOUT_SOURCE,
@@ -78,6 +79,8 @@ export function buildCheckoutSessionParams(input: {
     user_id: userId,
     email,
     access_course: course ? `${course.count} ${course.unit}` : "unlimited",
+    // Not ending in half of a character, which Stripe's client can't send.
+    title: offering.title.slice(0, METADATA_VALUE_MAX).replace(/[\uD800-\uDBFF]$/, ""),
     ...(referredBy ? { referred_by: referredBy } : {}),
     ...(newsOptIn ? { news_opt_in: "1" } : {}),
     // What was discounted, for the enrollment record (counting uses, reports). Ids and codes only.
@@ -128,6 +131,8 @@ export function platformCheckoutMetadata(session: Pick<Stripe.Checkout.Session, 
   email: string;
   /** "3 month" or "unlimited" as sold; undefined only for sessions created before the snapshot. */
   accessCourse?: string;
+  /** The course's title as sold; undefined for sessions created before it was kept. */
+  title?: string;
   listAmount?: number;
   discounts?: string[];
   codes?: string[];
@@ -149,6 +154,7 @@ export function platformCheckoutMetadata(session: Pick<Stripe.Checkout.Session, 
     userId: m.user_id,
     email: m.email,
     accessCourse: m.access_course,
+    ...(m.title ? { title: m.title } : {}),
     ...(listAmount !== undefined ? { listAmount } : {}),
     ...(list("discounts").length ? { discounts: list("discounts") } : {}),
     ...(list("codes").length ? { codes: list("codes") } : {}),
@@ -170,8 +176,8 @@ export type WebhookDeps = {
   writeRefund?(customer: string, refund: RefundRecord): Promise<"created" | "exists">;
   /** The refunds of a payment intent (to tell a referral cashback from a refund of the course). */
   listRefunds?(paymentIntent: string): Promise<Pick<Stripe.Refund, "amount" | "created" | "metadata" | "status">[]>;
-  /** After a new enrollment is written (e.g. add the buyer to the email list). Never fails the webhook. */
-  afterRecorded?(customer: string, record: EnrollmentRecord): Promise<void>;
+  /** After a new enrollment is written (e.g. add the buyer to the email list), with the course's title as sold, if known. Never fails the webhook. */
+  afterRecorded?(customer: string, record: EnrollmentRecord, soldTitle?: string): Promise<void>;
   /** After a paid checkout is recorded (new or a retry): idempotent, access-critical; a failure makes Stripe retry. */
   afterPaid?(customer: string, record: EnrollmentRecord): Promise<void>;
   /** Records a dispute event and says what stands of the dispute; `lift`: closed without a decision (recordDispute). */
@@ -197,7 +203,7 @@ async function bestEffort(what: string, step: Promise<void> | undefined): Promis
 
 /**
  * Turns a verified Stripe event into an enrollment record. Throws when a paid checkout of ours can't
- * be recorded (unknown offering, missing users repository, write failure), so the webhook answers
+ * be recorded (an offering of nobody, missing users repository, write failure), so the webhook answers
  * 500 and Stripe retries; ignores everything that isn't a paid checkout created by this platform.
  */
 export async function handleStripeEvent(event: Stripe.Event, deps: WebhookDeps): Promise<WebhookOutcome> {
@@ -215,7 +221,6 @@ export async function handleStripeEvent(event: Stripe.Event, deps: WebhookDeps):
   if (owner !== meta.customer) {
     throw new Error(`checkout ${session.id}: offering ${meta.offering} belongs to ${owner ?? "no customer"}, not ${meta.customer}`);
   }
-  const offering = deps.loadOffering(meta.offering);
   const paidAt = new Date(event.created * 1000).toISOString();
   const record: EnrollmentRecord = {
     email: meta.email,
@@ -226,8 +231,9 @@ export async function handleStripeEvent(event: Stripe.Event, deps: WebhookDeps):
     userId: meta.userId,
   };
   // The access length sold with this checkout (metadata snapshot); the current offering.yaml only for
-  // sessions created before snapshots existed.
-  const sold = meta.accessCourse === undefined ? offering.access?.course : meta.accessCourse === "unlimited" ? undefined : parseDuration(meta.accessCourse);
+  // sessions created before snapshots existed. It is read only for those: a mistake in it must not
+  // keep a payment from being recorded (#493).
+  const sold = meta.accessCourse === undefined ? deps.loadOffering(meta.offering).access?.course : meta.accessCourse === "unlimited" ? undefined : parseDuration(meta.accessCourse);
   if (sold === null) throw new Error(`checkout ${session.id}: unreadable access length ${JSON.stringify(meta.accessCourse)}`);
   if (sold) record.until = addDuration(paidAt.slice(0, 10), sold);
   if (session.customer_details?.name) record.name = session.customer_details.name;
@@ -246,7 +252,7 @@ export async function handleStripeEvent(event: Stripe.Event, deps: WebhookDeps):
   await bestEffort(`discount use of ${session.id}`, deps.markUse?.(meta.customer, { checkout: session.id, email: meta.email, discounts: meta.discounts }));
   if (written === "created" && deps.afterRecorded) {
     try {
-      await deps.afterRecorded(meta.customer, record);
+      await deps.afterRecorded(meta.customer, record, meta.title);
     } catch (e) {
       // The payment is recorded; a side effect failing must not make Stripe retry it.
       console.error(`[stripe] after-record step for ${session.id} failed: ${logErrorText(e)}`);

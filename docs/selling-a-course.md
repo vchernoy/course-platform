@@ -36,6 +36,8 @@ Related: [Content layout](./content-layout.md), [Auth and visibility](./auth-and
 
    It needs `CRON_SECRET` in Vercel (as the other schedules) and does nothing for folder-backed sources or when the enrollments token isn't set. Each run logs counts as `[enrollments-live]`.
 
+A mistake in `offering.yaml` doesn't hold up a payment: the record is written with the access length that was sold, and the buyer gets the welcome email with the title that was sold. You get an alert, because nobody can open the course until the mistake is corrected.
+
 If the webhook can't write the record (for example, a missing or expired token), it answers 500. Stripe then retries for up to 3 days and shows the failures under the endpoint in the Stripe dashboard.
 
 ### Per course

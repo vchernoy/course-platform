@@ -1,9 +1,11 @@
 import type Stripe from "stripe";
 import { alertChannels, sendAlert } from "@/lib/alerts";
 import { handleStripeEvent } from "@/lib/checkout";
+import { contentFileProblem } from "@/lib/content-file-problem";
 import { customerOfOffering } from "@/lib/content-roots";
 import { markUse, markUseBack } from "@/lib/discount-live-uses";
 import { disputeAlert } from "@/lib/dispute-alert";
+import type { EnrollmentRecord } from "@/lib/enrollment-records";
 import { disputeInSource, recordDispute, writeEnrollmentRecord, writeRefundRecord } from "@/lib/enrollment-writer";
 import { kitSubscribe, kitTags } from "@/lib/kit";
 import { logErrorText } from "@/lib/log-error";
@@ -25,6 +27,19 @@ const DISPUTE_NOTE = {
   recorded: "The dispute is recorded, and access follows it with the next deploy. Stripe retries the step after it (the pass of a fresh buyer and personal Zoom links, at once) for up to 3 days. Look at the dispute in the Stripe dashboard: it may have a date to answer by.",
   done: "Access already follows the dispute; only this message's details are missing. Stripe retries for up to 3 days. Look at the dispute in the Stripe dashboard: it may have a date to answer by.",
 };
+
+/** Tells the owner that somebody paid for a course that nobody can open now: a mistake in its file doesn't stop a payment (#493). */
+async function alertPaidButBroken(record: EnrollmentRecord, problem: string): Promise<void> {
+  await sendAlert({
+    title: "Payment recorded, but its course can't be opened",
+    details: {
+      Object: record.stripeSession,
+      Offering: record.offering,
+      Error: problem,
+      "What happens": "The enrollment is recorded and the buyer gets the welcome email, but nobody can open the course until this mistake is corrected and deployed.",
+    },
+  });
+}
 
 /**
  * Stripe webhook (#21). Verifies the signature, then records paid checkouts created by this platform
@@ -77,25 +92,28 @@ export async function POST(request: Request) {
       markUse,
       markUseBack,
       // A new purchase stands against an earlier refund's Zoom block at once (#68). Retried by Stripe
-      // on failure only for a course with Zoom registration.
+      // on failure only for a course with Zoom registration, or one that can't be read now.
       afterPaid: async (_customer, record) => {
-        if (record.userId) await zoomAfterPaid(record.userId, record.offering, loadOffering(record.offering), record.stripeSession);
+        if (record.userId) await zoomAfterPaid(record.userId, record.offering, loadOffering, record.stripeSession);
       },
       // Buyers who ticked "email me about future classes" join the customer's Kit list, tagged with the
       // course (no-op without a Kit key); a purchase alone is not consent to a mailing list. Everyone
       // gets the welcome email (no-op without a Resend key). Independent: one failing doesn't skip the other.
-      afterRecorded: async (customer, record) => {
+      afterRecorded: async (customer, record, soldTitle) => {
         const [kit] = await Promise.allSettled([
           record.newsOptIn ? kitSubscribe(customer, record.email, [kitTags.student(record.offering)], { firstName: record.name?.split(/\s+/)[0] }) : Promise.resolve("skipped"),
           (async () => {
-            const offering = loadOffering(record.offering);
+            // While the course can't be read, the email has the title as sold and no next session.
+            const problem = contentFileProblem("offerings", record.offering);
+            const course = problem === null ? loadOffering(record.offering) : undefined;
             await sendWelcomeEmail(customer, {
               record,
-              offeringTitle: offering.title,
+              offeringTitle: course?.title ?? soldTitle ?? record.offering,
               siteOrigin: new URL(request.url).origin,
-              modules: offering.modules.filter((m) => !m.draft),
+              modules: course?.modules.filter((m) => !m.draft) ?? [],
               intro: loadWelcomeIntro(record.offering),
             });
+            if (problem !== null) await alertPaidButBroken(record, problem);
           })(),
         ]);
         if (kit.status === "rejected") throw kit.reason;

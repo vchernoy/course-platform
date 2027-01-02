@@ -9,10 +9,15 @@ import Stripe from "stripe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const SESSION = "cs_live_a1B2c3D4e5F6g7H8i9J0";
-const METADATA = { source: "course-platform", offering: "course-a", customer: "acme", user_id: "user_123", email: "buyer@example.com", access_course: "unlimited" };
+const METADATA = { source: "course-platform", offering: "course-a", customer: "acme", user_id: "user_123", email: "buyer@example.com", access_course: "unlimited", title: "Course A as sold" };
 
 const state = vi.hoisted(() => ({
   zoomRegistration: false,
+  /** The course's file has a mistake. */
+  courseBroken: false,
+  /** The emails to buyers and the alerts, as they were sent. */
+  order: [] as string[],
+  welcomed: [] as { offeringTitle: string; modules: unknown[] }[],
   accountDown: false,
   accountError: null as Error | null,
   writeFails: false,
@@ -45,7 +50,10 @@ vi.mock("@/lib/redis-env", () => ({ redisFromEnv: () => null, redisCredentials: 
 vi.mock("@/lib/content-roots", async (orig) => ({ ...(await orig<typeof import("@/lib/content-roots")>()), customerOfOffering: () => "acme" }));
 vi.mock("@/lib/offerings", async (orig) => ({
   ...(await orig<typeof import("@/lib/offerings")>()),
-  loadOffering: () => ({ title: "Course A", modules: [{ slug: "m", title: "M", lessons: [], live: state.zoomRegistration ? { zoomRegistration: { meetingId: "83212345678" } } : { zoom: { url: "https://zoom.us/j/1" } } }] }),
+  loadOffering: () => {
+    if (state.courseBroken) throw new Error('offering.yaml: unknown key "acess" (owner@example.com)');
+    return { title: "Course A", modules: [{ slug: "m", title: "M", lessons: [], live: state.zoomRegistration ? { zoomRegistration: { meetingId: "83212345678" } } : { zoom: { url: "https://zoom.us/j/1" } } }] };
+  },
 }));
 vi.mock("@/lib/enrollment-writer", () => ({
   writeEnrollmentRecord: async () => {
@@ -65,11 +73,12 @@ vi.mock("@/lib/enrollment-writer", () => ({
   },
 }));
 vi.mock("@/lib/kit", () => ({ kitSubscribe: async () => "skipped", kitTags: { student: (s: string) => s } }));
-vi.mock("@/lib/welcome-email", () => ({ loadWelcomeIntro: () => null, sendWelcomeEmail: async () => "sent" }));
+vi.mock("@/lib/welcome-email", () => ({ loadWelcomeIntro: () => null, sendWelcomeEmail: async (_customer: string, mail: (typeof state.welcomed)[number]) => { state.welcomed.push(mail); state.order.push("email"); return "sent"; } }));
 vi.mock("@/lib/alerts", () => ({
   alertChannels: () => state.channels,
   sendAlert: async (a: (typeof state.alerts)[number], opts?: { priority?: string }) => {
     state.alerts.push(a);
+    state.order.push("alert");
     state.priorities.push(opts?.priority);
     return state.delivered ? state.channels : [];
   },
@@ -95,7 +104,7 @@ const paid = () => deliver("checkout.session.completed", { id: SESSION, payment_
 const refunded = () => deliver("charge.refunded", { id: "ch_1", amount: 30000, amount_refunded: 30000, refunded: true, currency: "usd", payment_intent: "pi_1" });
 
 beforeEach(() => {
-  Object.assign(state, { zoomRegistration: false, accountDown: false, accountError: null, writeFails: false, written: [], marks: [], alerts: [], priorities: [], channels: ["slack"], delivered: true, sessions: [{ id: SESSION, metadata: METADATA }] });
+  Object.assign(state, { zoomRegistration: false, courseBroken: false, order: [], welcomed: [], accountDown: false, accountError: null, writeFails: false, written: [], marks: [], alerts: [], priorities: [], channels: ["slack"], delivered: true, sessions: [{ id: SESSION, metadata: METADATA }] });
   vi.stubEnv("STRIPE_SECRET_KEY", "rk_live_x");
   vi.stubEnv("STRIPE_WEBHOOK_SECRET", SECRET);
   for (const m of ["info", "error"] as const) vi.spyOn(console, m).mockImplementation(() => undefined);
@@ -118,6 +127,40 @@ describe("after a paid checkout is recorded", () => {
     expect(state.written).toEqual(["enrollment"]);
     expect(state.alerts).toEqual([]);
     expect(vi.mocked(console.error).mock.calls.join("\n")).toContain("account service down");
+  });
+
+  it("a mistake in the course's file doesn't stop it: recorded, marked and welcomed at once, and the owner is told (#493)", async () => {
+    state.courseBroken = true;
+    expect(await paid()).toBe(200);
+    expect(state.written).toEqual(["enrollment"]);
+    expect(state.marks).toEqual([SESSION]);
+    expect(state.welcomed).toMatchObject([{ offeringTitle: "Course A as sold", modules: [] }]);
+    expect(state.alerts.map((a) => a.title)).toEqual(["Payment recorded, but its course can't be opened"]);
+    expect(state.alerts[0]!.details).toMatchObject({ Offering: "course-a", Object: SESSION, Error: expect.stringContaining("unknown key") });
+    // The email doesn't wait for the alert.
+    expect(state.order).toEqual(["email", "alert"]);
+    // A later delivery repeats neither the email nor the message.
+    expect(await paid()).toBe(200);
+    expect([state.welcomed.length, state.alerts.length]).toEqual([1, 1]);
+  });
+
+  it("the alert has no email addresses, and a checkout from before the title was kept is welcomed by the course's address", async () => {
+    state.courseBroken = true;
+    const { title: _title, ...old } = METADATA;
+    expect(await deliver("checkout.session.completed", { id: SESSION, payment_status: "paid", metadata: old })).toBe(200);
+    expect(state.welcomed).toMatchObject([{ offeringTitle: "course-a" }]);
+    expect(state.alerts[0]!.details!.Error).toBe('offering.yaml: unknown key "acess" ([email])');
+  });
+
+  it("a readable course is welcomed with its title and sessions of now", async () => {
+    expect(await paid()).toBe(200);
+    expect(state.welcomed).toMatchObject([{ offeringTitle: "Course A", modules: [{ slug: "m" }] }]);
+  });
+
+  it("when the course can't be read and the mark can't be saved, Stripe retries: the course may have Zoom registration", async () => {
+    Object.assign(state, { courseBroken: true, accountDown: true });
+    expect(await paid()).toBe(500);
+    expect(state.alerts.at(-1)).toMatchObject({ title: "Payment recorded, follow-up step failed", details: { Error: expect.stringContaining("account service down") } });
   });
 
   it("with Zoom registration, it fails and is retried, and the alert says the payment is recorded", async () => {

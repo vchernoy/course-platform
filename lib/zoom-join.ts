@@ -280,14 +280,23 @@ async function patchStateByEmail(
  * A paid checkout, after its enrollment record is written: marks it in the buyer's live payment state.
  * With Zoom registration that mark lifts an earlier refund's block, so a failure is thrown and Stripe
  * retries. Without it, access doesn't need the mark (the post-payment pass falls back to the checkout's
- * own time, lib/paid-access-grant.ts grantRevoked), so a failure is only logged.
+ * own time, lib/paid-access-grant.ts grantRevoked), so a failure is only logged. The course is asked for
+ * only then; if it can't be read (a mistake in its file), it counts as one with Zoom registration.
  */
-export async function zoomAfterPaid(userId: string, offeringSlug: string, offering: WithLive, session: string): Promise<void> {
+export async function zoomAfterPaid(userId: string, offeringSlug: string, loadOffering: (slug: string) => WithLive, session: string): Promise<void> {
   try {
     await recordZoomPayment(userId, offeringSlug, "paid", session);
   } catch (e) {
-    if (registrationMeetings(offering).length) throw e;
+    if (hasRegistration(offeringSlug, loadOffering)) throw e;
     console.error(`[stripe] ${offeringSlug} ${session}: paid mark not saved (no Zoom registration, not retried): ${logErrorText(e)}`);
+  }
+}
+
+function hasRegistration(offeringSlug: string, loadOffering: (slug: string) => WithLive): boolean {
+  try {
+    return registrationMeetings(loadOffering(offeringSlug)).length > 0;
+  } catch {
+    return true;
   }
 }
 
