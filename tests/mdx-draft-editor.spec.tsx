@@ -67,7 +67,7 @@ describe("the Publish button", () => {
       [noDraft, "Save a draft with base hash before publishing."],
       [{ ...draft, baseHash: null }, "Save a draft with base hash before publishing."],
       [stale, CONFLICT_MSG],
-      [oldDraft, CONFLICT_MSG],
+      [oldDraft, "Draft predates base-hash metadata. Save the draft again before publishing."],
     ];
     for (const [draftStatus, why] of reasons) {
       expect(isOff(publish({ draftStatus })), why).toBe(true);

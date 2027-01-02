@@ -2,7 +2,6 @@
  * Server side of referral links (#24): settings, who may share, moving clicks from the browser into
  * the profile, and the referrer credited at checkout. Server-only.
  */
-import yaml from "yaml";
 import { clerkClient } from "@clerk/nextjs/server";
 import { customerConfigFiles, customerOfOffering, readContentFile } from "@/lib/content-roots";
 import { loadAllEnrollmentRecords, loadHouseholdEvents } from "@/lib/enrollment-records";
@@ -37,10 +36,11 @@ import { recordSignup, statsStore } from "@/lib/referral-stats";
 import { rateAt, REFERRAL_DISCOUNT_ID } from "@/lib/referral-rewards";
 import type { DiscountRule } from "@/lib/discounts";
 import { groupsForEmail, loadDiscountsForCustomer } from "@/lib/discounts-load";
+import { parseYaml } from "@/lib/parse-yaml";
 import { offeringForClickKey, offeringTakesClicks } from "@/lib/referral-sales-page";
 
 export function loadReferralSettings(customer: string): ReferralSettings {
-  return mergeReferralSettings(customerConfigFiles(customer, "referrals.yaml").map((f) => parseReferralSettingsFile(yaml.parse(readContentFile(f)))));
+  return mergeReferralSettings(customerConfigFiles(customer, "referrals.yaml").map((f) => parseReferralSettingsFile(parseYaml(readContentFile(f)))));
 }
 
 export type PersonCourses = {

@@ -1,9 +1,9 @@
-import yaml from "yaml";
 import { accessMoves, latestAccessChanges, paymentHolder, type AccessChange, type AccessMove } from "@/lib/access-changes";
 import { customerConfigFiles, readContentFile } from "@/lib/content-roots";
 import { isIsoCalendarDate } from "@/lib/dates";
 import { loadAccessChanges, loadEnrollmentRecords, loadHouseholds, type EnrollmentRecord } from "@/lib/enrollment-records";
 import type { Household } from "@/lib/household";
+import { parseYaml } from "@/lib/parse-yaml";
 import { isSafeSlug } from "@/lib/slug";
 import { normalizeEmail, todayUtc, validateStudentsContent, type StudentEntry } from "@/lib/students";
 
@@ -70,7 +70,7 @@ export function validateGroupsContent(raw: unknown): GroupsConfig {
 export function loadGroupsForCustomer(customer: string): GroupsConfig {
   const out: GroupsConfig = Object.create(null);
   for (const file of customerConfigFiles(customer, "groups.yaml")) {
-    const groups = validateGroupsContent(yaml.parse(readContentFile(file)));
+    const groups = validateGroupsContent(parseYaml(readContentFile(file)));
     for (const [id, g] of Object.entries(groups)) {
       if (Object.hasOwn(out, id)) throw new Error(`groups.yaml: group ${id} is defined in more than one source`);
       out[id] = g;
@@ -137,7 +137,7 @@ export function groupsOf(
 
 /** Hand-written students.yaml rows of a customer, unmerged (the `alumni` flag is per row). */
 export function manualStudentRows(customer: string): StudentEntry[] {
-  return customerConfigFiles(customer, "students.yaml").flatMap((f) => validateStudentsContent(yaml.parse(readContentFile(f))).students);
+  return customerConfigFiles(customer, "students.yaml").flatMap((f) => validateStudentsContent(parseYaml(readContentFile(f))).students);
 }
 
 /** The groups of the customer this signed-in email belongs to. */

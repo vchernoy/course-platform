@@ -1,7 +1,7 @@
 import { sameInputs } from "@/lib/active-inputs";
 import type { Scenario } from "@/lib/active-scenario";
-import { scenarioButton, shareControls, type ShareBlock } from "../scenario-controls";
-import { placeReset } from "./reset-button";
+import { shareControls, type ShareBlock } from "../scenario-controls";
+import { placeReset, resetButton } from "./reset-button";
 import { writeInputs, type SavedPlace } from "./saved-inputs";
 import { scenarioBanner, type NamedCopy } from "./scenario-banner";
 import { authoredDefaults, startSession } from "./session";
@@ -30,7 +30,7 @@ export function startTemporary(doc: HTMLElement, incoming: Scenario, { share, pl
   const atDefaults = () => sameInputs(current(), defaults);
   const banner = scenarioBanner({ incoming, share, named, save: () => writeInputs(place, atDefaults() ? null : current(), defaults) });
   const controls = shareControls(doc, share, current);
-  const reset = scenarioButton(share.language === "ru" ? "Сбросить значения" : "Reset values");
+  const reset = resetButton(share.language);
   reset.onclick = () => live.resetInputs();
   doc.before(banner);
   doc.after(controls.panel);

@@ -4,9 +4,9 @@
  * pairs and courses. A build leaves out most of what breaks this way (lib/site-redirects.ts,
  * lib/build-site-mounts.ts), so the admin refuses and says what to change first.
  */
-import yaml from "yaml";
 import { customerOfSite, listCollectionSlugs, readContentFile } from "@/lib/content-roots";
 import { loadOffering } from "@/lib/offerings";
+import { parseYaml } from "@/lib/parse-yaml";
 import { mountedPageSlug } from "@/lib/site-mount";
 import { siteYamlPath, validateSiteContent, type SiteMeta } from "@/lib/sites";
 
@@ -19,7 +19,7 @@ function otherSites(siteSlug: string): OtherSite[] {
   return listCollectionSlugs("sites", customer).flatMap((slug) => {
     if (slug === siteSlug) return [];
     try {
-      return [{ slug, meta: validateSiteContent(yaml.parse(readContentFile(siteYamlPath(slug)))) }];
+      return [{ slug, meta: validateSiteContent(parseYaml(readContentFile(siteYamlPath(slug)))) }];
     } catch {
       return [];
     }

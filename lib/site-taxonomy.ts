@@ -1,8 +1,9 @@
 /** Server-only adapters for the data model. No route or React props expose the private graph. */
 import fs from "node:fs";
 import path from "node:path";
-import yaml, { isAlias, isMap, isPair, isScalar, isSeq } from "yaml";
+import { isAlias, isMap, isPair, isScalar, isSeq } from "yaml";
 import { assertNoCrossSourceLink, containedFileRealPath, siteDir, readContentFile } from "@/lib/content-roots";
+import { parseYaml, parseYamlDocument } from "@/lib/parse-yaml";
 import { isSafeSlug } from "@/lib/slug";
 import { admitSiteArticleRow } from "@/lib/site-article-row";
 import { outsideCanonical } from "@/lib/site-canonical";
@@ -27,7 +28,7 @@ export function parseTopicYaml(text: string): TopicGraph {
   const invalid = (msg: string): never => { throw new TopicValidationError(msg); };
   if (Buffer.byteLength(text) > TOPIC_LIMITS.bytes) invalid("taxonomy file exceeds byte limit");
   // The parser detects duplicate keys. Never convert aliases or anchors to JS.
-  const doc = yaml.parseDocument(text, { uniqueKeys: true, merge: false, strict: true });
+  const doc = parseYamlDocument(text, { uniqueKeys: true, merge: false, strict: true });
   if (doc.errors.length || doc.warnings.length) invalid("invalid taxonomy YAML");
   let count = 0;
   const visit = (node: unknown, depth: number) => {
@@ -103,7 +104,7 @@ export function loadSiteTaxonomy(siteSlug: string, site?: SiteMeta): SiteTaxonom
     if (!found) return invalid("site.yaml", null, "taxonomy site is missing");
     dir = found;
     meta = site ?? loadSite(siteSlug);
-    raw = yaml.parse(readContentFile(path.join(/*turbopackIgnore: true*/ dir, "site.yaml")));
+    raw = parseYaml(readContentFile(path.join(/*turbopackIgnore: true*/ dir, "site.yaml")));
   } catch (e) {
     return invalid("site.yaml", e, "cannot read site settings for topic discovery");
   }

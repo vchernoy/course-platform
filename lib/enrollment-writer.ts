@@ -43,6 +43,8 @@ import { referralPayoutPath, serializeReferralPayout, validateReferralPayout, ty
 import { enrollmentsSource, sourceRootDir, type SourceSpec } from "@/lib/sources";
 import { accessChangePath, serializeAccessChange, type AccessChange } from "@/lib/access-changes";
 import { discountCodePath, discountCodeStopPath, serializeDiscountCode, serializeDiscountCodeStop, type AdminDiscountCode, type DiscountCodeStop } from "@/lib/discount-codes";
+import { logErrorText } from "@/lib/log-error";
+import { parseYaml } from "@/lib/parse-yaml";
 
 type Fetch = typeof fetch;
 
@@ -136,10 +138,10 @@ async function readDisputesNow(customer: string, d: Pick<DisputeRecord, "stripeS
   const out: DisputeRecord[] = [];
   for (const f of await readFilesNow(customer, `config/disputes/${d.stripeSession}`, (name) => name.startsWith(`${d.dispute}-`) && /\.ya?ml$/.test(name), "dispute record", deps)) {
     try {
-      const r = validateDisputeRecord(yaml.parse(f.text));
+      const r = validateDisputeRecord(parseYaml(f.text));
       if (r.stripeSession === d.stripeSession && r.dispute === d.dispute) out.push(r);
     } catch (e) {
-      console.error(`[disputes] skipped ${d.stripeSession}/${f.name}: ${e instanceof Error ? e.message : String(e)}`);
+      console.error(`[disputes] skipped ${d.stripeSession}/${f.name}: ${logErrorText(e)}`);
     }
   }
   return out;
@@ -206,10 +208,10 @@ export async function readHouseholdEvents(
   for (const f of files) {
     maxSeq = Math.max(maxSeq, householdEventSeq(f.name)!);
     try {
-      const e = validateHouseholdEvent(yaml.parse(f.text));
+      const e = validateHouseholdEvent(parseYaml(f.text));
       if (e.stripeSession === stripeSession) events.push(e);
     } catch (err) {
-      console.error(`[household] skipped ${stripeSession}/${f.name}: ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`[household] skipped ${stripeSession}/${f.name}: ${logErrorText(err)}`);
     }
   }
   return { events, nextSeq: maxSeq + 1 };
@@ -477,7 +479,7 @@ export async function referralPayoutRecorded(customer: string, referredSession: 
  */
 export async function creditInSource(customer: string, creditId: string, deps: WriteDeps = {}): Promise<Credit | null> {
   const text = await enrollmentsFileText(customer, creditPath(creditId), deps);
-  return text === null ? null : validateCredit(yaml.parse(text));
+  return text === null ? null : validateCredit(parseYaml(text));
 }
 
 /** The month (and a time in it) a question or contact id's day falls in: their files are kept by month. */
@@ -492,7 +494,7 @@ function atOfId(id: string): string {
 export async function questionInSource(customer: string, offering: string, id: string, deps: WriteDeps = {}): Promise<Question | null> {
   const text = await enrollmentsFileText(customer, questionPath({ offering, id, at: atOfId(id) }), deps);
   if (text === null) return null;
-  const q = validateQuestion(yaml.parse(text));
+  const q = validateQuestion(parseYaml(text));
   return q.offering === offering && q.id === id ? q : null;
 }
 
@@ -500,7 +502,7 @@ export async function questionInSource(customer: string, offering: string, id: s
 export async function contactMessageInSource(customer: string, site: string, id: string, deps: WriteDeps = {}): Promise<ContactMessage | null> {
   const text = await enrollmentsFileText(customer, contactPath({ site, id, at: atOfId(id) }), deps);
   if (text === null) return null;
-  const m = validateContactMessage(yaml.parse(text));
+  const m = validateContactMessage(parseYaml(text));
   return m.site === site && m.id === id ? m : null;
 }
 

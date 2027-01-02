@@ -3,7 +3,8 @@
  * comments, line endings, the order of fields and every field this code doesn't know stay.
  */
 import { isDeepStrictEqual } from "node:util";
-import yaml, { isMap, isScalar, isSeq, type Document, type Pair, type YAMLMap, type YAMLSeq } from "yaml";
+import { isMap, isScalar, isSeq, type Document, type Pair, type YAMLMap, type YAMLSeq } from "yaml";
+import { parseYaml, parseYamlDocument, yamlError } from "@/lib/parse-yaml";
 
 /**
  * The new text after `edit` changes the document's nodes. `change` is the same change on the parsed
@@ -20,15 +21,15 @@ export function editedYaml<T>(
 ): string {
   const crlf = text.includes("\r\n");
   const source = crlf ? text.replace(/\r\n/g, "\n") : text;
-  const doc = yaml.parseDocument(source);
-  if (doc.errors.length) throw doc.errors[0]!;
+  const doc = parseYamlDocument(source);
+  if (doc.errors.length) throw yamlError(doc.errors[0]);
   edit(doc);
   const next = doc.toString({
     lineWidth: 0, // never re-wrap long lines
     indentSeq: !/^[\w-]+:[ \t]*(#.*)?\n-[ \t]/m.test(source), // `- item` under its key, as the file has it
   });
-  const after: unknown = yaml.parse(next);
-  if (!isDeepStrictEqual(after, change(yaml.parse(source) as T))) throw new Error(`${name} can't be changed safely from here. Edit it by hand.`);
+  const after: unknown = parseYaml(next);
+  if (!isDeepStrictEqual(after, change(parseYaml(source) as T))) throw new Error(`${name} can't be changed safely from here. Edit it by hand.`);
   validate(after);
   return crlf ? next.replace(/\n/g, "\r\n") : next;
 }

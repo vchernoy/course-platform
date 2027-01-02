@@ -1,8 +1,8 @@
 import fs from "fs";
 import path from "path";
-import yaml from "yaml";
 import { offeringDir, readContentFile } from "@/lib/content-roots";
 import { parseOpensAt } from "@/lib/offering-release";
+import { parseYaml } from "@/lib/parse-yaml";
 import { assertSafeSlug } from "@/lib/slug";
 
 /**
@@ -113,5 +113,5 @@ export function loadOfferingAnnouncements(offeringSlug: string): Announcement[] 
   if (!dir) return [];
   const file = path.join(/*turbopackIgnore: true*/ dir, "announcements.yaml");
   if (!fs.existsSync(/*turbopackIgnore: true*/ file)) return [];
-  return validateAnnouncementsContent(yaml.parse(readContentFile(file)));
+  return validateAnnouncementsContent(parseYaml(readContentFile(file)));
 }

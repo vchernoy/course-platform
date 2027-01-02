@@ -35,7 +35,8 @@ function renderDocument(source: string, preview: boolean, { data, shared, scenar
   // Lessons get none: without it a block has no links or named copies, whatever its scenario.
   const revision = owner.collection === "sites" ? createHash("sha256")
     .update(dependencies["@vchernoy/active-runtime"]).update(rendered.html).digest("hex").slice(0, 32) : undefined;
-  return <section aria-label="Interactive document" data-active-document-block="">{card(<ActiveDocumentClient html={rendered.html} revision={revision} scenario={scenario}
+  const label = language === "ru" ? "Интерактивный документ" : "Interactive document";
+  return <section aria-label={label} data-active-document-block="">{card(<ActiveDocumentClient html={rendered.html} revision={revision} scenario={scenario}
     carryOver={owner.collection === "offerings"} persist={!memoryOnly} memoryOnly={memoryOnly} localOptIn={localOptIn} language={language} />)}</section>;
 }
 

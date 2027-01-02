@@ -6,7 +6,7 @@
  */
 import fs from "fs";
 import path from "path";
-import yaml, { isMap, type Document, type YAMLMap, type YAMLSeq } from "yaml";
+import { isMap, type Document, type YAMLMap, type YAMLSeq } from "yaml";
 import { assertNoCrossSourceLink, offeringDir } from "@/lib/content-roots";
 import type { ContentChange, ContentPlan } from "@/lib/drafts/content-changes";
 import { hashPublishedMdxSource } from "@/lib/drafts/source-hash";
@@ -14,6 +14,7 @@ import { stripDuplicateTitleHeading } from "@/lib/mdx-lesson-title";
 import { outlineKeys } from "@/lib/offering-lessons";
 import { validateOfferingContent, type OfferingMeta } from "@/lib/offerings";
 import { outlineChanges, outlineProblem, sameTitle, type OutlineLesson, type OutlinePage } from "@/lib/outline";
+import { parseYaml } from "@/lib/parse-yaml";
 import { appendToYamlList, editedYaml, yamlList, yamlText } from "@/lib/yaml-edit";
 
 export const OUTLINE_CHANGED_MSG = "The outline changed since you opened this page, so nothing was saved. Reload the page and make your changes again.";
@@ -42,7 +43,7 @@ export function loadOutline(offeringSlug: string): { outline: OutlineLesson[]; h
   const file = path.join(/*turbopackIgnore: true*/ dir, "offering.yaml");
   assertNoCrossSourceLink(file);
   const text = fs.readFileSync(file, "utf8");
-  return { outline: outlineOf(validateOfferingContent(yaml.parse(text))), hash: hashPublishedMdxSource(text), text, dir };
+  return { outline: outlineOf(validateOfferingContent(parseYaml(text))), hash: hashPublishedMdxSource(text), text, dir };
 }
 
 type RawRow = Record<string, unknown>;

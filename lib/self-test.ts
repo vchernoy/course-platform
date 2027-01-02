@@ -1,4 +1,4 @@
-import yaml from "yaml";
+import { parseYaml } from "@/lib/parse-yaml";
 
 /**
  * Lesson self-tests: several questions, one "Check answers" button, a score and per-question feedback.
@@ -99,7 +99,7 @@ function parseQuestion(raw: unknown, n: number): SelfTestQuestion {
 export function parseSelfTest(source: string): SelfTest {
   let raw: unknown;
   try {
-    raw = yaml.parse(source);
+    raw = parseYaml(source);
   } catch (e) {
     throw new Error(`not valid YAML: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`);
   }

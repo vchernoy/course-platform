@@ -1,8 +1,9 @@
 import fs from "fs";
-import yaml from "yaml";
 import { customerConfigFiles, readContentFile } from "@/lib/content-roots";
+import { parseYaml } from "@/lib/parse-yaml";
 import { isSafeSlug } from "@/lib/slug";
 import { normalizeEmail } from "@/lib/students";
+import { fileErrorText } from "@/lib/yaml-error-text";
 
 export type AdminRole = "owner" | "editor" | "viewer";
 
@@ -418,9 +419,9 @@ export function mergeAdminsConfigs(configs: readonly AdminsConfig[]): AdminsConf
 
 function readAdminsFile(file: string): AdminsConfig {
   try {
-    return validateAdminsContent(yaml.parse(readContentFile(file)));
+    return validateAdminsContent(parseYaml(readContentFile(file)));
   } catch (e) {
-    throw new Error(`${file}: ${e instanceof Error ? e.message : String(e)}`);
+    throw new Error(`${file}: ${fileErrorText(e)}`);
   }
 }
 

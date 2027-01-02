@@ -63,7 +63,11 @@ test("publishing is blocked by the page's own reason first, then by the draft", 
   assert.equal(publishBlockedReason(draft, null), null);
   assert.equal(publishBlockedReason(draft, ""), null);
   for (const status of [draft, noDraft, { ...draft, isStale: true }]) assert.equal(publishBlockedReason(status, "Only owners."), "Only owners.");
-  for (const baseHash of ["before", null]) assert.equal(publishBlockedReason({ ...draft, isStale: true, baseHash }, null), CONFLICT_MSG);
+  // The same reason as the warning in the status.
+  for (const baseHash of ["before", null]) {
+    const stale = { ...draft, isStale: true, baseHash };
+    assert.equal(publishBlockedReason(stale, null), staleDraftWarning(stale));
+  }
   for (const status of [noDraft, { ...draft, baseHash: null }]) assert.equal(publishBlockedReason(status, null), "Save a draft with base hash before publishing.");
 });
 
