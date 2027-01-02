@@ -35,12 +35,13 @@ function showInvalidLink(block: HTMLElement, language?: "en" | "ru") {
  * Starts the calculators of a block that remembers its inputs: from the shared link in the address if it
  * is for this block, otherwise from the reader's saved values. Returns their cleanups.
  */
-export function startRememberedBlock(block: HTMLElement, { revision, scenario, page, legacyPath, scope, carryOver }: BlockIds & {
+export function startRememberedBlock(block: HTMLElement, { revision, scenario, page, legacyPath, scope, carryOver, language }: BlockIds & {
   /** Only on a page with sharing. */
   page?: SharePage;
   legacyPath?: string;
   scope?: string;
   carryOver?: boolean;
+  language?: "en" | "ru";
 }): (() => void)[] {
   const docs = documentsIn(block);
   const positions = numberedDocuments();
@@ -65,9 +66,9 @@ export function startRememberedBlock(block: HTMLElement, { revision, scenario, p
       if (cleanup) return cleanup;
       invalid = true;
     }
-    return startRemembered(doc, { place, share, scope });
+    return startRemembered(doc, { place, share, scope, language });
   });
-  if (invalid) showInvalidLink(block, page?.language);
+  if (invalid) showInvalidLink(block, language);
   return cleanups;
 }
 

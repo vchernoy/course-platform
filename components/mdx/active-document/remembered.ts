@@ -10,11 +10,12 @@ import { authoredDefaults, startRestartableSession } from "./session";
  * One remembered block: restores saved values, saves changes (debounced, and at once when the page is
  * hidden), follows other tabs, and adds a Reset button while the values differ from the author's.
  */
-export function startRemembered(doc: HTMLElement, { place, share, scope }: {
+export function startRemembered(doc: HTMLElement, { place, share, scope, language }: {
   place: SavedPlace;
   /** Only when a link to this calculator is possible (shared-link.ts). */
   share?: ShareBlock;
   scope?: string;
+  language?: "en" | "ru";
 }): () => void {
   const defaults = authoredDefaults(doc);
   const canonical = readInputs(place.key);
@@ -23,14 +24,16 @@ export function startRemembered(doc: HTMLElement, { place, share, scope }: {
   if (defaults.size === 0) return session.destroy;
   const { current } = session;
 
-  const reset = resetButton();
+  const reset = resetButton(language);
   const notice = document.createElement("small");
   notice.setAttribute("role", "status");
   doc.after(notice);
   placeReset(doc, reset);
   const save = (values: InputMap | null) => {
     const ok = writeInputs(place, values, defaults);
-    notice.textContent = ok ? "" : "Could not save this block. Changes may be lost on reload.";
+    notice.textContent = ok ? "" : language === "ru"
+      ? "Не удалось сохранить значения. При перезагрузке страницы изменения могут пропасть."
+      : "Could not save this block. Changes may be lost on reload.";
     return ok;
   };
   const edits = createPendingEdits({ defaults, current, saved: () => readInputs(place.key), save });
