@@ -45,6 +45,13 @@ function nameIn(key: string, known: object): string {
   return word && Object.hasOwn(known, word) ? word : key.split(/[:=]/)[0]!;
 }
 
+/**
+ * Why the name of entry `index` under `list` (videos or resources) is refused. The name isn't shown:
+ * without the space after the colon, the value is part of it.
+ */
+export const invalidAssetId = (list: string, index: number): string =>
+  `invalid ${list} key (asset id) in entry ${index + 1}: use lowercase letters, digits and hyphens, and a space after the colon`;
+
 /** The known key that `key` most likely stands for, if one is close: `drafts`, `opens_at`, `visiblity`. */
 export function nearestKey(key: string, known: readonly string[]): string | undefined {
   const plain = (s: string) => s.toLowerCase().replace(/[-_\s]/g, "");

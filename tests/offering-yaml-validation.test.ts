@@ -150,11 +150,9 @@ describe("validateOfferingContent", () => {
     for (const page of ["help", "search", "calendar", "telegram", "live"]) {
       assert.throws(course("second", page), { message: `offering.yaml: lessons[1].pages[0].slug "${page}" is used by the course itself; choose another` });
     }
-    for (const lesson of ["assets", "config"]) {
-      assert.throws(course(lesson, "page"), { message: `offering.yaml: lessons[1].slug "${lesson}" is used by the course itself; choose another` });
-    }
+    assert.throws(course("assets", "page"), { message: 'offering.yaml: lessons[1].slug "assets" is used by the course itself; choose another' });
     // Each list is for its own kind: a lesson's slug isn't an address, and a page's isn't a folder of the course.
-    for (const [lesson, page] of [["live", "assets"], ["help", "config"], ["lives", "helpful"]] as const) assert.doesNotThrow(course(lesson, page), lesson);
+    for (const [lesson, page] of [["live", "assets"], ["help", "config"], ["lives", "helpful"], ["config", "page"]] as const) assert.doesNotThrow(course(lesson, page), lesson);
   });
 
   it("the reserved pages are all the addresses of a course next to its pages", () => {

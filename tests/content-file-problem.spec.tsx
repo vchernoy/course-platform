@@ -141,6 +141,12 @@ it("a mistake in videos.yaml or resources.yaml: the course's admin pages open an
   }
   const [overview] = await pages();
   expect(overview!.match(/can’t be read/g)).toHaveLength(2);
+  // The address is the course's own secret: the message says where it is, not what it is.
+  put("content/offerings/good-course/resources.yaml", "resources: { rec: { type: external, label: L, url: 'zoom.us/rec/abc?pwd=S3cret99' } }\n");
+  for (const page of await pages()) {
+    expect(page).toContain("external url must be http(s)");
+    expect(page).not.toContain("S3cret99");
+  }
   for (const file of ["videos.yaml", "resources.yaml", "one"]) fs.rmSync(path.join(dir, "content/offerings/good-course", file), { recursive: true });
 });
 

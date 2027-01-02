@@ -123,7 +123,7 @@ function parsePage(raw: unknown, where: string): LessonMeta {
 function parseSlug(raw: unknown, where: string, reserved: readonly string[]): string {
   const slug = requireText(raw, where, FILE);
   if (!isSafeSlug(slug)) throw new Error(prefix(`${where} has invalid format: ${JSON.stringify(slug)}`));
-  // Such a page or lesson could never be opened, or its text would stand in for something else.
+  // Such a page could never be opened, or the text would also stand in for something else.
   if (reserved.includes(slug)) throw new Error(prefix(`${where} "${slug}" is used by the course itself; choose another`));
   return slug;
 }

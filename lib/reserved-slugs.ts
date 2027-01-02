@@ -7,5 +7,5 @@
 /** Other addresses of the course (`/offerings/<course>/help`), and the live-session note (`<lesson>/live.mdx`). */
 export const RESERVED_PAGE_SLUGS: readonly string[] = ["help", "search", "calendar", "telegram", "live"];
 
-/** Folders of a course that aren't lessons. */
-export const RESERVED_LESSON_SLUGS: readonly string[] = ["assets", "config"];
+/** The folder of the course's downloads: a lesson's files in it would be downloads too. */
+export const RESERVED_LESSON_SLUGS: readonly string[] = ["assets"];
