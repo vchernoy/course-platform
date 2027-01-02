@@ -25,15 +25,15 @@ export function startRemembered(doc: HTMLElement, { place, share, scope, languag
   const { current } = session;
 
   const reset = resetButton(language);
+  const notSaved = language === "ru" ? "Не удалось сохранить значения. При перезагрузке страницы изменения могут пропасть."
+    : "Could not save this block. Changes may be lost on reload.";
   const notice = document.createElement("small");
   notice.setAttribute("role", "status");
   doc.after(notice);
   placeReset(doc, reset);
   const save = (values: InputMap | null) => {
     const ok = writeInputs(place, values, defaults);
-    notice.textContent = ok ? "" : language === "ru"
-      ? "Не удалось сохранить значения. При перезагрузке страницы изменения могут пропасть."
-      : "Could not save this block. Changes may be lost on reload.";
+    notice.textContent = ok ? "" : notSaved;
     return ok;
   };
   const edits = createPendingEdits({ defaults, current, saved: () => readInputs(place.key), save });

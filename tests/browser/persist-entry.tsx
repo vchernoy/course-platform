@@ -7,15 +7,16 @@ const html = JSON.parse(document.querySelector("#payload")!.textContent!);
 const query = new URLSearchParams(location.search);
 const updated = query.has("updated");
 const memory = location.pathname.startsWith("/persist-memory");
-const share = location.pathname === "/persist-share" || memory ? { path: location.pathname, language: query.has("ru") ? "ru" as const : "en" as const, article: (query.has("edited") ? "e" : "d").repeat(32) } : undefined;
+const language = query.has("ru") ? "ru" as const : "en" as const;
+const share = location.pathname === "/persist-share" || memory ? { path: location.pathname, language, article: (query.has("edited") ? "e" : "d").repeat(32) } : undefined;
 const mixed = memory ? [
-  <div key="before" data-testid="before"><ActiveDocumentClient html={html.neighbor} revision={query.has("unnamed-collision") ? "f".repeat(32) : undefined} persist /></div>,
-  <div key="memory" data-testid="memory"><ActiveDocumentClient scenario="temporary" revision={"f".repeat(32)} html={html.memory} persist memoryOnly localOptIn={query.has("opt-in")} language={share?.language} /></div>,
-  <div key="after" data-testid="after"><ActiveDocumentClient html={html.neighbor} persist /></div>,
-  <div key="named" data-testid="named"><ActiveDocumentClient scenario={query.has("duplicate") ? "temporary" : "ordinary"} revision={(query.has("unnamed-collision") ? "a" : "f").repeat(32)} html={html.neighbor} persist /></div>,
+  <div key="before" data-testid="before"><ActiveDocumentClient language={language} html={html.neighbor} revision={query.has("unnamed-collision") ? "f".repeat(32) : undefined} persist /></div>,
+  <div key="memory" data-testid="memory"><ActiveDocumentClient scenario="temporary" revision={"f".repeat(32)} html={html.memory} persist memoryOnly localOptIn={query.has("opt-in")} language={language} /></div>,
+  <div key="after" data-testid="after"><ActiveDocumentClient language={language} html={html.neighbor} persist /></div>,
+  <div key="named" data-testid="named"><ActiveDocumentClient language={language} scenario={query.has("duplicate") ? "temporary" : "ordinary"} revision={(query.has("unnamed-collision") ? "a" : "f").repeat(32)} html={html.neighbor} persist /></div>,
 ] : undefined;
-const first = <div key="a" data-testid="a"><ActiveDocumentClient scenario={share && "savings"} revision={"a".repeat(32)} html={html} persist /></div>;
-const second = <div key="b" data-testid="b"><ActiveDocumentClient scenario={share && (query.has("duplicate") ? "savings" : "retire")}
+const first = <div key="a" data-testid="a"><ActiveDocumentClient language={language} scenario={share && "savings"} revision={"a".repeat(32)} html={html} persist /></div>;
+const second = <div key="b" data-testid="b"><ActiveDocumentClient language={language} scenario={share && (query.has("duplicate") ? "savings" : "retire")}
   revision={(updated ? "c" : "b").repeat(32)} html={html} persist /></div>;
 // A lesson as `?blocks=savings:plan,gift`: which calculators it has, in order, and their IDs.
 const lesson = location.pathname === "/persist-lesson" ? (query.get("blocks") ?? "").split(",").map((block, i) => {
