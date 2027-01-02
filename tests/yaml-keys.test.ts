@@ -157,8 +157,8 @@ describe("refuseUnknownKeys", () => {
   });
 
   it("shows a key only if it is a word: another may hold an email address or a value", () => {
-    for (const key of ["note", "my_note", "my-note", "заметка", "x".repeat(40)]) error({ [key]: 1 }, `${key} is not a shop setting (use title, free, rows)`);
-    for (const key of ["<<", "", "a\nb", "x1", "two words", "reader@example.com", "anna@school", "x".repeat(41)]) {
+    for (const key of ["note", "my_note", "my-note", "заметка", "x".repeat(40), "<<"]) error({ [key]: 1 }, `${key} is not a shop setting (use title, free, rows)`);
+    for (const key of ["<<x", "", "a\nb", "x1", "two words", "reader@example.com", "anna@school", "x".repeat(41)]) {
       error({ [key]: 1 }, "there is a key that is not a shop setting (use title, free, rows)");
       error({ rows: [{ [key]: 1 }] }, "rows[0] has a key that is not a row setting (use slug)");
     }

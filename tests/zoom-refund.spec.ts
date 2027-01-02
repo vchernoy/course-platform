@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   accountDown: false,
   zoom: null as unknown as { fetch: typeof fetch },
   session: null as null | { id: string; metadata: Record<string, string> },
+  alerts: [] as unknown[],
 }));
 
 vi.mock("@clerk/nextjs/server", () => {
@@ -42,7 +43,7 @@ vi.mock("@clerk/nextjs/server", () => {
   };
 });
 vi.mock("@/lib/redis-env", () => ({ redisFromEnv: () => null, redisCredentials: () => null }));
-vi.mock("@/lib/alerts", async (orig) => ({ ...(await orig<typeof import("@/lib/alerts")>()), alertChannels: () => [], sendAlert: async () => [] }));
+vi.mock("@/lib/alerts", async (orig) => ({ ...(await orig<typeof import("@/lib/alerts")>()), alertChannels: () => [], sendAlert: async (alert: unknown) => (state.alerts.push(alert), []) }));
 vi.mock("@/lib/stripe", async (orig) => ({
   ...(await orig<typeof import("@/lib/stripe")>()),
   stripeClient: () => ({
@@ -155,6 +156,7 @@ beforeEach(() => {
   clearZoomCache();
   zoomDown = null;
   Object.assign(state, {
+    alerts: [],
     users: [account("user_payer", PAYER, OTHER), account("user_kid", KID)],
     accountDown: false,
     session: { id: S1, metadata: { source: "course-platform", offering: "c", customer: "acme", user_id: "user_payer", email: PAYER, access_course: "unlimited" } },
@@ -330,6 +332,16 @@ describe.each(["Redis", "account metadata"])("a full refund, state in %s", (wher
     const puts = z.calls.filter((c) => c.startsWith("PUT")).length;
     expect(await charge(30000)).toBe(200);
     expect(z.calls.filter((c) => c.startsWith("PUT")).length).toBe(puts);
+  });
+
+  it("the webhook: the course's file isn't YAML; the log and the alert say so, without its passcode", async () => {
+    put("acme-content/content/offerings/c/offering.yaml", 'title: C\nlive: { zoom: { passcode: "s3cret } }\n');
+    expect(await charge(30000)).toBe(500);
+    expect(loadRefunds("acme").has(S1)).toBe(true);
+    const logged = JSON.stringify([state.alerts, vi.mocked(console.error).mock.calls]);
+    expect(state.alerts).toHaveLength(1);
+    expect(logged.match(/YAMLParseError: Missing closing \\"quote at line 3, column 1:/g)).toHaveLength(2);
+    expect(logged).not.toContain("s3cret");
   });
 
   it("a member who bought between a failed delivery and its retry stays", async () => {

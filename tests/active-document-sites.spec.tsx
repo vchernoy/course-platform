@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { createInlineActiveDocument } from "../components/mdx/ActiveDocument";
 import { LegacyInputsProvider } from "../components/mdx/LegacyInputsProvider";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readActiveDocument, readSiteActiveDocument } from "../lib/active-document";
@@ -66,6 +68,15 @@ describe("ActiveMD on site pages", () => {
     } finally {
       cwd.mockRestore();
       fs.rmSync(project, { recursive: true, force: true });
+    }
+  });
+
+  it("gives a calculator its page's language, for its label and for its own texts", () => {
+    type Region = ReactElement<{ "aria-label": string; children: ReactElement<{ language?: string }> }>;
+    for (const [language, label] of [["en", "Interactive document"], ["ru", "Интерактивный документ"]] as const) {
+      const { props } = createInlineActiveDocument({ collection: "sites", slug: "blog" }, false, language)({ content: "Text" }) as Region;
+      expect(props["aria-label"]).toBe(label);
+      expect(props.children.props.language).toBe(language);
     }
   });
 

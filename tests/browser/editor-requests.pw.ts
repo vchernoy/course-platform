@@ -34,6 +34,33 @@ test("a preview is of the text in the editor, until a refresh brings the server'
   await expect(notice(page)).toHaveCount(0);
 });
 
+test("an answer to an older preview doesn't replace what is on the screen", async ({ page }) => {
+  await page.goto("/editor?draft&reload&previews&hold-previews");
+  const ask = async (text: string) => {
+    await editor(page).fill(text);
+    await button(page, "Preview").click();
+  };
+  /** The answer has been shown or dropped when this is over. */
+  const answer = (text: string) =>
+    page.evaluate(async (text) => {
+      (window as unknown as { finishPreview: (text: string) => void }).finishPreview(text);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }, text);
+  await ask("Page 2");
+  await ask("Page 3");
+  await answer("Page 3");
+  await expect(preview(page)).toContainText("Preview of Page 3");
+  await answer("Page 2");
+  await expect(preview(page)).toContainText("Preview of Page 3");
+  // The same with the page as the server has it after a save.
+  await ask("Page 4");
+  await button(page, "Save draft").click();
+  await finish(page, "finishReload");
+  await expect(preview(page)).toContainText("Old preview");
+  await answer("Page 4");
+  await expect(preview(page)).toContainText("Old preview");
+});
+
 test("the buttons are off while a save is on its way, and the text is not", async ({ page }) => {
   await page.goto("/editor?draft&reload&hold");
   await button(page, "Save draft").click();
@@ -100,6 +127,22 @@ test("without a yes nothing is discarded", async ({ page }) => {
   await expect(button(page, "Discard draft")).toBeEnabled();
   await expect(editor(page)).toHaveValue("# Page 2");
   expect(await page.evaluate(() => "finishDiscard" in window)).toBe(false);
+});
+
+test("after a publish the buttons wait for the page, so a preview asked for then isn't lost", async ({ page }) => {
+  await page.goto("/editor?draft&summary&reload&previews");
+  await editor(page).fill("Mine");
+  await button(page, "Publish").click();
+  const dialog = page.getByRole("dialog", { name: "Publish this draft?" });
+  await dialog.getByRole("button", { name: "Publish" }).click(); // the draft changed once: a new summary
+  await expect(dialog).toContainText("2 lines added, 0 removed.");
+  await dialog.getByRole("button", { name: "Publish" }).click();
+  await expect(notice(page)).toContainText("Published.");
+  for (const name of ["Save draft", "Working…"]) await expect(button(page, name)).toBeDisabled();
+  await finish(page, "finishReload");
+  await expect(editor(page)).toHaveValue("Mine");
+  await button(page, "Preview").click();
+  await expect(preview(page)).toContainText("Preview of Mine");
 });
 
 test("the question before publishing tells of changes that aren't in the draft", async ({ page }) => {

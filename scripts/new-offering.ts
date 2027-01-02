@@ -10,7 +10,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import yaml from "yaml";
+import { parseYaml } from "@/lib/parse-yaml";
 import { validateOfferingContent } from "../lib/offerings";
 import { isSafeSlug } from "../lib/slug";
 import { isIsoCalendarDate } from "../lib/dates";
@@ -69,7 +69,7 @@ try {
   text = text.replace(/__LESSON_(\d+)_TITLE__/g, "Topic");
   fs.writeFileSync(yamlPath, text);
 
-  validateOfferingContent(yaml.parse(text));
+  validateOfferingContent(parseYaml(text));
 } catch (e) {
   fs.rmSync(target, { recursive: true, force: true });
   fail(`could not create the course (${e instanceof Error ? e.message : String(e)}); nothing was created`);

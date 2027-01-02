@@ -9,6 +9,7 @@ import { listCustomerIds } from "@/lib/content-roots";
 import { accessMoves, latestAccessChanges } from "@/lib/access-changes";
 import { loadAccessChanges, loadEnrollmentRecords, loadHouseholds } from "@/lib/enrollment-records";
 import { groupMembers, loadGroupsForCustomer, manualStudentRows, type GroupMember } from "@/lib/user-groups";
+import { fileErrorText } from "@/lib/yaml-error-text";
 
 export const metadata: Metadata = { title: "Groups · Admin", robots: { index: false, follow: false } };
 
@@ -38,7 +39,7 @@ export default async function AdminGroupsPage() {
       const moves = accessMoves(changes);
       return { customer, names: loadPersonNames(customer), groups: groups.map((g) => ({ g, members: groupMembers(g, records, manual, undefined, households, latest, moves) })) };
     } catch (e) {
-      return { customer, error: e instanceof Error ? e.message : String(e) };
+      return { customer, error: fileErrorText(e) };
     }
   });
 

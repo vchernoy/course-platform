@@ -1,4 +1,5 @@
 import yaml from "yaml";
+import { parseYaml } from "@/lib/parse-yaml";
 
 /** Written to disk — always includes base hash for conflict detection (Phase 3B). */
 export type DraftFrontmatterFields = {
@@ -33,7 +34,7 @@ export function parseDraftMdxFile(raw: string): { meta: DraftFrontmatterParsed; 
 
   let parsed: unknown;
   try {
-    parsed = yaml.parse(yamlBlock);
+    parsed = parseYaml(yamlBlock);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     throw new Error(`Draft frontmatter YAML parse failed: ${msg}`);

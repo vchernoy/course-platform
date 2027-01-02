@@ -21,12 +21,13 @@ import { stripDuplicateTitleHeading } from "@/lib/mdx-lesson-title";
 import { releaseState, type ReleaseFields } from "@/lib/offering-release";
 import { parseSelfTest } from "@/lib/self-test";
 import { renderPublicBundle, renderSiteDataset, type DocumentOwner } from "@/lib/site-dataset";
+import { fileErrorText } from "@/lib/yaml-error-text";
 
 export type ProblemLevel = "error" | "warning";
 
-/** One line, no absolute paths, email addresses replaced by [email]. */
+/** One line, no absolute paths, email addresses replaced by [email], and nothing of a file that isn't YAML. */
 export function cleanMessage(raw: unknown): string {
-  let msg = raw instanceof Error ? raw.message : String(raw);
+  let msg = fileErrorText(raw);
   msg = msg.split(`${process.cwd()}${path.sep}`).join("");
   // Compiler errors carry code frames and stack-like detail on later lines; the first lines say it.
   const lines = msg.split("\n").map((l) => l.trim()).filter(Boolean);

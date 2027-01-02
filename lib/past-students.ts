@@ -1,5 +1,5 @@
-import yaml from "yaml";
 import { customerConfigFiles, readContentFile } from "@/lib/content-roots";
+import { parseYaml } from "@/lib/parse-yaml";
 
 /**
  * People who bought on the previous platform (XL), for the admin's Students table (#167):
@@ -54,7 +54,7 @@ export function loadPastStudents(customer: string): PastStudent[] {
   for (const file of customerConfigFiles(customer, "past-students.yaml")) {
     let parsed: unknown;
     try {
-      parsed = yaml.parse(readContentFile(file));
+      parsed = parseYaml(readContentFile(file));
     } catch (e) {
       console.error(`[past-students] ${customer}: can't read a past-students.yaml: ${e instanceof Error ? e.name : "error"}`);
       continue;

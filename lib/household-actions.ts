@@ -73,7 +73,7 @@ export async function requestHouseholdMemberAction(formData: FormData): Promise<
   try {
     live = await liveHousehold(customer, record.stripeSession);
   } catch (e) {
-    console.error(`[household] ${offering}: could not read the household: ${e instanceof Error ? e.message : "error"}`);
+    console.error(`[household] ${offering}: could not read the household: ${logErrorText(e)}`);
     back(offering, "error");
   }
   const problem = householdProblemCode({
@@ -91,7 +91,7 @@ export async function requestHouseholdMemberAction(formData: FormData): Promise<
   try {
     written = await writeHouseholdEvent(customer, event, live.nextSeq);
   } catch (e) {
-    console.error(`[household] ${offering}: request not recorded: ${e instanceof Error ? e.message : "error"}`);
+    console.error(`[household] ${offering}: request not recorded: ${logErrorText(e)}`);
     back(offering, "error");
   }
   if (written === "exists") back(offering, BUSY);
@@ -145,7 +145,7 @@ export async function decideHouseholdAction(formData: FormData): Promise<void> {
   try {
     live = await liveHousehold(customer, session);
   } catch (e) {
-    console.error(`[household] ${offering}: could not read the household: ${e instanceof Error ? e.message : "error"}`);
+    console.error(`[household] ${offering}: could not read the household: ${logErrorText(e)}`);
     done(offering, "error");
   }
   if (isHostKey(session)) {
@@ -200,7 +200,7 @@ export async function decideHouseholdAction(formData: FormData): Promise<void> {
       live.nextSeq
     );
   } catch (e) {
-    console.error(`[household] ${offering}: ${eventKind} not recorded: ${e instanceof Error ? e.message : "error"}`);
+    console.error(`[household] ${offering}: ${eventKind} not recorded: ${logErrorText(e)}`);
     done(offering, "error");
   }
   if (written === "exists") done(offering, BUSY);
@@ -225,7 +225,7 @@ export async function decideHouseholdAction(formData: FormData): Promise<void> {
         ...(hostKey ? { opensSoon: true } : {}),
       });
     } catch (e) {
-      console.error(`[household] ${offering}: welcome email not sent: ${e instanceof Error ? e.message : "error"}`);
+      console.error(`[household] ${offering}: welcome email not sent: ${logErrorText(e)}`);
     }
   }
   done(offering, eventKind);
