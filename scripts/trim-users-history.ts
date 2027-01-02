@@ -3,7 +3,7 @@
  * become one starting commit with the same files, later commits stay. The owner runs it by hand, once a
  * year (docs/course-log.md).
  *
- *   npx tsx scripts/trim-users-history.ts <repository> --branch <name> [--months 12] [--push]
+ *   npx tsx scripts/trim-users-history.ts <repository> --branch <name> [--months 12] [--push [--drop-side-commits]]
  *
  * <repository> is the address you clone it from. Git uses your own access to it: the script reads no
  * token, and the platform's tokens must not be used for this. Without --push (or with --dry-run) it
@@ -20,7 +20,7 @@ function describe(r: TrimReport): string[] {
   if (r.outcome !== "nothing to do") {
     lines.push(`older than ${r.limitDay}: ${r.older}, which become one starting commit dated ${r.startDay}`);
     lines.push(`later commits that stay: ${r.stay}`);
-    if (r.leftOut) lines.push(`later commits of side branches from before the start: ${r.leftOut}, of which only the merge stays, with the same files`);
+    if (r.leftOut) lines.push(`later commits of side branches from before the start: ${r.leftOut}, of which only the merge stays, with the same files. --push needs --drop-side-commits then`);
     lines.push("checked: the files are the same as before, in the newest version and in every version that stays");
   }
   if (r.olderDates) lines.push(`note: commits with an older date that stay, because they are built on a later one: ${r.olderDates}`);

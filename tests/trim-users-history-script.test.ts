@@ -60,10 +60,11 @@ describe("the arguments of trim-users-history", () => {
   const main = ["--branch", "main"];
 
   it("are an address, a branch, and maybe the months and --push", () => {
-    const usual = { repository: ADDRESS, branch: "main", months: 12, push: false };
+    const usual = { repository: ADDRESS, branch: "main", months: 12, push: false, dropSideCommits: false };
     assert.deepEqual(readArguments([ADDRESS, ...main]), usual);
     assert.deepEqual(readArguments([ADDRESS, ...main, "--dry-run"]), usual);
-    assert.deepEqual(readArguments(["--push", "--months=6", ...main, "ssh://git@localhost/a@b.git"]), { repository: "ssh://git@localhost/a@b.git", branch: "main", months: 6, push: true });
+    assert.equal(readArguments([ADDRESS, ...main, "--push", "--drop-side-commits"]).dropSideCommits, true);
+    assert.deepEqual(readArguments(["--push", "--months=6", ...main, "ssh://git@localhost/a@b.git"]), { repository: "ssh://git@localhost/a@b.git", branch: "main", months: 6, push: true, dropSideCommits: false });
     assert.equal(readArguments(["https://localhost/a@b.git", ...main, "--months", "120"]).months, 120);
   });
 

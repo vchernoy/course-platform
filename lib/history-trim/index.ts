@@ -17,7 +17,16 @@ import { writeTrimmed } from "./rewrite";
 
 export { TrimError };
 
-export type TrimOptions = { repository: string; branch: string; months: number; push: boolean; now: Date; signal: AbortSignal };
+export type TrimOptions = {
+  repository: string;
+  branch: string;
+  months: number;
+  push: boolean;
+  /** Push also when later commits of a side branch go (`leftOut`). */
+  dropSideCommits: boolean;
+  now: Date;
+  signal: AbortSignal;
+};
 
 /** Numbers and days (UTC) only: nothing in it names a file or a person. */
 export type TrimReport = {
@@ -107,7 +116,11 @@ async function shorten(git: Git, before: string, plan: TrimPlan): Promise<Map<st
   return newIds;
 }
 
-export async function trimHistory({ repository, branch, months, push, now, signal }: TrimOptions): Promise<TrimReport> {
+/** Later commits are what the history is kept for, so the owner has to agree before some of them go. */
+const sideCommitsGo = (count: number) =>
+  `nothing was pushed: ${count} later commit${count === 1 ? "" : "s"} of side branches would go, and only the merge would stay. Look at them in the repository (git log --graph). To push without them, add --drop-side-commits`;
+
+export async function trimHistory({ repository, branch, months, push, dropSideCommits, now, signal }: TrimOptions): Promise<TrimReport> {
   return inTemporaryFolder(async (folder) => {
     const git = await copyRepository(gitRunner(signal), repository, folder);
     const refs = await branchesAndTags(git);
@@ -125,6 +138,7 @@ export async function trimHistory({ repository, branch, months, push, now, signa
     const report = { ...summary(history, plan, limit), otherRefs: await countOldRefs(git, others, limit, new Set(newIds.values())) };
     if (after === before) return { ...report, outcome: "nothing to do" };
     if (!push) return { ...report, outcome: "dry run" };
+    if (plan.leftOut && !dropSideCommits) throw new TrimError(sideCommitsGo(plan.leftOut));
     await replaceBranch(git, branch, before, after);
     return { ...report, outcome: "pushed" };
   });

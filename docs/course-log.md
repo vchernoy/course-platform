@@ -160,7 +160,8 @@ npx tsx scripts/trim-users-history.ts git@github.com:acme/acme-users.git --branc
   GitHub), because it was for the old commit.
 - **Merges stay merges.** One exception: a side branch from before the starting commit can hold files that were
   deleted long ago, so its own commits go, and its merge stays as one commit with the same files. The script says
-  how many commits that is.
+  how many commits that is, and with `--push` it stops, because some of them can be recent. To agree, add
+  `--drop-side-commits`.
 - **A commit with a wrong date:** one that is built on a later commit counts as at least as late, so a wrong old
   date never removes newer history.
 - **Only the named branch changes.** Other branches and tags with older commits are counted in the output: delete

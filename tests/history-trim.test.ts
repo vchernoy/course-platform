@@ -31,7 +31,7 @@ afterEach(() => {
 });
 
 const trim = (options: Partial<TrimOptions> = {}) =>
-  trimHistory({ repository: repo.dir, branch: "main", months: 12, push: false, now: new Date(), signal: new AbortController().signal, ...options });
+  trimHistory({ repository: repo.dir, branch: "main", months: 12, push: false, dropSideCommits: false, now: new Date(), signal: new AbortController().signal, ...options });
 
 describe("history trim", () => {
   it("replaces older history by one commit, with the same files now and in every later commit", async () => {
@@ -152,8 +152,12 @@ describe("history trim", () => {
     const main = repo.commit({ days: 190, parents: [start], files: { a: "2" } });
     const merge = repo.commit({ days: 180, parents: [main, late], files: { a: "2", b: "1" }, message: "Merge\n" });
     repo.set("main", merge);
-    const r = await trim({ push: true });
-    assert.deepEqual([r.older, r.stay, r.leftOut], [2, 2, 1]);
+    // One of its commits is later than the limit: it goes only if the owner agrees.
+    const r = await trim();
+    assert.deepEqual([r.outcome, r.older, r.stay, r.leftOut], ["dry run", 2, 2, 1]);
+    await assert.rejects(trim({ push: true }), { message: /^nothing was pushed: 1 later commit of side branches would go, .* add --drop-side-commits$/ });
+    assert.equal(repo.head(), merge);
+    assert.equal((await trim({ push: true, dropSideCommits: true })).outcome, "pushed");
     assert.deepEqual([repo.withoutParents(repo.head()), repo.parentsOf(repo.head()).length], [repo.withoutParents(merge), 1]);
     assert.equal(repo.git(["log", "--format=%H", "main", "--", "gone.yaml"]), "");
   });

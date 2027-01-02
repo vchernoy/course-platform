@@ -6,7 +6,7 @@ import { TrimError } from "./git";
 const MONTHS = { usual: "12", min: 6, max: 120 };
 
 export const USAGE = [
-  "usage: trim-users-history <repository> --branch <name> [--months <number>] [--dry-run | --push]",
+  "usage: trim-users-history <repository> --branch <name> [--months <number>] [--dry-run | --push [--drop-side-commits]]",
   `       --months: ${MONTHS.min} to ${MONTHS.max}, usually ${MONTHS.usual}. No value may start with "-", and the address may not hold a password or token.`,
 ].join("\n");
 
@@ -15,7 +15,7 @@ function parse(args: string[]) {
   const text = { type: "string" } as const;
   const flag = { type: "boolean" } as const;
   try {
-    return parseArgs({ args, allowPositionals: true, options: { branch: text, months: text, push: flag, "dry-run": flag } });
+    return parseArgs({ args, allowPositionals: true, options: { branch: text, months: text, push: flag, "dry-run": flag, "drop-side-commits": flag } });
   } catch {
     throw new TrimError(USAGE);
   }
@@ -31,12 +31,12 @@ function monthsOf(text: string): number | null {
   return months >= MONTHS.min && months <= MONTHS.max ? months : null;
 }
 
-export function readArguments(args: string[]): { repository: string; branch: string; months: number; push: boolean } {
+export function readArguments(args: string[]): { repository: string; branch: string; months: number; push: boolean; dropSideCommits: boolean } {
   const { values, positionals } = parse(args);
-  const { branch = "", push = false } = values;
+  const { branch = "", push = false, "drop-side-commits": dropSideCommits = false } = values;
   const [repository = "", ...rest] = positionals;
   const months = monthsOf(values.months ?? MONTHS.usual);
   const clear = !rest.length && !(push && values["dry-run"]);
   if (!clear || !months || !isValue(repository) || !isValue(branch) || hasPassword(repository)) throw new TrimError(USAGE);
-  return { repository, branch, months, push };
+  return { repository, branch, months, push, dropSideCommits };
 }
