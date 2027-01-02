@@ -18,8 +18,8 @@
  */
 import fs from "fs";
 import path from "path";
-import yaml from "yaml";
 import { offeringDir, readContentFile } from "@/lib/content-roots";
+import { parseYaml } from "@/lib/parse-yaml";
 import { assertSafeSlug, isSafeSlug } from "@/lib/slug";
 
 export type GlossaryTerm = {
@@ -166,5 +166,5 @@ export function loadOfferingGlossary(offeringSlug: string): Glossary {
   if (!dir) return EMPTY_GLOSSARY;
   const file = path.join(/*turbopackIgnore: true*/ dir, "glossary.yaml");
   if (!fs.existsSync(/*turbopackIgnore: true*/ file)) return EMPTY_GLOSSARY;
-  return validateGlossaryContent(yaml.parse(readContentFile(file)));
+  return validateGlossaryContent(parseYaml(readContentFile(file)));
 }

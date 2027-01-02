@@ -1,6 +1,7 @@
 import { loadSite, loadSitePageSource, type SiteMeta } from "@/lib/sites";
 import { sitePageAccess, sitePageOwnLabel, sitePageView, type SitePageView, type SiteViewer } from "@/lib/site-access";
 import { customerOfSite } from "@/lib/content-roots";
+import { logErrorText } from "@/lib/log-error";
 import { emailGroups, loadGroupsForCustomer, type UserGroup } from "@/lib/user-groups";
 import { currentSiteViewer } from "@/lib/site-viewer";
 import { isSafeSlug } from "@/lib/slug";
@@ -61,7 +62,7 @@ export function sitePageViewFor(
       if (viewer.email && !viewer.isTeam && customer) viewer = { ...viewer, groups: emailGroups(customer, viewer.email) };
     } catch (e) {
       // A broken groups.yaml locks the page (never opens it); the team still reads it.
-      console.error(`[sites] ${siteSlug}/${pageSlug}: groups: ${e instanceof Error ? e.message : String(e)}`);
+      console.error(`[sites] ${siteSlug}/${pageSlug}: groups: ${logErrorText(e)}`);
     }
     lockedFor = access.groups.flatMap((g) => (Object.hasOwn(groups, g) ? [groups[g]!] : []));
   }

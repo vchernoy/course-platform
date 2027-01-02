@@ -1,3 +1,4 @@
+import { logErrorText } from "@/lib/log-error";
 import { loadOffering } from "@/lib/offerings";
 import { loadWelcomeIntro, sendWelcomeEmail } from "@/lib/welcome-email";
 
@@ -42,7 +43,7 @@ export async function welcomeAccessGrant(input: AccessWelcomeInput, deps: Deps =
     // Over the day's Resend budget (lib/email-budget.ts): shown to the admin as not sent.
     return sent === "skipped-budget" ? "failed" : sent;
   } catch (e) {
-    console.error(`[access] ${offering}: welcome email not sent: ${e instanceof Error ? e.message : "error"}`);
+    console.error(`[access] ${offering}: welcome email not sent: ${logErrorText(e)}`);
     return "failed";
   }
 }

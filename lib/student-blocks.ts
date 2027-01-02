@@ -3,6 +3,7 @@ import { customerOfOffering } from "@/lib/content-roots";
 import { loadEnrollmentRecords, loadHouseholds } from "@/lib/enrollment-records";
 import { householdSeats, type Household } from "@/lib/household";
 import { payerRecord } from "@/lib/household-payer";
+import { logErrorText } from "@/lib/log-error";
 import { loadOffering } from "@/lib/offerings";
 import { telegramConfig } from "@/lib/telegram";
 
@@ -21,7 +22,7 @@ export async function payerHousehold(offeringSlug: string): Promise<{ seats: num
     const paid = seats > 0 && customer && me ? payerRecord(loadEnrollmentRecords(customer), offeringSlug, me) : null;
     if (paid && customer) return { seats, household: loadHouseholds(customer).get(paid.stripeSession) };
   } catch (e) {
-    console.error(`[household] ${offeringSlug}: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`[household] ${offeringSlug}: ${logErrorText(e)}`);
   }
   return null;
 }

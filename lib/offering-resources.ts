@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
-import yaml from "yaml";
 import { offeringDir, readContentFile } from "@/lib/content-roots";
+import { parseYaml } from "@/lib/parse-yaml";
 import { assertSafeAssetSegments, assertSafeSlug, isSafeSlug } from "@/lib/slug";
 
 
@@ -133,7 +133,7 @@ export function loadOfferingResources(offeringSlug: string): OfferingResourceMap
   if (!fs.existsSync(filePath)) {
     return {};
   }
-  const raw = yaml.parse(readContentFile(filePath));
+  const raw = parseYaml(readContentFile(filePath));
   return validateResourcesContent(raw);
 }
 

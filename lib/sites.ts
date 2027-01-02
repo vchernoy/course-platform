@@ -7,6 +7,7 @@ import fs from "fs";
 import path from "path";
 import yaml from "yaml";
 import { listCollectionSlugs, readContentFile, siteDir } from "@/lib/content-roots";
+import { parseYaml } from "@/lib/parse-yaml";
 import type { SiteVisibility } from "@/lib/site-audience";
 import { validateSiteContent, type SiteMeta } from "@/lib/site-yaml";
 import { assertSafeSlug, isSafeSlug } from "@/lib/slug";
@@ -79,7 +80,7 @@ export function loadSite(siteSlug: string): SiteMeta {
   if (!fs.existsSync(yamlPath)) {
     throw new Error(`Site not found: ${siteSlug} (missing ${yamlPath})`);
   }
-  const raw = yaml.parse(readContentFile(yamlPath));
+  const raw = parseYaml(readContentFile(yamlPath));
   const meta = validateSiteContent(raw);
   verifySiteOnDisk(siteSlug, meta);
   return meta;
@@ -95,7 +96,7 @@ export function listSiteSlugs(): string[] {
     if (!fs.existsSync(siteYamlPath(slug))) continue;
     if (!fs.existsSync(sitePageFilePath(slug, "index"))) continue;
     try {
-      const raw = yaml.parse(readContentFile(siteYamlPath(slug)));
+      const raw = parseYaml(readContentFile(siteYamlPath(slug)));
       const meta = validateSiteContent(raw);
       verifySiteOnDisk(slug, meta);
       slugs.push(slug);

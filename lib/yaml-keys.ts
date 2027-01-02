@@ -33,11 +33,11 @@ export function refuseUnknownKeys(raw: unknown, known: KnownKeys, file: string, 
 }
 
 /**
- * The unknown keys that a message shows: a word. Any other may hold more than a name, such as an email
+ * The unknown keys that a message shows: a word, or YAML's merge key `<<`. Any other may hold more than a name, such as an email
  * address or, when a space or colon is missing, the value (`passcode 998877`), and messages go to the
  * admin, the build log and the alerts.
  */
-const SHOWN = /^[\p{L}_-]{1,40}$/u;
+const SHOWN = /^(?:[\p{L}_-]{1,40}|<<)$/u;
 
 /** The part of a key that is the name: in `title:Options`, `title=Options` and `title Options` the value is in the key too. */
 function nameIn(key: string, known: object): string {

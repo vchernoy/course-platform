@@ -72,7 +72,7 @@ export async function changeAccessAction(formData: FormData): Promise<void> {
   try {
     for (const c of changes) await writeAccessChange(customer, c);
   } catch (e) {
-    console.error(`[access] ${slug}: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`[access] ${slug}: ${logErrorText(e)}`);
     back(slug, "error");
   }
   // Personal Zoom links (#68): a closed email's link stops working, as after a refund, and the
@@ -88,7 +88,7 @@ export async function changeAccessAction(formData: FormData): Promise<void> {
     try {
       await cancelZoomForRefund(customer, slug, loadOffering(slug), c.email);
     } catch (e) {
-      console.error(`[access] ${slug}: zoom: ${e instanceof Error ? e.message : String(e)}`);
+      console.error(`[access] ${slug}: zoom: ${logErrorText(e)}`);
     }
   }
   // Household members follow the payer or host (#96): a close or move-away that ends their place
@@ -103,13 +103,13 @@ export async function changeAccessAction(formData: FormData): Promise<void> {
     );
     for (const email of flips.ended) {
       await recordZoomClosure(email, slug, true).catch((e) => console.error(`[access] ${slug}: household zoom state: ${logErrorText(e)}`));
-      await cancelZoomForRefund(customer, slug, loadOffering(slug), email).catch((e) => console.error(`[access] ${slug}: household zoom: ${e instanceof Error ? e.message : String(e)}`));
+      await cancelZoomForRefund(customer, slug, loadOffering(slug), email).catch((e) => console.error(`[access] ${slug}: household zoom: ${logErrorText(e)}`));
     }
     for (const email of flips.reopened) {
       await recordZoomClosure(email, slug, false).catch((e) => console.error(`[access] ${slug}: household zoom state: ${logErrorText(e)}`));
     }
   } catch (e) {
-    console.error(`[access] ${slug}: household zoom: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`[access] ${slug}: household zoom: ${logErrorText(e)}`);
   }
   // "Send the welcome email" (ticked by default): to whoever now has access, after a grant or a move.
   let welcome: string | undefined;

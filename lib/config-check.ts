@@ -15,13 +15,12 @@ import { loadDiscountsForCustomer } from "@/lib/discounts-load";
 import { loadReferralSettings } from "@/lib/referral-profile";
 import { loadManualStudentsForCustomer } from "@/lib/students";
 import { loadGroupsForCustomer } from "@/lib/user-groups";
+import { fileErrorText } from "@/lib/yaml-error-text";
 
 /** Email addresses in an error message become `a…@host`, so build logs carry no full address. */
 export function maskEmails(text: string): string {
   return text.replace(/([\p{L}\p{M}\p{N}._%+-])[\p{L}\p{M}\p{N}._%+-]*@([\p{L}\p{M}\p{N}.-]+)/gu, "$1…@$2");
 }
-
-const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** File paths in messages are absolute: show them relative to the project, and no full email address. */
 function logLine(customer: string, file: string, message: string): string {
@@ -64,14 +63,14 @@ export function salesPageProblem(customer: string, offering: string): SalesPageP
   try {
     owner = customerOfSite(site);
   } catch (e) {
-    return problem(false, reason(e));
+    return problem(false, fileErrorText(e));
   }
   if (!owner) return problem(true, `site ${site} not found`);
   if (owner !== customer) return problem(false, `site ${site} belongs to another customer`);
   try {
     loadSite(site);
   } catch (e) {
-    return problem(true, `site ${site} can't be loaded (${reason(e).split("\n")[0]})`);
+    return problem(true, `site ${site} can't be loaded (${fileErrorText(e).split("\n")[0]})`);
   }
   return fs.existsSync(sitePageFilePath(site, page)) ? null : problem(true, `site ${site} has no page ${page}`);
 }
@@ -117,7 +116,7 @@ export function checkCustomerConfig(customer: string): string[] {
     try {
       check.load(customer);
     } catch (e) {
-      problems.push(logLine(customer, check.file, reason(e)));
+      problems.push(logLine(customer, check.file, fileErrorText(e)));
     }
   }
   return problems;

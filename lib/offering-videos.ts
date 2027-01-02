@@ -1,8 +1,8 @@
 import fs from "fs";
 import path from "path";
-import yaml from "yaml";
 import { isValidBunnyLibraryId, isValidBunnyVideoId } from "@/lib/bunny-stream";
 import { offeringDir, readContentFile } from "@/lib/content-roots";
+import { parseYaml } from "@/lib/parse-yaml";
 import { assertSafeSlug, isSafeSlug } from "@/lib/slug";
 
 
@@ -174,6 +174,6 @@ export function loadOfferingVideos(offeringSlug: string): OfferingVideoMap {
   if (!fs.existsSync(filePath)) {
     return {};
   }
-  const raw = yaml.parse(readContentFile(filePath));
+  const raw = parseYaml(readContentFile(filePath));
   return validateVideosContent(raw);
 }

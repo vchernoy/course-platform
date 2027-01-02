@@ -26,11 +26,13 @@ import { contentRoots, readContentFile } from "@/lib/content-roots";
 import { isIsoCalendarDate } from "./dates";
 import { cleanName } from "@/lib/account-name";
 import { isSafeSlug } from "@/lib/slug";
+import { fileErrorText } from "@/lib/yaml-error-text";
 import { foldHousehold, HOUSEHOLD_DIR, validateHouseholdEvent, type Household, type HouseholdEvent } from "@/lib/household";
 import { CREDIT_ENROLLMENTS_DIR, CREDITS_DIR, validateCredit, validateCreditEnrollment, type Credit, type CreditEnrollment } from "@/lib/credits";
 import { DISCOUNT_CODE_STOPS_DIR, DISCOUNT_CODES_DIR, validateDiscountCode, validateDiscountCodeStop, type AdminDiscountCode, type DiscountCodeStop } from "@/lib/discount-codes";
 import { ACCESS_CHANGES_DIR, validateAccessChange, type AccessChange } from "@/lib/access-changes";
 import { disputeHolds, DISPUTES_DIR, validateDisputeRecord, type DisputeHold, type DisputeMark, type DisputeRecord } from "@/lib/disputes";
+import { parseYaml } from "@/lib/parse-yaml";
 import { REFERRAL_PAYOUTS_DIR, validateReferralPayout, type ReferralPayout } from "@/lib/referral-rewards";
 
 /**
@@ -229,10 +231,10 @@ function loadValidated<T>(customer: string, dir: string, validate: (raw: unknown
     if (root.customer !== customer) continue;
     for (const file of listYamlFiles(path.join(/*turbopackIgnore: true*/ root.dir, dir))) {
       try {
-        out.push(validate(yaml.parse(readContentFile(file))));
+        out.push(validate(parseYaml(readContentFile(file))));
       } catch (e) {
         // No PII: a repository-relative path (checkout id) and the validation message.
-        console.error(`[${label}] skipped ${path.relative(root.dir, file)}: ${e instanceof Error ? e.message : String(e)}`);
+        console.error(`[${label}] skipped ${path.relative(root.dir, file)}: ${fileErrorText(e)}`);
       }
     }
   }

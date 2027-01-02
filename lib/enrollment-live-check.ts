@@ -12,8 +12,8 @@
  * A no-op for customers whose enrollments go to a folder, or whose token is not set.
  * Alerts carry checkout session ids and counts, never an email.
  */
-import yaml from "yaml";
 import type { Alert } from "@/lib/alerts";
+import { parseYaml } from "@/lib/parse-yaml";
 import { enrollmentsSource, loadSourcesConfig } from "@/lib/sources";
 
 type Fetch = typeof fetch;
@@ -147,7 +147,7 @@ export async function checkCustomerEnrollmentsLive(customer: string, deps: LiveC
       if (!res.ok) throw new Error(`GitHub read of ${session} failed (HTTP ${res.status})`);
       let paidAt: unknown;
       try {
-        paidAt = (yaml.parse(await res.text()) as { paidAt?: unknown } | null)?.paidAt;
+        paidAt = (parseYaml(await res.text()) as { paidAt?: unknown } | null)?.paidAt;
       } catch {
         // Not the parser's message: it may quote the file (an email).
         throw new Error(`${session} is not valid YAML`);

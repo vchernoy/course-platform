@@ -1,7 +1,6 @@
 import { createHash } from "crypto";
 import fs from "fs";
 import path from "path";
-import yaml from "yaml";
 import { contentRoots, customerOfOffering, readContentFile } from "@/lib/content-roots";
 import {
   EMPTY_DISCOUNTS,
@@ -17,6 +16,7 @@ import { loadAllEnrollmentRecords, loadCreditEnrollments, loadCredits, loadDisco
 import { bestCredit } from "@/lib/credits";
 import { creditReserver } from "@/lib/credit-reserve";
 import type { OfferingMeta } from "@/lib/offerings";
+import { parseYaml } from "@/lib/parse-yaml";
 import { loadStudentsForCustomer, normalizeEmail } from "@/lib/students";
 
 /** A customer's discounts plus the members listed in group files (resolved per source). */
@@ -46,13 +46,13 @@ export function loadDiscountsForCustomer(customer: string): LoadedDiscounts {
     const configDir = path.join(/*turbopackIgnore: true*/ root.dir, "config");
     const file = path.join(/*turbopackIgnore: true*/ configDir, "discounts.yaml");
     if (!fs.existsSync(/*turbopackIgnore: true*/ file)) continue;
-    const config = validateDiscountsContent(yaml.parse(readContentFile(file)));
+    const config = validateDiscountsContent(parseYaml(readContentFile(file)));
     for (const [name, group] of Object.entries(config.groups)) {
       for (const rel of group.files) {
         const target = path.resolve(/*turbopackIgnore: true*/ configDir, rel);
         if (path.relative(configDir, target).startsWith("..")) throw new Error(`discounts.yaml: groups.${name}.file must stay inside config/`);
         const members = fileMembers.get(name) ?? new Set<string>();
-        for (const e of emailsFromGroupFile(yaml.parse(readContentFile(target)), `groups.${name}.file ${rel}`)) members.add(e);
+        for (const e of emailsFromGroupFile(parseYaml(readContentFile(target)), `groups.${name}.file ${rel}`)) members.add(e);
         fileMembers.set(name, members);
       }
     }

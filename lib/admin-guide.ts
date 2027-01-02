@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadAdminsForCustomer, emailIsAdminFromConfig } from "@/lib/admins";
 import { contentRoots, listCustomerIds, readContentFile } from "@/lib/content-roots";
+import { logErrorText } from "@/lib/log-error";
 
 export const ADMIN_GUIDE_FILE = "content/admin-guide.md";
 const MAX_GUIDE_CHARS = 200_000;
@@ -22,7 +23,7 @@ export function adminGuidesFor(email: string | undefined): AdminGuide[] {
     try {
       isAdmin = emailIsAdminFromConfig(loadAdminsForCustomer(customer), email);
     } catch (e) {
-      console.error(`[admin-guide] ${customer}: ${e instanceof Error ? e.message : String(e)}`);
+      console.error(`[admin-guide] ${customer}: ${logErrorText(e)}`);
     }
     if (!isAdmin) continue;
     const parts = contentRoots()
