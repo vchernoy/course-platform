@@ -159,6 +159,7 @@ describe("checkout session and webhook", () => {
       user_id: "user_123",
       email: "buyer@example.com",
       access_course: "3 month",
+      title: offering.title,
     });
     assert.deepEqual(params.payment_intent_data?.metadata, params.metadata);
     // Payable for 1 hour only, so a payment always leaves most of the 6-hour grant window.
@@ -254,6 +255,27 @@ describe("checkout session and webhook", () => {
       handleStripeEvent(event("checkout.session.completed", { metadata: { ...params.metadata, access_course: "forever" } }), deps()),
       /unreadable access length/
     );
+  });
+
+  it("records a payment while the course can't be read, and needs the course only for the length of an old checkout (#493)", async () => {
+    const broken = () => { throw new Error("offering.yaml: unknown key"); };
+    const d = { ...deps(), loadOffering: broken, titles: [] as (string | undefined)[], afterRecorded: async (_c: string, _r: EnrollmentRecord, title?: string) => { d.titles.push(title); } };
+    assert.equal((await handleStripeEvent(event("checkout.session.completed", {}), d)).result, "recorded");
+    assert.equal(d.written[0]!.record.until, "2027-06-01");
+    assert.deepEqual(d.titles, [offering.title]);
+
+    const { access_course: _length, title: _title, ...old } = params.metadata as Record<string, string>;
+    await assert.rejects(handleStripeEvent(event("checkout.session.completed", { metadata: old }), d), /unknown key/);
+    assert.equal(d.written.length, 1);
+    const readable = deps();
+    await handleStripeEvent(event("checkout.session.completed", { metadata: old }), readable);
+    assert.equal(readable.written[0]!.record.until, "2027-06-01");
+  });
+
+  it("cuts a very long title to what Stripe takes", () => {
+    const title = (text: string) => buildCheckoutSessionParams({ offeringSlug: "x", offering: { ...offering, title: text }, customer: "acme", userId: "u", email: "e@example.com", origin: "https://x" }).metadata!.title;
+    assert.equal(title("a".repeat(600)), "a".repeat(500));
+    assert.equal(title("a".repeat(499) + "😀"), "a".repeat(499));
   });
 
   it("ignores other events, other integrations' checkouts and unpaid sessions", async () => {

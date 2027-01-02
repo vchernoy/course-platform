@@ -29,6 +29,12 @@ async function open(page: Page, answer: (reports: Report[]) => { status: number 
     .toBe(true);
   // The page subscribes to one event after another: wait for the rest of them too.
   await pageMessagesHandled(player);
+  // Before the clock jumps, the page must have heard from the player: it replaces one that stays silent.
+  // This comes second, because the page may have missed "ready" and then hears only the answer to its probe.
+  await playerMessagesHandled(player);
+  // The installed clock also runs on in real time. From here only runFor moves it, so that the time
+  // counted doesn't depend on how fast the machine is.
+  await page.clock.pauseAt(new Date("2027-05-01T10:01:00Z"));
   const call = async (method: "play" | "pause") => {
     await player.evaluate((m) => (window as unknown as { fake: Fake }).fake[m as "play"](), method);
     await playerMessagesHandled(player);
