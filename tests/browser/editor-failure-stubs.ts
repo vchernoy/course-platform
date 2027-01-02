@@ -4,7 +4,14 @@ export const previewLessonMdxAction = fail;
 export const saveLessonDraftAction = fail, discardLessonDraftAction = fail, publishLessonDraftLocally = fail, summarizeLessonDraftAction = fail;
 const has = (name: string) => new URLSearchParams(location.search).has(name);
 // /editor?previews: the preview shows the text it was asked for. /editor?refuse: a save and a discard are answered with a reason.
-export const previewSiteMdxAction = async (_site: string, _page: string, source: string) => (has("previews") ? { ok: true, html: `<p>Preview of ${source}</p>` } : fail());
+// With &hold-previews, each one is answered only once the test calls finishPreview() with its text.
+const held = new Map<string, () => void>();
+Object.assign(window, { finishPreview: (source: string) => held.get(source)!() });
+export const previewSiteMdxAction = async (_site: string, _page: string, source: string) => {
+  if (!has("previews")) return fail();
+  if (has("hold-previews")) await new Promise<void>((resolve) => held.set(source, resolve));
+  return { ok: true, html: `<p>Preview of ${source}</p>` };
+};
 const REFUSED = { ok: false, error: "Your account can’t edit this page now." };
 
 // What the server has: with /editor?draft a saved draft that can be published.

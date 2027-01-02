@@ -15,7 +15,7 @@ export function staleDraftWarning(status: DraftStatus): string | null {
 
 /** Why the draft can't be published, or null. `pageReason`: why nothing on this page can be, whatever the draft. */
 export function publishBlockedReason(status: DraftStatus, pageReason: string | null): string | null {
-  if (pageReason) return pageReason;
-  if (status.hasDraft && status.isStale) return CONFLICT_MSG;
+  const reason = pageReason || staleDraftWarning(status);
+  if (reason) return reason;
   return status.hasDraft && status.baseHash !== null ? null : "Save a draft with base hash before publishing.";
 }
