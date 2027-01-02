@@ -14,7 +14,10 @@ async function player(page: Page): Promise<Frame> {
   return frame;
 }
 
-/** The current player once it has `token` and has handled all the page sent when it got ready (subscribe, seek, play). */
+/**
+ * The current player once it has `token`, the page has heard "ready" from it (a player that stays silent is
+ * replaced when the clock moves on), and it has handled all the page sent then (subscribe, seek, play).
+ */
 async function playerWith(page: Page, token: string): Promise<Frame> {
   await expect
     .poll(() =>
@@ -28,6 +31,7 @@ async function playerWith(page: Page, token: string): Promise<Frame> {
     )
     .toBe(token);
   const frame = await player(page);
+  await playerMessagesHandled(frame);
   await pageMessagesHandled(frame);
   return frame;
 }

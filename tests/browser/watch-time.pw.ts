@@ -27,8 +27,13 @@ async function open(page: Page, answer: (reports: Report[]) => { status: number 
       return player.evaluate(() => (window as unknown as { fake?: Fake }).fake?.calls.includes('addEventListener "timeupdate"')).catch(() => false);
     })
     .toBe(true);
+  // Before the clock jumps, the page must have heard "ready": it replaces a player that stays silent.
+  await playerMessagesHandled(player);
   // The page subscribes to one event after another: wait for the rest of them too.
   await pageMessagesHandled(player);
+  // The installed clock also runs on in real time. From here only runFor moves it, so that the time
+  // counted doesn't depend on how fast the machine is.
+  await page.clock.pauseAt(new Date("2027-05-01T10:01:00Z"));
   const call = async (method: "play" | "pause") => {
     await player.evaluate((m) => (window as unknown as { fake: Fake }).fake[m as "play"](), method);
     await playerMessagesHandled(player);
