@@ -147,7 +147,7 @@ describe("the log lines of a failed Redis command", () => {
   });
 
   it("the live payment state after a paid checkout", async () => {
-    await zoomAfterPaid("user_1", "course-a", { modules: [] }, "cs_test_aaaaaaaaaaaa");
+    await zoomAfterPaid("user_1", "course-a", () => ({ modules: [] }), "cs_test_aaaaaaaaaaaa");
     expect(lines).toEqual([`[stripe] course-a cs_test_aaaaaaaaaaaa: paid mark not saved (no Zoom registration, not retried): ${TEXT}`]);
   });
 

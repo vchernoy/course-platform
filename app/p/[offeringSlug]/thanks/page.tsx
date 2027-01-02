@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { isPublicOfferingLanding, loadOffering } from "@/lib/offerings";
+import { isPublicOfferingLanding, loadOffering, type OfferingMeta } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
 import { canAccessOfferingNow, getCurrentUserEmail } from "@/lib/authz";
 
@@ -9,10 +9,20 @@ type Props = { params: Promise<{ offeringSlug: string }>; searchParams: Promise<
 
 export const metadata: Metadata = { title: "Thank you", robots: { index: false, follow: false } };
 
+/** The course, or undefined while it can't be loaded: it doesn't exist, or its file has a mistake. */
+function readableOffering(slug: string): OfferingMeta | undefined {
+  try {
+    return loadOffering(slug);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * After checkout. Same visibility as /p/<slug>.
  * - Platform checkout: /p/<slug>/checkout/return confirms the payment with Stripe and redirects here
- *   with ?status=enrolled (or processing / unknown).
+ *   with ?status=enrolled (or processing / unknown). A buyer also gets an answer while the course's
+ *   file has a mistake (#493).
  * - Payment link: Stripe Payment Link → "After payment" → "Don't show confirmation page" →
  *   https://<site>/p/<slug>/thanks (no status): access is added by hand.
  */
@@ -21,18 +31,33 @@ export default async function EnrollmentThanksPage({ params, searchParams }: Pro
   const statusParam = (await searchParams).status;
   const status = typeof statusParam === "string" ? statusParam : undefined;
   if (!isSafeSlug(offeringSlug)) notFound();
-  let offering;
-  try {
-    offering = loadOffering(offeringSlug);
-  } catch {
-    notFound();
-  }
-  if (!isPublicOfferingLanding(offering)) notFound();
+  const offering = readableOffering(offeringSlug);
+  if (offering && !isPublicOfferingLanding(offering)) notFound();
+  const enrolled = status === "enrolled" && (await canAccessOfferingNow(await getCurrentUserEmail(), offeringSlug));
 
   const secondary = "inline-flex rounded-lg px-5 py-2.5 text-sm font-medium text-zinc-700 ring-1 ring-zinc-300 hover:bg-zinc-50";
   const primary = "inline-flex rounded-lg bg-zinc-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-zinc-800";
 
-  if (status === "enrolled" && (await canAccessOfferingNow(await getCurrentUserEmail(), offeringSlug))) {
+  if (!offering) {
+    // Only the buyer hears of it: for anyone else the course isn't there.
+    if (!enrolled) notFound();
+    return (
+      <main className="mx-auto max-w-2xl px-6 py-12">
+        <h1 className="text-3xl font-bold tracking-tight text-zinc-900">You&apos;re enrolled!</h1>
+        <p className="mt-4 text-base leading-relaxed text-zinc-700">
+          Thank you. Your payment was received, and Stripe emails you a receipt. The class can&apos;t be opened right now
+          because of a mistake on our side. It appears on your dashboard as soon as we correct it.
+        </p>
+        <div className="mt-8 flex flex-wrap gap-3">
+          <Link href="/dashboard" className={primary}>
+            My dashboard
+          </Link>
+        </div>
+      </main>
+    );
+  }
+
+  if (enrolled) {
     return (
       <main className="mx-auto max-w-2xl px-6 py-12">
         <h1 className="text-3xl font-bold tracking-tight text-zinc-900">You&apos;re enrolled!</h1>
