@@ -25,6 +25,7 @@ export function createSilenceWatch() {
     /** A new player takes the place of this one. Its own load starts the time again. */
     replaced() {
       answers = false;
+      clearTimeout(timer);
     },
     stop() {
       clearTimeout(timer);

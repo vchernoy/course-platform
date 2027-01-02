@@ -9,6 +9,7 @@ export class FakeElement extends EventTarget {
   checked = false;
   readonly style: Record<string, string> = {};
   readonly dataset: Record<string, string> = {};
+  private readonly attributes = new Set<string>();
   readonly children: FakeElement[] = [];
   readonly firstElementChild = null;
   parent?: FakeElement;
@@ -23,7 +24,11 @@ export class FakeElement extends EventTarget {
   after() {}
   remove() {}
   setAttribute(name: string, value: string) {
+    this.attributes.add(name);
     if (name === "role") this.role = value;
+  }
+  hasAttribute(name: string) {
+    return this.attributes.has(name);
   }
   /** Every selector means the calculator's block: the only thing around it that the code asks for. */
   closest() {
@@ -51,14 +56,14 @@ export class FakePage {
   private readonly elements: FakeElement[] = [];
   private readonly blocks: FakeElement[] = [];
   /** The global `document`. */
-  readonly document = {
+  readonly document = Object.assign(new EventTarget(), {
     createElement: () => {
       const element = new FakeElement();
       this.elements.push(element);
       return element;
     },
     querySelectorAll: (selector: string) => selector === "[data-scenario-id]" ? this.blocks.filter(block => block.dataset.scenarioId) : [],
-  };
+  });
 
   /** Puts a block with this ID on the page. */
   block(scenario?: string, calculators = 1): HTMLElement {

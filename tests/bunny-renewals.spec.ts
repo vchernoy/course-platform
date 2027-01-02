@@ -8,8 +8,9 @@ const MIN = 60_000;
 type Answer = RenewVideoLinkResult | null;
 
 /** Renewals of a link that lives an hour, for a player that is paused unless the test says otherwise. */
-function setup() {
-  const first = { expires: Date.now() / 1000 + 3600, serverNowMs: Date.now() };
+function setup({ signedAgo = 0, pageAgeMs = 1000 } = {}) {
+  const signed = Date.now() - signedAgo;
+  const first = { expires: signed / 1000 + 3600, serverNowMs: signed };
   const rules = createRenewalRules(first);
   const log: unknown[] = [];
   const state = { paused: true, answer: (() => {}) as (a: Answer) => void };
@@ -27,7 +28,7 @@ function setup() {
       onGivenUp: () => void log.push("given up"),
       onStillSilent: () => void log.push("still silent"),
     });
-    renewals.start(1000);
+    renewals.start(pageAgeMs);
     return renewals;
   };
   /** The server answers; what follows has happened when this resolves. */
@@ -159,9 +160,9 @@ describe("renewals", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("stop: no timer, and an answer on its way is dropped; a new start may ask again", async () => {
+  it("stop: no timer, and an answer on its way is dropped; then a new start looks at the link", async () => {
     for (const late of [null, { ok: false, message: "No access." }, setup().newLink()] as Answer[]) {
-      const { log, start, after, answer } = setup();
+      const { log, start, after, answer, newLink } = setup();
       const r = start();
       await after(50);
       r.stop();
@@ -172,11 +173,33 @@ describe("renewals", () => {
       // The first request still counts as the one on its way.
       expect(log).toEqual(["request"]);
       await answer(late);
-      expect(log).toEqual(["request"]);
-      expect(vi.getTimerCount()).toBe(0);
-      again.check("wake");
       expect(log).toEqual(["request", "request"]);
+      await answer(newLink());
+      expect(log).toEqual(["request", "request", ["link", "https://player.test/2", undefined]]);
+      expect(vi.getTimerCount()).toBe(1);
       again.stop();
     }
+  });
+
+  it("stop: an answer that comes when nothing was started again starts nothing", async () => {
+    const { log, start, after, answer, newLink } = setup();
+    const r = start();
+    await after(50);
+    r.stop();
+    await answer(newLink());
+    expect(log).toEqual(["request"]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("stop: an old link of a client navigation is renewed by the last start", async () => {
+    const { log, start, answer, newLink } = setup({ signedAgo: 600 * MIN, pageAgeMs: 2 * MIN });
+    start().stop();
+    start().stop();
+    start();
+    expect(log).toEqual(["request"]);
+    await answer(newLink());
+    expect(log).toEqual(["request", "request"]);
+    await answer(newLink());
+    expect(log).toEqual(["request", "request", ["link", "https://player.test/2", false]]);
   });
 });

@@ -76,6 +76,7 @@ test("publishing shows what changes, again when the draft changed, and Escape gi
   await dialog.getByRole("button", { name: "Publish" }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("status").filter({ hasText: "Published." })).toBeVisible();
+  await expect(open).toBeEnabled(); // off until the page has the new version
   await open.focus();
   await page.keyboard.press("Enter");
   await expect(dialog).toBeVisible();

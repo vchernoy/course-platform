@@ -269,6 +269,19 @@ describe("the renewing player", () => {
     expect(since()).toEqual([...Array(3).fill("request course-a lesson-1 rec-1"), "failed"]);
   });
 
+  it("started again while the video plays: the watch time goes on", async () => {
+    const { player, run, say } = open();
+    say("play");
+    await pass(20_000);
+    player!.stop();
+    expect(since().at(-1)).toBe("watched lesson-1 rec-1 20 s");
+    const again = run();
+    await pass(10_000);
+    since();
+    again.stop();
+    expect(since()).toEqual(["watched lesson-1 rec-1 10 s"]);
+  });
+
   it("strict mode: a stop leaves nothing behind, and the second start is like the first", async () => {
     const { frame, run, say } = open({ start: false });
     const listening = vi.spyOn(window, "addEventListener");

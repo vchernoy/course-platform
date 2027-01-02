@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { VIDEO_LINK_MESSAGES, type RenewVideoLinkInput } from "@/lib/video-link";
 import { createPlayerMemory, startPlayer } from "./bunny-player/start-player";
 
@@ -61,7 +62,8 @@ export function RenewingBunnyPlayer({ src: firstSrc, expires, serverNowMs, ttlSe
         load(src) {
           srcRef.current = src;
           // A new iframe element (key), not a new src on the old one, so no history entry is added.
-          setLink((l) => ({ src, n: l.n + 1 }));
+          // At once: until then, a last message of the old player would count as the new one's.
+          flushSync(() => setLink((l) => ({ src, n: l.n + 1 })));
         },
         showRefusal: setDenied,
         showFailed: () => setFailed(true),

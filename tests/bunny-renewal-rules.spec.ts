@@ -231,8 +231,8 @@ describe("a silent player", () => {
     r.start();
     r.asked();
     r.failed(1);
-    // After a failure it has to wait as well.
-    expect(r.look("silent", 1.25)).toEqual(wait(MIN));
+    // After a failure it has to wait as well, but no longer than that.
+    expect(r.look("silent", 1.25)).toEqual(wait(15_000));
     r.playerAnswered();
     expect(r.look("timer", 1.5)).toEqual(wait(MIN));
   });
@@ -246,13 +246,17 @@ describe("a silent player", () => {
     expect(r.look("timer", 1.5)).toEqual({ do: "renew", play: false });
   });
 
-  it("a failed request doesn't use up its one renewal", () => {
+  it("a failed or abandoned request doesn't use up its one renewal", () => {
     const r = rules();
     r.start();
     r.look("silent", 1);
     r.asked();
     r.failed(1);
+    expect(r.waitMs(r.at(1))).toBe(30_000);
     expect(r.look("timer", 1.5)).toEqual({ do: "renew", play: false });
+    r.asked();
+    r.abandoned();
+    expect(r.start(1000, 2)).toEqual({ do: "renew", play: false });
   });
 
   it("a later failure, for the age of the link, doesn't give it another one", () => {

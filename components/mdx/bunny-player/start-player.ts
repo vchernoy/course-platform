@@ -41,6 +41,8 @@ export function startPlayer({ memory: { rules, playback, silence }, view, video,
 }) {
   const player = createPlayerJs(view.iframe, view.src);
   const watched = new WatchTime((seconds) => sendCourseUse({ offering: video.offering, lesson: video.lesson, kind: "video", assetId: video.assetId, seconds }));
+  // A second start while the video plays: no "play" will come.
+  if (!playback.isPaused()) watched.play();
   const renewals = createRenewals({
     rules,
     plan: renewalPlan(ttlSeconds),

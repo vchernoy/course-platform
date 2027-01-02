@@ -253,6 +253,21 @@ test("a failed save retains the previous edit for the next successful write", as
   await expect(block.getByRole("checkbox", { name: "Insurance" })).toBeChecked();
 });
 
+test("on a Russian page Reset and the message about a failed save are in Russian", async ({ page }) => {
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => { throw new DOMException("Full", "QuotaExceededError"); };
+  });
+  await page.goto("/persist?ru");
+  const a = page.getByTestId("a");
+  const deposit = a.getByRole("spinbutton", DEPOSIT);
+  await deposit.fill("20000");
+  const notice = a.getByText("Не удалось сохранить значения. При перезагрузке страницы изменения могут пропасть.");
+  await expect(notice).toBeVisible();
+  await a.getByRole("button", { name: "Сбросить значения" }).click();
+  await expect(deposit).toHaveValue("10000");
+  await expect(notice).toHaveCount(0);
+});
+
 test("text and ordered records survive a reload and reset together", async ({ page }) => {
   await page.goto("/persist-text");
   const a = page.getByTestId("a");
