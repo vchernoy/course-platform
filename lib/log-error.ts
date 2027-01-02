@@ -1,4 +1,6 @@
 /** Dependency-free log sanitizers. Keep this below alerts/email-budget so both can use it. */
+import { yamlErrorText } from "@/lib/yaml-error-text";
+
 /** A word, with the rest of the address if it is one. Any word matches, so each is read once, however long it is. */
 const WORD_OR_EMAIL = /[\p{L}\p{M}\p{N}._%+-]+(@[\p{L}\p{M}\p{N}.-]+\.[\p{L}\p{M}]{2,})?/gu;
 
@@ -30,6 +32,7 @@ function redisReason(message: string): string {
 /** One bounded line for a failed operation; never log an Error object, its cause or stack.
  * Upstash includes serialized commands and raw malformed replies in error text. Recognize those
  * forms (including wrapped/name-less errors), and never trust arbitrary Upstash response text.
+ * An error in a YAML file keeps what is wrong and where, and nothing of the file.
  * Other Error messages retain their short, email-masked diagnostic text.
  */
 export function logErrorText(e: unknown): string {
@@ -44,7 +47,7 @@ export function logErrorText(e: unknown): string {
           ? "Invalid Redis URL"
           : name === "UpstashError" || COMMAND.test(raw) || PIPELINE.test(raw)
             ? redisReason(raw)
-            : raw;
+            : (yamlErrorText(e) ?? raw);
     return maskEmails(`${name}: ${message}`).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").slice(0, 200);
   } catch {
     return "failed";

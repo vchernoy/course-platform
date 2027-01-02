@@ -48,7 +48,9 @@ describe("build-time config check (lib/config-check.ts)", () => {
 
   it("broken YAML fails too", () => {
     put("acme-users/config/admins.yaml", "admins:\n  - email: [unclosed\n");
-    assert.equal(checkCustomerConfig("acme").length, 1);
+    const problems = checkCustomerConfig("acme");
+    assert.equal(problems.length, 1);
+    assert.match(problems[0]!, /^acme admins\.yaml: acme-users\/config\/admins\.yaml: Flow sequence in block collection .* at line 3, column 1:$/);
   });
 
   it("referrals.yaml groups must exist in discounts.yaml", () => {

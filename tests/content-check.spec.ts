@@ -102,6 +102,12 @@ describe("content check (lib/content-check.ts)", () => {
     expect(found).toEqual(['error acme/course/offering.yaml: "format" must be one of: course | webinar | workshop | mini-course']);
   });
 
+  it("an offering.yaml that isn't YAML: what is wrong and where, and no line of the file", async () => {
+    course("offering.yaml", `${OFFERING}    live: { at: 2027-06-02T09:00:00Z, zoom: { url: https://zoom.us/j/1, passcode: "s3cret } }\n`);
+    const { lines: found } = await lines();
+    expect(found).toEqual([expect.stringMatching(/^error acme\/course\/offering\.yaml: Missing closing "quote at line \d+, column \d+:$/)]);
+  });
+
   it("a sales page that is gone (#353): an error in an open course, a warning in a draft", async () => {
     course("offering.yaml", `${OFFERING}salesPage: { site: blog }\n`);
     expect((await lines()).lines).toEqual([]);

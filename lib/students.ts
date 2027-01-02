@@ -9,6 +9,7 @@ import type { DisputeMark } from "@/lib/disputes";
 import type { Household } from "@/lib/household";
 import { isIsoCalendarDate } from "./dates";
 import { isSafeSlug } from "@/lib/slug";
+import { fileErrorText } from "@/lib/yaml-error-text";
 
 /**
  * One student row. `until` holds optional per-offering access end dates (YYYY-MM-DD, inclusive,
@@ -255,7 +256,7 @@ function readStudentsFile(file: string): StudentsConfig {
   try {
     return validateStudentsContent(yaml.parse(readContentFile(file)));
   } catch (e) {
-    throw new Error(`${file}: ${e instanceof Error ? e.message : String(e)}`);
+    throw new Error(`${file}: ${fileErrorText(e)}`);
   }
 }
 

@@ -61,6 +61,7 @@ import { loadSite, sitePageSlugsOnDisk } from "@/lib/sites";
 import { localPublishDisabledReason } from "@/lib/drafts/deployment-policy";
 import { logProdDiagnostic } from "@/lib/logger";
 import { isSafeAssetSegment, isSafeSlug } from "@/lib/slug";
+import { fileErrorText } from "@/lib/yaml-error-text";
 
 /** One place a file is shown: a lesson page, a module's live-session note, an announcement, a site page. */
 export type AssetUse =
@@ -840,7 +841,7 @@ export function buildAllAssetIndexes(
         file.items[key] = serializeAssetIndex(build(slug));
       } catch (e) {
         file.failed.push(key);
-        errors.push(`${key}: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`);
+        errors.push(`${key}: ${fileErrorText(e).split("\n")[0]}`);
       }
     }
   }

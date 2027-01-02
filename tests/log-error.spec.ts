@@ -53,6 +53,8 @@ describe("logErrorText", () => {
     expect(logErrorText(new Error("x".repeat(500)))).toHaveLength(200);
     // Something thrown that isn't an error could be anything.
     expect(logErrorText("student@example.com")).toBe("failed");
+    const notYaml = Object.assign(new Error('Missing closing "quote at line 2, column 11:\n\npasscode: "s3cret\n          ^\n'), { name: "YAMLParseError" });
+    expect(logErrorText(notYaml)).toBe('YAMLParseError: Missing closing "quote at line 2, column 11:');
   });
   it("does not trust arbitrary Redis error prefixes or error names", () => {
     const e = Object.assign(new Error('ERR student@example.com {"progress":"private-page"}, command was: ["set"]'), { name: "UpstashError" });
