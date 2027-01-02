@@ -68,7 +68,7 @@ test("reports the time played: after a minute, then every five, and the rest on 
   expect(total(reports)).toBeLessThanOrEqual(401);
   // Paused: the hours that pass don't count.
   await page.clock.runFor(3_600_000);
-  // Watching on for 10 seconds gives a report to wait for, and it would have them too.
+  // Watching on for 10 seconds gives a report to wait for. If the pause counted, it would say 40 (MAX_GAP_MS).
   await call("play");
   await watch(10);
   await call("pause");
