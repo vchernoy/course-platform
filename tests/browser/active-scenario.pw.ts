@@ -147,6 +147,30 @@ test("one group's temporary scenario Reset stays inside without changing saved v
   expect(await page.evaluate(k => localStorage.getItem(k), key)).toContain("30000");
 });
 
+test("on a Russian page everything that calculators add to their documents is in Russian", async ({ page }) => {
+  // With the texts that are still hidden, and those for screen readers and empty boxes.
+  const added = () => page.locator("[data-active-shell]").evaluateAll(shells => shells.flatMap(shell => {
+    const copy = shell.cloneNode(true) as HTMLElement;
+    copy.querySelector(".active-doc")!.remove();
+    const attributes = [...copy.querySelectorAll("*")].flatMap(el => ["aria-label", "title", "placeholder"].map(name => el.getAttribute(name)));
+    return [copy.textContent, ...attributes];
+  }).join(" "));
+  await page.goto("/persist-share?ru" + fragment());
+  const b = page.getByTestId("b");
+  await expect(b.locator(".active-scenario")).toContainText("Присланный расчёт.");
+  await expect(page.getByTestId("a").getByText("Мои сценарии")).toBeVisible();
+  expect(await added()).not.toMatch(/[a-z]/i);
+  const reset = b.locator("button[data-active-reset]");
+  await expect(reset).toHaveText("Сбросить значения");
+  await reset.click();
+  await expect(b.getByRole("spinbutton", deposit)).toHaveValue("10000");
+  await expect(reset).toBeHidden();
+
+  await page.goto("/persist-share?ru#state=2.invalid");
+  await expect(page.getByText("Ссылка устарела или содержит ошибку. Присланные значения не применены.")).toBeVisible();
+  expect(await added()).not.toMatch(/[a-z]/i);
+});
+
 // Hold the client script while the actual server-rendered calculator is visible.
 // A reader on a slow connection must not type into controls before the startup redraw.
 test("restorable controls cannot accept input before their session is ready", async ({ page }) => {
