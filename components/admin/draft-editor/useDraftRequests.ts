@@ -15,8 +15,9 @@ export function useDraftRequests(client: DraftPageClient, draft: DraftText, init
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [preview, setPreview] = useState(initialPreview);
-  if (useChanged(version)) setPreview(initialPreview);
+  // `request` counts the previews asked for and the new versions of the page: only the answer to the last one is shown.
+  const [shown, setShown] = useState({ preview: initialPreview, request: 0 });
+  if (useChanged(version)) setShown({ preview: initialPreview, request: shown.request + 1 });
 
   /** An answer without words leaves no notice. */
   function say(tone: Notice["tone"], text: string) {
@@ -28,11 +29,12 @@ export function useDraftRequests(client: DraftPageClient, draft: DraftText, init
   }
 
   function runPreview(highlightPython: boolean) {
+    const request = shown.request + 1;
+    const show = (preview: MdxPreviewResult) => setShown((now) => (now.request === request ? { preview, request } : now));
     setNotice(null);
+    setShown({ ...shown, request });
     startTransition(() => {
-      void client
-        .preview(draft.text, highlightPython)
-        .then(setPreview, (err: unknown) => setPreview({ ok: false, error: serverFailureMessage("Preview", err) }));
+      void client.preview(draft.text, highlightPython).then(show, (err: unknown) => show({ ok: false, error: serverFailureMessage("Preview", err) }));
     });
   }
 
@@ -78,5 +80,5 @@ export function useDraftRequests(client: DraftPageClient, draft: DraftText, init
     router.refresh();
   }
 
-  return { pending, notice, preview, clearNotice: () => setNotice(null), runPreview, save, discard, published };
+  return { pending, notice, preview: shown.preview, clearNotice: () => setNotice(null), runPreview, save, discard, published };
 }
