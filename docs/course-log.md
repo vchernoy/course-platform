@@ -111,11 +111,111 @@ This script deletes only the log. The rest of what the [privacy page](../app/pri
 | Mailing list | Kit: delete the subscriber. |
 | Class registrations | Zoom → the meeting → **Registrants**. |
 
-**What stays.** A file deleted from the users repository is still in its Git history, and nothing removes old
-history. The builds that Vercel keeps contain the enrollment files of their day: Vercel deletes a build after
-30 days by default, but keeps the last 20 of production, and a deleted build can be restored for a while
-([deployment retention](https://vercel.com/docs/deployment-retention)). The privacy page says that both can hold
-older versions: change it when that changes.
+**What stays.** A file deleted from the users repository is still in its Git history: see
+[the next section](#old-versions-in-the-users-repository). The builds that Vercel keeps contain the enrollment
+files of their day: Vercel deletes a build after 30 days by default, but keeps the last 20 of production, and a
+deleted build can be restored for a while ([deployment retention](https://vercel.com/docs/deployment-retention)).
+The privacy page says that both can hold older versions: change it when that changes.
+
+## Old versions in the users repository
+
+The platform never removes history. The repository's owner does it by hand, in two ways:
+
+| | When | What goes |
+|---|---|---|
+| [Shorten the history](#shorten-the-history) | Once a year | Everything older than 12 months |
+| [Remove one person](#remove-one-person-from-the-history) | After a deletion request, if it can't wait for that | That person's files and lines, in every version |
+
+Both replace the branch with a forced push. Use your own Git access for it, never one of the platform's tokens.
+
+- **Before:** merge or close open pull requests and delete branches you don't need. A branch from before, merged
+  later, brings the old history back. If a branch rule forbids forced pushes, lift it meanwhile.
+- **After:** delete your other clones and clone again, for the same reason: `git pull` and `git push` in an old
+  clone bring it all back. The new commit starts one ordinary deploy.
+- **GitHub can still show an old commit** to someone who knows its id or opens an old pull request. Only
+  GitHub Support removes those, and only for sensitive data
+  ([removing sensitive data](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository)).
+- The daily copies on `student-log` need none of this: that branch always has a single commit.
+
+### Shorten the history
+
+[`scripts/trim-users-history.ts`](../scripts/trim-users-history.ts) turns everything older than 12 months into one
+starting commit with the same files, and puts the later commits on top. It needs Git 2.32 or later. `--branch` is
+the branch that the site reads. Look first, then replace it:
+
+```sh
+npx tsx scripts/trim-users-history.ts git@github.com:acme/acme-users.git --branch main
+npx tsx scripts/trim-users-history.ts git@github.com:acme/acme-users.git --branch main --push
+```
+
+- **Nothing changes without `--push`.** The first command does all the work in a temporary copy, which is removed
+  at the end, and prints numbers and dates: no file names, emails or commit messages. If the script is killed, the
+  copy can stay: delete the folder `history-trim-…` in your computer's temporary folder.
+- **The files stay the same.** It compares them before and after, in the newest version and in every version that
+  stays, and stops if anything differs.
+- **Nothing is lost if a payment is recorded meanwhile.** Then the push is refused and the script says so: run it
+  again.
+- **`--months`** sets another limit, from 6 to 120. Not less, because a card dispute can arrive months after a payment.
+- **What the later commits keep:** author, dates and message. Their ids change, and a signature goes ("Verified" on
+  GitHub), because it was for the old commit.
+- **Merges stay merges.** One exception: a side branch from before the starting commit can hold files that were
+  deleted long ago, so its own commits go, and its merge stays as one commit with the same files. The script says
+  how many commits that is.
+- **A commit with a wrong date:** one that is built on a later commit counts as at least as late, so a wrong old
+  date never removes newer history.
+- **Only the named branch changes.** Other branches and tags with older commits are counted in the output: delete
+  them, or run the script for each branch.
+
+### Remove one person from the history
+
+Keep what accounting, refunds and disputes need: this can't be undone.
+
+It needs [git filter-repo](https://github.com/newren/git-filter-repo), which isn't part of Git: install it with
+`brew install git-filter-repo`, `pipx install git-filter-repo` or your system's packages.
+
+1. Delete the person's files and lines in the repository as it is now, with an ordinary commit. Step 4 would
+   otherwise write `***REMOVED***` into a file that the site reads, which can make it invalid.
+2. Make a fresh clone, note the commit it has, and list every file that ever held the email. Files of the
+   `student-log` branch can be in the list too (`<customer>/…`): leave them out, they go by themselves.
+
+   ```sh
+   git clone git@github.com:acme/acme-users.git users-rewrite
+   cd users-rewrite
+   before=$(git rev-parse origin/main)
+   git log --all -i --format= --name-only -S "student@example.com" | sort -u
+   ```
+
+   Replies and status changes of a question or message are in folders named after its id, without the email
+   ([help-questions.md](help-questions.md)).
+
+3. Remove the files that are only about this person from every version, with one `--path` for each file or folder:
+
+   ```sh
+   git filter-repo --invert-paths \
+     --path config/subscribers/news/0123456789abcdef.yaml \
+     --path config/contact-replies/my-site/2027-03/20270314-0123456789-1
+   ```
+
+4. For a line in a file that stays, such as `config/students.yaml`, write the line exactly as it was there
+   (`- email: student@example.com`) in a file outside the clone, one for each text to remove, and replace it in
+   every version. This changes every file that has the text, so the email alone would also go from the payment
+   records you keep:
+
+   ```sh
+   git filter-repo --replace-text ../remove.txt
+   ```
+
+5. Run the `git log` command of step 2 again: only the records you keep and files of `student-log` may be left.
+   Then replace the branch. `git filter-repo` removes the address of the repository on purpose, so add it again:
+
+   ```sh
+   git remote add origin git@github.com:acme/acme-users.git
+   git push --force-with-lease=main:$before origin main
+   ```
+
+   If the push is refused as `stale info`, something was recorded meanwhile and nothing is lost: delete the clone
+   and start again at step 2.
+6. Delete the clone and the file with the texts. If other branches held the person's files, delete them.
 
 ## The privacy page
 
