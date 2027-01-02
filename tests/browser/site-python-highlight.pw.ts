@@ -243,7 +243,7 @@ test("approved ordinary MDX colors four eager and all eleven on demand without r
     const pre = el.parentElement!;
     return pre.getBoundingClientRect().width <= innerWidth && getComputedStyle(pre).overflowX === "auto";
   }))).toBe(true);
-  expect(assets.every(path => path.startsWith("/active-md-highlight/0.46.0/"))).toBe(true);
+  expect(assets.every(path => path.startsWith("/active-md-highlight/0.47.0/"))).toBe(true);
   console.log("11/11 ordinary fences colored once; plain page width " + plainWidth + ", enhanced " + coloredWidth);
 });
 
