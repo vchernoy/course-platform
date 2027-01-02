@@ -54,12 +54,17 @@ export function createRenewalRules(first: { expires: number; serverNowMs: number
   let silent = false;
   /** A renewal for a silent player was made, and no player has answered since. */
   let renewedForSilence = false;
+  let onAbandoned = () => {};
 
   const notBefore = ({ plan }: Situation) => Math.max(retryAt, renewedAt + plan.minGap * 1000);
 
+  /** The player says nothing and hasn't been renewed for that: the age of its link doesn't matter. */
+  const dueForSilence = () => silent && !renewedForSilence;
+
   /** How long to wait before looking at the link again. */
   const waitMs = (at: Situation) => {
-    const due = Math.max(expiresAtMs - (at.paused ? at.plan.lead : at.plan.margin) * 1000, notBefore(at));
+    const old = expiresAtMs - (at.paused ? at.plan.lead : at.plan.margin) * 1000;
+    const due = Math.max(dueForSilence() ? 0 : old, notBefore(at));
     return Math.min(MAX_WAIT_MS, Math.max(0, due - at.now));
   };
 
@@ -70,7 +75,7 @@ export function createRenewalRules(first: { expires: number; serverNowMs: number
     }
     if (asking || over) return { do: "nothing" };
     if (at.now < notBefore(at)) return { do: "wait", ms: waitMs(at) };
-    if (silent && !renewedForSilence) return { do: "renew", play: false };
+    if (dueForSilence()) return { do: "renew", play: false };
     const left = expiresAtMs - at.now;
     if (left <= at.plan.margin * 1000) {
       // Expired or about to: swap now. After a sleep, don't start playing on its own.
@@ -130,6 +135,12 @@ export function createRenewalRules(first: { expires: number; serverNowMs: number
     /** The player was stopped before the answer came, so the answer isn't used. */
     abandoned() {
       asking = false;
+      if (silent) renewedForSilence = false;
+      onAbandoned();
+    },
+    /** Meanwhile the player may have been started again and have asked for nothing. It looks again then. */
+    whenAbandoned(look: () => void) {
+      onAbandoned = look;
     },
   };
 }

@@ -50,6 +50,16 @@ describe("the watch for a silent player", () => {
     expect(silent).toHaveBeenCalledTimes(1);
   });
 
+  it("the time of the player before doesn't run on for the next one", () => {
+    const watch = createSilenceWatch();
+    const silent = vi.fn();
+    watch.loaded(silent);
+    vi.advanceTimersByTime(9_000);
+    watch.replaced();
+    vi.advanceTimersByTime(60_000);
+    expect(silent).not.toHaveBeenCalled();
+  });
+
   it("stop ends the watch, and a later load starts it again (strict mode)", () => {
     const watch = createSilenceWatch();
     const silent = vi.fn();

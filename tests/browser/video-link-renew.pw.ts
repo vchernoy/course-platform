@@ -132,6 +132,28 @@ test("expired while the tab slept, tab shown again: renews and stays paused wher
   expect(errors).toEqual([]);
 });
 
+test("a last message of the old player doesn't count as the new one's", async ({ page }) => {
+  const { errors, first } = await open(page);
+  await first.evaluate(() => {
+    const f = (window as unknown as { fake: Fake }).fake;
+    f.play();
+    f.advance(42);
+    f.pause();
+  });
+  await playerMessagesHandled(first);
+  await page.clock.setSystemTime(new Date(START.getTime() + 10 * 3600_000));
+  await page.evaluate(async () => {
+    const source = document.querySelector<HTMLIFrameElement>("[data-testid=player] iframe")!.contentWindow;
+    document.dispatchEvent(new Event("visibilitychange"));
+    // The stub answers at once: after a few microtasks the new link is loaded, and no other task has run since.
+    for (let i = 0; i < 20; i++) await null;
+    window.dispatchEvent(new MessageEvent("message", { source, origin: location.origin, data: { context: "player.js", event: "ready" } }));
+  });
+  const next = await playerWith(page, "t2");
+  expect(await state(next)).toEqual({ token: "t2", t: "42", time: 42, paused: true, calls: ["setCurrentTime 42"] });
+  expect(errors).toEqual([]);
+});
+
 test("renewal denied: shows the message instead of the player", async ({ page }) => {
   const { errors } = await open(page);
   await page.evaluate(() => {
