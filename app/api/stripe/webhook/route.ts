@@ -1,6 +1,7 @@
 import type Stripe from "stripe";
 import { alertChannels, sendAlert } from "@/lib/alerts";
 import { handleStripeEvent } from "@/lib/checkout";
+import { contentFileProblem } from "@/lib/content-file-problem";
 import { customerOfOffering } from "@/lib/content-roots";
 import { markUse, markUseBack } from "@/lib/discount-live-uses";
 import { disputeAlert } from "@/lib/dispute-alert";
@@ -8,7 +9,7 @@ import type { EnrollmentRecord } from "@/lib/enrollment-records";
 import { disputeInSource, recordDispute, writeEnrollmentRecord, writeRefundRecord } from "@/lib/enrollment-writer";
 import { kitSubscribe, kitTags } from "@/lib/kit";
 import { logErrorText } from "@/lib/log-error";
-import { loadOffering, type OfferingMeta } from "@/lib/offerings";
+import { loadOffering } from "@/lib/offerings";
 import { loadWelcomeIntro, sendWelcomeEmail } from "@/lib/welcome-email";
 import { eventMatchesKeyMode, stripeClient, stripeWebhookSecret } from "@/lib/stripe";
 import { zoomAfterDispute, zoomAfterPaid, zoomAfterRefund } from "@/lib/zoom-join";
@@ -27,26 +28,17 @@ const DISPUTE_NOTE = {
   done: "Access already follows the dispute; only this message's details are missing. Stripe retries for up to 3 days. Look at the dispute in the Stripe dashboard: it may have a date to answer by.",
 };
 
-/**
- * What the welcome email says about the course. A mistake in its offering.yaml neither stops a payment
- * nor the email (#493): the email then has the title as sold and no next session, and the owner hears
- * that somebody paid for a course that can't be opened.
- */
-async function welcomeCourse(record: EnrollmentRecord, soldTitle: string | undefined): Promise<Pick<OfferingMeta, "title" | "modules">> {
-  try {
-    return loadOffering(record.offering);
-  } catch (e) {
-    await sendAlert({
-      title: "Payment recorded, but its course can't be opened",
-      details: {
-        Object: record.stripeSession,
-        Offering: record.offering,
-        Error: logErrorText(e),
-        "What happens": "The enrollment is recorded and the buyer gets the welcome email, but nobody can open the course until this mistake is corrected and deployed.",
-      },
-    });
-    return { title: soldTitle ?? record.offering, modules: [] };
-  }
+/** Tells the owner that somebody paid for a course that nobody can open now: a mistake in its file doesn't stop a payment (#493). */
+async function alertPaidButBroken(record: EnrollmentRecord, problem: string): Promise<void> {
+  await sendAlert({
+    title: "Payment recorded, but its course can't be opened",
+    details: {
+      Object: record.stripeSession,
+      Offering: record.offering,
+      Error: problem,
+      "What happens": "The enrollment is recorded and the buyer gets the welcome email, but nobody can open the course until this mistake is corrected and deployed.",
+    },
+  });
 }
 
 /**
@@ -100,7 +92,7 @@ export async function POST(request: Request) {
       markUse,
       markUseBack,
       // A new purchase stands against an earlier refund's Zoom block at once (#68). Retried by Stripe
-      // on failure only for a course with Zoom registration.
+      // on failure only for a course with Zoom registration, or one that can't be read now.
       afterPaid: async (_customer, record) => {
         if (record.userId) await zoomAfterPaid(record.userId, record.offering, loadOffering, record.stripeSession);
       },
@@ -111,14 +103,17 @@ export async function POST(request: Request) {
         const [kit] = await Promise.allSettled([
           record.newsOptIn ? kitSubscribe(customer, record.email, [kitTags.student(record.offering)], { firstName: record.name?.split(/\s+/)[0] }) : Promise.resolve("skipped"),
           (async () => {
-            const course = await welcomeCourse(record, soldTitle);
+            // While the course can't be read, the email has the title as sold and no next session.
+            const problem = contentFileProblem("offerings", record.offering);
+            const course = problem ? undefined : loadOffering(record.offering);
             await sendWelcomeEmail(customer, {
               record,
-              offeringTitle: course.title,
+              offeringTitle: course?.title ?? soldTitle ?? record.offering,
               siteOrigin: new URL(request.url).origin,
-              modules: course.modules.filter((m) => !m.draft),
+              modules: course?.modules.filter((m) => !m.draft) ?? [],
               intro: loadWelcomeIntro(record.offering),
             });
+            if (problem) await alertPaidButBroken(record, problem);
           })(),
         ]);
         if (kit.status === "rejected") throw kit.reason;

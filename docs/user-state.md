@@ -75,7 +75,7 @@ are kept. The log line says how many fields were merged, never the email.
 - **The last opened page** (`lastPages`) is only a bookmark, written after the page is sent: a failed
   save is logged and nothing else happens. **Continue** then leads to the page stored before, or to
   the first page not done.
-- **Payments**: for a refund, and for a payment for a course with Zoom registration, the Stripe
+- **Payments**: for a refund, and for a payment for a course with Zoom registration (or one whose `offering.yaml` has a mistake), the Stripe
   webhook fails (non-2xx), so Stripe retries it; nothing is lost silently. The Zoom registration of
   the email the buyer paid with is still cancelled (fail closed), unless the deployed records show
   another way in; the account's other addresses and the household members follow with the retry. A payment for a course without Zoom registration and a
