@@ -175,13 +175,14 @@ It needs [git filter-repo](https://github.com/newren/git-filter-repo), which isn
 
 1. Delete the person's files and lines in the repository as it is now, with an ordinary commit. Step 4 would
    otherwise write `***REMOVED***` into a file that the site reads, which can make it invalid.
-2. Make a fresh clone, note the commit it has, and list every file that ever held the email. Files of the
-   `student-log` branch can be in the list too (`<customer>/…`): leave them out, they go by themselves.
+2. Make a fresh clone, note the commit it has and its files, and list every file that ever held the email. Files of
+   the `student-log` branch can be in the list too (`<customer>/…`): leave them out, they go by themselves.
 
    ```sh
    git clone git@github.com:acme/acme-users.git users-rewrite
    cd users-rewrite
    before=$(git rev-parse origin/main)
+   files=$(git rev-parse 'origin/main^{tree}')
    git log --all -i --format= --name-only -S "student@example.com" | sort -u
    ```
 
@@ -205,7 +206,19 @@ It needs [git filter-repo](https://github.com/newren/git-filter-repo), which isn
    git filter-repo --replace-text ../remove.txt
    ```
 
-5. Run the `git log` command of step 2 again: only the records you keep and files of `student-log` may be left.
+   A text is also replaced where it is part of a longer one: `student@example.co` is the start of
+   `student@example.com`. Step 5 shows it when a file of today has changed.
+
+5. Check that the files as they are today didn't change. This must print `same`:
+
+   ```sh
+   test "$(git rev-parse 'main^{tree}')" = "$files" && echo same || echo DIFFERENT
+   ```
+
+   If it prints `DIFFERENT`, a path or text was too wide, and files of other people are lost in this clone. Don't
+   push: delete the clone and start again at step 2.
+
+   Run the `git log` command of step 2 again: only the records you keep and files of `student-log` may be left.
    Then replace the branch. `git filter-repo` removes the address of the repository on purpose, so add it again:
 
    ```sh
