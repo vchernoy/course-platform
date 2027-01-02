@@ -32,7 +32,7 @@ export function useDraftRequests(client: DraftPageClient, draft: DraftText, init
     const request = shown.request + 1;
     const show = (preview: MdxPreviewResult) => setShown((now) => (now.request === request ? { preview, request } : now));
     setNotice(null);
-    setShown({ ...shown, request });
+    setShown((now) => ({ ...now, request }));
     startTransition(() => {
       void client.preview(draft.text, highlightPython).then(show, (err: unknown) => show({ ok: false, error: serverFailureMessage("Preview", err) }));
     });
@@ -77,7 +77,7 @@ export function useDraftRequests(client: DraftPageClient, draft: DraftText, init
   /** After PublishDialog has published the draft. */
   function published(r: { message?: string; warnings?: string }) {
     say("ok", publishedMessage(r));
-    router.refresh();
+    startTransition(() => router.refresh());
   }
 
   return { pending, notice, preview: shown.preview, clearNotice: () => setNotice(null), runPreview, save, discard, published };

@@ -129,6 +129,22 @@ test("without a yes nothing is discarded", async ({ page }) => {
   expect(await page.evaluate(() => "finishDiscard" in window)).toBe(false);
 });
 
+test("after a publish the buttons wait for the page, so a preview asked for then isn't lost", async ({ page }) => {
+  await page.goto("/editor?draft&summary&reload&previews");
+  await editor(page).fill("Mine");
+  await button(page, "Publish").click();
+  const dialog = page.getByRole("dialog", { name: "Publish this draft?" });
+  await dialog.getByRole("button", { name: "Publish" }).click(); // the draft changed once: a new summary
+  await expect(dialog).toContainText("2 lines added, 0 removed.");
+  await dialog.getByRole("button", { name: "Publish" }).click();
+  await expect(notice(page)).toContainText("Published.");
+  for (const name of ["Save draft", "Working…"]) await expect(button(page, name)).toBeDisabled();
+  await finish(page, "finishReload");
+  await expect(editor(page)).toHaveValue("Mine");
+  await button(page, "Preview").click();
+  await expect(preview(page)).toContainText("Preview of Mine");
+});
+
 test("the question before publishing tells of changes that aren't in the draft", async ({ page }) => {
   await page.goto("/editor?draft&summary");
   const dialog = page.getByRole("dialog", { name: "Publish this draft?" });
