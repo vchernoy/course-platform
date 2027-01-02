@@ -3,6 +3,7 @@
  * `modules`) with their pages, in order. Runs in the browser too, so nothing here reads files; the
  * server checks everything again (lib/admin-outline.ts).
  */
+import { RESERVED_LESSON_SLUGS, RESERVED_PAGE_SLUGS } from "@/lib/reserved-slugs";
 import { isSafeSlug } from "@/lib/slug";
 
 /** `hidden`: its own `draft`. `isNew`: added in the editor, not in the course yet. `opensAt`: only shown. */
@@ -13,11 +14,6 @@ export type OutlineLesson = OutlinePage & { pages: OutlinePage[]; live?: boolean
 export const OUTLINE_TITLE_MAX = 240;
 const MAX_LESSONS = 200;
 const MAX_PAGES = 1000;
-
-/** Names a page can't have: other addresses of the course (`/offerings/<course>/help`) and the live-session note. */
-export const RESERVED_PAGE_SLUGS = ["help", "search", "calendar", "telegram", "live"];
-/** Folders of a course that aren't lessons. */
-const RESERVED_LESSON_SLUGS = ["assets", "config"];
 
 /** A title as it is saved: one line, no spaces around it. */
 export const cleanTitle = (title: string) => title.trim().replace(/\s+/g, " ");

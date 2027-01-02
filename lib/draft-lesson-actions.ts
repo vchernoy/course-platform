@@ -9,6 +9,7 @@ import {
   vercelFilesystemDraftMutationBlockedReason,
 } from "@/lib/drafts/deployment-policy";
 import { invalidateAssetIndex } from "@/lib/asset-index";
+import { notLoadedText } from "@/lib/content-file-problem";
 import { createDraftRepository, tryPublishLocalDraft } from "@/lib/drafts";
 import { unseenText } from "@/lib/drafts/draft-status";
 import { usableGitPublishTarget } from "@/lib/drafts/git-publish";
@@ -61,7 +62,7 @@ export async function saveLessonDraftAction(
   try {
     offering = loadOffering(offeringSlug);
   } catch {
-    return { ok: false, error: "Offering not found." };
+    return { ok: false, error: notLoadedText("offerings", offeringSlug) };
   }
 
   const hit = findLessonMeta(offering, lessonSlug);
@@ -120,7 +121,7 @@ async function loadPublish(email: string, offeringSlug: string, lessonSlug: stri
   try {
     offering = loadOffering(offeringSlug);
   } catch {
-    return { error: "Offering not found." };
+    return { error: notLoadedText("offerings", offeringSlug) };
   }
 
   const hit = findLessonMeta(offering, lessonSlug);
@@ -267,7 +268,7 @@ export async function discardLessonDraftAction(
   try {
     offering = loadOffering(offeringSlug);
   } catch {
-    return { ok: false, error: "Offering not found." };
+    return { ok: false, error: notLoadedText("offerings", offeringSlug) };
   }
 
   if (!findLessonMeta(offering, lessonSlug)) {

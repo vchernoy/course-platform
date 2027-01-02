@@ -3,6 +3,7 @@ import path from "path";
 import { offeringDir, readContentFile } from "@/lib/content-roots";
 import { parseYaml } from "@/lib/parse-yaml";
 import { assertSafeAssetSegments, assertSafeSlug, isSafeSlug } from "@/lib/slug";
+import { invalidAssetId } from "@/lib/yaml-keys";
 
 
 function prefix(msg: string) {
@@ -49,7 +50,8 @@ function parseLocalPath(fieldLabel: string, rawPath: unknown): string[] {
   return segments;
 }
 
-function assertSafeExternalUrl(urlStr: string): string {
+/** The message names the entry and not the address, which can hold a passcode: it is shown in the admin and logged. */
+function assertSafeExternalUrl(where: string, urlStr: string): string {
   try {
     const u = new URL(urlStr);
     if (u.protocol !== "http:" && u.protocol !== "https:") {
@@ -57,7 +59,7 @@ function assertSafeExternalUrl(urlStr: string): string {
     }
     return urlStr;
   } catch {
-    throw new Error(prefix(`external url must be http(s): ${JSON.stringify(urlStr)}`));
+    throw new Error(prefix(`${where}: external url must be http(s) and start with http:// or https://`));
   }
 }
 
@@ -84,7 +86,7 @@ function parseOneEntry(assetId: string, raw: unknown): OfferingResourceEntry {
   if (typeof o.url !== "string" || !o.url.trim()) {
     throw new Error(prefix(`resources["${assetId}"].url must be a non-empty string`));
   }
-  const url = assertSafeExternalUrl(o.url.trim());
+  const url = assertSafeExternalUrl(`resources["${assetId}"].url`, o.url.trim());
 
   let warning: string | undefined;
   if (o.warning !== undefined) {
@@ -115,9 +117,9 @@ export function validateResourcesContent(raw: unknown): OfferingResourceMap {
   const obj = resRaw as Record<string, unknown>;
   const out: OfferingResourceMap = {};
 
-  for (const assetId of Object.keys(obj)) {
+  for (const [i, assetId] of Object.keys(obj).entries()) {
     if (!isSafeSlug(assetId)) {
-      throw new Error(prefix(`invalid resources key (asset id): ${JSON.stringify(assetId)}`));
+      throw new Error(prefix(invalidAssetId("resources", i)));
     }
     out[assetId] = parseOneEntry(assetId, obj[assetId]);
   }

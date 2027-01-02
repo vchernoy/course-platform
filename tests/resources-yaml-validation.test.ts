@@ -69,6 +69,17 @@ describe("validateResourcesContent", () => {
     );
   });
 
+  it("names the entry with a mistake, and doesn't show its address or key: they can hold a passcode", () => {
+    const url = (address: string) => () => validateResourcesContent({ resources: { rec: { type: "external", label: "L", url: address } } });
+    for (const address of ["zoom.us/rec/share/abc?pwd=S3cret99", "zoom:S3cret99", "S3cret99"]) {
+      assert.throws(url(address), { message: 'resources.yaml: resources["rec"].url: external url must be http(s) and start with http:// or https://' });
+    }
+    const good = { type: "local", label: "L", path: "a.pdf" };
+    assert.throws(() => validateResourcesContent({ resources: { rec: good, "recording:S3cret99": null } }), {
+      message: "resources.yaml: invalid resources key (asset id) in entry 2: use lowercase letters, digits and hyphens, and a space after the colon",
+    });
+  });
+
   it("rejects invalid resources asset id key", () => {
     assert.throws(
       () =>

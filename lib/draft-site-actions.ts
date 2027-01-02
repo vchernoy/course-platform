@@ -9,6 +9,7 @@ import {
   vercelFilesystemDraftMutationBlockedReason,
 } from "@/lib/drafts/deployment-policy";
 import { invalidateAssetIndex } from "@/lib/asset-index";
+import { notLoadedText } from "@/lib/content-file-problem";
 import { createDraftRepository, tryPublishLocalDraft } from "@/lib/drafts";
 import { unseenText } from "@/lib/drafts/draft-status";
 import { usableGitPublishTarget } from "@/lib/drafts/git-publish";
@@ -59,7 +60,7 @@ export async function saveSitePageDraftAction(
   try {
     loadSite(siteSlug);
   } catch {
-    return { ok: false, error: "Site not found." };
+    return { ok: false, error: notLoadedText("sites", siteSlug) };
   }
 
   const pages = listSitePageSlugs(siteSlug);
@@ -121,7 +122,7 @@ async function loadPublish(email: string, siteSlug: string, pageSlug: string, au
   try {
     site = loadSite(siteSlug);
   } catch {
-    return { error: "Site not found." };
+    return { error: notLoadedText("sites", siteSlug) };
   }
 
   const pages = listSitePageSlugs(siteSlug);
@@ -264,7 +265,7 @@ export async function discardSitePageDraftAction(
   try {
     loadSite(siteSlug);
   } catch {
-    return { ok: false, error: "Site not found." };
+    return { ok: false, error: notLoadedText("sites", siteSlug) };
   }
 
   const pages = listSitePageSlugs(siteSlug);

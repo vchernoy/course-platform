@@ -1,7 +1,9 @@
 import { groupModules } from "../lib/module-groups";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { describe, it } from "node:test";
 import { validateOfferingContent } from "../lib/offerings";
+import { RESERVED_PAGE_SLUGS } from "../lib/reserved-slugs";
 
 describe("validateOfferingContent", () => {
   const minimalModules = [
@@ -140,6 +142,23 @@ describe("validateOfferingContent", () => {
         }),
       /lessons\[0\]\.slug has invalid format/
     );
+  });
+
+  it("rejects a page or lesson with an address that the course itself uses", () => {
+    const course = (lesson: string, page: string) => () =>
+      validateOfferingContent({ title: "T", format: "course", lessons: [{ slug: "first", title: "F", pages: [{ slug: "intro", title: "I" }] }, { slug: lesson, title: "L", pages: [{ slug: page, title: "P" }] }] });
+    for (const page of ["help", "search", "calendar", "telegram", "live"]) {
+      assert.throws(course("second", page), { message: `offering.yaml: lessons[1].pages[0].slug "${page}" is used by the course itself; choose another` });
+    }
+    assert.throws(course("assets", "page"), { message: 'offering.yaml: lessons[1].slug "assets" is used by the course itself; choose another' });
+    // Each list is for its own kind: a lesson's slug isn't an address, and a page's isn't a folder of the course.
+    for (const [lesson, page] of [["live", "assets"], ["help", "config"], ["lives", "helpful"], ["config", "page"]] as const) assert.doesNotThrow(course(lesson, page), lesson);
+  });
+
+  it("the reserved pages are all the addresses of a course next to its pages", () => {
+    const routes = fs.readdirSync("app/offerings/[offeringSlug]", { withFileTypes: true }).filter((e) => e.isDirectory() && !/^[[(_@]/.test(e.name)).map((e) => e.name);
+    assert.ok(routes.length > 2);
+    assert.deepEqual([...RESERVED_PAGE_SLUGS].sort(), [...routes, "live"].sort());
   });
 
   it("rejects empty modules", () => {

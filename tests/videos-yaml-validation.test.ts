@@ -33,6 +33,12 @@ describe("validateVideosContent", () => {
     );
   });
 
+  it("doesn't show an invalid key: the value can be in it", () => {
+    assert.throws(() => validateVideosContent({ videos: { "intro:S3cret99": null } }), {
+      message: "videos.yaml: invalid videos key (asset id) in entry 1: use lowercase letters, digits and hyphens, and a space after the colon",
+    });
+  });
+
   it("rejects missing videos map", () => {
     assert.throws(() => validateVideosContent({}), /"videos" is required/);
   });

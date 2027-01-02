@@ -4,6 +4,7 @@ import { isValidBunnyLibraryId, isValidBunnyVideoId } from "@/lib/bunny-stream";
 import { offeringDir, readContentFile } from "@/lib/content-roots";
 import { parseYaml } from "@/lib/parse-yaml";
 import { assertSafeSlug, isSafeSlug } from "@/lib/slug";
+import { invalidAssetId } from "@/lib/yaml-keys";
 
 
 /** Row shape matches {@link VideoPlayer} direct props (keep in sync manually). */
@@ -156,9 +157,9 @@ export function validateVideosContent(raw: unknown): OfferingVideoMap {
   const videosObj = videosRaw as Record<string, unknown>;
   const out: OfferingVideoMap = {};
 
-  for (const assetId of Object.keys(videosObj)) {
+  for (const [i, assetId] of Object.keys(videosObj).entries()) {
     if (!isSafeSlug(assetId)) {
-      throw new Error(prefix(`invalid videos key (asset id): ${JSON.stringify(assetId)}`));
+      throw new Error(prefix(invalidAssetId("videos", i)));
     }
     out[assetId] = parseOneEntry(assetId, videosObj[assetId]);
   }

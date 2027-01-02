@@ -12,12 +12,20 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 const viewer = vi.hoisted(() => ({ email: "owner@example.com" }));
 vi.mock("@/lib/authz", () => ({ getCurrentUserEmail: async () => viewer.email }));
+vi.mock("next/navigation", async (orig) => ({ ...(await orig<object>()), useRouter: () => ({ refresh: () => undefined }) }));
 
 import AdminOfferingsPage from "@/app/admin/offerings/page";
 import AdminOfferingLayout from "@/app/admin/offerings/[offeringSlug]/layout";
+import AdminLessonDraftEditPage from "@/app/admin/offerings/[offeringSlug]/lessons/[lessonSlug]/edit/page";
+import AdminLessonPreviewPage from "@/app/admin/offerings/[offeringSlug]/lessons/[lessonSlug]/preview/page";
+import AdminOfferingDetailPage from "@/app/admin/offerings/[offeringSlug]/page";
 import AdminSitesPage from "@/app/admin/sites/page";
 import AdminSiteLayout from "@/app/admin/sites/[siteSlug]/layout";
-import { contentFileProblem, refusedContent } from "@/lib/content-file-problem";
+import { previewLessonMdxAction } from "@/lib/admin-preview-lesson-action";
+import { previewSiteMdxAction } from "@/lib/admin-preview-site-action";
+import { contentFileProblem, notLoadedText, refusedContent } from "@/lib/content-file-problem";
+import { discardLessonDraftAction, summarizeLessonDraftAction, saveLessonDraftAction } from "@/lib/draft-lesson-actions";
+import { discardSitePageDraftAction, saveSitePageDraftAction, summarizeSitePageDraftAction } from "@/lib/draft-site-actions";
 import { deployedIndexablePaths } from "@/lib/sitemap";
 
 const cwd = process.cwd();
@@ -100,6 +108,46 @@ it("the lists show a refused course or site with its problem, next to the others
     expect(mine).not.toMatch(/bad-course|drafts/);
     expect(await show(AdminSitesPage())).toContain("No sites in scope");
   });
+});
+
+it("an action on a refused course or site answers with its problem; on one that isn't there, that it isn't", async () => {
+  const course = `This course can't be used now, because its content has a mistake: ${COURSE_PROBLEM}`;
+  const site = `This site can't be used now, because its content has a mistake: ${SITE_PROBLEM}`;
+  const answers = async (run: Promise<unknown>) => ((await run) as { error: string }).error;
+  expect(await answers(previewLessonMdxAction("bad-course", "intro", "Hi"))).toBe(course);
+  expect(await answers(saveLessonDraftAction("bad-course", "intro", "Hi"))).toBe(course);
+  expect(await answers(discardLessonDraftAction("bad-course", "intro"))).toBe(course);
+  expect(await answers(summarizeLessonDraftAction("bad-course", "intro"))).toBe(course);
+  expect(await answers(previewSiteMdxAction("bad-site", "index", "Hi"))).toBe(site);
+  expect(await answers(saveSitePageDraftAction("bad-site", "index", "Hi"))).toBe(site);
+  expect(await answers(discardSitePageDraftAction("bad-site", "index"))).toBe(site);
+  expect(await answers(summarizeSitePageDraftAction("bad-site", "index"))).toBe(site);
+  expect(notLoadedText("offerings", "no-course")).toBe("Offering not found.");
+  expect(notLoadedText("sites", "no-site")).toBe("Site not found.");
+});
+
+it("a mistake in videos.yaml or resources.yaml: the course's admin pages open and say what it is", async () => {
+  const params = { offeringSlug: "good-course", lessonSlug: "intro" };
+  const pages = () => Promise.all([show(AdminOfferingDetailPage({ params: Promise.resolve(params) })), show(AdminLessonPreviewPage({ params: Promise.resolve(params) })), show(AdminLessonDraftEditPage({ params: Promise.resolve(params) }))]);
+  put("content/offerings/good-course/one/intro.mdx", "Hello\n");
+  for (const page of await pages()) expect(page).not.toContain("No lesson of this course");
+  put("content/offerings/good-course/videos.yaml", "videos: { intro: { provider: nope } }\n");
+  put("content/offerings/good-course/resources.yaml", "book: [\n");
+  for (const page of await pages()) {
+    expect(page).toContain("No lesson of this course can be opened by students");
+    expect(page).toMatch(/ videos\.yaml: videos\[[^ ]*intro/);
+    expect(page).not.toContain("videos.yaml: videos.yaml");
+    expect(page).toMatch(/ resources\.yaml: Flow sequence .* at line 2, column 1:/);
+  }
+  const [overview] = await pages();
+  expect(overview!.match(/can’t be read/g)).toHaveLength(2);
+  // The address is the course's own secret: the message says where it is, not what it is.
+  put("content/offerings/good-course/resources.yaml", "resources: { rec: { type: external, label: L, url: 'zoom.us/rec/abc?pwd=S3cret99' } }\n");
+  for (const page of await pages()) {
+    expect(page).toContain("external url must be http(s)");
+    expect(page).not.toContain("S3cret99");
+  }
+  for (const file of ["videos.yaml", "resources.yaml", "one"]) fs.rmSync(path.join(dir, "content/offerings/good-course", file), { recursive: true });
 });
 
 it("a file that isn't YAML: the message says what and where, and repeats nothing of the file", () => {

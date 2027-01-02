@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { RegistryProblems } from "@/components/admin/ContentFileProblem";
 import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
 import { LessonMdxPreviewForm } from "@/components/admin/LessonMdxPreviewForm";
@@ -7,8 +8,7 @@ import { getCurrentUserEmail } from "@/lib/authz";
 import { createGitContentRepository } from "@/lib/content-repository";
 import type { LessonMdxPreviewSerialization } from "@/lib/mdx-lesson-preview-serialize";
 import { serializeLessonMdxPreviewHtml } from "@/lib/mdx-lesson-preview-serialize";
-import { loadOfferingResources } from "@/lib/offering-resources";
-import { loadOfferingVideos } from "@/lib/offering-videos";
+import { loadOfferingRegistries } from "@/lib/offering-registries";
 import { findLessonMeta, loadOffering } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
 
@@ -29,22 +29,6 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   } catch {
     return { title: "Preview · Admin" };
   }
-}
-
-function loadRegistriesSafe(offeringSlug: string) {
-  let videos = {};
-  let resources = {};
-  try {
-    videos = loadOfferingVideos(offeringSlug);
-  } catch {
-    videos = {};
-  }
-  try {
-    resources = loadOfferingResources(offeringSlug);
-  } catch {
-    resources = {};
-  }
-  return { videos, resources };
 }
 
 export default async function AdminLessonPreviewPage({ params }: Props) {
@@ -79,13 +63,13 @@ export default async function AdminLessonPreviewPage({ params }: Props) {
     notFound();
   }
 
-  const { videos, resources } = loadRegistriesSafe(offeringSlug);
+  const { videos, resources, problems } = loadOfferingRegistries(offeringSlug);
 
   const initialPreview: LessonMdxPreviewSerialization = await serializeLessonMdxPreviewHtml({
     offeringSlug,
     source: rawSource,
-    videos,
-    resources,
+    videos: videos ?? {},
+    resources: resources ?? {},
   });
 
   return (
@@ -106,6 +90,7 @@ export default async function AdminLessonPreviewPage({ params }: Props) {
         Lesson preview
       </h1>
       <p className="mt-1 text-sm text-zinc-600">{hit.title}</p>
+      <RegistryProblems problems={problems} />
       <dl className="mt-4 grid gap-2 text-xs text-zinc-600 sm:grid-cols-3">
         <div>
           <dt className="font-medium text-zinc-500">Offering</dt>

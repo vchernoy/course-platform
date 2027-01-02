@@ -8,6 +8,7 @@
 import { isIsoCalendarDate } from "@/lib/dates";
 import { LIVE_KEYS, parseLiveSession, parseSessionDuration, type LiveSession } from "@/lib/live-sessions";
 import { parseReleaseFields, type ReleaseFields } from "@/lib/offering-release";
+import { RESERVED_LESSON_SLUGS, RESERVED_PAGE_SLUGS } from "@/lib/reserved-slugs";
 import { isSafeSlug } from "@/lib/slug";
 import { definedFields, requireObject, requireText } from "@/lib/yaml-fields";
 import type { KnownKeys } from "@/lib/yaml-keys";
@@ -91,7 +92,7 @@ function parseModule(raw: unknown, where: string, inner: string): ModuleMeta {
   const m = requireObject(raw, where, FILE);
   // The first problem is the one reported, so the fields are checked in this order.
   return definedFields<ModuleMeta>({
-    slug: parseSlug(m.slug, `${where}.slug`),
+    slug: parseSlug(m.slug, `${where}.slug`, RESERVED_LESSON_SLUGS),
     title: requireText(m.title, `${where}.title`, FILE),
     lessons: parsePages(m[inner], where, inner),
     ...parseReleaseFields(m, where),
@@ -113,15 +114,17 @@ function parsePages(rows: unknown, where: string, inner: string): LessonMeta[] {
 function parsePage(raw: unknown, where: string): LessonMeta {
   const l = requireObject(raw, where, FILE);
   return {
-    slug: parseSlug(l.slug, `${where}.slug`),
+    slug: parseSlug(l.slug, `${where}.slug`, RESERVED_PAGE_SLUGS),
     title: requireText(l.title, `${where}.title`, FILE),
     ...parseReleaseFields(l, where),
   };
 }
 
-function parseSlug(raw: unknown, where: string): string {
+function parseSlug(raw: unknown, where: string, reserved: readonly string[]): string {
   const slug = requireText(raw, where, FILE);
   if (!isSafeSlug(slug)) throw new Error(prefix(`${where} has invalid format: ${JSON.stringify(slug)}`));
+  // Such a page could never be opened, or the text would also stand in for something else.
+  if (reserved.includes(slug)) throw new Error(prefix(`${where} "${slug}" is used by the course itself; choose another`));
   return slug;
 }
 
