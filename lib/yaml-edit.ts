@@ -4,7 +4,7 @@
  */
 import { isDeepStrictEqual } from "node:util";
 import { isMap, isScalar, isSeq, type Document, type Pair, type YAMLMap, type YAMLSeq } from "yaml";
-import { parseYaml, parseYamlDocument } from "@/lib/parse-yaml";
+import { parseYaml, parseYamlDocument, yamlError } from "@/lib/parse-yaml";
 
 /**
  * The new text after `edit` changes the document's nodes. `change` is the same change on the parsed
@@ -22,7 +22,7 @@ export function editedYaml<T>(
   const crlf = text.includes("\r\n");
   const source = crlf ? text.replace(/\r\n/g, "\n") : text;
   const doc = parseYamlDocument(source);
-  if (doc.errors.length) throw doc.errors[0]!;
+  if (doc.errors.length) throw yamlError(doc.errors[0]);
   edit(doc);
   const next = doc.toString({
     lineWidth: 0, // never re-wrap long lines

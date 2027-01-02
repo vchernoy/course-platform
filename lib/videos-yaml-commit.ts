@@ -10,7 +10,7 @@ import { isDeepStrictEqual } from "node:util";
 import { isMap, isScalar, YAMLMap } from "yaml";
 import type { GitPublishTarget } from "@/lib/drafts/git-publish";
 import { validateVideosContent, type OfferingVideoEntry, type OfferingVideoMap } from "@/lib/offering-videos";
-import { parseYamlDocument } from "@/lib/parse-yaml";
+import { parseYamlDocument, yamlError } from "@/lib/parse-yaml";
 
 type Fetch = typeof fetch;
 export type VideosYamlDeps = { fetch?: Fetch; env?: Record<string, string | undefined> };
@@ -24,7 +24,7 @@ function parseVideos(text: string) {
   const doc = parseYamlDocument(text);
   let videos: OfferingVideoMap;
   try {
-    if (doc.errors.length) throw doc.errors[0];
+    if (doc.errors.length) throw yamlError(doc.errors[0]);
     videos = validateVideosContent(doc.toJS());
   } catch {
     throw new VideosYamlError("videos.yaml in the course repository isn't valid, so nothing was added. Fix the file first.");

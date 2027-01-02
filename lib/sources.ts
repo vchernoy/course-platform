@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
-import { parseYaml } from "@/lib/parse-yaml";
-import { isSafeSlug } from "./slug"; // relative: also loaded by scripts/sync-sources.ts
+import { parseYaml } from "./parse-yaml"; // relative: also loaded by scripts/sync-sources.ts
+import { isSafeSlug } from "./slug";
 import { parseTelegramChatId } from "./telegram";
 
 /**
