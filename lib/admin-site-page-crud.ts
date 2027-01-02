@@ -1,9 +1,10 @@
 import fs from "fs";
 import path from "path";
 import { isDeepStrictEqual } from "node:util";
-import yaml, { isMap, isScalar, type Document } from "yaml";
+import { isMap, isScalar, type Document } from "yaml";
 import { assertNoCrossSourceLink } from "@/lib/content-roots";
 import type { ContentPlan } from "@/lib/drafts/content-changes";
+import { parseYaml } from "@/lib/parse-yaml";
 import { siteHomePage } from "@/lib/site-mount";
 import { validateSiteContent, type SiteMeta } from "@/lib/sites";
 import { siteCreatePageBlocker, siteDeletePageBlocker } from "@/lib/site-page-references";
@@ -61,7 +62,7 @@ export function tryReadSiteMetaFromYaml(projectRoot: string, siteSlug: string): 
  */
 function editedSiteYaml(text: string, edit: (doc: Document.Parsed) => void, change: (meta: SiteMeta) => SiteMeta): string {
   const next = editedYaml("site.yaml", text, edit, change, validateSiteContent);
-  if (!isDeepStrictEqual(validateSiteContent(yaml.parse(next)), change(validateSiteContent(yaml.parse(text))))) {
+  if (!isDeepStrictEqual(validateSiteContent(parseYaml(next)), change(validateSiteContent(parseYaml(text))))) {
     throw new Error("site.yaml can't be changed safely from here. Edit it by hand.");
   }
   return next;
@@ -130,7 +131,7 @@ function readSiteYaml(projectRoot: string, siteSlug: string): { file: string; te
     if (!fs.existsSync(file)) return null;
     assertPathUnderSitesRoot(path.resolve(path.join(projectSitesRoot(projectRoot), siteSlug)), file);
     const text = fs.readFileSync(file, "utf8");
-    return { file, text, meta: validateSiteContent(yaml.parse(text)) };
+    return { file, text, meta: validateSiteContent(parseYaml(text)) };
   } catch {
     return null;
   }

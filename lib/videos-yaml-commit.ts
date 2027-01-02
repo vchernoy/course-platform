@@ -7,9 +7,10 @@
  * wait for the deploy after the first. Everything else in the file, comments included, stays as it is.
  */
 import { isDeepStrictEqual } from "node:util";
-import { isMap, isScalar, parseDocument, YAMLMap } from "yaml";
+import { isMap, isScalar, YAMLMap } from "yaml";
 import type { GitPublishTarget } from "@/lib/drafts/git-publish";
 import { validateVideosContent, type OfferingVideoEntry, type OfferingVideoMap } from "@/lib/offering-videos";
+import { parseYamlDocument } from "@/lib/parse-yaml";
 
 type Fetch = typeof fetch;
 export type VideosYamlDeps = { fetch?: Fetch; env?: Record<string, string | undefined> };
@@ -20,7 +21,7 @@ const TIMEOUT_MS = 10_000;
 export class VideosYamlError extends Error {}
 
 function parseVideos(text: string) {
-  const doc = parseDocument(text);
+  const doc = parseYamlDocument(text);
   let videos: OfferingVideoMap;
   try {
     if (doc.errors.length) throw doc.errors[0];

@@ -1,12 +1,12 @@
 import fs from "fs";
 import { cache } from "react";
-import yaml from "yaml";
 import { customerConfigFiles, customerOfOffering, readContentFile } from "@/lib/content-roots";
 import { householdAccessRows, loadAccessChanges, loadCreditEnrollments, loadEnrollmentRecords, loadHouseholds, type EnrollmentRecord } from "@/lib/enrollment-records";
 import { accessMoves, type AccessChange, grantRows, latestAccessChanges, payerAccessEnded, withoutOverridden } from "@/lib/access-changes";
 import type { CreditEnrollment } from "@/lib/credits";
 import type { DisputeMark } from "@/lib/disputes";
 import type { Household } from "@/lib/household";
+import { parseYaml } from "@/lib/parse-yaml";
 import { isIsoCalendarDate } from "./dates";
 import { isSafeSlug } from "@/lib/slug";
 import { fileErrorText } from "@/lib/yaml-error-text";
@@ -254,7 +254,7 @@ export function loadStudentFileRows(customer: string): StudentEntry[] {
 
 function readStudentsFile(file: string): StudentsConfig {
   try {
-    return validateStudentsContent(yaml.parse(readContentFile(file)));
+    return validateStudentsContent(parseYaml(readContentFile(file)));
   } catch (e) {
     throw new Error(`${file}: ${fileErrorText(e)}`);
   }

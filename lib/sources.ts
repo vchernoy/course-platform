@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import yaml from "yaml";
+import { parseYaml } from "@/lib/parse-yaml";
 import { isSafeSlug } from "./slug"; // relative: also loaded by scripts/sync-sources.ts
 import { parseTelegramChatId } from "./telegram";
 
@@ -324,7 +324,7 @@ export function loadSourcesConfig(projectRoot: string = process.cwd()): SourcesC
     stamp = "missing";
   }
   if (hit && hit.stamp === stamp) return hit.config;
-  const config = stamp === "missing" ? DEFAULT_SOURCES : validateSourcesContent(yaml.parse(fs.readFileSync(file, "utf8")));
+  const config = stamp === "missing" ? DEFAULT_SOURCES : validateSourcesContent(parseYaml(fs.readFileSync(file, "utf8")));
   sourcesCache.set(file, { stamp, config });
   return config;
 }

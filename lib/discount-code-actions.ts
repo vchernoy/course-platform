@@ -10,6 +10,7 @@ import { normalizeCode } from "@/lib/discounts";
 import { loadDiscountsForCustomer } from "@/lib/discounts-load";
 import { isIsoCalendarDate } from "@/lib/dates";
 import { enrollmentsWritable, writeDiscountCode, writeDiscountCodeStop } from "@/lib/enrollment-writer";
+import { logErrorText } from "@/lib/log-error";
 import { isSafeSlug } from "@/lib/slug";
 import { normalizeEmail } from "@/lib/students";
 
@@ -109,14 +110,14 @@ export async function createDiscountCodeAction(formData: FormData): Promise<void
     try {
       taken = loadDiscountsForCustomer(customer).config.discounts.some((d) => d.code === code);
     } catch (e) {
-      console.error(`[discount-codes] ${slug}: ${e instanceof Error ? e.message : String(e)}`);
+      console.error(`[discount-codes] ${slug}: ${logErrorText(e)}`);
     }
     if (taken) back(slug, "taken");
   }
   try {
     await writeDiscountCode(customer, entry);
   } catch (e) {
-    console.error(`[discount-codes] ${slug}: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`[discount-codes] ${slug}: ${logErrorText(e)}`);
     back(slug, "error");
   }
   back(slug, "created");
@@ -135,14 +136,14 @@ export async function stopDiscountCodeAction(formData: FormData): Promise<void> 
   try {
     target = loadDiscountsForCustomer(customer).adminCodes.find((c) => c.id === id);
   } catch (e) {
-    console.error(`[discount-codes] ${slug}: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`[discount-codes] ${slug}: ${logErrorText(e)}`);
   }
   // Only a discount for this course, by an owner who could have made it.
   if (!target || (target.offerings !== "all" && !target.offerings.includes(slug)) || !canAdminGiveCredit(by, slug, target.offerings)) back(slug, "error");
   try {
     await writeDiscountCodeStop(customer, { id: target.id, at: new Date().toISOString(), by: normalizeEmail(by), source: "platform" });
   } catch (e) {
-    console.error(`[discount-codes] ${slug}: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`[discount-codes] ${slug}: ${logErrorText(e)}`);
     back(slug, "error");
   }
   back(slug, "stopped");

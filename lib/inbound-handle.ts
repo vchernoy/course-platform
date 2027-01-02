@@ -474,7 +474,7 @@ async function inSource<T>(read: () => Promise<T | null>): Promise<T | null | "e
   try {
     return await read();
   } catch (e) {
-    console.error(`[inbound] users source not read: ${e instanceof Error ? e.message.slice(0, 200) : "error"}`);
+    console.error(`[inbound] users source not read: ${logErrorText(e)}`);
     return "error";
   }
 }

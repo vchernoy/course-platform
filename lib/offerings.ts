@@ -10,6 +10,7 @@ import { listCollectionSlugs, offeringDir, readContentFile } from "@/lib/content
 import type { LessonMeta, ModuleMeta } from "@/lib/offering-lessons";
 import { releaseState } from "@/lib/offering-release";
 import { validateOfferingContent, type OfferingMeta, type OfferingVisibility } from "@/lib/offering-yaml";
+import { parseYaml } from "@/lib/parse-yaml";
 import { assertSafeSlug } from "@/lib/slug";
 
 export type { RecordingsFrom } from "@/lib/offering-access-length";
@@ -23,7 +24,7 @@ export function loadOffering(offeringSlug: string): OfferingMeta {
   if (!dir) {
     throw new Error(`Offering not found: ${offeringSlug} (no configured source has it)`);
   }
-  const raw = yaml.parse(readContentFile(path.join(/*turbopackIgnore: true*/ dir, "offering.yaml")));
+  const raw = parseYaml(readContentFile(path.join(/*turbopackIgnore: true*/ dir, "offering.yaml")));
   return validateOfferingContent(raw);
 }
 

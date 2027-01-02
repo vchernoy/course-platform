@@ -72,7 +72,7 @@ export async function changeAccessAction(formData: FormData): Promise<void> {
   try {
     for (const c of changes) await writeAccessChange(customer, c);
   } catch (e) {
-    console.error(`[access] ${slug}: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`[access] ${slug}: ${logErrorText(e)}`);
     back(slug, "error");
   }
   // Personal Zoom links (#68): a closed email's link stops working, as after a refund, and the

@@ -21,6 +21,7 @@ import { ReferralRewardsSection, rewardNoticeText, rewardToConfirm } from "@/com
 import { NO_STATS, readStats, referrersWithClicks, statsStore, topSources, type LinkStats } from "@/lib/referral-stats";
 import { normalizeEmail } from "@/lib/students";
 import { isSafeSlug } from "@/lib/slug";
+import { fileErrorText } from "@/lib/yaml-error-text";
 
 type Props = {
   params: Promise<{ offeringSlug: string }>;
@@ -56,7 +57,7 @@ export default async function AdminReferralsPage({ params, searchParams }: Props
   try {
     settings = loadReferralSettings(customer);
   } catch (e) {
-    settingsError = e instanceof Error ? e.message : String(e);
+    settingsError = fileErrorText(e);
   }
   const rules = settings ? rulesFor(settings, offeringSlug) : null;
   const rewardRules = settings ? rewardsFor(settings, offeringSlug) : null;

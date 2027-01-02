@@ -109,7 +109,7 @@ it("a file that isn't YAML: the message says what and where, and repeats nothing
     [zoom("*s3cret"), "Unresolved alias (the anchor must be set before the alias)"],
     [`${course("Odd")}note: !s3cret! x\n`, "The tag has no suffix at line 6, column 7:"],
     [`${course("Odd")}note: "\\Us3cret99"\n`, "Invalid escape sequence at line 6, column 8:"],
-    [`${course("Odd")}note: "\\Us3\n  cret99"\n`, "Invalid escape sequence"],
+    [`${course("Odd")}note: "\\Us3\n  cret99"\n`, "Invalid escape sequence at line 6, column 8:"],
     [`${course("Odd")}note: |s3cret\n  text\n`, "Block scalar header includes extra characters at line 6, column 8:"],
     [`${course("Odd")}note: {a: b}}s3cret: at line 1, column 1\n`, "Unexpected flow-map-end token in YAML stream at line 6, column 13:"],
   ] as const) {

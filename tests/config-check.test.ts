@@ -51,6 +51,8 @@ describe("build-time config check (lib/config-check.ts)", () => {
     const problems = checkCustomerConfig("acme");
     assert.equal(problems.length, 1);
     assert.match(problems[0]!, /^acme admins\.yaml: acme-users\/config\/admins\.yaml: Flow sequence in block collection .* at line 3, column 1:$/);
+    put("acme-users/config/discounts.yaml", 'discounts:\n  - code: "WINTER10\n');
+    assert.equal(checkCustomerConfig("acme")[1], 'acme discounts.yaml: Missing closing "quote at line 3, column 1:');
   });
 
   it("referrals.yaml groups must exist in discounts.yaml", () => {
