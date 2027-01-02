@@ -105,7 +105,7 @@ export async function POST(request: Request) {
           (async () => {
             // While the course can't be read, the email has the title as sold and no next session.
             const problem = contentFileProblem("offerings", record.offering);
-            const course = problem ? undefined : loadOffering(record.offering);
+            const course = problem === null ? loadOffering(record.offering) : undefined;
             await sendWelcomeEmail(customer, {
               record,
               offeringTitle: course?.title ?? soldTitle ?? record.offering,
@@ -113,7 +113,7 @@ export async function POST(request: Request) {
               modules: course?.modules.filter((m) => !m.draft) ?? [],
               intro: loadWelcomeIntro(record.offering),
             });
-            if (problem) await alertPaidButBroken(record, problem);
+            if (problem !== null) await alertPaidButBroken(record, problem);
           })(),
         ]);
         if (kit.status === "rejected") throw kit.reason;
