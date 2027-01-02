@@ -56,7 +56,13 @@ export function createRenewals({ rules, plan, isPaused, request, onLink, onRefus
 
   return {
     /** The first look at the link, `pageAgeMs` after the document loaded. */
-    start: (pageAgeMs: number) => follow(rules.start(pageAgeMs, situation())),
+    start(pageAgeMs: number) {
+      const look = () => {
+        if (!stopped) follow(rules.start(pageAgeMs, situation()));
+      };
+      rules.whenAbandoned(look);
+      look();
+    },
     /** Something happened that may be a reason for a new link. */
     check,
     playerAnswered: rules.playerAnswered,
