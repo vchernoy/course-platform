@@ -147,7 +147,8 @@ test("a last message of the old player doesn't count as the new one's", async ({
     document.dispatchEvent(new Event("visibilitychange"));
     // The stub answers at once: after a few microtasks the new link is loaded, and no other task has run since.
     for (let i = 0; i < 20; i++) await null;
-    window.dispatchEvent(new MessageEvent("message", { source, origin: location.origin, data: { context: "player.js", event: "ready" } }));
+    // Not a MessageEvent: WebKit's takes no window of another document as its source.
+    window.dispatchEvent(Object.assign(new Event("message"), { source, origin: location.origin, data: { context: "player.js", event: "ready" } }));
   });
   const next = await playerWith(page, "t2");
   expect(await state(next)).toEqual({ token: "t2", t: "42", time: 42, paused: true, calls: ["setCurrentTime 42"] });
