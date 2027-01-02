@@ -3,6 +3,7 @@
 import { approvedPythonSite } from "@/lib/site-python-trust";
 import { canAdminAccessSite, canAdminMutateSite } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
+import { notLoadedText } from "@/lib/content-file-problem";
 import { notAllowedMessage } from "@/lib/drafts/publish-messages";
 import type { SiteMdxPreviewSerialization } from "@/lib/mdx-site-preview-serialize";
 import { serializeSiteMdxPreviewHtml } from "@/lib/mdx-site-preview-serialize";
@@ -30,7 +31,7 @@ export async function previewSiteMdxAction(
   try {
     loadSite(siteSlug);
   } catch {
-    return { ok: false, error: "Site not found." };
+    return { ok: false, error: notLoadedText("sites", siteSlug) };
   }
 
   const pages = listSitePageSlugs(siteSlug);

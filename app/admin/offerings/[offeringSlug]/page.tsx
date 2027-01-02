@@ -1,11 +1,11 @@
 import Link from "next/link";
+import { RegistryProblems } from "@/components/admin/ContentFileProblem";
 import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
 import { RecordingUploadSection } from "@/components/admin/RecordingUploadSection";
 import { canAdminAccessOffering, canAdminMutateOffering, canAdminPublishOffering, canAdminSeeEnrollments } from "@/lib/admin-auth";
 import { getCurrentUserEmail } from "@/lib/authz";
-import { loadOfferingResources } from "@/lib/offering-resources";
-import { loadOfferingVideos } from "@/lib/offering-videos";
+import { loadOfferingRegistries } from "@/lib/offering-registries";
 import {
   effectiveOfferingVisibility,
   getOrderedLessons,
@@ -56,10 +56,8 @@ export default async function AdminOfferingDetailPage({ params }: Props) {
   const dateLine = [offering.startDate, offering.endDate].filter(Boolean).join(" → ");
   const publicOk = isPublicOfferingLanding(offering);
 
-  const videos = loadOfferingVideos(offeringSlug);
-  const resources = loadOfferingResources(offeringSlug);
-  const videoCount = Object.keys(videos).length;
-  const resourceCount = Object.keys(resources).length;
+  const { videos, resources, problems } = loadOfferingRegistries(offeringSlug);
+  const entries = (registry: object | null) => (registry ? Object.keys(registry).length : "can’t be read");
 
   const placeholderCard =
     "rounded-xl border border-dashed border-zinc-200 bg-zinc-50/80 p-5 text-sm text-zinc-600";
@@ -76,6 +74,7 @@ export default async function AdminOfferingDetailPage({ params }: Props) {
 
       <h1 className="mt-4 text-2xl font-bold tracking-tight text-zinc-900">{offering.title}</h1>
       <p className="mt-1 text-xs text-zinc-500">{offeringSlug}</p>
+      <RegistryProblems problems={problems} />
       <p className="mt-3 flex flex-wrap gap-2">
         {canAdminSeeEnrollments(email, offeringSlug) ? (
           <>
@@ -138,11 +137,11 @@ export default async function AdminOfferingDetailPage({ params }: Props) {
         </div>
         <div className="rounded-lg border border-zinc-200 bg-white p-4 shadow-sm">
           <dt className="text-zinc-500">Videos (registry)</dt>
-          <dd className="mt-1 font-medium text-zinc-900">{videoCount}</dd>
+          <dd className="mt-1 font-medium text-zinc-900">{entries(videos)}</dd>
         </div>
         <div className="rounded-lg border border-zinc-200 bg-white p-4 shadow-sm">
           <dt className="text-zinc-500">Resources (registry)</dt>
-          <dd className="mt-1 font-medium text-zinc-900">{resourceCount}</dd>
+          <dd className="mt-1 font-medium text-zinc-900">{entries(resources)}</dd>
         </div>
         {dateLine ? (
           <div className="rounded-lg border border-zinc-200 bg-white p-4 shadow-sm">
@@ -226,7 +225,8 @@ export default async function AdminOfferingDetailPage({ params }: Props) {
         </ol>
       </section>
 
-      <RecordingUploadSection email={email} offeringSlug={offeringSlug} offering={offering} videos={videos} />
+      {/* Which recordings are missing is known only from videos.yaml. */}
+      {videos ? <RecordingUploadSection email={email} offeringSlug={offeringSlug} offering={offering} videos={videos} /> : null}
 
       <section className="mt-10 space-y-4">
         <h2 className="text-lg font-semibold text-zinc-900">Drafts, publishing and preview</h2>

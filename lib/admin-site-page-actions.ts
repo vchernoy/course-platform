@@ -11,6 +11,7 @@ import {
   planHideSitePage,
   type CreateSitePageInput,
 } from "@/lib/admin-site-page-crud";
+import { notLoadedText } from "@/lib/content-file-problem";
 import { usableGitPublishTarget } from "@/lib/drafts/git-publish";
 import { deleteOrphanDrafts } from "@/lib/drafts/orphan-drafts";
 import { applyContentChanges, contentChangesBlockedReason, NEXT_DEPLOY_NOTE, type ContentPlan } from "@/lib/drafts/content-changes";
@@ -40,7 +41,7 @@ function prepare(siteSlug: unknown, pageSlug: unknown): Prepared {
   try {
     loadSite(siteSlug);
   } catch {
-    return { ok: false, error: "Site not found." };
+    return { ok: false, error: notLoadedText("sites", siteSlug) };
   }
   const item = findCollectionItem("sites", siteSlug)!;
   return { ok: true, root: item.root.dir, commits: usableGitPublishTarget(item.dir).target !== null };

@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { forbidden, notFound } from "next/navigation";
 import { AdminMdxDraftEditor } from "@/components/admin/AdminMdxDraftEditor";
+import { RegistryProblems } from "@/components/admin/ContentFileProblem";
 import { OthersDraftsPanel } from "@/components/admin/OthersDraftsPanel";
 import { othersDrafts } from "@/lib/others-drafts";
 import { canAdminMutateOffering, canAdminPublishOffering, offeringDraftAuthors } from "@/lib/admin-auth";
@@ -11,8 +12,7 @@ import { draftSaveStoragePhrase } from "@/lib/drafts/deployment-policy";
 import { gitPublishTarget, publishDisabledReasonFor } from "@/lib/drafts/git-publish";
 import type { LessonMdxPreviewSerialization } from "@/lib/mdx-lesson-preview-serialize";
 import { serializeLessonMdxPreviewHtml } from "@/lib/mdx-lesson-preview-serialize";
-import { loadOfferingResources } from "@/lib/offering-resources";
-import { loadOfferingVideos } from "@/lib/offering-videos";
+import { loadOfferingRegistries } from "@/lib/offering-registries";
 import { findLessonMeta, getLessonFilePath, loadLessonSource, loadOffering } from "@/lib/offerings";
 import { isSafeSlug } from "@/lib/slug";
 
@@ -33,22 +33,6 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   } catch {
     return { title: "Edit draft · Admin" };
   }
-}
-
-function loadRegistriesSafe(offeringSlug: string) {
-  let videos = {};
-  let resources = {};
-  try {
-    videos = loadOfferingVideos(offeringSlug);
-  } catch {
-    videos = {};
-  }
-  try {
-    resources = loadOfferingResources(offeringSlug);
-  } catch {
-    resources = {};
-  }
-  return { videos, resources };
 }
 
 export default async function AdminLessonDraftEditPage({ params }: Props) {
@@ -113,13 +97,13 @@ export default async function AdminLessonDraftEditPage({ params }: Props) {
       : (publishBlockedReason ?? "Publish writes it back to content/ on this server (local development or self-hosting).");
 
   const editorSource = draft?.source ?? publishedSource;
-  const { videos, resources } = loadRegistriesSafe(offeringSlug);
+  const { videos, resources, problems } = loadOfferingRegistries(offeringSlug);
 
   const initialPreview: LessonMdxPreviewSerialization = await serializeLessonMdxPreviewHtml({
     offeringSlug,
     source: editorSource,
-    videos,
-    resources,
+    videos: videos ?? {},
+    resources: resources ?? {},
   });
 
   return (
@@ -138,6 +122,7 @@ export default async function AdminLessonDraftEditPage({ params }: Props) {
 
       <h1 className="mt-4 text-2xl font-bold tracking-tight text-zinc-900">Edit lesson draft</h1>
       <p className="mt-1 text-sm text-zinc-600">{hit.title}</p>
+      <RegistryProblems problems={problems} />
       <dl className="mt-4 grid gap-2 text-xs text-zinc-600 sm:grid-cols-3">
         <div>
           <dt className="font-medium text-zinc-500">Offering</dt>
