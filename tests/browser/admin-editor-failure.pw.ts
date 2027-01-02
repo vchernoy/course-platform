@@ -76,7 +76,11 @@ test("publishing shows what changes, again when the draft changed, and Escape gi
   await dialog.getByRole("button", { name: "Publish" }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("status").filter({ hasText: "Published." })).toBeVisible();
+  // In this fixture refresh is a no-op, but the publish transition can still be pending
+  // after the notice appears. Wait until the button can actually be focused and activated.
+  await expect(open).toBeEnabled();
   await open.focus();
+  await expect(open).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
