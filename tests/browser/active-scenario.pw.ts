@@ -148,11 +148,12 @@ test("one group's temporary scenario Reset stays inside without changing saved v
 });
 
 test("on a Russian page everything that calculators add to their documents is in Russian", async ({ page }) => {
-  // With the texts that are still hidden.
-  const added = () => page.locator("[data-active-shell]").evaluateAll(shells => shells.map(shell => {
+  // With the texts that are still hidden, and those for screen readers and empty boxes.
+  const added = () => page.locator("[data-active-shell]").evaluateAll(shells => shells.flatMap(shell => {
     const copy = shell.cloneNode(true) as HTMLElement;
     copy.querySelector(".active-doc")!.remove();
-    return copy.textContent;
+    const attributes = [...copy.querySelectorAll("*")].flatMap(el => ["aria-label", "title", "placeholder"].map(name => el.getAttribute(name)));
+    return [copy.textContent, ...attributes];
   }).join(" "));
   await page.goto("/persist-share?ru" + fragment());
   const b = page.getByTestId("b");
